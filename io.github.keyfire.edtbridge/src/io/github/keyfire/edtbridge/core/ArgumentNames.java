@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * Judging the argument names of a call against the names the tool declares.
@@ -35,6 +36,19 @@ public final class ArgumentNames {
 
     /** Below this length a single edit is already a good part of the word, so only one is forgiven. */
     private static final int SHORT_NAME = 5;
+
+    /** Minimum normalized length for a single word token to match a compound argument name. */
+    private static final int MIN_TOKEN_LENGTH = 3;
+
+    /** Narrow semantic fallbacks when an unknown parameter name is a common shorthand. */
+    private static final Map<String, List<String>> SEMANTIC_HINTS = Map.of(
+            "object", List.of("fqn", "objectFqn", "targetFqn", "ownerFqn"),
+            "project", List.of("projectName", "baseProjectName"),
+            "form", List.of("formFqn", "fqn"),
+            "module", List.of("modulePath", "moduleFqn", "fqn"),
+            "file", List.of("modulePath", "path"),
+            "path", List.of("modulePath", "path"),
+            "template", List.of("templateFqn"));
 
     private ArgumentNames() {
     }
@@ -87,7 +101,14 @@ public final class ArgumentNames {
                 forgiven = Math.min(wanted.length(), plain.length()) < SHORT_NAME ? 1 : 2;
             }
         }
-        return bestDistance <= forgiven ? best : null;
+        if (bestDistance <= forgiven) {
+            return best;
+        }
+        String byToken = uniqueTokenMatch(wanted, declared);
+        if (byToken != null) {
+            return byToken;
+        }
+        return semanticMatch(wanted, declared);
     }
 
     /**
@@ -150,6 +171,70 @@ public final class ArgumentNames {
             }
         }
         return plain.toString().toLowerCase(Locale.ROOT);
+    }
+
+    /** Match a full camelCase/snake_case word token when it uniquely identifies one declared argument. */
+    private static String uniqueTokenMatch(String wanted, Collection<String> declared) {
+        if (wanted.length() < MIN_TOKEN_LENGTH) {
+            return null;
+        }
+        String matched = null;
+        for (String candidate : declared) {
+            if (candidate == null) {
+                continue;
+            }
+            if (wordTokens(candidate).contains(wanted)) {
+                if (matched != null) {
+                    return null;
+                }
+                matched = candidate;
+            }
+        }
+        return matched;
+    }
+
+    /** Narrow semantic hint for common parameter shorthands (e.g. {@code object} -> {@code fqn}). */
+    private static String semanticMatch(String wanted, Collection<String> declared) {
+        List<String> preferred = SEMANTIC_HINTS.get(wanted);
+        if (preferred == null) {
+            return null;
+        }
+        for (String target : preferred) {
+            if (contains(declared, target)) {
+                return target;
+            }
+        }
+        return null;
+    }
+
+    /** Split camelCase / snake_case / kebab-case identifier into lower-case word tokens. */
+    static List<String> wordTokens(String name) {
+        List<String> tokens = new ArrayList<>();
+        StringBuilder current = new StringBuilder();
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (!Character.isLetterOrDigit(c)) {
+                if (current.length() > 0) {
+                    tokens.add(current.toString().toLowerCase(Locale.ROOT));
+                    current.setLength(0);
+                }
+                continue;
+            }
+            if (Character.isUpperCase(c) && current.length() > 0) {
+                char prev = name.charAt(i - 1);
+                boolean nextLower = i + 1 < name.length() && Character.isLowerCase(name.charAt(i + 1));
+                if (Character.isLowerCase(prev) || Character.isDigit(prev)
+                        || (Character.isUpperCase(prev) && nextLower)) {
+                    tokens.add(current.toString().toLowerCase(Locale.ROOT));
+                    current.setLength(0);
+                }
+            }
+            current.append(c);
+        }
+        if (current.length() > 0) {
+            tokens.add(current.toString().toLowerCase(Locale.ROOT));
+        }
+        return tokens;
     }
 
     /** Levenshtein distance - the number of single-character edits between the two strings. */

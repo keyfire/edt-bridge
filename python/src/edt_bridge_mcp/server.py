@@ -130,6 +130,156 @@ def log(message: str) -> None:
     print(f"[edt-bridge-mcp] {message}", file=sys.stderr, flush=True)
 
 
+_SS_USER = re.compile(r'"([^"]+)",pid=(\d+)')
+_SS_PID = re.compile(r'\bpid=(\d+)')
+
+
+def _process_name(pid: int) -> str | None:
+    """Best-effort executable name for a running PID on Windows or POSIX; None when unavailable."""
+    if pid <= 0:
+        return None
+    if _WINDOWS:
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            kernel32 = ctypes.WinDLL("kernel32")
+            kernel32.OpenProcess.restype = wintypes.HANDLE
+            kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+            kernel32.QueryFullProcessImageNameW.argtypes = [
+                wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD),
+            ]
+            kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+            handle = kernel32.OpenProcess(0x1000, False, pid)
+            if handle:
+                try:
+                    size = wintypes.DWORD(1024)
+                    buf = ctypes.create_unicode_buffer(size.value)
+                    if kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)) and buf.value:
+                        return Path(buf.value).name
+                finally:
+                    kernel32.CloseHandle(handle)
+        except Exception:
+            pass
+        try:
+            raw = subprocess.run(
+                ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+                capture_output=True, timeout=5, check=False, stdin=subprocess.DEVNULL,
+            ).stdout
+            text = raw.decode(_CONSOLE_ENCODING, errors="replace")
+            for line in text.splitlines():
+                line = line.strip()
+                if line.startswith('"'):
+                    first = line.split('","', 1)[0].strip('"')
+                    if first and not first.upper().startswith("INFO:"):
+                        return first
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+        return None
+    try:
+        comm = Path(f"/proc/{pid}/comm").read_text(encoding="utf-8", errors="replace").strip()
+        if comm:
+            return comm
+    except OSError:
+        pass
+    try:
+        raw_out = subprocess.run(
+            ["ps", "-p", str(pid), "-o", "comm="],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=5, check=False, stdin=subprocess.DEVNULL,
+        ).stdout
+        out = raw_out.strip()
+        if out:
+            return Path(out).name
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def _parse_windows_netstat(text: str, port: int) -> int | None:
+    """PID of the TCP listener on `port` from `netstat -ano -p TCP` output, preferring loopback."""
+    suffix = f":{port}"
+    fallback: int | None = None
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) < 5 or parts[0].upper() != "TCP":
+            continue
+        local, foreign, state, pid_text = parts[1], parts[2], parts[3], parts[-1]
+        if not local.endswith(suffix) or not pid_text.isdigit():
+            continue
+        if state.upper() != "LISTENING" and foreign not in ("0.0.0.0:0", "[::]:0"):
+            continue
+        pid = int(pid_text)
+        if pid <= 0:
+            continue
+        if local.startswith(("127.0.0.1:", "[::1]:")):
+            return pid
+        if fallback is None:
+            fallback = pid
+    return fallback
+
+
+def _parse_posix_ss(text: str, port: int) -> tuple[int, str | None] | None:
+    """(pid, name) of the TCP listener on `port` from `ss -tlnp` output."""
+    suffix = f":{port}"
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) < 5 or not any(part.endswith(suffix) for part in parts[:5]):
+            continue
+        match = _SS_USER.search(line)
+        if match:
+            return int(match.group(2)), match.group(1)
+        pid_match = _SS_PID.search(line)
+        if pid_match:
+            return int(pid_match.group(1)), None
+    return None
+
+
+def _parse_posix_lsof(text: str) -> tuple[int, str | None] | None:
+    """(pid, name) from `lsof -nP -iTCP:<port> -sTCP:LISTEN -F pc` output."""
+    pid: int | None = None
+    name: str | None = None
+    for line in text.splitlines():
+        if line.startswith("p") and line[1:].isdigit():
+            if pid is not None:
+                return pid, name
+            pid = int(line[1:])
+        elif line.startswith("c") and pid is not None and name is None:
+            name = line[1:].strip() or None
+    return (pid, name) if pid is not None else None
+
+
+def port_listener(port: int) -> tuple[int, str | None] | None:
+    """Identify the process listening on TCP `port` as (pid, name), or None when unknown."""
+    if _WINDOWS:
+        try:
+            raw = subprocess.run(
+                ["netstat", "-ano", "-p", "TCP"],
+                capture_output=True, timeout=5, check=False, stdin=subprocess.DEVNULL,
+            ).stdout
+            pid = _parse_windows_netstat(raw.decode(_CONSOLE_ENCODING, errors="replace"), port)
+            return (pid, _process_name(pid)) if pid is not None else None
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return None
+    for command, parser in (
+        (["ss", "-tlnp", f"sport = :{port}"], lambda out: _parse_posix_ss(out, port)),
+        (["lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-F", "pc"], _parse_posix_lsof),
+    ):
+        try:
+            out = subprocess.run(
+                command, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=5, check=False, stdin=subprocess.DEVNULL,
+            ).stdout
+        except (OSError, ValueError, subprocess.SubprocessError):
+            continue
+        found = parser(out)
+        if found is not None:
+            pid, name = found
+            return pid, (name or _process_name(pid))
+    return None
+
+
 def write_headless_batch(path: Path, cli: Path, workspace: Path, token: str = "",
                          allow_evaluate: str = "", port: int | None = None) -> Path:
     """Write the legacy Windows headless batch recipe, and return its path.
@@ -411,6 +561,44 @@ class Backend:
     def _path_key(path: str) -> str:
         return os.path.normcase(os.path.realpath(os.path.expanduser(path)))
 
+    def _port_listener(self, port: int) -> tuple[int, str | None] | None:
+        return port_listener(port)
+
+    def _cli_command(self, *subcommand: str, port: int | None = None) -> str:
+        """Format a safe diagnostic/control CLI command for this target (never includes tokens)."""
+        command = ["edt-bridge-mcp", *subcommand, "--port", str(self._active_port if port is None else port)]
+        if self.workspace:
+            command += ["--workspace", self.workspace]
+        if self.edt_dir:
+            command += ["--edt-dir", self.edt_dir]
+        return subprocess.list2cmdline(command) if _WINDOWS else shlex.join(command)
+
+    def _diagnostic_commands(self, port: int) -> str:
+        check_cmd = self._cli_command("status", "--all", port=port)
+        doctor_cmd = self._cli_command("doctor", port=port)
+        stop_cmd = self._cli_command("shutdown", "--force", port=port)
+        return f"Check with `{check_cmd}` or `{doctor_cmd}`; stop a stuck headless bridge with `{stop_cmd}`"
+
+    @staticmethod
+    def _format_holder(holder: tuple[int, str | None] | None) -> str:
+        if holder is None:
+            return ""
+        pid, name = holder
+        return f"PID {pid} ({name})" if name else f"PID {pid}"
+
+    def _down_diagnostic(self) -> str:
+        port = self._active_port
+        holder = self._port_listener(port) if (port in self._other or self._listening(port)) else None
+        if holder is not None:
+            detail = (f"Port 127.0.0.1:{port} is held by {self._format_holder(holder)}, "
+                      "which did not answer as the bridge of this workspace")
+        else:
+            detail = f"Nothing is listening on 127.0.0.1:{port}"
+        return (
+            "bridge is not running and autostart is disabled (EDT_BRIDGE_AUTOSTART=0). "
+            f"{detail}. {self._diagnostic_commands(port)}"
+        )
+
     def start_hint(self) -> str:
         command = ["edt-bridge-mcp", "call", "edt_projects", "--workspace",
                    self.workspace or "<workspace>", "--port", str(self.port)]
@@ -450,10 +638,12 @@ class Backend:
             self._confirmed_port = port
             return True
         if port not in self._other:
+            holder = self._port_listener(port)
+            who = f" (held by {self._format_holder(holder)})" if holder is not None else ""
             self._local.why = (
-                f"port {port} accepts connections, but /status gave no answer in {BUSY_STATUS_TIMEOUT} s, "
+                f"port {port} accepts connections{who}, but /status gave no answer in {BUSY_STATUS_TIMEOUT} s, "
                 "so it is not known to be the bridge of this workspace: EDT may be busy, or another "
-                "program holds the port. Retry the call")
+                f"program holds the port. Retry the call. {self._diagnostic_commands(port)}")
         return False
 
     def _accepts(self, port: int) -> bool:
@@ -505,7 +695,14 @@ class Backend:
         directly keeps its usual autostart.
         """
         if not self.is_up():
-            raise RuntimeError(self._why_not_up() or "no EDT bridge is running. " + self.start_hint())
+            why = self._why_not_up()
+            if why is None:
+                port = self._active_port
+                holder = self._port_listener(port) if (port in self._other or self._listening(port)) else None
+                detail = (f"Port 127.0.0.1:{port} is held by {self._format_holder(holder)}."
+                          if holder is not None else f"Nothing is listening on 127.0.0.1:{port}.")
+                why = f"no EDT bridge is running. {detail} {self._diagnostic_commands(port)}. " + self.start_hint()
+            raise RuntimeError(why)
         try:
             answer = self.forward({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                                    "params": {"name": name, "arguments": arguments}})
@@ -551,8 +748,7 @@ class Backend:
         if self.is_up():
             return True, "up"
         if not self.autostart:
-            return False, (self._why_not_up()
-                           or "bridge is not running and autostart is disabled (EDT_BRIDGE_AUTOSTART=0)")
+            return False, (self._why_not_up() or self._down_diagnostic())
         with self._start_lock:
             if self._starting:
                 failure = self._startup_failure()
@@ -1364,6 +1560,159 @@ def load_plugin_tools() -> tuple[dict[str, plugins.Tool], str | None]:
     return {tool.name: tool for tool in found}, None
 
 
+_SHORT_ARG_NAME = 5
+_MIN_TOKEN_LEN = 3
+_SEMANTIC_ARG_HINTS: dict[str, tuple[str, ...]] = {
+    "object": ("fqn", "objectFqn", "targetFqn", "ownerFqn"),
+    "project": ("projectName", "baseProjectName"),
+    "form": ("formFqn", "fqn"),
+    "module": ("modulePath", "moduleFqn", "fqn"),
+    "file": ("modulePath", "path"),
+    "path": ("modulePath", "path"),
+    "template": ("templateFqn",),
+}
+
+#: Bilingual Russian/English metadata object kinds accepted by edt_create_object.
+_CREATE_OBJECT_KINDS: tuple[tuple[str, str, str, str], ...] = (
+    ("Справочник", "Catalog", "Справочники", "Catalogs"),
+    ("Документ", "Document", "Документы", "Documents"),
+    ("Перечисление", "Enum", "Перечисления", "Enums"),
+    ("РегистрСведений", "InformationRegister", "РегистрыСведений", "InformationRegisters"),
+    ("РегистрНакопления", "AccumulationRegister", "РегистрыНакопления", "AccumulationRegisters"),
+    ("РегистрБухгалтерии", "AccountingRegister", "РегистрыБухгалтерии", "AccountingRegisters"),
+    ("РегистрРасчета", "CalculationRegister", "РегистрыРасчета", "CalculationRegisters"),
+    ("Отчет", "Report", "Отчеты", "Reports"),
+    ("Обработка", "DataProcessor", "Обработки", "DataProcessors"),
+    ("ПланВидовХарактеристик", "ChartOfCharacteristicTypes",
+     "ПланыВидовХарактеристик", "ChartsOfCharacteristicTypes"),
+    ("ПланСчетов", "ChartOfAccounts", "ПланыСчетов", "ChartsOfAccounts"),
+    ("ПланВидовРасчета", "ChartOfCalculationTypes",
+     "ПланыВидовРасчета", "ChartsOfCalculationTypes"),
+    ("БизнесПроцесс", "BusinessProcess", "БизнесПроцессы", "BusinessProcesses"),
+    ("Задача", "Task", "Задачи", "Tasks"),
+    ("ПланОбмена", "ExchangePlan", "ПланыОбмена", "ExchangePlans"),
+    ("Константа", "Constant", "Константы", "Constants"),
+    ("ОбщийМодуль", "CommonModule", "ОбщиеМодули", "CommonModules"),
+    ("Роль", "Role", "Роли", "Roles"),
+    ("HTTPСервис", "HTTPService", "HTTPСервисы", "HTTPServices"),
+    ("Подсистема", "Subsystem", "Подсистемы", "Subsystems"),
+    ("РегламентноеЗадание", "ScheduledJob", "РегламентныеЗадания", "ScheduledJobs"),
+)
+
+
+def _normalize_kind_key(value: str) -> str:
+    return "".join(ch for ch in value.lower().replace("ё", "е") if ch.isalnum())
+
+
+_OBJECT_TYPE_INDEX: dict[str, str] = {
+    _normalize_kind_key(alias): english
+    for ru, english, ru_plural, en_plural in _CREATE_OBJECT_KINDS
+    for alias in (ru, ru_plural, english, en_plural)
+}
+
+
+def resolve_object_type(object_type: str | None) -> str | None:
+    """Resolve Russian/English (singular/plural/spaced/yo) metadata kind to canonical English MdClass."""
+    if not isinstance(object_type, str):
+        return None
+    key = _normalize_kind_key(object_type)
+    return _OBJECT_TYPE_INDEX.get(key) if key else None
+
+
+def unknown_object_type_message(object_type: str) -> str:
+    """Actionable bilingual error for an unrecognized edt_create_object objectType."""
+    candidates = [item for ru, en, _, _ in _CREATE_OBJECT_KINDS for item in (ru, en)]
+    suggestion = nearest_argument(_normalize_kind_key(object_type), candidates)
+    hint = ""
+    if suggestion:
+        en = resolve_object_type(suggestion)
+        pair = f" / '{en}'" if en and en != suggestion else ""
+        hint = f" (did you mean '{suggestion}'{pair}?)"
+    supported = ", ".join(f"{ru} ({en})" for ru, en, _, _ in _CREATE_OBJECT_KINDS)
+    return f'unknown objectType: "{object_type}"{hint} (supported: {supported})'
+
+
+def _normalized_arg(name: str) -> str:
+    return "".join(ch.lower() for ch in name if ch.isalnum())
+
+
+def _word_tokens(name: str) -> list[str]:
+    tokens: list[str] = []
+    current: list[str] = []
+    for index, ch in enumerate(name):
+        if not ch.isalnum():
+            if current:
+                tokens.append("".join(current).lower())
+                current.clear()
+            continue
+        if ch.isupper() and current:
+            prev = name[index - 1]
+            next_lower = index + 1 < len(name) and name[index + 1].islower()
+            if prev.islower() or prev.isdigit() or (prev.isupper() and next_lower):
+                tokens.append("".join(current).lower())
+                current.clear()
+        current.append(ch)
+    if current:
+        tokens.append("".join(current).lower())
+    return tokens
+
+
+def _levenshtein(left: str, right: str) -> int:
+    previous = list(range(len(right) + 1))
+    for i, a in enumerate(left, 1):
+        current = [i]
+        for j, b in enumerate(right, 1):
+            cost = 0 if a == b else 1
+            current.append(min(previous[j - 1] + cost, previous[j] + 1, current[-1] + 1))
+        previous = current
+    return previous[-1]
+
+
+def nearest_argument(name: str, declared) -> str | None:
+    """Closest declared argument name for a typo or common shorthand, or None."""
+    candidates = sorted(set(declared))
+    if not name or not candidates:
+        return None
+    wanted = _normalized_arg(name)
+    for candidate in candidates:
+        if _normalized_arg(candidate) == wanted:
+            return candidate
+    best: str | None = None
+    best_distance: int | None = None
+    forgiven = 0
+    for candidate in candidates:
+        plain = _normalized_arg(candidate)
+        dist = _levenshtein(wanted, plain)
+        if best_distance is None or dist < best_distance:
+            best_distance = dist
+            best = candidate
+            forgiven = 1 if min(len(wanted), len(plain)) < _SHORT_ARG_NAME else 2
+    if best_distance is not None and best_distance <= forgiven:
+        return best
+    if len(wanted) >= _MIN_TOKEN_LEN:
+        token_hits = [candidate for candidate in candidates if wanted in _word_tokens(candidate)]
+        if len(token_hits) == 1:
+            return token_hits[0]
+    for target in _SEMANTIC_ARG_HINTS.get(wanted, ()):
+        if target in candidates:
+            return target
+    near = difflib.get_close_matches(name, candidates, n=1, cutoff=0.7)
+    return near[0] if near else None
+
+
+def format_unknown_arguments(name: str, unknown: list[str], declared) -> str:
+    """Format a refusal naming every unknown argument, closest suggestions, and allowed schema names."""
+    ordered = sorted(set(declared))
+    named = []
+    for key in unknown:
+        near = nearest_argument(key, ordered)
+        named.append(f"'{key}'" + (f" (did you mean '{near}'?)" if near else ""))
+    return (f"{name}: unknown argument{'s' if len(unknown) > 1 else ''} " + ", ".join(named)
+            + ". Nothing was done - an argument that is not in the schema would be dropped, and "
+            "the answer would read as success. Arguments this tool takes: "
+            + (", ".join(ordered) or "(none)"))
+
+
 def unknown_arguments(name: str, arguments: dict, tools: list[dict] | None = None) -> str | None:
     """The refusal for a local call carrying names the tool does not declare, or None.
 
@@ -1382,14 +1731,70 @@ def unknown_arguments(name: str, arguments: dict, tools: list[dict] | None = Non
     unknown = [key for key in arguments if key not in declared]
     if not unknown:
         return None
-    named = []
-    for key in unknown:
-        near = difflib.get_close_matches(key, sorted(declared), n=1, cutoff=0.7)
-        named.append(f"'{key}'" + (f" (did you mean '{near[0]}'?)" if near else ""))
-    return (f"{name}: unknown argument{'s' if len(unknown) > 1 else ''} " + ", ".join(named)
-            + ". Nothing was done - an argument that is not in the schema would be dropped, and "
-            "the answer would read as success. Arguments this tool takes: "
-            + (", ".join(sorted(declared)) or "(none)"))
+    return format_unknown_arguments(name, unknown, declared)
+
+
+def normalize_bridge_arguments(name: str | None, arguments: dict) -> tuple[dict, str | None]:
+    """Normalize compatibility aliases and bilingual values before forwarding to the bridge.
+
+    Returns (normalized_arguments, error_message). Keeps the wrapper forward-compatible with
+    older bridge jars already loaded in EDT.
+    """
+    if not isinstance(name, str) or not isinstance(arguments, dict):
+        return arguments, None
+    if name == "edt_support_status" and "fqn" in arguments:
+        if "objectFqn" in arguments:
+            return arguments, "edt_support_status: pass only one of 'objectFqn' and 'fqn'"
+        normalized = dict(arguments)
+        normalized["objectFqn"] = normalized.pop("fqn")
+        return normalized, None
+    if name == "edt_create_object" and isinstance(arguments.get("objectType"), str):
+        resolved = resolve_object_type(arguments["objectType"])
+        if resolved is not None and resolved != arguments["objectType"]:
+            normalized = dict(arguments)
+            normalized["objectType"] = resolved
+            return normalized, None
+    return arguments, None
+
+
+_BRIDGE_UNKNOWN_ARG_RE = re.compile(
+    r"^(?P<tool>[\w-]+): unknown arguments? .+?\. Arguments this tool takes: (?P<declared>.+)$",
+    re.S,
+)
+
+
+def _enhance_bridge_reply(name: str | None, arguments: dict, reply: dict) -> None:
+    """Upgrade unknown-argument / unknown-objectType diagnostics from an older bridge jar."""
+    if not isinstance(name, str) or not isinstance(arguments, dict) or not isinstance(reply, dict):
+        return
+    result = reply.get("result")
+    if not isinstance(result, dict):
+        return
+    content = result.get("content")
+    if not isinstance(content, list) or not content or not isinstance(content[0], dict):
+        return
+    text = content[0].get("text")
+    if not isinstance(text, str):
+        return
+    if result.get("isError"):
+        match = _BRIDGE_UNKNOWN_ARG_RE.match(text.strip())
+        if match and match.group("tool") == name:
+            raw_declared = match.group("declared").strip()
+            declared = [] if raw_declared == "(none)" else [
+                item.strip() for item in raw_declared.split(",") if item.strip()
+            ]
+            unknown = [key for key in arguments if key not in declared]
+            if unknown:
+                content[0]["text"] = format_unknown_arguments(name, unknown, declared)
+                return
+    if name == "edt_create_object" and '"unknown objectType:' in text and "(ScheduledJob)" not in text:
+        try:
+            payload = json.loads(text)
+        except ValueError:
+            return
+        if isinstance(payload, dict) and payload.get("typeKnown") is False and isinstance(payload.get("objectType"), str):
+            payload["message"] = unknown_object_type_message(payload["objectType"])
+            content[0]["text"] = json.dumps(payload, ensure_ascii=False, indent=2)
 
 
 # How many requests the wrapper serves at once. Enough that a slow tool does not block the
@@ -1648,6 +2053,12 @@ class StdioServer:
             if outside:
                 self._tool_error(req_id, outside)
                 return
+            normalized_args, arg_error = normalize_bridge_arguments(name, arguments)
+            if arg_error is not None:
+                self._tool_error(req_id, arg_error)
+                return
+            if normalized_args is not arguments:
+                message = {**message, "params": {**params, "arguments": normalized_args}}
             self._forward_or_error(message, req_id)
             return
         if method is None:
@@ -1894,6 +2305,8 @@ class StdioServer:
         elif message.get("method") == "tools/call" and toolsets.has_advisory(params.get("name")):
             toolsets.annotate_advisory(params["name"], reply.get("result"), self._toolset,
                                        self._unavailable_references())
+        if message.get("method") == "tools/call":
+            _enhance_bridge_reply(params.get("name"), params.get("arguments") or {}, reply)
         if req_id is not None:
             arguments = params.get("arguments")
             if (self._job_events.enabled and message.get("method") == "tools/call"

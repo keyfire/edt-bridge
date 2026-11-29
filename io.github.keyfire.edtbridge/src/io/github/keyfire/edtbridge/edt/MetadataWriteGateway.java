@@ -1725,30 +1725,6 @@ public final class MetadataWriteGateway {
 
     // ---- Metadata write, Phase 2: create a top metadata object --------------------------
 
-    /** Russian object kind (lower-cased) → MdClass EClass name, for {@link #createObject}. */
-    private static final Map<String, String> CREATE_KIND_TO_MDCLASS = Map.ofEntries(
-            Map.entry("справочник", "Catalog"),
-            Map.entry("документ", "Document"),
-            Map.entry("перечисление", "Enum"),
-            Map.entry("регистрсведений", "InformationRegister"),
-            Map.entry("регистрнакопления", "AccumulationRegister"),
-            Map.entry("регистрбухгалтерии", "AccountingRegister"),
-            Map.entry("регистррасчета", "CalculationRegister"),
-            Map.entry("отчет", "Report"),
-            Map.entry("обработка", "DataProcessor"),
-            Map.entry("планвидовхарактеристик", "ChartOfCharacteristicTypes"),
-            Map.entry("плансчетов", "ChartOfAccounts"),
-            Map.entry("планвидоврасчета", "ChartOfCalculationTypes"),
-            Map.entry("бизнеспроцесс", "BusinessProcess"),
-            Map.entry("задача", "Task"),
-            Map.entry("планобмена", "ExchangePlan"),
-            Map.entry("константа", "Constant"),
-            Map.entry("общиймодуль", "CommonModule"),
-            Map.entry("роль", "Role"),
-            Map.entry("httpсервис", "HTTPService"),
-            Map.entry("подсистема", "Subsystem"),
-            Map.entry("регламентноезадание", "ScheduledJob"));
-
     /**
      * Normalize the class prefix of a top-object FQN from a Russian metadata kind
      * (Справочник, Документ, ...) to the English MdClass name (Catalog, Document, ...)
@@ -1764,7 +1740,7 @@ public final class MetadataWriteGateway {
         if (dot <= 0) {
             return fqn;
         }
-        String en = CREATE_KIND_TO_MDCLASS.get(fqn.substring(0, dot).toLowerCase(Locale.ROOT));
+        String en = io.github.keyfire.edtbridge.core.MetadataObjectTypes.resolve(fqn.substring(0, dot));
         return en == null ? fqn : en + fqn.substring(dot);
     }
 
@@ -1833,10 +1809,7 @@ public final class MetadataWriteGateway {
         r.nameValid = true;
         String mdClassName = createClassName(objectType);
         if (mdClassName == null) {
-            r.message = "unknown objectType: \"" + objectType + "\" (supported: "
-                    + "Справочник/Документ/Перечисление/РегистрСведений/РегистрНакопления/РегистрБухгалтерии/"
-                    + "РегистрРасчета/Отчет/Обработка/ПланВидовХарактеристик/ПланСчетов/ПланВидовРасчета/"
-                    + "БизнесПроцесс/Задача/ПланОбмена/Константа/ОбщийМодуль/Роль/HTTPСервис/Подсистема/РегламентноеЗадание)";
+            r.message = io.github.keyfire.edtbridge.core.MetadataObjectTypes.unknownMessage(objectType);
             return r;
         }
         EClassifier classifier = MdClassPackage.eINSTANCE.getEClassifier(mdClassName);
@@ -2007,11 +1980,7 @@ public final class MetadataWriteGateway {
     }
 
     static String createClassName(String objectType) {
-        if (objectType == null) return null;
-        var name = objectType.trim();
-        String mapped = CREATE_KIND_TO_MDCLASS.get(name.toLowerCase(Locale.ROOT));
-        return mapped != null ? mapped : CREATE_KIND_TO_MDCLASS.values().stream()
-                .filter(value -> value.equalsIgnoreCase(name)).findFirst().orElse(null);
+        return io.github.keyfire.edtbridge.core.MetadataObjectTypes.resolve(objectType);
     }
 
     static void createProperties(EObject object, Map<String, Object> properties, boolean apply) {

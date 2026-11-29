@@ -20,7 +20,8 @@ class ToolArgumentsTest {
         "edt_search_modules, query, pattern", "edt_search_modules, limit, maxResults",
         "edt_search_queries, query, pattern", "edt_search_queries, limit, maxResults",
         "edt_check_info, checkId, check", "edt_form_structure, fqn, formFqn",
-        "edt_property_reference, formFqn, fqn", "edt_module_text, objectFqn, fqn",
+        "edt_property_reference, formFqn, fqn", "edt_support_status, fqn, objectFqn",
+        "edt_module_text, objectFqn, fqn",
         "edt_module_text, moduleFqn, fqn", "edt_validate_query, query, queryText"
     })
     void resolvesDocumentedAliasesAndRefusesTwoNames(String tool, String alias, String canonical) {

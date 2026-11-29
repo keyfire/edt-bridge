@@ -656,11 +656,30 @@
           "objectFqn": {
             "type": "string",
             "description": "Metadata object FQN, e.g. CommonModule.Worker or Catalog.Customers."
+          },
+          "fqn": {
+            "type": "string",
+            "description": "Alias for objectFqn. Pass only one name."
           }
         },
         "required": [
-          "projectName",
-          "objectFqn"
+          "projectName"
+        ],
+        "allOf": [
+          {
+            "anyOf": [
+              {
+                "required": [
+                  "objectFqn"
+                ]
+              },
+              {
+                "required": [
+                  "fqn"
+                ]
+              }
+            ]
+          }
         ]
       },
       "toolsets": [

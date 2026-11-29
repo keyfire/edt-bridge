@@ -95,4 +95,23 @@ class ArgumentNamesTest {
         String refusal = ArgumentNames.refusal("edt_projects", Arrays.asList("projectName"), List.of());
         assertTrue(refusal.contains("(none)"), refusal);
     }
+
+    @Test
+    @DisplayName("common shorthands match compound parameter names by word token or semantic hint")
+    void commonShorthandsSuggestTheDeclaredArgument() {
+        List<String> details = List.of("projectName", "fqn");
+        assertEquals("projectName", ArgumentNames.nearest("project", details));
+        assertEquals("fqn", ArgumentNames.nearest("object", details));
+
+        List<String> support = List.of("projectName", "objectFqn");
+        assertEquals("objectFqn", ArgumentNames.nearest("fqn", support));
+        assertEquals("objectFqn", ArgumentNames.nearest("object", support));
+        assertEquals("projectName", ArgumentNames.nearest("project", support));
+
+        String refusal = ArgumentNames.refusal("edt_metadata_details",
+                List.of("project", "object"), details);
+        assertTrue(refusal.contains("'project' (did you mean 'projectName'?)"), refusal);
+        assertTrue(refusal.contains("'object' (did you mean 'fqn'?)"), refusal);
+        assertTrue(refusal.contains("Arguments this tool takes: fqn, projectName"), refusal);
+    }
 }

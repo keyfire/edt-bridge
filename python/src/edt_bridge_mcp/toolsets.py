@@ -156,8 +156,13 @@ def help_options(arguments: dict) -> tuple[str | None, bool]:
         raise ValueError("arguments must be an object")
     extra = sorted(arguments.keys() - {"tool", "brief"})
     if extra:
-        names = _quoted(extra)
-        raise ValueError(f"unknown argument {names}. Arguments this tool takes: brief, tool")
+        from .server import nearest_argument
+        named = []
+        for key in extra:
+            near = nearest_argument(key, ("brief", "tool"))
+            named.append(f"'{key}'" + (f" (did you mean '{near}'?)" if near else ""))
+        label = "unknown argument" if len(extra) == 1 else "unknown arguments"
+        raise ValueError(f"{label} {', '.join(named)}. Arguments this tool takes: brief, tool")
     name = arguments.get("tool")
     if name is not None and (not isinstance(name, str) or not name.strip()):
         raise ValueError("tool must be a non-empty name")

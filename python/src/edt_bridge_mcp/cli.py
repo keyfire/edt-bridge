@@ -752,10 +752,17 @@ def _run(command: str, argv: list[str]) -> int:
             answer = _forward(backend, {"jsonrpc": "2.0", "id": 1, "method": "tools/list",
                                         "params": {}})
         else:
+            from .server import _enhance_bridge_reply, normalize_bridge_arguments
+
             if arguments is None:  # already read for edt_tool_help; stdin is read once
                 arguments = _tool_arguments(args)
+            arguments, arg_error = normalize_bridge_arguments(args.tool, arguments)
+            if arg_error is not None:
+                print(arg_error, file=sys.stderr)
+                return 2
             answer = _forward(backend, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                                         "params": {"name": args.tool, "arguments": arguments}})
+            _enhance_bridge_reply(args.tool, arguments, answer)
     except ValueError as bad:
         print(str(bad), file=sys.stderr)
         return 1
