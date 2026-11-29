@@ -13,6 +13,24 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
+## 2026-11-29 – 0.58.1
+
+### Changed
+
+- When the bridge port is unreachable or `/status` times out, `edt-bridge-mcp` now reports the
+  process name and PID listening on that port, or states that nothing is listening, and suggests
+  the matching `status`, `doctor`, or `shutdown --force` commands without exposing the token.
+  Previously the error only said the bridge was unavailable, leaving the caller to diagnose the
+  port manually. ([#120](https://github.com/keyfire/edt-bridge/pull/120))
+- Unknown-argument errors now suggest the closest schema parameter names by token match and list
+  the allowed arguments, while `edt_support_status` accepts `fqn` as an alias for `objectFqn`.
+  Earlier calls with `project`, `object`, or `fqn` failed without pointing to the expected name.
+  ([#120](https://github.com/keyfire/edt-bridge/pull/120))
+- `edt_create_object` accepts Russian and English metadata type names in singular or plural form,
+  such as `РегламентноеЗадание` for `ScheduledJob`, and prints bilingual suggestions on an unknown
+  type. Previously Russian type names were rejected outright.
+  ([#120](https://github.com/keyfire/edt-bridge/pull/120))
+
 ## 2026-11-26 – 0.58.0
 
 ### Added
