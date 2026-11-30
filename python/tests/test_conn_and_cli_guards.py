@@ -1,0 +1,483 @@
+"""Tests for empty-workspace autostart, workspace-based port discovery/auto-port, and 1cedtcli hang guards."""
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+from edt_bridge_mcp import cli, headless, server, update
+
+
+@pytest.fixture(autouse=True)
+def _clean_env(monkeypatch, tmp_path):
+    for name in tuple(os.environ):
+        if name.startswith("EDT_BRIDGE_"):
+            monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(server, "load_plugin_tools", lambda: ({}, None))
+    # Isolate temporary port registry files so tests never touch real workspace state.
+    monkeypatch.setattr(server.tempfile, "gettempdir", lambda: str(tmp_path))
+    yield
+    for name in tuple(os.environ):
+        if name.startswith("EDT_BRIDGE_"):
+            os.environ.pop(name, None)
+
+
+@contextlib.contextmanager
+def _status_server(payload: dict):
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            body = json.dumps(payload).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            pass
+
+    http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=http.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield http.server_address[1]
+    finally:
+        http.shutdown()
+        http.server_close()
+        thread.join()
+
+
+# -- Task 1: empty workspace autostart ---------------------------------------------------------
+
+
+def test_is_ready_allows_empty_workspace_when_explicitly_enabled(monkeypatch):
+    backend = server.Backend()
+    monkeypatch.setattr(backend, "status", lambda: {"name": "edt-bridge", "openProjects": []})
+
+    assert backend.is_ready() is False
+    assert backend.is_ready(allow_empty_workspace=True) is True
+
+    monkeypatch.setenv("EDT_BRIDGE_ALLOW_EMPTY_WORKSPACE", "1")
+    configured = server.Backend()
+    monkeypatch.setattr(configured, "status", lambda: {"name": "edt-bridge", "openProjects": []})
+    assert configured.is_ready() is True
+
+
+def test_ensure_empty_workspace_uses_is_up_while_default_still_requires_open_projects(monkeypatch):
+    backend = server.Backend()
+    backend.start_timeout = 1
+    launched = False
+
+    def fake_launch():
+        nonlocal launched
+        launched = True
+        return True, "launched"
+
+    monkeypatch.setattr(backend, "_launch_headless", fake_launch)
+    monkeypatch.setattr(backend, "is_up", lambda: launched)
+    monkeypatch.setattr(backend, "is_ready", lambda: False)
+
+    assert backend.ensure(wait=True, allow_empty_workspace=True) == (True, "started")
+
+    launched = False
+    ok, message = backend.ensure(wait=True, allow_empty_workspace=False)
+    assert ok is False
+    assert "did not become ready" in message
+
+
+def test_mcp_import_project_allows_empty_workspace_and_other_tools_keep_default(monkeypatch):
+    backend = server.Backend()
+    calls = []
+
+    def fake_ensure(wait, *, allow_empty_workspace=False):
+        calls.append((wait, allow_empty_workspace))
+        return True, "started"
+
+    monkeypatch.setattr(backend, "ensure", fake_ensure)
+    monkeypatch.setattr(backend, "forward", lambda msg: {"jsonrpc": "2.0", "id": msg["id"],
+                                                         "result": {"content": []}})
+    srv = server.StdioServer(backend)
+    frames = []
+    monkeypatch.setattr(srv, "_send", frames.append)
+
+    srv.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "edt_import_project", "arguments": {}}})
+    srv.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                "params": {"name": "edt_projects", "arguments": {}}})
+
+    assert calls == [(True, True), (True, False)]
+
+
+def test_cli_call_start_and_status_empty_workspace_behavior(monkeypatch, capsys):
+    seen = []
+
+    def fake_ensure(self, wait, *, allow_empty_workspace=False):
+        seen.append((wait, allow_empty_workspace))
+        return True, "started"
+
+    monkeypatch.setattr(server.Backend, "ensure", fake_ensure)
+    monkeypatch.setattr(server.Backend, "status", lambda _self: {"name": "edt-bridge", "openProjects": []})
+    monkeypatch.setattr(server.Backend, "forward", lambda _self, _payload: {
+        "jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": "ok"}]}
+    })
+    monkeypatch.setattr(update, "_find_dropins", lambda: None)
+
+    assert cli.run("call", ["edt_import_project"]) == 0
+    assert cli.run("call", ["edt_projects"]) == 0
+    assert cli.run("call", ["edt_projects", "--allow-empty-workspace"]) == 0
+    capsys.readouterr()
+    assert cli.run("start", ["--allow-empty-workspace"]) == 0
+    start_out = json.loads(capsys.readouterr().out)
+    assert start_out["port"] == 8770
+    assert start_out["openProjects"] == []
+    assert seen == [(True, True), (True, False), (True, True), (True, True)]
+
+    assert cli.run("status", ["--allow-empty-workspace"]) == 0
+    status_out = json.loads(capsys.readouterr().out)
+    assert status_out["openProjects"] == []
+
+
+# -- Task 2: workspace discovery regardless of port & auto free port ---------------------------
+
+
+def test_port_option_parses_auto_and_integers_and_rejects_invalid(monkeypatch):
+    assert cli._parse("start", ["--port", "8899"]).port == 8899
+    assert cli._parse("start", ["--port", "auto"]).port == "auto"
+    assert cli._parse("start", ["--port", "AUTO"]).port == "auto"
+    for bad in ("0", "65536", "invalid"):
+        with pytest.raises(SystemExit):
+            cli._parse("start", ["--port", bad])
+
+    monkeypatch.setenv("EDT_BRIDGE_PORT", "auto")
+    auto_backend = server.Backend()
+    assert auto_backend.port_auto is True
+    assert auto_backend.port == 8770
+    assert auto_backend._can_auto_port is True
+
+    monkeypatch.setenv("EDT_BRIDGE_PORT", "9001")
+    explicit_backend = server.Backend()
+    assert explicit_backend.port_auto is False
+    assert explicit_backend.port == 9001
+    assert explicit_backend._can_auto_port is False
+
+
+def test_status_discovers_running_bridge_by_workspace_from_registry_outside_scan_range(
+        monkeypatch, tmp_path):
+    ws = tmp_path / "ws-demo"
+    ws.mkdir()
+    payload = {"name": "edt-bridge", "version": "0.58.1", "workspace": str(ws), "openProjects": ["Demo"]}
+    with _status_server(payload) as ephemeral_port:
+        recorder = server.Backend()
+        recorder.workspace = str(ws)
+        recorder._record_workspace_port(ephemeral_port)
+
+        # Default port (no --port flag) finds the workspace's bridge even outside 8770..8790.
+        monkeypatch.setenv("EDT_BRIDGE_WORKSPACE", str(ws))
+        monkeypatch.setenv("EDT_BRIDGE_PORT_SCAN", "0")
+        found = server.Backend()
+        assert found.status()["workspace"] == str(ws)
+        assert found._active_port == ephemeral_port
+
+        # --port auto also finds the already-running bridge for this workspace.
+        monkeypatch.setenv("EDT_BRIDGE_PORT", "auto")
+        found_auto = server.Backend()
+        assert found_auto.status()["workspace"] == str(ws)
+        assert found_auto._active_port == ephemeral_port
+
+        # Explicit --port <N> with scan_range=0 preserves the explicit port contract.
+        monkeypatch.setenv("EDT_BRIDGE_PORT", "1")
+        pinned = server.Backend()
+        assert pinned.status() is None
+
+
+def test_status_discovers_running_bridge_by_workspace_from_process_command_line(monkeypatch, tmp_path):
+    ws = tmp_path / "ws-proc"
+    ws.mkdir()
+    payload = {"name": "edt-bridge", "version": "0.58.1", "workspace": str(ws), "openProjects": ["Demo"]}
+    with _status_server(payload) as ephemeral_port:
+        monkeypatch.setenv("EDT_BRIDGE_WORKSPACE", str(ws))
+        monkeypatch.setenv("EDT_BRIDGE_PORT_SCAN", "0")
+        backend = server.Backend()
+        monkeypatch.setattr(backend, "_edt_processes", lambda: [{
+            "ProcessId": 777,
+            "ExecutablePath": str(tmp_path / server.CLI_IMAGE),
+            "CommandLine": f'"{tmp_path / server.CLI_IMAGE}" -data "{ws}" -vmargs -Dedt.bridge.port={ephemeral_port}',
+        }])
+
+        assert backend.status()["workspace"] == str(ws)
+        assert backend._active_port == ephemeral_port
+        assert backend._read_workspace_port() == ephemeral_port
+
+
+def test_status_all_includes_registered_bridge_outside_default_scan_range(monkeypatch, tmp_path):
+    ws = tmp_path / "ws-all"
+    ws.mkdir()
+    payload = {"name": "edt-bridge", "version": "0.58.1", "workspace": str(ws), "projects": []}
+    with _status_server(payload) as ephemeral_port:
+        backend = server.Backend()
+        backend.scan_range = 0
+        backend._record_workspace_port(ephemeral_port, workspace=str(ws))
+        rows = backend.status_all()
+        ports = {row["port"]: row for row in rows}
+        assert ephemeral_port in ports
+        assert ports[ephemeral_port]["state"] == "bridge"
+        assert ports[ephemeral_port]["workspace"] == str(ws)
+
+
+def _stub_launch_backend(monkeypatch, tmp_path, *, env_port: str | None = None):
+    install = tmp_path / "edt"
+    install.mkdir(exist_ok=True)
+    (install / server.CLI_IMAGE).write_bytes(b"")
+    ws = tmp_path / "ws-new"
+    ws.mkdir(exist_ok=True)
+    if env_port is not None:
+        monkeypatch.setenv("EDT_BRIDGE_PORT", env_port)
+    monkeypatch.setenv("EDT_BRIDGE_WORKSPACE", str(ws))
+    monkeypatch.setenv("EDT_BRIDGE_EDT_DIR", str(install))
+    backend = server.Backend()
+    for name, value in (("_headless_cli_running", False), ("_workspace_owner", None),
+                        ("_workspace_locked", False), ("_gui_edt_running", False)):
+        monkeypatch.setattr(backend, name, lambda value=value: value)
+    monkeypatch.setattr(backend, "_ensure_plugin_jar", lambda _path: (True, "present"))
+    monkeypatch.setattr(update, "edt_java", lambda _dir: None)
+    monkeypatch.setattr(update, "with_edt_java", lambda env, _dir: env)
+    monkeypatch.setattr(update, "java_problem", lambda _dir, _env: None)
+    launched = []
+
+    def fake_popen(command, **kwargs):
+        launched.append((command, kwargs))
+        return object()
+
+    monkeypatch.setattr(server.subprocess, "Popen", fake_popen)
+    return backend, launched
+
+
+def test_launch_headless_auto_picks_free_port_when_default_port_is_occupied(monkeypatch, tmp_path):
+    backend, launched = _stub_launch_backend(monkeypatch, tmp_path)
+    monkeypatch.setattr(backend, "_is_port_free", lambda port: port >= 8771)
+
+    ok, msg = backend._launch_headless()
+    assert (ok, msg) == (True, "launched")
+    command, kwargs = launched[0]
+    assert "-Dedt.bridge.port=8771" in command
+    assert kwargs["env"]["EDT_BRIDGE_PORT"] == "8771"
+    assert backend.port == 8771
+    assert backend._active_port == 8771
+    assert backend._read_workspace_port() == 8771
+
+
+def test_launch_headless_with_port_auto_picks_first_free_port(monkeypatch, tmp_path):
+    backend, launched = _stub_launch_backend(monkeypatch, tmp_path, env_port="auto")
+    monkeypatch.setattr(backend, "_is_port_free", lambda port: port >= 8772)
+
+    ok, msg = backend._launch_headless()
+    assert (ok, msg) == (True, "launched")
+    command, kwargs = launched[0]
+    assert "-Dedt.bridge.port=8772" in command
+    assert kwargs["env"]["EDT_BRIDGE_PORT"] == "8772"
+    assert backend._active_port == 8772
+
+
+def test_launch_headless_with_explicit_port_preserves_requested_port(monkeypatch, tmp_path):
+    backend, launched = _stub_launch_backend(monkeypatch, tmp_path, env_port="9123")
+    monkeypatch.setattr(backend, "_is_port_free", lambda _port: False)
+
+    ok, msg = backend._launch_headless()
+    assert (ok, msg) == (True, "launched")
+    command, _ = launched[0]
+    assert "-Dedt.bridge.port=9123" in command
+    assert backend._active_port == 9123
+
+
+def test_launch_headless_adopts_port_of_already_starting_same_workspace_cli(monkeypatch, tmp_path):
+    install = tmp_path / "edt"
+    install.mkdir()
+    exe = install / server.CLI_IMAGE
+    exe.write_bytes(b"")
+    ws = tmp_path / "ws-shared"
+    ws.mkdir()
+    monkeypatch.setenv("EDT_BRIDGE_WORKSPACE", str(ws))
+    monkeypatch.setenv("EDT_BRIDGE_EDT_DIR", str(install))
+    backend = server.Backend()
+    monkeypatch.setattr(backend, "_edt_processes", lambda: [{
+        "ProcessId": 55,
+        "ExecutablePath": str(exe),
+        "CommandLine": f'"{exe}" -data "{ws}" -vmargs -Dedt.bridge.port=8775',
+    }])
+
+    ok, msg = backend._launch_headless()
+    assert ok is True
+    assert "already starting" in msg
+    assert backend._active_port == 8775
+
+
+# -- Task 3: non-interactive 1cedtcli hang guards & validate CLI -------------------------------
+
+
+@pytest.mark.parametrize("bad_command", [[], [""], ["-data", "ws"]])
+def test_run_cli_command_refuses_interactive_launch_without_command(tmp_path, bad_command):
+    with pytest.raises(ValueError, match="-command"):
+        headless.run_cli_command(tmp_path / "1cedtcli", tmp_path / "ws", bad_command)
+
+
+def test_run_cli_command_closes_stdin_passes_command_and_uses_selected_java(monkeypatch, tmp_path):
+    install = tmp_path / "edt"
+    install.mkdir()
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    fake_cli = install / server.CLI_IMAGE
+    fake_cli.write_bytes(b"")
+    helper = tmp_path / "fake_edt_cli.py"
+    helper.write_text(
+        "import json, os, sys\n"
+        "stdin_data = sys.stdin.read()\n"
+        "print(json.dumps({'argv': sys.argv[1:], 'stdin': stdin_data, 'java': os.environ.get('JAVA_HOME')}))\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(update, "with_edt_java", lambda env, _dir: {**env, "JAVA_HOME": "/jdk/25"})
+    monkeypatch.setattr(update, "java_problem", lambda _dir, _env: None)
+    real_popen = subprocess.Popen
+
+    def redirect_popen(argv, **kwargs):
+        assert kwargs.get("stdin") is subprocess.DEVNULL
+        return real_popen([sys.executable, str(helper), *argv[1:]], **kwargs)
+
+    monkeypatch.setattr(headless.subprocess, "Popen", redirect_popen)
+
+    report = headless.run_validate(
+        fake_cli, ws, tmp_path / "out" / "report.tsv", projects=["Demo"], timeout=15, vmargs=["-Xmx2g"],
+    )
+    assert report["ok"] is True
+    assert report["timedOut"] is False
+    assert report["exitCode"] == 0
+    seen = json.loads(report["stdout"])
+    assert seen["stdin"] == ""
+    assert seen["java"] == "/jdk/25"
+    assert "-command" in seen["argv"]
+    cmd_idx = seen["argv"].index("-command")
+    assert seen["argv"][cmd_idx + 1:cmd_idx + 6] == [
+        "validate", "--output-file", str(tmp_path / "out" / "report.tsv"), "--project-name-list", "Demo",
+    ]
+    assert seen["argv"][-2:] == ["-vmargs", "-Xmx2g"]
+
+
+def test_run_cli_command_refuses_before_spawn_when_java_is_incompatible(monkeypatch, tmp_path):
+    install = tmp_path / "edt"
+    install.mkdir()
+    monkeypatch.setattr(update, "with_edt_java", lambda env, _dir: env)
+    monkeypatch.setattr(update, "java_problem", lambda _dir, _env: "EDT requires Java 25")
+    monkeypatch.setattr(headless.subprocess, "Popen", lambda *a, **k: pytest.fail("must not spawn"))
+
+    result = headless.run_cli_command(install / "1cedtcli", tmp_path / "ws", ["validate"], timeout=10)
+    assert result["ok"] is False
+    assert result["timedOut"] is False
+    assert result["exitCode"] is None
+    assert "Java 25" in result["error"]
+
+
+def _pid_alive(pid: int) -> bool:
+    if os.name == "nt":
+        raw = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+            capture_output=True, timeout=5, check=False, stdin=subprocess.DEVNULL,
+        ).stdout.decode("utf-8", errors="replace")
+        return f'"{pid}"' in raw
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def test_run_cli_command_enforces_hard_timeout_and_kills_process_tree(monkeypatch, tmp_path):
+    install = tmp_path / "edt"
+    install.mkdir()
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    grandchild_pid_file = tmp_path / "grandchild.pid"
+    helper = tmp_path / "hang_tree.py"
+    helper.write_text(
+        "import subprocess, sys, time\n"
+        "from pathlib import Path\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], "
+        "stdin=subprocess.DEVNULL)\n"
+        f"Path({str(grandchild_pid_file)!r}).write_text(str(child.pid), encoding='utf-8')\n"
+        "time.sleep(60)\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(update, "with_edt_java", lambda env, _dir: env)
+    monkeypatch.setattr(update, "java_problem", lambda _dir, _env: None)
+    real_popen = subprocess.Popen
+
+    def redirect_cli(argv, **kwargs):
+        if Path(argv[0]).name == "1cedtcli":
+            return real_popen([sys.executable, str(helper), *argv[1:]], **kwargs)
+        return real_popen(argv, **kwargs)
+
+    monkeypatch.setattr(headless.subprocess, "Popen", redirect_cli)
+
+    started = time.monotonic()
+    result = headless.run_cli_command(install / "1cedtcli", ws, ["validate"], timeout=1.2)
+    elapsed = time.monotonic() - started
+
+    assert result["ok"] is False
+    assert result["timedOut"] is True
+    assert result["exitCode"] is None
+    assert "timed out" in result["error"]
+    assert elapsed < 15
+    if grandchild_pid_file.exists():
+        gpid = int(grandchild_pid_file.read_text(encoding="utf-8").strip())
+        deadline = time.monotonic() + 5
+        while _pid_alive(gpid) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        assert not _pid_alive(gpid), f"grandchild process {gpid} survived process-tree termination"
+
+
+def test_cli_validate_command_options_and_exit_codes(monkeypatch, tmp_path, capsys):
+    assert cli.run("validate", []) == 1
+    assert "--workspace" in capsys.readouterr().err
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    assert cli.run("validate", ["--workspace", str(ws)]) == 1
+    assert "--output" in capsys.readouterr().err
+
+    out_file = tmp_path / "report.tsv"
+    assert cli.run("validate", ["--workspace", str(ws), "--output", str(out_file)]) == 1
+    assert "--project" in capsys.readouterr().err
+
+    monkeypatch.setattr(server.Backend, "_find_cli", lambda _self: tmp_path / "1cedtcli")
+    seen = {}
+
+    def fake_validate(cli_exe, workspace, output_file, *, projects, project_paths, timeout, vmargs):
+        seen.update(cli_exe=cli_exe, workspace=workspace, output_file=output_file,
+                    projects=projects, project_paths=project_paths, timeout=timeout, vmargs=vmargs)
+        return {"ok": True, "timedOut": False, "exitCode": 0, "outputFile": str(output_file)}
+
+    monkeypatch.setattr(headless, "run_validate", fake_validate)
+    code = cli.run("validate", [
+        "--workspace", str(ws), "--output", str(out_file),
+        "--project", "Demo", "--timeout", "90", "--heap", "4g",
+    ])
+    assert code == 0
+    assert json.loads(capsys.readouterr().out)["ok"] is True
+    assert seen["projects"] == ["Demo"]
+    assert seen["timeout"] == 90
+    assert seen["vmargs"] == ["-Xmx4g"]
+
+    monkeypatch.setattr(
+        headless, "run_validate",
+        lambda *a, **k: {"ok": False, "timedOut": True, "exitCode": None, "error": "1cedtcli timed out"},
+    )
+    assert cli.run("validate", ["--workspace", str(ws), "--output", str(out_file), "--project", "Demo"]) == 2
+    assert "timed out" in capsys.readouterr().err

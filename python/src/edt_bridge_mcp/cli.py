@@ -30,8 +30,8 @@ from pathlib import Path
 
 from . import __version__, i18n
 
-BRIDGE_COMMANDS = ("call", "tools", "status", "doctor", "wait-ready", "shutdown", "gui", "plugins")
-COMMANDS = (*BRIDGE_COMMANDS, "workspace", "test-form", "unit-tests")
+BRIDGE_COMMANDS = ("call", "tools", "start", "status", "doctor", "wait-ready", "shutdown", "gui", "plugins")
+COMMANDS = (*BRIDGE_COMMANDS, "workspace", "validate", "test-form", "unit-tests")
 
 _TOKEN_HINT = (
     "the bridge refused the request (401). Write tools - and, on a token-protected server, every "
@@ -39,13 +39,28 @@ _TOKEN_HINT = (
 )
 
 
+def _port_option(text: str) -> int | str:
+    value = text.strip().lower()
+    if value == "auto":
+        return "auto"
+    try:
+        port = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("use a port number 1..65535 or 'auto'") from None
+    if not 1 <= port <= 65535:
+        raise argparse.ArgumentTypeError("use a port number 1..65535 or 'auto'")
+    return port
+
+
 def add_connection_flags(parser: argparse.ArgumentParser) -> None:
     """Connection flags shared by the server mode and the commands that use it."""
     parser.add_argument("--workspace", help=i18n.t("conn.workspace"))
     parser.add_argument("--edt-dir", help=i18n.t("conn.edt-dir"))
-    parser.add_argument("--port", type=int, help=i18n.t("conn.port"))
+    parser.add_argument("--port", type=_port_option, help=i18n.t("conn.port"))
     parser.add_argument("--start-timeout", type=int, help=i18n.t("conn.start-timeout"))
     parser.add_argument("--no-autostart", action="store_true", help=i18n.t("conn.no-autostart"))
+    parser.add_argument("--allow-empty-workspace", action="store_true",
+                        help=i18n.t("conn.allow-empty-workspace"))
     parser.add_argument("--heap", help=i18n.t("conn.heap"))
     parser.add_argument("--vmargs", metavar="OPTIONS", help=i18n.t("conn.vmargs"))
 
@@ -92,6 +107,16 @@ def build_parser(command: str) -> argparse.ArgumentParser:
     elif command == "unit-tests":
         from . import native_unit
         native_unit.add_arguments(parser)
+    elif command == "validate":
+        parser.add_argument("--workspace", help=i18n.t("conn.workspace"))
+        parser.add_argument("--edt-dir", help=i18n.t("conn.edt-dir"))
+        parser.add_argument("--output", metavar="PATH", help=i18n.t("validate.output"))
+        parser.add_argument("--project", action="append", metavar="NAME", help=i18n.t("validate.project"))
+        parser.add_argument("--project-path", action="append", metavar="PATH",
+                            help=i18n.t("validate.project-path"))
+        parser.add_argument("--timeout", type=_positive, default=600, help=i18n.t("validate.timeout"))
+        parser.add_argument("--heap", help=i18n.t("conn.heap"))
+        parser.add_argument("--vmargs", metavar="OPTIONS", help=i18n.t("conn.vmargs"))
     else:
         add_connection_flags(parser)
     parser.add_argument("--version", action="version", help=i18n.t("version"),
@@ -559,6 +584,62 @@ def _with_jar_on_disk(status: dict) -> dict:
     }}
 
 
+def _start(backend, args: argparse.Namespace) -> int:
+    """Start or attach to a headless bridge and report its /status."""
+    if getattr(args, "allow_empty_workspace", False):
+        ready, why = backend.ensure(wait=True, allow_empty_workspace=True)
+    else:
+        ready, why = backend.ensure(wait=True)
+    if not ready:
+        print(f"could not start bridge: {why}", file=sys.stderr)
+        return 1
+    status = backend.status()
+    payload = _with_jar_on_disk(status) if status is not None else {}
+    payload = {**payload, "port": backend._active_port, "wrapperVersion": __version__}
+    _emit(json.dumps(payload, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _validate(backend, args: argparse.Namespace) -> int:
+    """Run non-interactive 1cedtcli project validation with interactive-hang guards."""
+    from . import headless
+    from .server import jvm_options
+
+    if not backend.workspace:
+        print("validate needs --workspace or EDT_BRIDGE_WORKSPACE", file=sys.stderr)
+        return 1
+    if not args.output:
+        print("validate needs --output", file=sys.stderr)
+        return 1
+    if not args.project and not args.project_path:
+        print("validate needs at least one --project or --project-path", file=sys.stderr)
+        return 1
+    cli_exe = backend._find_cli()
+    if cli_exe is None:
+        print("1cedtcli not found - pass --edt-dir or set EDT_BRIDGE_EDT_DIR to the "
+              "EDT install directory (the folder with 1cedtcli and dropins)", file=sys.stderr)
+        return 1
+    try:
+        options = jvm_options(backend.heap, backend.vmargs)
+    except ValueError as bad:
+        print(str(bad), file=sys.stderr)
+        return 1
+    result = headless.run_validate(
+        cli_exe,
+        Path(backend.workspace),
+        Path(args.output),
+        projects=args.project,
+        project_paths=args.project_path,
+        timeout=args.timeout,
+        vmargs=options,
+    )
+    _emit(json.dumps(result, ensure_ascii=False, indent=2))
+    if result.get("error"):
+        print(result["error"], file=sys.stderr)
+        return 2 if result["timedOut"] else 1
+    return 0 if result["ok"] else 2
+
+
 def run(command: str, argv: list[str]) -> int:
     try:
         return _run(command, argv)
@@ -588,7 +669,7 @@ def _run(command: str, argv: list[str]) -> int:
         return 0 if result["ok"] else (1 if result["stage"] == "validation" else 2)
 
     from . import toolsets
-    from .server import LOCAL_TOOLS, Backend, apply_connection_options, load_plugin_tools
+    from .server import EMPTY_WORKSPACE_TOOLS, LOCAL_TOOLS, Backend, apply_connection_options, load_plugin_tools
     apply_connection_options(args)
     backend = Backend()
 
@@ -706,6 +787,9 @@ def _run(command: str, argv: list[str]) -> int:
                   file=sys.stderr)
         return 0
 
+    if command == "start":
+        return _start(backend, args)
+
     if command == "shutdown":
         return _shutdown(backend, args)
 
@@ -715,6 +799,9 @@ def _run(command: str, argv: list[str]) -> int:
     if command == "workspace":
         return _workspace(backend, args)
 
+    if command == "validate":
+        return _validate(backend, args)
+
     if command == "gui":
         # Never starts a backend on the way: the point of the command is to END the headless
         # session, and autostart would race the GUI for the workspace lock.
@@ -723,7 +810,14 @@ def _run(command: str, argv: list[str]) -> int:
             print(line, file=sys.stdout if ok else sys.stderr)
         return 0 if ok else 1
 
-    ready, why = backend.ensure(wait=True)
+    allow_empty = (
+        bool(getattr(args, "allow_empty_workspace", False))
+        or (command == "call" and args.tool in EMPTY_WORKSPACE_TOOLS)
+    )
+    if allow_empty:
+        ready, why = backend.ensure(wait=True, allow_empty_workspace=True)
+    else:
+        ready, why = backend.ensure(wait=True)
     if not ready:
         print(f"no bridge to call: {why}", file=sys.stderr)
         return 1

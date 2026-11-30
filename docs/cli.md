@@ -30,9 +30,10 @@ usage: edt-bridge-mcp [options]           (no command: run as an MCP server)
 | `-h, --help` | show this help message and exit |
 | `--workspace WORKSPACE` | EDT workspace path for the headless auto-start |
 | `--edt-dir EDT_DIR` | EDT install dir (the folder with 1cedtcli and dropins); auto-detected when omitted |
-| `--port PORT` | bridge port (default 8770) |
+| `--port PORT` | bridge port (default 8770, or auto to select a free port) |
 | `--start-timeout START_TIMEOUT` | seconds to wait for a starting backend |
 | `--no-autostart` | never launch a headless EDT |
+| `--allow-empty-workspace` | treat a live /status response as ready even when the workspace has no open projects |
 | `--heap HEAP` | maximum JVM heap of an auto-started headless EDT, e.g. 4096m or 6g |
 | `--vmargs OPTIONS` | further JVM options of an auto-started headless EDT, separated by spaces; join them to the flag with = because they start with a dash |
 | `--version` | show the version and exit |
@@ -43,6 +44,7 @@ usage: edt-bridge-mcp [options]           (no command: run as an MCP server)
 |---|---|
 | `call <tool>` | call one bridge tool and print what it returned |
 | `tools` | list the tools the running bridge serves |
+| `start` | start headless EDT and wait until the bridge is ready |
 | `status` | report the running bridge (never starts one) |
 | `doctor` | check what keeps the bridge from working, without a bridge |
 | `wait-ready` | wait until the project models are loaded |
@@ -50,6 +52,7 @@ usage: edt-bridge-mcp [options]           (no command: run as an MCP server)
 | `gui` | stop the headless EDT and open the GUI one |
 | `plugins` | list the wrapper's plugins and their tools |
 | `workspace` | pack, restore and compare an EDT workspace |
+| `validate` | validate projects via non-interactive 1cedtcli |
 | `test-form` | check a form and scenario results in a test infobase |
 | `unit-tests` | run the YAXUnit tests of extensions in a copy of a test infobase |
 | `self-update` | refresh the plugin jar and this wrapper |
@@ -63,8 +66,9 @@ Call one bridge tool and print its result.
 ```bash
 usage: edt-bridge-mcp call [-h] [--json JSON | --json-file PATH | --stdin] [--raw]
                            [--workspace WORKSPACE] [--edt-dir EDT_DIR] [--port PORT]
-                           [--start-timeout START_TIMEOUT] [--no-autostart] [--heap
-                           HEAP] [--vmargs OPTIONS] [--version] tool
+                           [--start-timeout START_TIMEOUT] [--no-autostart]
+                           [--allow-empty-workspace] [--heap HEAP] [--vmargs OPTIONS]
+                           [--version] tool
 ```
 
 **Arguments**
@@ -84,9 +88,10 @@ usage: edt-bridge-mcp call [-h] [--json JSON | --json-file PATH | --stdin] [--ra
 | `--raw` | print the raw JSON result instead of the text the tool returned |
 | `--workspace WORKSPACE` | EDT workspace path for the headless auto-start |
 | `--edt-dir EDT_DIR` | EDT install dir (the folder with 1cedtcli and dropins); auto-detected when omitted |
-| `--port PORT` | bridge port (default 8770) |
+| `--port PORT` | bridge port (default 8770, or auto to select a free port) |
 | `--start-timeout START_TIMEOUT` | seconds to wait for a starting backend |
 | `--no-autostart` | never launch a headless EDT |
+| `--allow-empty-workspace` | treat a live /status response as ready even when the workspace has no open projects |
 | `--heap HEAP` | maximum JVM heap of an auto-started headless EDT, e.g. 4096m or 6g |
 | `--vmargs OPTIONS` | further JVM options of an auto-started headless EDT, separated by spaces; join them to the flag with = because they start with a dash |
 | `--version` | show the version and exit |
@@ -100,8 +105,8 @@ List the tools the running bridge serves.
 ```bash
 usage: edt-bridge-mcp tools [-h] [--raw] [--workspace WORKSPACE] [--edt-dir EDT_DIR]
                             [--port PORT] [--start-timeout START_TIMEOUT]
-                            [--no-autostart] [--heap HEAP] [--vmargs OPTIONS]
-                            [--version]
+                            [--no-autostart] [--allow-empty-workspace] [--heap HEAP]
+                            [--vmargs OPTIONS] [--version]
 ```
 
 **Options**
@@ -112,9 +117,36 @@ usage: edt-bridge-mcp tools [-h] [--raw] [--workspace WORKSPACE] [--edt-dir EDT_
 | `--raw` | print the raw JSON result instead of the text the tool returned |
 | `--workspace WORKSPACE` | EDT workspace path for the headless auto-start |
 | `--edt-dir EDT_DIR` | EDT install dir (the folder with 1cedtcli and dropins); auto-detected when omitted |
-| `--port PORT` | bridge port (default 8770) |
+| `--port PORT` | bridge port (default 8770, or auto to select a free port) |
 | `--start-timeout START_TIMEOUT` | seconds to wait for a starting backend |
 | `--no-autostart` | never launch a headless EDT |
+| `--allow-empty-workspace` | treat a live /status response as ready even when the workspace has no open projects |
+| `--heap HEAP` | maximum JVM heap of an auto-started headless EDT, e.g. 4096m or 6g |
+| `--vmargs OPTIONS` | further JVM options of an auto-started headless EDT, separated by spaces; join them to the flag with = because they start with a dash |
+| `--version` | show the version and exit |
+
+## `edt-bridge-mcp start`
+
+Start a headless EDT (or connect to a running bridge for the workspace) and print its /status payload. With `--allow-empty-workspace`, readiness requires only a live /status response even when no project is open.
+
+```bash
+usage: edt-bridge-mcp start [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR] [--port
+                            PORT] [--start-timeout START_TIMEOUT] [--no-autostart]
+                            [--allow-empty-workspace] [--heap HEAP] [--vmargs OPTIONS]
+                            [--version]
+```
+
+**Options**
+
+| Option | Description |
+|---|---|
+| `-h, --help` | show this help message and exit |
+| `--workspace WORKSPACE` | EDT workspace path for the headless auto-start |
+| `--edt-dir EDT_DIR` | EDT install dir (the folder with 1cedtcli and dropins); auto-detected when omitted |
+| `--port PORT` | bridge port (default 8770, or auto to select a free port) |
+| `--start-timeout START_TIMEOUT` | seconds to wait for a starting backend |
+| `--no-autostart` | never launch a headless EDT |
+| `--allow-empty-workspace` | treat a live /status response as ready even when the workspace has no open projects |
 | `--heap HEAP` | maximum JVM heap of an auto-started headless EDT, e.g. 4096m or 6g |
 | `--vmargs OPTIONS` | further JVM options of an auto-started headless EDT, separated by spaces; join them to the flag with = because they start with a dash |
 | `--version` | show the version and exit |
@@ -126,8 +158,8 @@ Report the running bridge and the version of the JAR in dropins. Version mismatc
 ```bash
 usage: edt-bridge-mcp status [-h] [--all] [--ports PORTS] [--workspace WORKSPACE]
                              [--edt-dir EDT_DIR] [--port PORT] [--start-timeout
-                             START_TIMEOUT] [--no-autostart] [--heap HEAP] [--vmargs
-                             OPTIONS] [--version]
+                             START_TIMEOUT] [--no-autostart] [--allow-empty-workspace]
+                             [--heap HEAP] [--vmargs OPTIONS] [--version]
 ```
 
 **Options**
@@ -139,9 +171,10 @@ usage: edt-bridge-mcp status [-h] [--all] [--ports PORTS] [--workspace WORKSPACE
 | `--ports PORTS` | ports for `--all`, comma-separated or ranges: 8770,8772-8774 (up to 128 ports) |
 | `--workspace WORKSPACE` | EDT workspace path for the headless auto-start |
 | `--edt-dir EDT_DIR` | EDT install dir (the folder with 1cedtcli and dropins); auto-detected when omitted |
-| `--port PORT` | bridge port (default 8770) |
+| `--port PORT` | bridge port (default 8770, or auto to select a free port) |
 | `--start-timeout START_TIMEOUT` | seconds to wait for a starting backend |
 | `--no-autostart` | never launch a headless EDT |
+| `--allow-empty-workspace` | treat a live /status response as ready even when the workspace has no open projects |
 | `--heap HEAP` | maximum JVM heap of an auto-started headless EDT, e.g. 4096m or 6g |
 | `--vmargs OPTIONS` | further JVM options of an auto-started headless EDT, separated by spaces; join them to the flag with = because they start with a dash |
 | `--version` | show the version and exit |
@@ -155,7 +188,8 @@ Check what keeps the bridge from working: the jar in dropins and its permissions
 ```bash
 usage: edt-bridge-mcp doctor [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR] [--port
                              PORT] [--start-timeout START_TIMEOUT] [--no-autostart]
-                             [--heap HEAP] [--vmargs OPTIONS] [--version]
+                             [--allow-empty-workspace] [--heap HEAP] [--vmargs OPTIONS]
+                             [--version]
 ```
 
 **Options**
@@ -165,9 +199,10 @@ usage: edt-bridge-mcp doctor [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR] [-
 | `-h, --help` | show this help message and exit |
 | `--workspace WORKSPACE` | EDT workspace path for the headless auto-start |
 | `--edt-dir EDT_DIR` | EDT install dir (the folder with 1cedtcli and dropins); auto-detected when omitted |
-| `--port PORT` | bridge port (default 8770) |
+| `--port PORT` | bridge port (default 8770, or auto to select a free port) |
 | `--start-timeout START_TIMEOUT` | seconds to wait for a starting backend |
 | `--no-autostart` | never launch a headless EDT |
+| `--allow-empty-workspace` | treat a live /status response as ready even when the workspace has no open projects |
 | `--heap HEAP` | maximum JVM heap of an auto-started headless EDT, e.g. 4096m or 6g |
 | `--vmargs OPTIONS` | further JVM options of an auto-started headless EDT, separated by spaces; join them to the flag with = because they start with a dash |
 | `--version` | show the version and exit |
@@ -180,8 +215,8 @@ Wait until the EDT models of the projects are loaded (modelReady), starting a he
 usage: edt-bridge-mcp wait-ready [-h] [--project NAME] [--timeout TIMEOUT] [--interval
                                  INTERVAL] [--workspace WORKSPACE] [--edt-dir EDT_DIR]
                                  [--port PORT] [--start-timeout START_TIMEOUT]
-                                 [--no-autostart] [--heap HEAP] [--vmargs OPTIONS]
-                                 [--version]
+                                 [--no-autostart] [--allow-empty-workspace] [--heap
+                                 HEAP] [--vmargs OPTIONS] [--version]
 ```
 
 **Options**
@@ -194,9 +229,10 @@ usage: edt-bridge-mcp wait-ready [-h] [--project NAME] [--timeout TIMEOUT] [--in
 | `--interval INTERVAL` | seconds between polls (default 5) |
 | `--workspace WORKSPACE` | EDT workspace path for the headless auto-start |
 | `--edt-dir EDT_DIR` | EDT install dir (the folder with 1cedtcli and dropins); auto-detected when omitted |
-| `--port PORT` | bridge port (default 8770) |
+| `--port PORT` | bridge port (default 8770, or auto to select a free port) |
 | `--start-timeout START_TIMEOUT` | seconds to wait for a starting backend |
 | `--no-autostart` | never launch a headless EDT |
+| `--allow-empty-workspace` | treat a live /status response as ready even when the workspace has no open projects |
 | `--heap HEAP` | maximum JVM heap of an auto-started headless EDT, e.g. 4096m or 6g |
 | `--vmargs OPTIONS` | further JVM options of an auto-started headless EDT, separated by spaces; join them to the flag with = because they start with a dash |
 | `--version` | show the version and exit |
@@ -208,8 +244,8 @@ Shut down the EDT behind the bridge - instead of killing its processes. A headle
 ```bash
 usage: edt-bridge-mcp shutdown [-h] [--force] [--no-wait] [--workspace WORKSPACE]
                                [--edt-dir EDT_DIR] [--port PORT] [--start-timeout
-                               START_TIMEOUT] [--no-autostart] [--heap HEAP] [--vmargs
-                               OPTIONS] [--version]
+                               START_TIMEOUT] [--no-autostart] [--allow-empty-workspace]
+                               [--heap HEAP] [--vmargs OPTIONS] [--version]
 ```
 
 **Options**
@@ -221,9 +257,10 @@ usage: edt-bridge-mcp shutdown [-h] [--force] [--no-wait] [--workspace WORKSPACE
 | `--no-wait` | do not wait for the bridge to go down (the default waits up to 60 seconds) |
 | `--workspace WORKSPACE` | EDT workspace path for the headless auto-start |
 | `--edt-dir EDT_DIR` | EDT install dir (the folder with 1cedtcli and dropins); auto-detected when omitted |
-| `--port PORT` | bridge port (default 8770) |
+| `--port PORT` | bridge port (default 8770, or auto to select a free port) |
 | `--start-timeout START_TIMEOUT` | seconds to wait for a starting backend |
 | `--no-autostart` | never launch a headless EDT |
+| `--allow-empty-workspace` | treat a live /status response as ready even when the workspace has no open projects |
 | `--heap HEAP` | maximum JVM heap of an auto-started headless EDT, e.g. 4096m or 6g |
 | `--vmargs OPTIONS` | further JVM options of an auto-started headless EDT, separated by spaces; join them to the flag with = because they start with a dash |
 | `--version` | show the version and exit |
@@ -235,8 +272,8 @@ Hand the workspace over to the GUI EDT: stop the headless one, wait until its pr
 ```bash
 usage: edt-bridge-mcp gui [-h] [--force] [--timeout TIMEOUT] [--workspace WORKSPACE]
                           [--edt-dir EDT_DIR] [--port PORT] [--start-timeout
-                          START_TIMEOUT] [--no-autostart] [--heap HEAP] [--vmargs
-                          OPTIONS] [--version]
+                          START_TIMEOUT] [--no-autostart] [--allow-empty-workspace]
+                          [--heap HEAP] [--vmargs OPTIONS] [--version]
 ```
 
 **Options**
@@ -248,9 +285,10 @@ usage: edt-bridge-mcp gui [-h] [--force] [--timeout TIMEOUT] [--workspace WORKSP
 | `--timeout TIMEOUT` | seconds to wait for the headless EDT to stop (default 90) |
 | `--workspace WORKSPACE` | EDT workspace path for the headless auto-start |
 | `--edt-dir EDT_DIR` | EDT install dir (the folder with 1cedtcli and dropins); auto-detected when omitted |
-| `--port PORT` | bridge port (default 8770) |
+| `--port PORT` | bridge port (default 8770, or auto to select a free port) |
 | `--start-timeout START_TIMEOUT` | seconds to wait for a starting backend |
 | `--no-autostart` | never launch a headless EDT |
+| `--allow-empty-workspace` | treat a live /status response as ready even when the workspace has no open projects |
 | `--heap HEAP` | maximum JVM heap of an auto-started headless EDT, e.g. 4096m or 6g |
 | `--vmargs OPTIONS` | further JVM options of an auto-started headless EDT, separated by spaces; join them to the flag with = because they start with a dash |
 | `--version` | show the version and exit |
@@ -262,7 +300,8 @@ List the wrapper's plugins: packages, entry points and the tools they add. Plugi
 ```bash
 usage: edt-bridge-mcp plugins [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR] [--port
                               PORT] [--start-timeout START_TIMEOUT] [--no-autostart]
-                              [--heap HEAP] [--vmargs OPTIONS] [--version]
+                              [--allow-empty-workspace] [--heap HEAP] [--vmargs OPTIONS]
+                              [--version]
 ```
 
 **Options**
@@ -272,9 +311,10 @@ usage: edt-bridge-mcp plugins [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR] [
 | `-h, --help` | show this help message and exit |
 | `--workspace WORKSPACE` | EDT workspace path for the headless auto-start |
 | `--edt-dir EDT_DIR` | EDT install dir (the folder with 1cedtcli and dropins); auto-detected when omitted |
-| `--port PORT` | bridge port (default 8770) |
+| `--port PORT` | bridge port (default 8770, or auto to select a free port) |
 | `--start-timeout START_TIMEOUT` | seconds to wait for a starting backend |
 | `--no-autostart` | never launch a headless EDT |
+| `--allow-empty-workspace` | treat a live /status response as ready even when the workspace has no open projects |
 | `--heap HEAP` | maximum JVM heap of an auto-started headless EDT, e.g. 4096m or 6g |
 | `--vmargs OPTIONS` | further JVM options of an auto-started headless EDT, separated by spaces; join them to the flag with = because they start with a dash |
 | `--version` | show the version and exit |
@@ -288,8 +328,8 @@ usage: edt-bridge-mcp workspace [-h] [--archive PATH] [--output PATH] [--compare
                                 [--project NAME] [--object FQN] [--wait WAIT]
                                 [--workspace WORKSPACE] [--edt-dir EDT_DIR] [--port
                                 PORT] [--start-timeout START_TIMEOUT] [--no-autostart]
-                                [--heap HEAP] [--vmargs OPTIONS] [--version]
-                                {pack,restore,checks}
+                                [--allow-empty-workspace] [--heap HEAP] [--vmargs
+                                OPTIONS] [--version] {pack,restore,checks}
 ```
 
 **Arguments**
@@ -311,9 +351,36 @@ usage: edt-bridge-mcp workspace [-h] [--archive PATH] [--output PATH] [--compare
 | `--wait WAIT` | checks: seconds to wait for the validation of each project (default 600) |
 | `--workspace WORKSPACE` | EDT workspace path for the headless auto-start |
 | `--edt-dir EDT_DIR` | EDT install dir (the folder with 1cedtcli and dropins); auto-detected when omitted |
-| `--port PORT` | bridge port (default 8770) |
+| `--port PORT` | bridge port (default 8770, or auto to select a free port) |
 | `--start-timeout START_TIMEOUT` | seconds to wait for a starting backend |
 | `--no-autostart` | never launch a headless EDT |
+| `--allow-empty-workspace` | treat a live /status response as ready even when the workspace has no open projects |
+| `--heap HEAP` | maximum JVM heap of an auto-started headless EDT, e.g. 4096m or 6g |
+| `--vmargs OPTIONS` | further JVM options of an auto-started headless EDT, separated by spaces; join them to the flag with = because they start with a dash |
+| `--version` | show the version and exit |
+
+## `edt-bridge-mcp validate`
+
+Run non-interactive 1cedtcli `-command` validate with closed stdin, automatic JDK selection and a hard timeout that terminates the process tree.
+
+```bash
+usage: edt-bridge-mcp validate [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR]
+                               [--output PATH] [--project NAME] [--project-path PATH]
+                               [--timeout TIMEOUT] [--heap HEAP] [--vmargs OPTIONS]
+                               [--version]
+```
+
+**Options**
+
+| Option | Description |
+|---|---|
+| `-h, --help` | show this help message and exit |
+| `--workspace WORKSPACE` | EDT workspace path for the headless auto-start |
+| `--edt-dir EDT_DIR` | EDT install dir (the folder with 1cedtcli and dropins); auto-detected when omitted |
+| `--output PATH` | validation report file passed to validate `--output-file` |
+| `--project NAME` | project name in the workspace to validate (`--project-name-list`); repeatable |
+| `--project-path PATH` | project directory path to validate (`--project-list`); repeatable |
+| `--timeout TIMEOUT` | hard time limit for 1cedtcli in seconds (default 600) |
 | `--heap HEAP` | maximum JVM heap of an auto-started headless EDT, e.g. 4096m or 6g |
 | `--vmargs OPTIONS` | further JVM options of an auto-started headless EDT, separated by spaces; join them to the flag with = because they start with a dash |
 | `--version` | show the version and exit |
@@ -399,7 +466,8 @@ usage: edt-bridge-mcp self-update [-h] [--jar-only | --pip-only | --plugins-only
                                   [--from PATH | --version X.Y.Z] [--workspace
                                   WORKSPACE] [--edt-dir EDT_DIR] [--port PORT]
                                   [--start-timeout START_TIMEOUT] [--no-autostart]
-                                  [--heap HEAP] [--vmargs OPTIONS]
+                                  [--allow-empty-workspace] [--heap HEAP] [--vmargs
+                                  OPTIONS]
 ```
 
 **Options**
@@ -414,9 +482,10 @@ usage: edt-bridge-mcp self-update [-h] [--jar-only | --pip-only | --plugins-only
 | `--version X.Y.Z` | install this release of the jar and wrapper, or just the selected component |
 | `--workspace WORKSPACE` | EDT workspace path for the headless auto-start |
 | `--edt-dir EDT_DIR` | EDT install dir (the folder with 1cedtcli and dropins); auto-detected when omitted |
-| `--port PORT` | bridge port (default 8770) |
+| `--port PORT` | bridge port (default 8770, or auto to select a free port) |
 | `--start-timeout START_TIMEOUT` | seconds to wait for a starting backend |
 | `--no-autostart` | never launch a headless EDT |
+| `--allow-empty-workspace` | treat a live /status response as ready even when the workspace has no open projects |
 | `--heap HEAP` | maximum JVM heap of an auto-started headless EDT, e.g. 4096m or 6g |
 | `--vmargs OPTIONS` | further JVM options of an auto-started headless EDT, separated by spaces; join them to the flag with = because they start with a dash |
 

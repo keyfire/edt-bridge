@@ -30,9 +30,10 @@ usage: edt-bridge-mcp [опции]                   (без команды: з�
 | `-h, --help` | показать эту справку и выйти |
 | `--workspace WORKSPACE` | рабочая область EDT для автозапуска headless |
 | `--edt-dir EDT_DIR` | каталог установки EDT (папка с 1cedtcli и dropins); без флага определяется сам |
-| `--port PORT` | порт моста (по умолчанию 8770) |
+| `--port PORT` | порт моста (по умолчанию 8770, или auto для выбора свободного порта) |
 | `--start-timeout START_TIMEOUT` | сколько секунд ждать поднимающийся мост |
 | `--no-autostart` | не поднимать headless EDT ни при каких условиях |
+| `--allow-empty-workspace` | считать мост готовым по ответу /status даже без открытых проектов в рабочей области |
 | `--heap HEAP` | наибольший размер кучи JVM для автозапуска headless EDT, например 4096m или 6g |
 | `--vmargs OPTIONS` | другие параметры JVM для автозапуска headless EDT через пробел; присоединять к флагу знаком =, потому что они начинаются с дефиса |
 | `--version` | показать версию и выйти |
@@ -43,6 +44,7 @@ usage: edt-bridge-mcp [опции]                   (без команды: з�
 |---|---|
 | `call <инструмент>` | вызвать один инструмент моста и напечатать ответ |
 | `tools` | перечислить инструменты запущенного моста |
+| `start` | запустить headless EDT и дождаться готовности моста |
 | `status` | состояние моста без его запуска |
 | `doctor` | проверить, что мешает мосту работать, без моста |
 | `wait-ready` | дождаться загрузки моделей проектов |
@@ -50,6 +52,7 @@ usage: edt-bridge-mcp [опции]                   (без команды: з�
 | `gui` | остановить headless и открыть клиентскую EDT |
 | `plugins` | перечислить плагины обвязки и их инструменты |
 | `workspace` | упаковать, восстановить и сверить рабочую область EDT |
+| `validate` | проверить проекты через неинтерактивный запуск 1cedtcli |
 | `test-form` | проверить форму и результат сценария в тестовой базе |
 | `unit-tests` | выполнить тесты YAXUnit расширений в копии тестовой базы |
 | `self-update` | обновить jar плагина и саму обвязку |
@@ -63,8 +66,9 @@ usage: edt-bridge-mcp [опции]                   (без команды: з�
 ```bash
 usage: edt-bridge-mcp call [-h] [--json JSON | --json-file PATH | --stdin] [--raw]
                            [--workspace WORKSPACE] [--edt-dir EDT_DIR] [--port PORT]
-                           [--start-timeout START_TIMEOUT] [--no-autostart] [--heap
-                           HEAP] [--vmargs OPTIONS] [--version] tool
+                           [--start-timeout START_TIMEOUT] [--no-autostart]
+                           [--allow-empty-workspace] [--heap HEAP] [--vmargs OPTIONS]
+                           [--version] tool
 ```
 
 **Аргументы**
@@ -84,9 +88,10 @@ usage: edt-bridge-mcp call [-h] [--json JSON | --json-file PATH | --stdin] [--ra
 | `--raw` | напечатать сырой JSON-результат вместо текста, который вернул инструмент |
 | `--workspace WORKSPACE` | рабочая область EDT для автозапуска headless |
 | `--edt-dir EDT_DIR` | каталог установки EDT (папка с 1cedtcli и dropins); без флага определяется сам |
-| `--port PORT` | порт моста (по умолчанию 8770) |
+| `--port PORT` | порт моста (по умолчанию 8770, или auto для выбора свободного порта) |
 | `--start-timeout START_TIMEOUT` | сколько секунд ждать поднимающийся мост |
 | `--no-autostart` | не поднимать headless EDT ни при каких условиях |
+| `--allow-empty-workspace` | считать мост готовым по ответу /status даже без открытых проектов в рабочей области |
 | `--heap HEAP` | наибольший размер кучи JVM для автозапуска headless EDT, например 4096m или 6g |
 | `--vmargs OPTIONS` | другие параметры JVM для автозапуска headless EDT через пробел; присоединять к флагу знаком =, потому что они начинаются с дефиса |
 | `--version` | показать версию и выйти |
@@ -100,8 +105,8 @@ usage: edt-bridge-mcp call [-h] [--json JSON | --json-file PATH | --stdin] [--ra
 ```bash
 usage: edt-bridge-mcp tools [-h] [--raw] [--workspace WORKSPACE] [--edt-dir EDT_DIR]
                             [--port PORT] [--start-timeout START_TIMEOUT]
-                            [--no-autostart] [--heap HEAP] [--vmargs OPTIONS]
-                            [--version]
+                            [--no-autostart] [--allow-empty-workspace] [--heap HEAP]
+                            [--vmargs OPTIONS] [--version]
 ```
 
 **Параметры**
@@ -112,9 +117,36 @@ usage: edt-bridge-mcp tools [-h] [--raw] [--workspace WORKSPACE] [--edt-dir EDT_
 | `--raw` | напечатать сырой JSON-результат вместо текста, который вернул инструмент |
 | `--workspace WORKSPACE` | рабочая область EDT для автозапуска headless |
 | `--edt-dir EDT_DIR` | каталог установки EDT (папка с 1cedtcli и dropins); без флага определяется сам |
-| `--port PORT` | порт моста (по умолчанию 8770) |
+| `--port PORT` | порт моста (по умолчанию 8770, или auto для выбора свободного порта) |
 | `--start-timeout START_TIMEOUT` | сколько секунд ждать поднимающийся мост |
 | `--no-autostart` | не поднимать headless EDT ни при каких условиях |
+| `--allow-empty-workspace` | считать мост готовым по ответу /status даже без открытых проектов в рабочей области |
+| `--heap HEAP` | наибольший размер кучи JVM для автозапуска headless EDT, например 4096m или 6g |
+| `--vmargs OPTIONS` | другие параметры JVM для автозапуска headless EDT через пробел; присоединять к флагу знаком =, потому что они начинаются с дефиса |
+| `--version` | показать версию и выйти |
+
+## `edt-bridge-mcp start`
+
+Запустить headless EDT (или подключиться к работающему мосту этой рабочей области) и вывести ответ /status. С флагом `--allow-empty-workspace` команда завершается сразу после ответа /status даже в пустой рабочей области.
+
+```bash
+usage: edt-bridge-mcp start [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR] [--port
+                            PORT] [--start-timeout START_TIMEOUT] [--no-autostart]
+                            [--allow-empty-workspace] [--heap HEAP] [--vmargs OPTIONS]
+                            [--version]
+```
+
+**Параметры**
+
+| Параметр | Описание |
+|---|---|
+| `-h, --help` | показать эту справку и выйти |
+| `--workspace WORKSPACE` | рабочая область EDT для автозапуска headless |
+| `--edt-dir EDT_DIR` | каталог установки EDT (папка с 1cedtcli и dropins); без флага определяется сам |
+| `--port PORT` | порт моста (по умолчанию 8770, или auto для выбора свободного порта) |
+| `--start-timeout START_TIMEOUT` | сколько секунд ждать поднимающийся мост |
+| `--no-autostart` | не поднимать headless EDT ни при каких условиях |
+| `--allow-empty-workspace` | считать мост готовым по ответу /status даже без открытых проектов в рабочей области |
 | `--heap HEAP` | наибольший размер кучи JVM для автозапуска headless EDT, например 4096m или 6g |
 | `--vmargs OPTIONS` | другие параметры JVM для автозапуска headless EDT через пробел; присоединять к флагу знаком =, потому что они начинаются с дефиса |
 | `--version` | показать версию и выйти |
@@ -126,8 +158,8 @@ usage: edt-bridge-mcp tools [-h] [--raw] [--workspace WORKSPACE] [--edt-dir EDT_
 ```bash
 usage: edt-bridge-mcp status [-h] [--all] [--ports PORTS] [--workspace WORKSPACE]
                              [--edt-dir EDT_DIR] [--port PORT] [--start-timeout
-                             START_TIMEOUT] [--no-autostart] [--heap HEAP] [--vmargs
-                             OPTIONS] [--version]
+                             START_TIMEOUT] [--no-autostart] [--allow-empty-workspace]
+                             [--heap HEAP] [--vmargs OPTIONS] [--version]
 ```
 
 **Параметры**
@@ -139,9 +171,10 @@ usage: edt-bridge-mcp status [-h] [--all] [--ports PORTS] [--workspace WORKSPACE
 | `--ports PORTS` | порты для `--all`, через запятую или диапазон: 8770,8772-8774 (до 128 портов) |
 | `--workspace WORKSPACE` | рабочая область EDT для автозапуска headless |
 | `--edt-dir EDT_DIR` | каталог установки EDT (папка с 1cedtcli и dropins); без флага определяется сам |
-| `--port PORT` | порт моста (по умолчанию 8770) |
+| `--port PORT` | порт моста (по умолчанию 8770, или auto для выбора свободного порта) |
 | `--start-timeout START_TIMEOUT` | сколько секунд ждать поднимающийся мост |
 | `--no-autostart` | не поднимать headless EDT ни при каких условиях |
+| `--allow-empty-workspace` | считать мост готовым по ответу /status даже без открытых проектов в рабочей области |
 | `--heap HEAP` | наибольший размер кучи JVM для автозапуска headless EDT, например 4096m или 6g |
 | `--vmargs OPTIONS` | другие параметры JVM для автозапуска headless EDT через пробел; присоединять к флагу знаком =, потому что они начинаются с дефиса |
 | `--version` | показать версию и выйти |
@@ -155,7 +188,8 @@ usage: edt-bridge-mcp status [-h] [--all] [--ports PORTS] [--workspace WORKSPACE
 ```bash
 usage: edt-bridge-mcp doctor [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR] [--port
                              PORT] [--start-timeout START_TIMEOUT] [--no-autostart]
-                             [--heap HEAP] [--vmargs OPTIONS] [--version]
+                             [--allow-empty-workspace] [--heap HEAP] [--vmargs OPTIONS]
+                             [--version]
 ```
 
 **Параметры**
@@ -165,9 +199,10 @@ usage: edt-bridge-mcp doctor [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR] [-
 | `-h, --help` | показать эту справку и выйти |
 | `--workspace WORKSPACE` | рабочая область EDT для автозапуска headless |
 | `--edt-dir EDT_DIR` | каталог установки EDT (папка с 1cedtcli и dropins); без флага определяется сам |
-| `--port PORT` | порт моста (по умолчанию 8770) |
+| `--port PORT` | порт моста (по умолчанию 8770, или auto для выбора свободного порта) |
 | `--start-timeout START_TIMEOUT` | сколько секунд ждать поднимающийся мост |
 | `--no-autostart` | не поднимать headless EDT ни при каких условиях |
+| `--allow-empty-workspace` | считать мост готовым по ответу /status даже без открытых проектов в рабочей области |
 | `--heap HEAP` | наибольший размер кучи JVM для автозапуска headless EDT, например 4096m или 6g |
 | `--vmargs OPTIONS` | другие параметры JVM для автозапуска headless EDT через пробел; присоединять к флагу знаком =, потому что они начинаются с дефиса |
 | `--version` | показать версию и выйти |
@@ -180,8 +215,8 @@ usage: edt-bridge-mcp doctor [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR] [-
 usage: edt-bridge-mcp wait-ready [-h] [--project NAME] [--timeout TIMEOUT] [--interval
                                  INTERVAL] [--workspace WORKSPACE] [--edt-dir EDT_DIR]
                                  [--port PORT] [--start-timeout START_TIMEOUT]
-                                 [--no-autostart] [--heap HEAP] [--vmargs OPTIONS]
-                                 [--version]
+                                 [--no-autostart] [--allow-empty-workspace] [--heap
+                                 HEAP] [--vmargs OPTIONS] [--version]
 ```
 
 **Параметры**
@@ -194,9 +229,10 @@ usage: edt-bridge-mcp wait-ready [-h] [--project NAME] [--timeout TIMEOUT] [--in
 | `--interval INTERVAL` | пауза между опросами в секундах (по умолчанию 5) |
 | `--workspace WORKSPACE` | рабочая область EDT для автозапуска headless |
 | `--edt-dir EDT_DIR` | каталог установки EDT (папка с 1cedtcli и dropins); без флага определяется сам |
-| `--port PORT` | порт моста (по умолчанию 8770) |
+| `--port PORT` | порт моста (по умолчанию 8770, или auto для выбора свободного порта) |
 | `--start-timeout START_TIMEOUT` | сколько секунд ждать поднимающийся мост |
 | `--no-autostart` | не поднимать headless EDT ни при каких условиях |
+| `--allow-empty-workspace` | считать мост готовым по ответу /status даже без открытых проектов в рабочей области |
 | `--heap HEAP` | наибольший размер кучи JVM для автозапуска headless EDT, например 4096m или 6g |
 | `--vmargs OPTIONS` | другие параметры JVM для автозапуска headless EDT через пробел; присоединять к флагу знаком =, потому что они начинаются с дефиса |
 | `--version` | показать версию и выйти |
@@ -208,8 +244,8 @@ usage: edt-bridge-mcp wait-ready [-h] [--project NAME] [--timeout TIMEOUT] [--in
 ```bash
 usage: edt-bridge-mcp shutdown [-h] [--force] [--no-wait] [--workspace WORKSPACE]
                                [--edt-dir EDT_DIR] [--port PORT] [--start-timeout
-                               START_TIMEOUT] [--no-autostart] [--heap HEAP] [--vmargs
-                               OPTIONS] [--version]
+                               START_TIMEOUT] [--no-autostart] [--allow-empty-workspace]
+                               [--heap HEAP] [--vmargs OPTIONS] [--version]
 ```
 
 **Параметры**
@@ -221,9 +257,10 @@ usage: edt-bridge-mcp shutdown [-h] [--force] [--no-wait] [--workspace WORKSPACE
 | `--no-wait` | не ждать остановки (по умолчанию ожидание закрытия порта составляет до 60 секунд) |
 | `--workspace WORKSPACE` | рабочая область EDT для автозапуска headless |
 | `--edt-dir EDT_DIR` | каталог установки EDT (папка с 1cedtcli и dropins); без флага определяется сам |
-| `--port PORT` | порт моста (по умолчанию 8770) |
+| `--port PORT` | порт моста (по умолчанию 8770, или auto для выбора свободного порта) |
 | `--start-timeout START_TIMEOUT` | сколько секунд ждать поднимающийся мост |
 | `--no-autostart` | не поднимать headless EDT ни при каких условиях |
+| `--allow-empty-workspace` | считать мост готовым по ответу /status даже без открытых проектов в рабочей области |
 | `--heap HEAP` | наибольший размер кучи JVM для автозапуска headless EDT, например 4096m или 6g |
 | `--vmargs OPTIONS` | другие параметры JVM для автозапуска headless EDT через пробел; присоединять к флагу знаком =, потому что они начинаются с дефиса |
 | `--version` | показать версию и выйти |
@@ -235,8 +272,8 @@ usage: edt-bridge-mcp shutdown [-h] [--force] [--no-wait] [--workspace WORKSPACE
 ```bash
 usage: edt-bridge-mcp gui [-h] [--force] [--timeout TIMEOUT] [--workspace WORKSPACE]
                           [--edt-dir EDT_DIR] [--port PORT] [--start-timeout
-                          START_TIMEOUT] [--no-autostart] [--heap HEAP] [--vmargs
-                          OPTIONS] [--version]
+                          START_TIMEOUT] [--no-autostart] [--allow-empty-workspace]
+                          [--heap HEAP] [--vmargs OPTIONS] [--version]
 ```
 
 **Параметры**
@@ -248,9 +285,10 @@ usage: edt-bridge-mcp gui [-h] [--force] [--timeout TIMEOUT] [--workspace WORKSP
 | `--timeout TIMEOUT` | сколько секунд ждать завершения headless (по умолчанию 90) |
 | `--workspace WORKSPACE` | рабочая область EDT для автозапуска headless |
 | `--edt-dir EDT_DIR` | каталог установки EDT (папка с 1cedtcli и dropins); без флага определяется сам |
-| `--port PORT` | порт моста (по умолчанию 8770) |
+| `--port PORT` | порт моста (по умолчанию 8770, или auto для выбора свободного порта) |
 | `--start-timeout START_TIMEOUT` | сколько секунд ждать поднимающийся мост |
 | `--no-autostart` | не поднимать headless EDT ни при каких условиях |
+| `--allow-empty-workspace` | считать мост готовым по ответу /status даже без открытых проектов в рабочей области |
 | `--heap HEAP` | наибольший размер кучи JVM для автозапуска headless EDT, например 4096m или 6g |
 | `--vmargs OPTIONS` | другие параметры JVM для автозапуска headless EDT через пробел; присоединять к флагу знаком =, потому что они начинаются с дефиса |
 | `--version` | показать версию и выйти |
@@ -262,7 +300,8 @@ usage: edt-bridge-mcp gui [-h] [--force] [--timeout TIMEOUT] [--workspace WORKSP
 ```bash
 usage: edt-bridge-mcp plugins [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR] [--port
                               PORT] [--start-timeout START_TIMEOUT] [--no-autostart]
-                              [--heap HEAP] [--vmargs OPTIONS] [--version]
+                              [--allow-empty-workspace] [--heap HEAP] [--vmargs OPTIONS]
+                              [--version]
 ```
 
 **Параметры**
@@ -272,9 +311,10 @@ usage: edt-bridge-mcp plugins [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR] [
 | `-h, --help` | показать эту справку и выйти |
 | `--workspace WORKSPACE` | рабочая область EDT для автозапуска headless |
 | `--edt-dir EDT_DIR` | каталог установки EDT (папка с 1cedtcli и dropins); без флага определяется сам |
-| `--port PORT` | порт моста (по умолчанию 8770) |
+| `--port PORT` | порт моста (по умолчанию 8770, или auto для выбора свободного порта) |
 | `--start-timeout START_TIMEOUT` | сколько секунд ждать поднимающийся мост |
 | `--no-autostart` | не поднимать headless EDT ни при каких условиях |
+| `--allow-empty-workspace` | считать мост готовым по ответу /status даже без открытых проектов в рабочей области |
 | `--heap HEAP` | наибольший размер кучи JVM для автозапуска headless EDT, например 4096m или 6g |
 | `--vmargs OPTIONS` | другие параметры JVM для автозапуска headless EDT через пробел; присоединять к флагу знаком =, потому что они начинаются с дефиса |
 | `--version` | показать версию и выйти |
@@ -288,8 +328,8 @@ usage: edt-bridge-mcp workspace [-h] [--archive PATH] [--output PATH] [--compare
                                 [--project NAME] [--object FQN] [--wait WAIT]
                                 [--workspace WORKSPACE] [--edt-dir EDT_DIR] [--port
                                 PORT] [--start-timeout START_TIMEOUT] [--no-autostart]
-                                [--heap HEAP] [--vmargs OPTIONS] [--version]
-                                {pack,restore,checks}
+                                [--allow-empty-workspace] [--heap HEAP] [--vmargs
+                                OPTIONS] [--version] {pack,restore,checks}
 ```
 
 **Аргументы**
@@ -311,9 +351,36 @@ usage: edt-bridge-mcp workspace [-h] [--archive PATH] [--output PATH] [--compare
 | `--wait WAIT` | checks: сколько секунд ждать завершения проверки каждого проекта (по умолчанию 600) |
 | `--workspace WORKSPACE` | рабочая область EDT для автозапуска headless |
 | `--edt-dir EDT_DIR` | каталог установки EDT (папка с 1cedtcli и dropins); без флага определяется сам |
-| `--port PORT` | порт моста (по умолчанию 8770) |
+| `--port PORT` | порт моста (по умолчанию 8770, или auto для выбора свободного порта) |
 | `--start-timeout START_TIMEOUT` | сколько секунд ждать поднимающийся мост |
 | `--no-autostart` | не поднимать headless EDT ни при каких условиях |
+| `--allow-empty-workspace` | считать мост готовым по ответу /status даже без открытых проектов в рабочей области |
+| `--heap HEAP` | наибольший размер кучи JVM для автозапуска headless EDT, например 4096m или 6g |
+| `--vmargs OPTIONS` | другие параметры JVM для автозапуска headless EDT через пробел; присоединять к флагу знаком =, потому что они начинаются с дефиса |
+| `--version` | показать версию и выйти |
+
+## `edt-bridge-mcp validate`
+
+Выполнить проверку проектов через неинтерактивный запуск 1cedtcli `-command` validate с закрытым потоком ввода, проверкой версии Java и ограничением времени выполнения.
+
+```bash
+usage: edt-bridge-mcp validate [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR]
+                               [--output PATH] [--project NAME] [--project-path PATH]
+                               [--timeout TIMEOUT] [--heap HEAP] [--vmargs OPTIONS]
+                               [--version]
+```
+
+**Параметры**
+
+| Параметр | Описание |
+|---|---|
+| `-h, --help` | показать эту справку и выйти |
+| `--workspace WORKSPACE` | рабочая область EDT для автозапуска headless |
+| `--edt-dir EDT_DIR` | каталог установки EDT (папка с 1cedtcli и dropins); без флага определяется сам |
+| `--output PATH` | файл отчета проверки, передаваемый в `--output-file` команды validate |
+| `--project NAME` | имя проекта в рабочей области для проверки (`--project-name-list`); можно повторять |
+| `--project-path PATH` | путь к каталогу проекта для проверки (`--project-list`); можно повторять |
+| `--timeout TIMEOUT` | предел времени выполнения 1cedtcli в секундах (по умолчанию 600) |
 | `--heap HEAP` | наибольший размер кучи JVM для автозапуска headless EDT, например 4096m или 6g |
 | `--vmargs OPTIONS` | другие параметры JVM для автозапуска headless EDT через пробел; присоединять к флагу знаком =, потому что они начинаются с дефиса |
 | `--version` | показать версию и выйти |
@@ -399,7 +466,8 @@ usage: edt-bridge-mcp self-update [-h] [--jar-only | --pip-only | --plugins-only
                                   [--from PATH | --version X.Y.Z] [--workspace
                                   WORKSPACE] [--edt-dir EDT_DIR] [--port PORT]
                                   [--start-timeout START_TIMEOUT] [--no-autostart]
-                                  [--heap HEAP] [--vmargs OPTIONS]
+                                  [--allow-empty-workspace] [--heap HEAP] [--vmargs
+                                  OPTIONS]
 ```
 
 **Параметры**
@@ -414,9 +482,10 @@ usage: edt-bridge-mcp self-update [-h] [--jar-only | --pip-only | --plugins-only
 | `--version X.Y.Z` | установить указанную версию jar и обвязки или одного из них по выбранному режиму |
 | `--workspace WORKSPACE` | рабочая область EDT для автозапуска headless |
 | `--edt-dir EDT_DIR` | каталог установки EDT (папка с 1cedtcli и dropins); без флага определяется сам |
-| `--port PORT` | порт моста (по умолчанию 8770) |
+| `--port PORT` | порт моста (по умолчанию 8770, или auto для выбора свободного порта) |
 | `--start-timeout START_TIMEOUT` | сколько секунд ждать поднимающийся мост |
 | `--no-autostart` | не поднимать headless EDT ни при каких условиях |
+| `--allow-empty-workspace` | считать мост готовым по ответу /status даже без открытых проектов в рабочей области |
 | `--heap HEAP` | наибольший размер кучи JVM для автозапуска headless EDT, например 4096m или 6g |
 | `--vmargs OPTIONS` | другие параметры JVM для автозапуска headless EDT через пробел; присоединять к флагу знаком =, потому что они начинаются с дефиса |
 

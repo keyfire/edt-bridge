@@ -386,17 +386,27 @@ def _unreadable_jar(jar: Path) -> str | None:
         return _jar_problem(jar, error.strerror or str(error))
 
 
+#: Tools that operate on an empty workspace (no projects open yet), so autostart readiness
+#: requires only a live /status response (`is_up()`) rather than a non-empty `openProjects` list.
+EMPTY_WORKSPACE_TOOLS = frozenset({"edt_import_project"})
+
+
 class Backend:
     """The HTTP side: probe / start / wait for the Java bridge, and forward requests."""
 
     def __init__(self) -> None:
-        self.port = int(os.environ.get("EDT_BRIDGE_PORT", "8770"))
+        raw_port = (os.environ.get("EDT_BRIDGE_PORT") or "").strip()
+        self.port_auto = raw_port.lower() == "auto"
+        self._port_explicit = bool(raw_port) and not self.port_auto
+        self.port = 8770 if not self._port_explicit else int(raw_port)
         self.token = (os.environ.get("EDT_BRIDGE_TOKEN") or "").strip() or None
         self.workspace = (os.environ.get("EDT_BRIDGE_WORKSPACE") or "").strip() or None
         self.edt_dir = (os.environ.get("EDT_BRIDGE_EDT_DIR") or "").strip() or None
         self.start_timeout = int(os.environ.get("EDT_BRIDGE_START_TIMEOUT", "360"))
         autostart = (os.environ.get("EDT_BRIDGE_AUTOSTART") or "1").strip().lower()
         self.autostart = autostart not in ("0", "false", "no")
+        allow_empty = (os.environ.get("EDT_BRIDGE_ALLOW_EMPTY_WORKSPACE") or "0").strip().lower()
+        self.allow_empty_workspace = allow_empty in ("1", "true", "yes")
         self.scan_range = int(os.environ.get("EDT_BRIDGE_PORT_SCAN", "20"))
         self.heap = (os.environ.get("EDT_BRIDGE_HEAP") or "").strip() or None
         self.vmargs = (os.environ.get("EDT_BRIDGE_VMARGS") or "").strip() or None
@@ -412,6 +422,75 @@ class Backend:
         self._log_offset = None  # where the workspace log stood when this wrapper started EDT
         self._plugin_version_noted = False
 
+    @property
+    def _can_auto_port(self) -> bool:
+        """Whether this backend may discover, adopt or auto-select another port for its workspace."""
+        return self.port_auto or (not self._port_explicit and self.port == 8770)
+
+    # -- workspace port registry -----------------------------------------
+
+    def _workspace_port_file(self, workspace: str | None = None) -> Path | None:
+        target = workspace or self.workspace
+        if not target:
+            return None
+        key = hashlib.sha256(self._path_key(target).encode("utf-8")).hexdigest()[:16]
+        return Path(tempfile.gettempdir()) / f"edtbridge-{key}.port.json"
+
+    def _read_workspace_port(self) -> int | None:
+        path = self._workspace_port_file()
+        if path is None or not self.workspace:
+            return None
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        port = data.get("port")
+        recorded_ws = data.get("workspace")
+        if (type(port) is not int or not 1 <= port <= 65535
+                or not isinstance(recorded_ws, str)
+                or self._path_key(recorded_ws) != self._path_key(self.workspace)):
+            return None
+        return port
+
+    def _record_workspace_port(self, port: int, workspace: str | None = None) -> None:
+        target = workspace or self.workspace
+        path = self._workspace_port_file(target)
+        if path is None or not 1 <= port <= 65535:
+            return
+        payload = json.dumps({"workspace": target, "port": port}, ensure_ascii=False)
+        staged = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        try:
+            staged.write_text(payload, encoding="utf-8", newline="")
+            staged.replace(path)
+        except OSError:
+            with contextlib.suppress(OSError):
+                staged.unlink(missing_ok=True)
+
+    def _clear_workspace_port(self) -> None:
+        path = self._workspace_port_file()
+        if path is not None:
+            with contextlib.suppress(OSError):
+                path.unlink(missing_ok=True)
+
+    @staticmethod
+    def _registered_ports() -> list[int]:
+        ports: list[int] = []
+        try:
+            candidates = Path(tempfile.gettempdir()).glob("edtbridge-*.port.json")
+        except OSError:
+            return ports
+        for path in candidates:
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            port = data.get("port") if isinstance(data, dict) else None
+            if type(port) is int and 1 <= port <= 65535:
+                ports.append(port)
+        return sorted(set(ports))
+
     # -- probing ---------------------------------------------------------
 
     def _listening(self, port: int, timeout: float = PROBE_CONNECT_TIMEOUT) -> bool:
@@ -426,6 +505,30 @@ class Backend:
                 return True
         except OSError:
             return False
+
+    def _is_port_free(self, port: int) -> bool:
+        """Whether `port` on loopback is currently free to bind for a new headless bridge."""
+        if port in self._other:
+            return False
+        if self._listening(port, timeout=0.2):
+            return False
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+                probe.bind(("127.0.0.1", port))
+            return True
+        except OSError:
+            return False
+
+    def _choose_free_port(self) -> int:
+        """Pick the first free loopback port in the discovery window, falling back to an OS port."""
+        span = max(self.scan_range, 20)
+        start = self.port if 1 <= self.port <= 65535 else 8770
+        for candidate in range(start, min(65535, start + span) + 1):
+            if self._is_port_free(candidate):
+                return candidate
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.bind(("127.0.0.1", 0))
+            return probe.getsockname()[1]
 
     def _status_on(self, port: int, timeout: float | None = None) -> dict | None:
         """The /status of the port, or None. A port that answers, but not with the status of a
@@ -443,27 +546,10 @@ class Backend:
         except (OSError, http.client.HTTPException):
             return None
 
-    def status(self) -> dict | None:
-        """The bridge /status payload, or None when no bridge is up in the scan range.
-
-        The Java server binds the configured port or the next free one (a second EDT instance),
-        so probe the configured port, then scan upward; the port that answers is remembered and
-        used for forwarding.
-
-        The rest of the range is probed at once, not port after port. One by one, a range where
-        nothing listens cost a probe per port, and on Windows each probe of a closed port took
-        two seconds: with no bridge up, tools/list scanned twice and answered after ~85 s, and
-        the client dropped the server. Of the ports that answer, the lowest wins - the one the
-        upward scan used to stop at."""
-        s = self._target_status(self._active_port)
-        if s is not None:
-            self._confirmed_port = self._active_port
-            self._note_plugin_version(s)
-            return s
-        others = [port for port in range(self.port, self.port + self.scan_range + 1)
-                  if port != self._active_port]
-        if not others:
+    def _probe_ports(self, ports: list[int]) -> tuple[int, dict] | None:
+        if not ports:
             return None
+
         def probe(port: int, answer: Future) -> None:
             if not answer.set_running_or_notify_cancel():
                 return
@@ -474,23 +560,58 @@ class Backend:
 
         answers = []
         try:
-            for port in others:
+            for port in ports:
                 answer = Future()
                 answers.append(answer)
                 # Executor workers are joined at Python exit even after shutdown(wait=False).
                 # An unused network probe must not hold a short-lived CLI open.
                 threading.Thread(target=probe, args=(port, answer), daemon=True,
                                  name=f"edt-bridge-probe-{port}").start()
-            for port, answer in zip(others, answers):
+            for port, answer in zip(ports, answers):
                 s = answer.result()
                 if s is not None:
-                    self._active_port = port
-                    self._confirmed_port = port
-                    self._note_plugin_version(s)
-                    return s
+                    return port, s
         finally:
             for answer in answers:
                 answer.cancel()
+        return None
+
+    def status(self) -> dict | None:
+        """The bridge /status payload, or None when no bridge is up in the scan range.
+
+        The Java server binds the configured port or the next free one (a second EDT instance),
+        so probe the configured port, then scan upward; the port that answers is remembered and
+        used for forwarding. When `--workspace` is set without an explicit port (or with
+        `--port auto`), also look up the workspace's recorded port and running EDT processes so a
+        bridge on any port is found automatically."""
+        s = self._target_status(self._active_port)
+        if s is not None:
+            self._confirmed_port = self._active_port
+            if self.workspace:
+                self._record_workspace_port(self._active_port)
+            self._note_plugin_version(s)
+            return s
+        others: list[int] = []
+        if self.workspace and self._can_auto_port:
+            recorded = self._read_workspace_port()
+            if recorded is not None and recorded != self._active_port:
+                others.append(recorded)
+        for port in range(self.port, min(65535, self.port + self.scan_range) + 1):
+            if port != self._active_port and port not in others:
+                others.append(port)
+        found = self._probe_ports(others)
+        if found is None and self.workspace and self._can_auto_port:
+            already = {self._active_port, *others}
+            extra = [port for port in self._workspace_process_ports() if port not in already]
+            found = self._probe_ports(extra)
+        if found is not None:
+            port, s = found
+            self._active_port = port
+            self._confirmed_port = port
+            if self.workspace:
+                self._record_workspace_port(port)
+            self._note_plugin_version(s)
+            return s
         return None
 
     def _note_plugin_version(self, status: dict) -> None:
@@ -507,8 +628,14 @@ class Backend:
     def status_all(self, ports: list[int] | None = None) -> list[dict]:
         """Inspect every target without changing forwarding state, filtering workspaces, or starting EDT."""
         from concurrent.futures import ThreadPoolExecutor
-        targets = sorted(set(ports if ports is not None else
-                             range(self.port, min(65535, self.port + self.scan_range) + 1)))
+        if ports is not None:
+            targets = sorted(set(ports))
+        else:
+            base = set(range(self.port, min(65535, self.port + self.scan_range) + 1))
+            for port in self._registered_ports():
+                if port not in base and len(base) < 128 and self._listening(port):
+                    base.add(port)
+            targets = sorted(base)
         if len(targets) > 128 or any(not 1 <= port <= 65535 for port in targets):
             raise ValueError("status --all accepts up to 128 ports in the range 1..65535")
         with ThreadPoolExecutor(max_workers=min(32, len(targets) or 1)) as pool:
@@ -609,8 +736,10 @@ class Backend:
                 + " with EDT_BRIDGE_AUTOSTART=1 in its environment. "
                 + "For a token-protected bridge, set EDT_BRIDGE_TOKEN to the token in EDT preferences.")
 
-    def is_ready(self) -> bool:
-        """Ready = server up AND the model serves at least one open project."""
+    def is_ready(self, *, allow_empty_workspace: bool = False) -> bool:
+        """Ready = server up AND the model serves at least one open project (or just up when allowed)."""
+        if allow_empty_workspace or self.allow_empty_workspace:
+            return self.is_up()
         s = self.status()
         return bool(s and s.get("openProjects"))
 
@@ -739,11 +868,13 @@ class Backend:
 
     # -- headless auto-start --------------------------------------------
 
-    def ensure(self, wait: bool) -> tuple[bool, str]:
+    def ensure(self, wait: bool, *, allow_empty_workspace: bool = False) -> tuple[bool, str]:
         """Make sure a backend is reachable.
 
         wait=True blocks until ready (or timeout); wait=False only kicks off a background
-        start. Returns (ready, message) - message explains a False.
+        start. When `allow_empty_workspace` is set (either here or on the backend), a live
+        `/status` response (`is_up()`) counts as ready even with no open projects.
+        Returns (ready, message) - message explains a False.
         """
         if self.is_up():
             return True, "up"
@@ -766,6 +897,7 @@ class Backend:
                 self._starting = self._headless_process is not None
         if not wait:
             return False, "starting"
+        accept_empty = allow_empty_workspace or self.allow_empty_workspace
         deadline = time.monotonic() + self.start_timeout
         while True:
             with self._start_lock:
@@ -775,7 +907,7 @@ class Backend:
                 if failure:
                     self._starting = False
                     return False, failure
-            if self.is_ready():
+            if (self.is_up() if accept_empty else self.is_ready()):
                 self._starting = False
                 return True, "started"
             remaining = deadline - time.monotonic()
@@ -971,6 +1103,30 @@ class Backend:
     def _is_console_runtime(self, process: dict) -> bool:
         return CONSOLE_SWITCH in self._args(process)
 
+    def _process_port(self, process: dict) -> int | None:
+        for arg in self._args(process):
+            if arg.startswith("-Dedt.bridge.port="):
+                raw = arg.split("=", 1)[1].strip()
+                if raw.isdigit():
+                    port = int(raw)
+                    if 1 <= port <= 65535:
+                        return port
+                return None
+        return None
+
+    def _workspace_process_ports(self) -> list[int]:
+        if not self.workspace:
+            return []
+        wanted = self._path_key(self.workspace)
+        found: list[int] = []
+        for process in self._edt_processes():
+            if self._workspace_key(process) != wanted:
+                continue
+            port = self._process_port(process)
+            if port is not None and port not in found:
+                found.append(port)
+        return found
+
     def _port_matches(self, process: dict) -> bool:
         port_arg = next((arg.split("=", 1)[1] for arg in self._args(process)
                          if arg.startswith("-Dedt.bridge.port=")), "8770")
@@ -1121,9 +1277,15 @@ class Backend:
     def _wait_for_other_headless(self, message: str) -> tuple[bool, str]:
         # The lock prevents a duplicate launch even if no process is visible yet.
         owner = self._workspace_owner()
-        if (owner is not None and not self._process_matches(owner, CLI_IMAGE, match_port=True)
-                and not self._headless_cli_running()):
-            return self._workspace_in_use(owner)
+        if owner is not None:
+            if self._can_auto_port and self._process_matches(owner, CLI_IMAGE, match_port=False):
+                owner_port = self._process_port(owner)
+                if owner_port is not None:
+                    self._active_port = owner_port
+                return True, message
+            if (not self._process_matches(owner, CLI_IMAGE, match_port=True)
+                    and not self._headless_cli_running()):
+                return self._workspace_in_use(owner)
         return True, message
 
     def _launch_headless(self) -> tuple[bool, str]:
@@ -1135,6 +1297,11 @@ class Backend:
             return True, "a headless 1cedtcli is already starting – waiting for it"
         owner = self._workspace_owner()
         if owner is not None:
+            if self._can_auto_port and self._process_matches(owner, CLI_IMAGE, match_port=False):
+                owner_port = self._process_port(owner)
+                if owner_port is not None:
+                    self._active_port = owner_port
+                return True, "a headless 1cedtcli is already starting – waiting for it"
             return self._workspace_in_use(owner)
         if self._workspace_locked():
             return False, (f"workspace lock is held: {Path(self.workspace) / '.metadata' / '.lock'}; "
@@ -1185,7 +1352,12 @@ class Backend:
             if problem:
                 log(problem)
                 return False, problem
-            log(f"starting headless EDT: {cli} -data {ws}"
+            launch_port = self.port
+            if self.port_auto or (self._can_auto_port and not self._is_port_free(launch_port)):
+                launch_port = self._choose_free_port()
+                self.port = launch_port
+                self._active_port = launch_port
+            log(f"starting headless EDT on port {launch_port}: {cli} -data {ws}"
                 + (f" with {' '.join(options)}" if options else ""))
             if java is not None:
                 log(f"EDT needs a newer Java than the one on PATH - starting it with {java}")
@@ -1197,12 +1369,13 @@ class Backend:
                            "--state", str(self._headless_state),
                            "--output", str(self._headless_output), "--lock", str(lock),
                            "--", str(cli), "-data", str(ws), "-nl", "en_US",
-                           "-vmargs", f"-Dedt.bridge.port={self.port}", *options]
+                           "-vmargs", f"-Dedt.bridge.port={launch_port}", *options]
+                environment["EDT_BRIDGE_PORT"] = str(launch_port)
                 if self.token:
                     environment["EDT_BRIDGE_TOKEN"] = self.token
-                options = ({"creationflags": subprocess.CREATE_NO_WINDOW
-                            | subprocess.CREATE_NEW_PROCESS_GROUP}
-                           if os.name == "nt" else {"start_new_session": True})
+                popen_options = ({"creationflags": subprocess.CREATE_NO_WINDOW
+                                  | subprocess.CREATE_NEW_PROCESS_GROUP}
+                                 if os.name == "nt" else {"start_new_session": True})
                 try:
                     self._log_offset = (ws / ".metadata" / ".log").stat().st_size
                 except OSError:
@@ -1210,10 +1383,11 @@ class Backend:
                 self._headless_process = subprocess.Popen(
                     command, cwd=str(cli.parent), env=environment,
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                    **options,
+                    **popen_options,
                 )
             except OSError as exc:
                 return False, f"failed to launch 1cedtcli: {exc}"
+            self._record_workspace_port(launch_port)
             self._wait_for_session(lock)
         return True, "launched"
 
@@ -1321,7 +1495,10 @@ class Backend:
                 for pid in keepalive:
                     self._kill(pid)
         if self._wait(lambda: not self.headless_pids(), deadline):
-            return self.status() is None, []
+            stopped = self.status() is None
+            if stopped:
+                self._clear_workspace_port()
+            return stopped, []
         survivors = self.headless_pids()
         if not force:
             return False, survivors
@@ -1329,6 +1506,7 @@ class Backend:
         for pid in survivors:
             self._kill(pid)
         if self._wait(lambda: not self.headless_pids(), time.monotonic() + 10):
+            self._clear_workspace_port()
             return True, []
         return False, self.headless_pids()
 
@@ -1924,7 +2102,9 @@ class StdioServer:
     def _announce_when_ready(self) -> None:
         deadline = time.monotonic() + self.backend.start_timeout
         while time.monotonic() < deadline:
-            if self.backend.is_ready():
+            ready = (self.backend.is_up() if self.backend.allow_empty_workspace
+                     else self.backend.is_ready())
+            if ready:
                 if not self._announced_ready:
                     self._announced_ready = True
                     log("backend is ready – announcing tools/list_changed")
@@ -2044,7 +2224,10 @@ class StdioServer:
                 # would run it. Refused before ensure(): no EDT is started for a refusal.
                 self._tool_error(req_id, self._toolset.refusal({"name": name, "toolsets": declared}))
                 return
-            ready, msg = self.backend.ensure(wait=True)
+            if name in EMPTY_WORKSPACE_TOOLS:
+                ready, msg = self.backend.ensure(wait=True, allow_empty_workspace=True)
+            else:
+                ready, msg = self.backend.ensure(wait=True)
             if not ready:
                 self._tool_error(req_id, f"edt-bridge backend is unavailable: {msg}. "
                                  + self.backend.start_hint())
@@ -2375,6 +2558,8 @@ def apply_connection_options(args) -> None:
         os.environ["EDT_BRIDGE_START_TIMEOUT"] = str(args.start_timeout)
     if getattr(args, "no_autostart", False):
         os.environ["EDT_BRIDGE_AUTOSTART"] = "0"
+    if getattr(args, "allow_empty_workspace", False):
+        os.environ["EDT_BRIDGE_ALLOW_EMPTY_WORKSPACE"] = "1"
     if getattr(args, "heap", None):
         os.environ["EDT_BRIDGE_HEAP"] = args.heap
     if getattr(args, "vmargs", None):

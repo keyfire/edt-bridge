@@ -26,7 +26,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "python" / "src"
-COMMANDS = ["call", "tools", "status", "doctor", "wait-ready", "shutdown", "gui", "plugins", "workspace", "test-form", "unit-tests", "self-update"]
+COMMANDS = ["call", "tools", "start", "status", "doctor", "wait-ready", "shutdown", "gui", "plugins", "workspace", "validate", "test-form", "unit-tests", "self-update"]
 
 TEXT = {
     "ru": {

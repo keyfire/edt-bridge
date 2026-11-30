@@ -165,6 +165,7 @@ MESSAGES = {
         "ru": "команды:\n"
               "  call <инструмент>   вызвать один инструмент моста и напечатать ответ\n"
               "  tools               перечислить инструменты запущенного моста\n"
+              "  start               запустить headless EDT и дождаться готовности моста\n"
               "  status              состояние моста без его запуска\n"
               "  doctor              проверить, что мешает мосту работать, без моста\n"
               "  wait-ready          дождаться загрузки моделей проектов\n"
@@ -172,6 +173,7 @@ MESSAGES = {
               "  gui                 остановить headless и открыть клиентскую EDT\n"
               "  plugins             перечислить плагины обвязки и их инструменты\n"
               "  workspace           упаковать, восстановить и сверить рабочую область EDT\n"
+              "  validate            проверить проекты через неинтерактивный запуск 1cedtcli\n"
               "  test-form           проверить форму и результат сценария в тестовой базе\n"
               "  unit-tests          выполнить тесты YAXUnit расширений в копии тестовой базы\n"
               "  self-update         обновить jar плагина и саму обвязку\n"
@@ -181,6 +183,7 @@ MESSAGES = {
         "en": "commands:\n"
               "  call <tool>   call one bridge tool and print what it returned\n"
               "  tools         list the tools the running bridge serves\n"
+              "  start         start headless EDT and wait until the bridge is ready\n"
               "  status        report the running bridge (never starts one)\n"
               "  doctor        check what keeps the bridge from working, without a bridge\n"
               "  wait-ready    wait until the project models are loaded\n"
@@ -188,6 +191,7 @@ MESSAGES = {
               "  gui           stop the headless EDT and open the GUI one\n"
               "  plugins       list the wrapper's plugins and their tools\n"
               "  workspace     pack, restore and compare an EDT workspace\n"
+              "  validate      validate projects via non-interactive 1cedtcli\n"
               "  test-form     check a form and scenario results in a test infobase\n"
               "  unit-tests    run the YAXUnit tests of extensions in a copy of a test infobase\n"
               "  self-update   refresh the plugin jar and this wrapper\n"
@@ -205,8 +209,8 @@ MESSAGES = {
         "en": "EDT install dir (the folder with 1cedtcli and dropins); auto-detected when omitted",
     },
     "conn.port": {
-        "ru": "порт моста (по умолчанию 8770)",
-        "en": "bridge port (default 8770)",
+        "ru": "порт моста (по умолчанию 8770, или auto для выбора свободного порта)",
+        "en": "bridge port (default 8770, or auto to select a free port)",
     },
     "conn.start-timeout": {
         "ru": "сколько секунд ждать поднимающийся мост",
@@ -215,6 +219,10 @@ MESSAGES = {
     "conn.no-autostart": {
         "ru": "не поднимать headless EDT ни при каких условиях",
         "en": "never launch a headless EDT",
+    },
+    "conn.allow-empty-workspace": {
+        "ru": "считать мост готовым по ответу /status даже без открытых проектов в рабочей области",
+        "en": "treat a live /status response as ready even when the workspace has no open projects",
     },
     "conn.heap": {
         "ru": "наибольший размер кучи JVM для автозапуска headless EDT, например 4096m или 6g",
@@ -297,6 +305,36 @@ MESSAGES = {
     "tools.description": {
         "ru": "Перечислить инструменты запущенного моста.",
         "en": "List the tools the running bridge serves.",
+    },
+    "start.description": {
+        "ru": "Запустить headless EDT (или подключиться к работающему мосту этой рабочей области) и "
+              "вывести ответ /status. С флагом --allow-empty-workspace команда завершается сразу после "
+              "ответа /status даже в пустой рабочей области.",
+        "en": "Start a headless EDT (or connect to a running bridge for the workspace) and print its "
+              "/status payload. With --allow-empty-workspace, readiness requires only a live /status "
+              "response even when no project is open.",
+    },
+    "validate.description": {
+        "ru": "Выполнить проверку проектов через неинтерактивный запуск 1cedtcli -command validate "
+              "с закрытым потоком ввода, проверкой версии Java и ограничением времени выполнения.",
+        "en": "Run non-interactive 1cedtcli -command validate with closed stdin, automatic JDK "
+              "selection and a hard timeout that terminates the process tree.",
+    },
+    "validate.output": {
+        "ru": "файл отчета проверки, передаваемый в --output-file команды validate",
+        "en": "validation report file passed to validate --output-file",
+    },
+    "validate.project": {
+        "ru": "имя проекта в рабочей области для проверки (--project-name-list); можно повторять",
+        "en": "project name in the workspace to validate (--project-name-list); repeatable",
+    },
+    "validate.project-path": {
+        "ru": "путь к каталогу проекта для проверки (--project-list); можно повторять",
+        "en": "project directory path to validate (--project-list); repeatable",
+    },
+    "validate.timeout": {
+        "ru": "предел времени выполнения 1cedtcli в секундах (по умолчанию 600)",
+        "en": "hard time limit for 1cedtcli in seconds (default 600)",
     },
     "status.all": {
         "ru": "проверить все порты диапазона без фильтра рабочей области и запуска EDT",

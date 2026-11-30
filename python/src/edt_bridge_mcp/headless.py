@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ import time
 
 
 OUTPUT_LIMIT = 16 * 1024
+DEFAULT_COMMAND_TIMEOUT = 600
 
 
 def lock_first_byte(handle) -> bool:
@@ -136,6 +138,194 @@ def supervise(command: list[str], state: Path, output: Path, lock: Path | None =
     finally:
         close_input()
         child.stdout.close()
+
+
+def kill_process_tree(pid: int) -> None:
+    """Terminate a process and all descendants spawned under its group/session."""
+    if pid <= 0:
+        return
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["taskkill", "/PID", str(pid), "/T", "/F"],
+                capture_output=True, timeout=30, check=False, stdin=subprocess.DEVNULL,
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
+        return
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(pid, sig)
+        except ProcessLookupError:
+            return
+        except OSError:
+            with contextlib.suppress(OSError):
+                os.kill(pid, sig)
+            return
+        if sig == signal.SIGTERM:
+            time.sleep(0.5)
+
+
+def run_cli_command(
+    cli: Path,
+    workspace: Path,
+    cli_command: list[str] | tuple[str, ...],
+    *,
+    timeout: float = DEFAULT_COMMAND_TIMEOUT,
+    vmargs: list[str] | None = None,
+    env: dict[str, str] | None = None,
+) -> dict:
+    """Run one non-interactive 1cedtcli command with strict hang guards.
+
+    Protections against the interactive 1cedtcli hang:
+    - requires a non-empty `-command` (refuses interactive launches without a command);
+    - closes stdin (`subprocess.DEVNULL`) so the CLI can never block on console input;
+    - selects a compatible JDK via `update.with_edt_java` and refuses early when no suitable
+      Java is available (avoiding an invisible modal Java version dialog);
+    - enforces a hard timeout and terminates the whole child process tree on expiry.
+    """
+    tokens = [str(part) for part in cli_command if str(part)]
+    if not tokens or tokens[0].startswith("-"):
+        raise ValueError("1cedtcli requires a non-empty -command (interactive mode is not allowed)")
+    if timeout <= 0:
+        raise ValueError("timeout must be a positive number of seconds")
+
+    cli = Path(cli)
+    workspace = Path(workspace)
+    from . import update
+
+    base_env = os.environ.copy() if env is None else dict(env)
+    environment = update.with_edt_java(base_env, cli.parent)
+    problem = update.java_problem(cli.parent, environment)
+    if problem:
+        return {
+            "ok": False,
+            "timedOut": False,
+            "exitCode": None,
+            "timeoutSeconds": timeout,
+            "command": tokens,
+            "workspace": str(workspace),
+            "edtInstall": str(cli.parent),
+            "stdout": "",
+            "stderr": "",
+            "error": problem,
+        }
+
+    argv = [str(cli), "-data", str(workspace), "-nl", "en_US", "-command", *tokens]
+    if vmargs:
+        argv += ["-vmargs", *vmargs]
+    popen_kwargs = (
+        {"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP}
+        if os.name == "nt" else {"start_new_session": True}
+    )
+    try:
+        proc = subprocess.Popen(
+            argv,
+            cwd=str(cli.parent),
+            env=environment,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            **popen_kwargs,
+        )
+    except OSError as exc:
+        return {
+            "ok": False,
+            "timedOut": False,
+            "exitCode": None,
+            "timeoutSeconds": timeout,
+            "command": tokens,
+            "workspace": str(workspace),
+            "edtInstall": str(cli.parent),
+            "stdout": "",
+            "stderr": "",
+            "error": f"failed to launch {cli.name}: {exc}",
+        }
+
+    timed_out = False
+    raw_out = b""
+    raw_err = b""
+    try:
+        try:
+            raw_out, raw_err = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            kill_process_tree(proc.pid)
+            with contextlib.suppress(OSError):
+                proc.kill()
+            try:
+                raw_out, raw_err = proc.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                raw_out, raw_err = b"", b""
+        except BaseException:
+            kill_process_tree(proc.pid)
+            with contextlib.suppress(OSError):
+                proc.kill()
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                proc.wait(timeout=5)
+            raise
+    finally:
+        for stream in (proc.stdout, proc.stderr):
+            if stream is not None:
+                with contextlib.suppress(OSError):
+                    stream.close()
+
+    stdout = (raw_out or b"").decode("utf-8", errors="replace")
+    stderr = (raw_err or b"").decode("utf-8", errors="replace")
+    exit_code = None if timed_out else proc.returncode
+    result = {
+        "ok": (not timed_out) and exit_code == 0,
+        "timedOut": timed_out,
+        "exitCode": exit_code,
+        "timeoutSeconds": timeout,
+        "command": tokens,
+        "workspace": str(workspace),
+        "edtInstall": str(cli.parent),
+        "stdout": stdout,
+        "stderr": stderr,
+    }
+    if timed_out:
+        result["error"] = f"1cedtcli timed out after {timeout} s and its process tree was terminated"
+    return result
+
+
+def build_validate_command(
+    output_file: Path,
+    *,
+    projects: list[str] | None = None,
+    project_paths: list[str] | None = None,
+) -> list[str]:
+    """Build the `validate` command tokens for non-interactive 1cedtcli execution."""
+    names = [name for name in (projects or []) if name]
+    paths = [path for path in (project_paths or []) if path]
+    if not names and not paths:
+        raise ValueError("validate requires at least one --project or --project-path")
+    tokens = ["validate", "--output-file", str(output_file)]
+    if names:
+        tokens += ["--project-name-list", *names]
+    if paths:
+        tokens += ["--project-list", *paths]
+    return tokens
+
+
+def run_validate(
+    cli: Path,
+    workspace: Path,
+    output_file: Path,
+    *,
+    projects: list[str] | None = None,
+    project_paths: list[str] | None = None,
+    timeout: float = DEFAULT_COMMAND_TIMEOUT,
+    vmargs: list[str] | None = None,
+    env: dict[str, str] | None = None,
+) -> dict:
+    """Run headless 1cedtcli project validation with interactive-hang guards."""
+    output_file = Path(output_file)
+    tokens = build_validate_command(output_file, projects=projects, project_paths=project_paths)
+    output_file.parent.mkdir(parents=True, exist_ok=True)
+    result = run_cli_command(cli, workspace, tokens, timeout=timeout, vmargs=vmargs, env=env)
+    result["outputFile"] = str(output_file)
+    return result
 
 
 def main() -> int:
