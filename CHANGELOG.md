@@ -13,6 +13,27 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
+## 2026-11-30 – 0.59.0
+
+### Added
+
+- `edt-bridge-mcp start` launches a headless bridge for a workspace, and `--allow-empty-workspace`
+  (or `EDT_BRIDGE_ALLOW_EMPTY_WORKSPACE`) lets autostart complete as soon as `/status` responds.
+  Calling `edt_import_project` enables this mode automatically, so importing into a fresh workspace
+  no longer times out waiting for open projects.
+  ([#121](https://github.com/keyfire/edt-bridge/pull/121))
+- `edt-bridge-mcp validate` runs headless EDT project validation with a mandatory `-command`,
+  closed `stdin`, Java version pre-flight, and a hard timeout that cleans up the process tree.
+  This prevents silent hangs when `1cedtcli` falls into its interactive shell.
+  ([#121](https://github.com/keyfire/edt-bridge/pull/121))
+
+### Changed
+
+- Headless bridges now register their port per workspace, and `--workspace` reconnects to a running
+  bridge regardless of port. Starting a new workspace with `--port auto`, or when port `8770` is
+  held by another workspace, picks a free port automatically instead of failing on port conflict.
+  ([#121](https://github.com/keyfire/edt-bridge/pull/121))
+
 ## 2026-11-29 – 0.58.1
 
 ### Changed
