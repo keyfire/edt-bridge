@@ -13,6 +13,15 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
+## 2026-12-01 – 0.59.1
+
+### Fixed
+
+- `/status` now reports `servicesReady` so `edt-bridge-mcp` waits until EDT registers its core OSGi
+  services before declaring a fresh headless bridge ready, including under `--allow-empty-workspace`.
+  Tool calls during those first startup seconds wait briefly for `IBmModelManager` instead of failing
+  immediately on the cold-start race. ([#122](https://github.com/keyfire/edt-bridge/pull/122))
+
 ## 2026-11-30 – 0.59.0
 
 ### Added
