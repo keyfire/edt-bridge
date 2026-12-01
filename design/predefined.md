@@ -25,15 +25,16 @@ public model API, following the house plan/apply + token pattern.
 
 | Tool | Kind | Parameters |
 |------|------|------------|
-| `edt_predefined` | read | `projectName`, `ownerFqn`; returns full item tree (bounded, `truncated` flag) |
+| `edt_predefined` | read | `projectName`, `ownerFqn`, optional `limit` (default 200, house `FindReferencesTool` convention; `<=0` = no cap); returns item tree with `total`/`truncated` |
 | `edt_add_predefined` | write | `projectName`, `ownerFqn`, `name`, `parent` (slash path, optional), `code`, `description`, `isFolder`, `type` (CoCT only), `apply` |
 | `edt_modify_predefined` | write | `projectName`, `ownerFqn`, `itemPath` (slash path incl. item name), `newName`, `code`, `description`, `isFolder`, `apply` |
 
 Addressing: `ownerFqn` + slash path (`Folder/SubFolder/Item`). Names are sibling-scoped,
 matched case-insensitively (house convention). Modify preserves the item's `id` UUID.
 
-Read-side touch: `edt_metadata_details` gains a bounded `predefinedSummary`
-(item count + top-level names, capped) pointing at `edt_predefined` for the full tree.
+Read-side touch (DEFERRED to v2 after review): a bounded `predefinedSummary` in
+`edt_metadata_details`. v1 mitigates discoverability by cross-referencing `edt_predefined`
+in the new tools' descriptors and docs rows. No read-side file is touched in v1.
 
 ## Verified creation path (EDT public API, same kind the project already uses)
 
@@ -194,12 +195,11 @@ classDiagram
 
     namespace edt_existing {
         class MetadataReadGateway {
-            <<existing, touched>>
-            +predefinedSummary() bounded
+            <<existing, untouched in v1>>
         }
         class MetadataWriteGateway {
             <<existing>>
-            parseType/buildTypeDescription extracted to shared helper
+            typeDescriptionFor consumed as-is (shared entry point)
         }
     }
 
@@ -255,7 +255,7 @@ classDiagram
     PredefinedGateway --> McoreFactory : code Values
     PredefinedGateway --> IBmModelManager : commit + forceExport
     PredefinedItemUtil --> PredefinedItem
-    MetadataReadGateway --> PredefinedItemUtil : bounded summary
+    PredefinedGateway --> MetadataWriteGateway : typeDescriptionFor (CoCT type)
 ```
 
 ## Affected files
@@ -265,8 +265,10 @@ classDiagram
 - Modify: `META-INF/MANIFEST.MF` (add `com._1c.g5.v8.dt.md`), `mcp/McpServer.java`
   (fields, descriptors, dispatch, status-page `WRITE_TOOLS`), `core/ToolSets.java`
   (OUTSIDE, next to `edt_add_attribute`; its test fails until placed),
-  `edt/MetadataReadGateway.java` + `tools/MetadataDetailsTool.java` (bounded summary),
-  type-grammar extraction out of `MetadataWriteGateway` (shared helper, behaviour unchanged).
+  `edt/GatewaySupport.java` + `MetadataWriteGateway.java` + `TemplateWriteGateway.java`
+  (IDENT + normalizeOwnerFqn moved verbatim, delegates kept — micro-refactor, own commit).
+  `MetadataWriteGateway.typeDescriptionFor` consumed as-is; `MetadataReadGateway` and
+  `MetadataDetailsTool` NOT touched in v1 (summary deferred).
 - Generated: `python/src/edt_bridge_mcp/tool_catalog.json` via `scripts/gen-tool-catalog.py`.
 - Docs (RU/EN parity, `check_docs.py` gate): one row per tool in `docs/tools/read-metadata.md`
   and `docs/tools/write-objects.md` + `docs/ru/…`; `CHANGELOG.md` + `docs/ru/CHANGELOG.ru.md`;
@@ -310,12 +312,12 @@ tasks — not item creation; not needed here. No predefined naming service exist
 | Need | Existing piece |
 |------|----------------|
 | RU→EN type prefix normalization | `core.MetadataObjectTypes.resolve` (already the basis of `normalizeOwnerFqn`) |
-| 1C identifier regex | `MetadataWriteGateway.IDENT` — extract to `GatewaySupport`, do NOT add a third copy (DcsEdit has its own variant; leave it) |
-| Type grammar (`parseType`, `ParsedType`, `buildTypeDescription`, `partsOf`) | private in `MetadataWriteGateway` — extract to shared `edt/TypeGrammar`, both gateways delegate |
+| Type grammar | **existing shared entry point** `MetadataWriteGateway.typeDescriptionFor(tx, spec, version, allowPlatformTypes[, baseReference])` (:3030/:3036, package-visible; already consumed by `FormWriteGateway` and `MetadataSettingsGateway:168`). Returns null on unparseable, readable throw on unresolvable. Consume as-is — NO extraction refactor (review finding: extraction would reinvent an existing sharing mechanism) |
+| 1C identifier regex | `MetadataWriteGateway.IDENT` — extract to `GatewaySupport`; identical copy in `TemplateWriteGateway:74` delegates too; variants in `FormWriteGateway:132`, `BslRefactorGateway`, core `DcsEdit` stay untouched |
 | Error causes, project version, type rendering | `GatewaySupport.describeCause / projectVersion / renderType` |
 | Item creation | `IModelObjectFactory.create(EClass, IV8Project)` w/ EMF-factory fallback — the existing `addMember` pattern |
 | Result shape | `AddAttrResult` conventions: `ok / applied / plan / message / properties`, conflicts list |
-| Truncation reporting | `RefResult` `total/truncated` cap pattern (NOT `BoundedRead` — that is a timeout wrapper for the status page) |
+| Truncation reporting | `RefResult`/`FindReferencesTool` convention: caller `limit` (default 200, `<=0` = no cap) + `total`/`truncated` (NOT `BoundedRead` — that is a timeout wrapper for the status page) |
 | Write gating / scope / arg normalization | `McpServer.writeTokenGate` + `WriteScope` + `ToolArguments.normalize` — server-level, no per-tool work |
 | Tool placement | `ToolSets.OUTSIDE` next to `edt_add_attribute`; its core test fails until placed |
 | Catalog | regenerate via `scripts/gen-tool-catalog.py` — never hand-edit `tool_catalog.json` |
@@ -323,7 +325,23 @@ tasks — not item creation; not needed here. No predefined naming service exist
 
 ## Open items settled by this verification
 
-- CoCT `type`: present on the interface; supported in v1 via the shared type grammar.
+- CoCT `type`: present on the interface; supported in v1 via the EXISTING shared
+  `typeDescriptionFor` entry point (no extraction).
 - Creation mechanism: no special service needed — EDT's own wizard uses factory + UUID + BM
   attachment, identical to the bridge's established pattern.
 - Code validation rules come from EDT itself (`PredefinedItemUtil`), not invented heuristics.
+
+## Review outcome (senior-reviewer pass, commit fb943e0)
+
+Verdict: implement with changes, no redesign. Applied:
+- CUT the `TypeGrammar` extraction — `typeDescriptionFor` already is the shared entry point.
+- DEFER the `edt_metadata_details` summary to v2 (discoverability via descriptor/docs cross-refs).
+- MERGE the IDENT/normalizeOwnerFqn micro-move into the read task (own refactor commit). 8 → 6 tasks.
+- `edt_predefined` takes caller `limit` (default 200) instead of an invented 500 cap.
+- Auto-code composition: `generatePredefinedItemUniqueCode` returns String → always pass through
+  `mapStringToValue(generated, owner)` for Value-typed owners.
+- Placement rules: deterministic folder/hierarchy checks primary (offline-testable);
+  `isAddEnabledForSelectedPredefinedItem` (a UI-selection helper) as live cross-check only.
+- Add result reports `itemPath` (round-trips into modify), not a pseudo-FQN label.
+- `truncated` flag asserted offline via the Proxy fixture style; `ModifyResult` gains `ownerType`;
+  changelog PR-link step (`scripts/changelog-link.py`) added to the docs task.
