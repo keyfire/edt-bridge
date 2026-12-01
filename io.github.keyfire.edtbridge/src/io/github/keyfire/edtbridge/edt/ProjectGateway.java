@@ -26,6 +26,7 @@ import io.github.keyfire.edtbridge.core.Jobs;
 import io.github.keyfire.edtbridge.core.MarkerFreshness;
 import io.github.keyfire.edtbridge.core.MetadataPaths;
 import io.github.keyfire.edtbridge.core.ProblemFilter;
+import io.github.keyfire.edtbridge.core.ServiceWait;
 import io.github.keyfire.edtbridge.core.ValidationSettle;
 import org.eclipse.core.resources.IContainer;
 import org.eclipse.core.resources.IFile;
@@ -1060,13 +1061,80 @@ public final class ProjectGateway {
         public java.util.Map<String, Object> diagnostics;
     }
 
+    /** Default bounded wait for core EDT OSGi services during headless cold start (ms). */
+    public static final long DEFAULT_SERVICE_WAIT_MILLIS = 15_000L;
+    public static final long SERVICE_POLL_MILLIS = 250L;
+
+    /** Non-blocking check whether core EDT OSGi services (IBmModelManager) are registered. */
+    public boolean servicesReady() {
+        return bmModelManagerNow() != null;
+    }
+
+    /** Non-blocking lookup of IBmModelManager; null when not registered yet. */
+    public static IBmModelManager bmModelManagerNow() {
+        return ServiceWait.tryGet(() -> ServiceAccess.get(IBmModelManager.class));
+    }
+
+    /** Configured bounded wait for cold-start OSGi service registration, in milliseconds. */
+    public static long serviceWaitMillis() {
+        String configured = System.getProperty("edt.bridge.serviceWaitMs");
+        if (configured != null && !configured.isBlank()) {
+            try {
+                return Math.max(0L, Long.parseLong(configured.trim()));
+            } catch (NumberFormatException ignored) {
+                // fall back to default
+            }
+        }
+        return DEFAULT_SERVICE_WAIT_MILLIS;
+    }
+
+    /**
+     * Obtain {@link IBmModelManager}, waiting briefly during headless cold start when the HTTP
+     * server activates before Equinox DS registers the service.
+     */
+    public static IBmModelManager awaitBmModelManager() {
+        return awaitBmModelManager(() -> ServiceAccess.get(IBmModelManager.class),
+                serviceWaitMillis(), SERVICE_POLL_MILLIS);
+    }
+
+    static IBmModelManager awaitBmModelManager(java.util.function.Supplier<IBmModelManager> lookup,
+            long timeoutMillis, long pollMillis) {
+        try {
+            IBmModelManager mm = ServiceWait.await(lookup, timeoutMillis, pollMillis);
+            if (mm != null) {
+                return mm;
+            }
+            throw new IllegalStateException(ServiceWait.unavailableMessage("IBmModelManager", timeoutMillis));
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(
+                    "Interrupted while waiting for EDT core services (IBmModelManager); retry the call.",
+                    interrupted);
+        }
+    }
+
     /**
      * List workspace projects with names, disk paths and natures. Lets a caller discover what is
      * addressable (e.g. which project name maps to which folder on disk) without guessing.
      */
     public List<ProjInfo> listProjectsDetailed() {
+        return listProjectsDetailed(awaitBmModelManager());
+    }
+
+    /**
+     * Non-blocking variant for {@code GET /status}: never waits for {@link IBmModelManager} so the
+     * bounded status read answers immediately during cold start.
+     */
+    public List<ProjInfo> listProjectsDetailedImmediate() {
+        IBmModelManager mm = bmModelManagerNow();
+        if (mm == null) {
+            throw new IllegalStateException(ServiceWait.unavailableMessage("IBmModelManager", 0L));
+        }
+        return listProjectsDetailed(mm);
+    }
+
+    private List<ProjInfo> listProjectsDetailed(IBmModelManager mm) {
         List<ProjInfo> out = new ArrayList<>();
-        IBmModelManager mm = ServiceAccess.get(IBmModelManager.class);
         for (IProject p : ResourcesPlugin.getWorkspace().getRoot().getProjects()) {
             ProjInfo pi = new ProjInfo();
             pi.name = p.getName();

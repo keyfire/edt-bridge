@@ -368,12 +368,12 @@ def _project_rows(status: dict) -> list[dict] | None:
     return [row for row in rows if isinstance(row, dict) and isinstance(row.get("name"), str)]
 
 
-def _readiness(rows: list[dict], names: list[str]) -> tuple[bool, list[dict]]:
+def _readiness(rows: list[dict], names: list[str], *, allow_empty: bool = False) -> tuple[bool, list[dict]]:
     """Whether the projects are ready, and the state of each one waited for.
 
     Named projects must all be there and ready; one that is not in the workspace yet may still be
     imported, so it counts as not ready rather than as an error. Without names every open EDT
-    project counts, and a workspace without any is not ready.
+    project counts; an empty workspace counts as ready only when ``allow_empty`` is set.
     """
     by_name = {row["name"]: row for row in rows}
     if names:
@@ -382,7 +382,7 @@ def _readiness(rows: list[dict], names: list[str]) -> tuple[bool, list[dict]]:
         return all(item["modelReady"] for item in state), state
     state = [{"name": row["name"], "modelReady": bool(row.get("modelReady"))}
              for row in rows if row.get("dtProject", True) and row.get("open", True)]
-    return bool(state) and all(item["modelReady"] for item in state), state
+    return (allow_empty or bool(state)) and all(item["modelReady"] for item in state), state
 
 
 def _edt_alive(backend) -> bool:
@@ -398,7 +398,11 @@ def _wait_ready(backend, args: argparse.Namespace) -> int:
     so a busy model does not slow the poll down. Exit codes: 0 ready, 1 no EDT to wait for (it did
     not start, exited, or autostart is off and nothing runs), 2 the time ran out while EDT runs.
     """
+    from .server import services_ready
+
     names = list(dict.fromkeys(args.project or []))
+    allow_empty = bool(getattr(args, "allow_empty_workspace", False)
+                       or getattr(backend, "allow_empty_workspace", False))
     ok, why = backend.ensure(wait=False)
     if not ok and why != "starting":
         print(f"no bridge to wait for: {why}", file=sys.stderr)
@@ -407,10 +411,13 @@ def _wait_ready(backend, args: argparse.Namespace) -> int:
     deadline = started + args.timeout
     last, last_said = None, started
     state: list[dict] = []
+    last_services_ready: bool | None = None
 
     def finish(code: int, reason: str | None) -> int:
         summary = {"ready": code == 0, "projects": state,
                    "waitedSeconds": round(time.monotonic() - started, 1)}
+        if last_services_ready is not None:
+            summary["servicesReady"] = last_services_ready
         if reason:
             summary["reason"] = reason
             print(reason, file=sys.stderr)
@@ -427,24 +434,38 @@ def _wait_ready(backend, args: argparse.Namespace) -> int:
                 return finish(1, "EDT is not running: it exited, or nothing serves the bridge port "
                                  f"{backend.port}" + (f" for workspace {backend.workspace}" if backend.workspace else ""))
         else:
-            rows = _project_rows(status)
-            if rows is None:
-                return finish(1, f"the bridge {status.get('version')} does not report per-project "
-                                 "readiness; update it (edt-bridge-mcp self-update)")
-            ready, state = _readiness(rows, names)
-            if ready:
-                return finish(0, None)
-            now = time.monotonic()
-            if state != last or now - last_said >= _PROGRESS_EVERY:
-                waiting = ", ".join(item["name"] + ("" if item.get("present", True) else " (not in the workspace)")
-                                    for item in state if not item["modelReady"]) or "an open project"
-                print(f"waiting for {waiting} ({round(now - started)} s)", file=sys.stderr)
-                last, last_said = state, now
+            if "servicesReady" in status:
+                last_services_ready = bool(status["servicesReady"])
+            if not services_ready(status):
+                now = time.monotonic()
+                marker = ("servicesReady", False)
+                if marker != last or now - last_said >= _PROGRESS_EVERY:
+                    print(f"waiting for EDT core services ({round(now - started)} s)", file=sys.stderr)
+                    last, last_said = marker, now
+            else:
+                rows = _project_rows(status)
+                if rows is None:
+                    return finish(1, f"the bridge {status.get('version')} does not report per-project "
+                                     "readiness; update it (edt-bridge-mcp self-update)")
+                ready, state = _readiness(rows, names, allow_empty=allow_empty)
+                if ready:
+                    return finish(0, None)
+                now = time.monotonic()
+                if state != last or now - last_said >= _PROGRESS_EVERY:
+                    waiting = ", ".join(item["name"] + ("" if item.get("present", True) else " (not in the workspace)")
+                                        for item in state if not item["modelReady"]) or "an open project"
+                    print(f"waiting for {waiting} ({round(now - started)} s)", file=sys.stderr)
+                    last, last_said = state, now
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             pending = [item["name"] for item in state if not item["modelReady"]]
-            return finish(2, f"not ready after {args.timeout} s: "
-                             + (", ".join(pending) if pending else "the bridge did not answer"))
+            if pending:
+                why_timeout = ", ".join(pending)
+            elif last_services_ready is False:
+                why_timeout = "EDT core services are not registered yet (servicesReady=false)"
+            else:
+                why_timeout = "the bridge did not answer"
+            return finish(2, f"not ready after {args.timeout} s: {why_timeout}")
         time.sleep(min(args.interval, remaining))
 
 
