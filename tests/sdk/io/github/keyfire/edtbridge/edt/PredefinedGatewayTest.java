@@ -33,6 +33,7 @@ import org.junit.jupiter.api.Test;
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.dt.md.PredefinedItemUtil;
 import com._1c.g5.v8.dt.mcore.McoreFactory;
+import com._1c.g5.v8.dt.mcore.NumberQualifiers;
 import com._1c.g5.v8.dt.mcore.NumberValue;
 import com._1c.g5.v8.dt.mcore.StringQualifiers;
 import com._1c.g5.v8.dt.mcore.StringValue;
@@ -308,6 +309,100 @@ class PredefinedGatewayTest {
     }
 
     @Test
+    void containmentSeamRules() {
+        // Empty owner = any type.
+        assertNull(PredefinedGateway.typeContainmentError(stringType(20), null));
+        assertNull(PredefinedGateway.typeContainmentError(stringType(20), McoreFactory.eINSTANCE.createTypeDescription()));
+        // Empty item type is refused.
+        assertTrue(PredefinedGateway.typeContainmentError(null, stringType(10)).contains("item type is empty"));
+        assertTrue(PredefinedGateway.typeContainmentError(McoreFactory.eINSTANCE.createTypeDescription(), stringType(10))
+                .contains("item type is empty"));
+        // String length must fit; 0 means unlimited and exceeds any finite owner length.
+        assertNull(PredefinedGateway.typeContainmentError(stringType(10), stringType(10)));
+        assertNull(PredefinedGateway.typeContainmentError(stringType(5), stringType(10)));
+        assertTrue(PredefinedGateway.typeContainmentError(stringType(20), stringType(10)).contains("not contained"));
+        assertTrue(PredefinedGateway.typeContainmentError(stringType(0), stringType(10)).contains("not contained"));
+        // Owner without qualifiers imposes no length constraint.
+        assertNull(PredefinedGateway.typeContainmentError(stringType(20), stringType(0)));
+        // Number precision and scale must fit.
+        assertNull(PredefinedGateway.typeContainmentError(numberType(10, 2), numberType(15, 2)));
+        assertTrue(PredefinedGateway.typeContainmentError(numberType(15, 2), numberType(10, 2)).contains("not contained"));
+        assertTrue(PredefinedGateway.typeContainmentError(numberType(10, 3), numberType(10, 2)).contains("not contained"));
+        // Composite membership: every member must be in the owner set.
+        TypeDescription owner = compositeType("Строка", "Число", "Булево");
+        assertNull(PredefinedGateway.typeContainmentError(compositeType("Строка", "Число"), owner));
+        assertTrue(PredefinedGateway.typeContainmentError(compositeType("Строка", "Дата"), owner).contains("not contained"));
+    }
+
+    @Test
+    void coctItemRequiresTypeOnAdd() {
+        ChartOfCharacteristicTypes coct = coct("Характеристики");
+        String fqn = "ChartOfCharacteristicTypes.Характеристики";
+        IBmTransaction tx = transaction(Map.of(fqn, coct));
+        PredefinedGateway.AddResult res = PredefinedGateway.planAdd(tx, fqn, "Цвет",
+                null, null, null, false, null, Version.LATEST);
+        assertFalse(res.ok);
+        assertTrue(res.message.contains("type is required"), res.message);
+    }
+
+    @Test
+    void folderRejectsTypeOnAdd() {
+        ChartOfCharacteristicTypes coct = coct("Характеристики");
+        coct.setHierarchical(true);
+        String fqn = "ChartOfCharacteristicTypes.Характеристики";
+        IBmTransaction tx = transaction(Map.of(fqn, coct));
+        PredefinedGateway.AddResult res = PredefinedGateway.planAdd(tx, fqn, "Группа",
+                null, null, null, true, "Строка", Version.LATEST);
+        assertFalse(res.ok);
+        assertTrue(res.message.contains("folders"), res.message);
+    }
+
+    @Test
+    void addEnforcesContainment() {
+        ChartOfCharacteristicTypes coct = coct("Характеристики");
+        coct.setType(stringType(10));
+        String fqn = "ChartOfCharacteristicTypes.Характеристики";
+        Catalog goods = refCatalog("Товары");
+        IBmTransaction tx = transaction(Map.of(fqn, coct, "Catalog.Товары", goods));
+        PredefinedGateway.AddResult foreign = PredefinedGateway.planAdd(tx, fqn, "Цвет",
+                null, null, null, false, "СправочникСсылка.Товары", Version.LATEST);
+        assertFalse(foreign.ok);
+        assertTrue(foreign.message.contains("not contained"), foreign.message);
+
+        // Owner type built from the SAME TypeItem the shared parser resolves the reference spec to.
+        ChartOfCharacteristicTypes refCoct = coct("Ссылочные");
+        TypeDescription ownerType = McoreFactory.eINSTANCE.createTypeDescription();
+        ownerType.getTypes().add(goods.getProducedTypes().getRefType().getType());
+        refCoct.setType(ownerType);
+        String refFqn = "ChartOfCharacteristicTypes.Ссылочные";
+        IBmTransaction refTx = transaction(Map.of(refFqn, refCoct, "Catalog.Товары", goods));
+        PredefinedGateway.AddResult contained = PredefinedGateway.planAdd(refTx, refFqn, "Товар",
+                null, null, null, false, "СправочникСсылка.Товары", Version.LATEST);
+        assertTrue(contained.ok, contained.message);
+    }
+
+    @Test
+    void addTypeOnCatalogRejected() {
+        Catalog catalog = catalog("Товары");
+        IBmTransaction tx = transaction(Map.of("Catalog.Товары", catalog));
+        PredefinedGateway.AddResult res = PredefinedGateway.planAdd(tx, "Catalog.Товары", "Элемент",
+                null, null, null, false, "Строка", Version.LATEST);
+        assertFalse(res.ok);
+        assertTrue(res.message.contains("type is only supported for ChartOfCharacteristicTypes"), res.message);
+    }
+
+    @Test
+    void containerAutoCreatedWithCoctType() {
+        ChartOfCharacteristicTypes coct = coct("Характеристики");
+        assertNull(coct.getPredefined());
+        PredefinedItem created = PredefinedGateway.createAndAttach(coct, null, "Цвет", null, null, false, stringType(10));
+        assertNotNull(coct.getPredefined(), "the container is auto-created");
+        assertNotNull(created.getId());
+        assertEquals("Строка(10)",
+                GatewaySupport.renderType(((ChartOfCharacteristicTypesPredefinedItem) created).getType()));
+    }
+
+    @Test
     void modifyPreservesId() {
         Catalog catalog = hierarchicalCatalog("Товары");
         CatalogPredefined container = MdClassFactory.eINSTANCE.createCatalogPredefined();
@@ -526,6 +621,28 @@ class PredefinedGatewayTest {
         StringQualifiers qualifiers = McoreFactory.eINSTANCE.createStringQualifiers();
         qualifiers.setLength(length);
         td.setStringQualifiers(qualifiers);
+        return td;
+    }
+
+    private static TypeDescription numberType(int precision, int scale) {
+        Type number = McoreFactory.eINSTANCE.createType();
+        number.setName("Число");
+        TypeDescription td = McoreFactory.eINSTANCE.createTypeDescription();
+        td.getTypes().add(number);
+        NumberQualifiers qualifiers = McoreFactory.eINSTANCE.createNumberQualifiers();
+        qualifiers.setPrecision(precision);
+        qualifiers.setScale(scale);
+        td.setNumberQualifiers(qualifiers);
+        return td;
+    }
+
+    private static TypeDescription compositeType(String... names) {
+        TypeDescription td = McoreFactory.eINSTANCE.createTypeDescription();
+        for (String name : names) {
+            Type type = McoreFactory.eINSTANCE.createType();
+            type.setName(name);
+            td.getTypes().add(type);
+        }
         return td;
     }
 

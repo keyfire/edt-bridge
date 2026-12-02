@@ -42,9 +42,13 @@ import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IV8Project;
 import com._1c.g5.v8.dt.core.platform.IV8ProjectManager;
 import com._1c.g5.v8.dt.md.PredefinedItemUtil;
+import com._1c.g5.v8.dt.mcore.NumberQualifiers;
 import com._1c.g5.v8.dt.mcore.NumberValue;
+import com._1c.g5.v8.dt.mcore.StringQualifiers;
 import com._1c.g5.v8.dt.mcore.StringValue;
 import com._1c.g5.v8.dt.mcore.TypeDescription;
+import com._1c.g5.v8.dt.mcore.TypeItem;
+import com._1c.g5.v8.dt.mcore.util.McoreUtil;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicDbObject;
 import com._1c.g5.v8.dt.metadata.mdclass.ChartOfCharacteristicTypes;
 import com._1c.g5.v8.dt.metadata.mdclass.ChartOfCharacteristicTypesPredefinedItem;
@@ -207,6 +211,70 @@ public final class PredefinedGateway {
             return nv.getValue() == null ? null : nv.getValue().toPlainString();
         }
         return String.valueOf(code);
+    }
+
+    /**
+     * The CoCT value-type containment contract: every item type must be one of the owner's
+     * characteristic types, and a single string/number type must fit the owner's qualifiers
+     * (length 0 / precision 0 on the item side means unlimited and exceeds any finite owner
+     * bound). An empty owner type means "any" and passes. Returns null when contained, else
+     * the refusal message. Offline-driveable with hand-built EMF types (house seam style).
+     */
+    static String typeContainmentError(TypeDescription itemType, TypeDescription ownerType) {
+        List<TypeItem> ownerTypes = ownerType == null ? List.of() : McoreUtil.flatTypes(ownerType);
+        if (ownerTypes.isEmpty()) {
+            return null;
+        }
+        List<TypeItem> itemTypes = itemType == null ? List.of() : McoreUtil.flatTypes(itemType);
+        if (itemTypes.isEmpty()) {
+            return "item type is empty";
+        }
+        for (TypeItem item : itemTypes) {
+            String name = McoreUtil.getTypeName(item);
+            boolean member = false;
+            for (TypeItem owner : ownerTypes) {
+                // Same model object = same type (offline fixtures carry unnamed Types the shared
+                // parser resolves by identity); otherwise match the canonical type name.
+                if (item == owner || (name != null && name.equals(McoreUtil.getTypeName(owner)))) {
+                    member = true;
+                    break;
+                }
+            }
+            if (!member) {
+                return notContained(itemType, ownerType);
+            }
+        }
+        if (itemTypes.size() == 1 && ownerTypes.size() == 1) {
+            String name = McoreUtil.getTypeName(itemTypes.get(0));
+            if ("String".equals(name) || "Строка".equals(name)) {
+                StringQualifiers ownerQ = ownerType.getStringQualifiers();
+                StringQualifiers itemQ = itemType.getStringQualifiers();
+                int ownerLength = ownerQ == null ? 0 : ownerQ.getLength();
+                int itemLength = itemQ == null ? 0 : itemQ.getLength();
+                if (ownerLength > 0 && (itemLength == 0 || itemLength > ownerLength)) {
+                    return notContained(itemType, ownerType);
+                }
+            } else if ("Number".equals(name) || "Число".equals(name)) {
+                NumberQualifiers ownerQ = ownerType.getNumberQualifiers();
+                NumberQualifiers itemQ = itemType.getNumberQualifiers();
+                int ownerPrecision = ownerQ == null ? 0 : ownerQ.getPrecision();
+                int itemPrecision = itemQ == null ? 0 : itemQ.getPrecision();
+                int ownerScale = ownerQ == null ? 0 : ownerQ.getScale();
+                int itemScale = itemQ == null ? 0 : itemQ.getScale();
+                if (ownerPrecision > 0 && (itemPrecision == 0 || itemPrecision > ownerPrecision)) {
+                    return notContained(itemType, ownerType);
+                }
+                if (itemScale > ownerScale) {
+                    return notContained(itemType, ownerType);
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String notContained(TypeDescription itemType, TypeDescription ownerType) {
+        return "type \"" + GatewaySupport.renderType(itemType) + "\" is not contained in the owner type \""
+                + GatewaySupport.renderType(ownerType) + "\"";
     }
 
     /** Result of {@link #addPredefined}; {@code itemPath} round-trips into {@code edt_modify_predefined}. */
@@ -389,12 +457,23 @@ public final class PredefinedGateway {
             return r;
         }
         // CoCT items take a type through the EXISTING shared entry point (no grammar of our own).
+        // Required for items, refused on folders, and contained in the owner's characteristic type
+        // (an empty owner type means "any").
         TypeDescription type = null;
-        if (typeSpec != null && !typeSpec.isBlank()) {
-            if (!(owner instanceof ChartOfCharacteristicTypes)) {
-                r.message = "type is only supported for ChartOfCharacteristicTypes items";
-                return r;
-            }
+        boolean hasTypeSpec = typeSpec != null && !typeSpec.isBlank();
+        if (hasTypeSpec && folder) {
+            r.message = "type is not applicable to folders";
+            return r;
+        }
+        if (hasTypeSpec && !(owner instanceof ChartOfCharacteristicTypes)) {
+            r.message = "type is only supported for ChartOfCharacteristicTypes items";
+            return r;
+        }
+        if (owner instanceof ChartOfCharacteristicTypes && !folder && !hasTypeSpec) {
+            r.message = "type is required for ChartOfCharacteristicTypes items";
+            return r;
+        }
+        if (hasTypeSpec) {
             try {
                 type = new MetadataWriteGateway().typeDescriptionFor(tx, typeSpec, version, false);
             } catch (RuntimeException unresolvable) {
@@ -403,6 +482,11 @@ public final class PredefinedGateway {
             }
             if (type == null) {
                 r.message = "type is not parseable: \"" + typeSpec + "\"";
+                return r;
+            }
+            String containment = typeContainmentError(type, ((ChartOfCharacteristicTypes) owner).getType());
+            if (containment != null) {
+                r.message = containment;
                 return r;
             }
         }

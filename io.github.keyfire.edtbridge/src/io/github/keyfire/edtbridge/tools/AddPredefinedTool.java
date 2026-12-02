@@ -25,7 +25,8 @@ import com.google.gson.JsonObject;
 /**
  * MCP tool: edt_add_predefined - WRITE. Adds a predefined item or folder to a catalog or chart.
  * Dry-run by default (apply=false): validates the planned item (identifier, sibling name,
- * tree-wide code, placement, CoCT type) and returns the plan without writing. apply=true creates
+ * tree-wide code, placement, CoCT type required for items and contained in the owner's
+ * characteristic type) and returns the plan without writing. apply=true creates
  * the item (factory + UUID + BM attachment) and forces the owner's Predefined.xml export.
  * Requires a configured token (write tool, owner decision); the caller must verify
  * edt_support_status EDITABLE before apply.
@@ -56,8 +57,10 @@ public final class AddPredefinedTool {
         props.add("description", strProp("Optional description (within the owner's description length)"));
         props.add("isFolder", boolProp("true = create a folder (hierarchical owners with folders-and-items "
                 + "hierarchy only); false (default) = an item"));
-        props.add("type", strProp("ChartOfCharacteristicTypes items only: the characteristic value type, "
-                + "e.g. Строка(10), Число(15,2), СправочникСсылка.Items. Parsed by the shared type grammar."));
+        props.add("type", strProp("ChartOfCharacteristicTypes items only, required for items: the characteristic "
+                + "value type, e.g. Строка(10), Число(15,2), СправочникСсылка.Items. Must be contained in the owner's "
+                + "characteristic type (an empty owner type accepts any); refused on folders. Parsed by the shared "
+                + "type grammar."));
         props.add("apply", boolProp("false (default) = dry-run: validate + return the plan, write nothing. "
                 + "true = perform the write (create the item and serialize Predefined.xml). Verify "
                 + "edt_support_status EDITABLE first."));
@@ -77,15 +80,18 @@ public final class AddPredefinedTool {
         t.addProperty("description",
                 "WRITE: add a predefined item or folder to a Catalog, ChartOfCharacteristicTypes, "
                 + "ChartOfAccounts or ChartOfCalculationTypes. parent is a slash path of folders; code is "
-                + "normalized and uniqueness-checked by EDT; type applies to ChartOfCharacteristicTypes items "
-                + "only. Dry-run by default (apply=false): validate + plan, write nothing. apply=true creates "
+                + "normalized and uniqueness-checked by EDT; type is required for ChartOfCharacteristicTypes items "
+                + "and must be contained in the owner's characteristic type (an empty owner type accepts any); "
+                + "folders take no type. Dry-run by default (apply=false): validate + plan, write nothing. apply=true creates "
                 + "the item (UUID id) and serializes Predefined.xml. Requires a configured token; caller must "
                 + "verify edt_support_status EDITABLE before any apply. Read the tree with edt_predefined; "
                 + "change an item with edt_modify_predefined.");
         t.addProperty("descriptionRu",
                 "ЗАПИСЬ: добавить предопределенный элемент или группу в Справочник, ПланВидовХарактеристик, "
                 + "ПланСчетов или ПланВидовРасчета. parent - путь групп через слэш; код нормализуется и "
-                + "проверяется на уникальность средствами EDT; type только для элементов ПланаВидовХарактеристик. "
+                + "проверяется на уникальность средствами EDT; type обязателен для элементов ПланаВидовХарактеристик "
+                + "и должен входить в тип характеристики владельца (пустой тип владельца допускает любой); группам "
+                + "тип не задается. "
                 + "По умолчанию пробный запуск (apply=false): проверка + план, без записи. apply=true создает "
                 + "элемент (UUID id) и сериализует Predefined.xml. Требуется настроенный токен; перед apply "
                 + "вызывающий обязан проверить edt_support_status = EDITABLE. Чтение дерева - edt_predefined; "
