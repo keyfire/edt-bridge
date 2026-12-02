@@ -403,6 +403,129 @@ class PredefinedGatewayTest {
     }
 
     @Test
+    void modifyBlankTypeRejected() {
+        ChartOfCharacteristicTypes coct = coct("Характеристики");
+        ChartOfCharacteristicTypesPredefined container = MdClassFactory.eINSTANCE.createChartOfCharacteristicTypesPredefined();
+        coct.setPredefined(container);
+        ChartOfCharacteristicTypesPredefinedItem target = coctItem("Цвет", false);
+        target.setId(java.util.UUID.randomUUID());
+        container.getItems().add(target);
+        String fqn = "ChartOfCharacteristicTypes.Характеристики";
+        IBmTransaction tx = transaction(Map.of(fqn, coct));
+        PredefinedGateway.ModifyResult res = PredefinedGateway.planModify(tx, fqn, "Цвет",
+                null, null, null, null, "", Version.LATEST);
+        assertFalse(res.ok);
+        assertTrue(res.message.contains("type cannot be cleared"), res.message);
+    }
+
+    @Test
+    void modifyTypeOnCatalogRejected() {
+        Catalog catalog = hierarchicalCatalog("Товары");
+        CatalogPredefined container = MdClassFactory.eINSTANCE.createCatalogPredefined();
+        catalog.setPredefined(container);
+        CatalogPredefinedItem target = item("Элемент", false);
+        target.setId(java.util.UUID.randomUUID());
+        container.getItems().add(target);
+        IBmTransaction tx = transaction(Map.of("Catalog.Товары", catalog));
+        PredefinedGateway.ModifyResult res = PredefinedGateway.planModify(tx, "Catalog.Товары", "Элемент",
+                null, null, null, null, "Строка", Version.LATEST);
+        assertFalse(res.ok);
+        assertTrue(res.message.contains("type is only supported for ChartOfCharacteristicTypes"), res.message);
+    }
+
+    @Test
+    void modifyTypeContainmentRefused() {
+        ChartOfCharacteristicTypes coct = coct("Характеристики");
+        coct.setType(stringType(10));
+        ChartOfCharacteristicTypesPredefined container = MdClassFactory.eINSTANCE.createChartOfCharacteristicTypesPredefined();
+        coct.setPredefined(container);
+        ChartOfCharacteristicTypesPredefinedItem target = coctItem("Цвет", false);
+        target.setId(java.util.UUID.randomUUID());
+        target.setType(stringType(5));
+        container.getItems().add(target);
+        String fqn = "ChartOfCharacteristicTypes.Характеристики";
+        IBmTransaction tx = transaction(Map.of(fqn, coct, "Catalog.Товары", refCatalog("Товары")));
+        PredefinedGateway.ModifyResult res = PredefinedGateway.planModify(tx, fqn, "Цвет",
+                null, null, null, null, "СправочникСсылка.Товары", Version.LATEST);
+        assertFalse(res.ok);
+        assertTrue(res.message.contains("not contained"), res.message);
+    }
+
+    @Test
+    void modifyTypeRefusedWhenNonEditable() {
+        Catalog goods = refCatalog("Товары");
+        ChartOfCharacteristicTypes coct = coct("Ссылочные");
+        TypeDescription ownerType = McoreFactory.eINSTANCE.createTypeDescription();
+        ownerType.getTypes().add(goods.getProducedTypes().getRefType().getType());
+        coct.setType(ownerType);
+        ChartOfCharacteristicTypesPredefined container = MdClassFactory.eINSTANCE.createChartOfCharacteristicTypesPredefined();
+        coct.setPredefined(container);
+        ChartOfCharacteristicTypesPredefinedItem target = coctItem("Товар", false);
+        target.setId(java.util.UUID.randomUUID());
+        target.setType(ownerType);
+        container.getItems().add(target);
+        String fqn = "ChartOfCharacteristicTypes.Ссылочные";
+        IBmTransaction tx = transaction(Map.of(fqn, coct, "Catalog.Товары", goods));
+        PredefinedGateway.ModifyResult res = PredefinedGateway.planModify(tx, fqn, "Товар",
+                null, null, null, null, "СправочникСсылка.Товары", Version.LATEST);
+        assertFalse(res.ok, "offline the detached item is the protected state");
+        assertTrue(res.message.contains("type is not editable"), res.message);
+    }
+
+    @Test
+    void folderToItemRequiresType() {
+        ChartOfCharacteristicTypes coct = coct("Характеристики");
+        coct.setHierarchical(true);
+        ChartOfCharacteristicTypesPredefined container = MdClassFactory.eINSTANCE.createChartOfCharacteristicTypesPredefined();
+        coct.setPredefined(container);
+        ChartOfCharacteristicTypesPredefinedItem folder = coctItem("Группа", true);
+        folder.setId(java.util.UUID.randomUUID());
+        container.getItems().add(folder);
+        String fqn = "ChartOfCharacteristicTypes.Характеристики";
+        IBmTransaction tx = transaction(Map.of(fqn, coct));
+        PredefinedGateway.ModifyResult res = PredefinedGateway.planModify(tx, fqn, "Группа",
+                null, null, null, false, null, Version.LATEST);
+        assertFalse(res.ok);
+        assertTrue(res.message.contains("requires a non-empty type"), res.message);
+    }
+
+    @Test
+    void renameAndTypeCompose() {
+        ChartOfCharacteristicTypes coct = coct("Характеристики");
+        ChartOfCharacteristicTypesPredefined container = MdClassFactory.eINSTANCE.createChartOfCharacteristicTypesPredefined();
+        coct.setPredefined(container);
+        ChartOfCharacteristicTypesPredefinedItem target = coctItem("Цвет", false);
+        target.setId(java.util.UUID.randomUUID());
+        container.getItems().add(target);
+        container.getItems().add(coctItem("Сосед", false));
+        String fqn = "ChartOfCharacteristicTypes.Характеристики";
+        IBmTransaction tx = transaction(Map.of(fqn, coct));
+        PredefinedGateway.ModifyResult res = PredefinedGateway.planModify(tx, fqn, "Цвет",
+                "Сосед", null, null, null, "Строка", Version.LATEST);
+        assertFalse(res.ok);
+        assertEquals(Boolean.FALSE, res.nameAvailable, "the name conflict is reported before the type checks");
+        assertTrue(res.message.contains("name already exists"), res.message);
+    }
+
+    @Test
+    void modifyInPlaceSetsTypeKeepingId() {
+        ChartOfCharacteristicTypes coct = coct("Характеристики");
+        ChartOfCharacteristicTypesPredefined container = MdClassFactory.eINSTANCE.createChartOfCharacteristicTypesPredefined();
+        coct.setPredefined(container);
+        ChartOfCharacteristicTypesPredefinedItem target = coctItem("Цвет", false);
+        target.setId(java.util.UUID.randomUUID());
+        target.setDescription("старое");
+        container.getItems().add(target);
+        java.util.UUID before = target.getId();
+
+        PredefinedGateway.modifyInPlace(coct, target, null, null, null, null, stringType(10));
+        assertEquals(before, target.getId(), "modify never changes the item id");
+        assertEquals("Цвет", target.getName());
+        assertEquals("старое", target.getDescription());
+        assertEquals("Строка(10)", GatewaySupport.renderType(target.getType()));
+    }
+
+    @Test
     void modifyPreservesId() {
         Catalog catalog = hierarchicalCatalog("Товары");
         CatalogPredefined container = MdClassFactory.eINSTANCE.createCatalogPredefined();
@@ -416,7 +539,7 @@ class PredefinedGatewayTest {
         container.getItems().add(folder);
         java.util.UUID before = target.getId();
 
-        PredefinedGateway.modifyInPlace(catalog, target, null, "002", "новое", null);
+        PredefinedGateway.modifyInPlace(catalog, target, null, "002", "новое", null, null);
         assertEquals(before, target.getId(), "modify never changes the item id");
         assertEquals("002", PredefinedGateway.codeOf(target));
         assertEquals("новое", target.getDescription());
@@ -438,17 +561,17 @@ class PredefinedGatewayTest {
         IBmTransaction tx = transaction(Map.of("Catalog.Товары", catalog));
 
         PredefinedGateway.ModifyResult other = PredefinedGateway.planModify(tx, "Catalog.Товары",
-                "А/Элемент", "Другой", null, null, null);
+                "А/Элемент", "Другой", null, null, null, null, Version.LATEST);
         assertTrue(other.ok, other.message);
         assertEquals(Boolean.TRUE, other.nameAvailable);
 
         PredefinedGateway.ModifyResult own = PredefinedGateway.planModify(tx, "Catalog.Товары",
-                "А/Элемент", "Сосед", null, null, null);
+                "А/Элемент", "Сосед", null, null, null, null, Version.LATEST);
         assertFalse(own.ok);
         assertEquals(Boolean.FALSE, own.nameAvailable);
 
         PredefinedGateway.ModifyResult same = PredefinedGateway.planModify(tx, "Catalog.Товары",
-                "А/Элемент", "Элемент", null, null, null);
+                "А/Элемент", "Элемент", null, null, null, null, Version.LATEST);
         assertTrue(same.ok, "keeping the own name is not a conflict: " + same.message);
     }
 
@@ -469,12 +592,12 @@ class PredefinedGatewayTest {
         IBmTransaction tx = transaction(Map.of("Catalog.Товары", catalog));
 
         PredefinedGateway.ModifyResult code = PredefinedGateway.planModify(tx, "Catalog.Товары",
-                "Элемент", null, "009", null, null);
+                "Элемент", null, "009", null, null, null, Version.LATEST);
         assertFalse(code.ok);
         assertTrue(code.message.contains("code"), code.message);
 
         PredefinedGateway.ModifyResult description = PredefinedGateway.planModify(tx, "Catalog.Товары",
-                "Элемент", null, null, "новое", null);
+                "Элемент", null, null, "новое", null, null, Version.LATEST);
         assertFalse(description.ok);
         assertTrue(description.message.contains("description"), description.message);
     }
@@ -495,12 +618,12 @@ class PredefinedGatewayTest {
         IBmTransaction tx = transaction(Map.of("Catalog.Товары", catalog));
 
         PredefinedGateway.ModifyResult keep = PredefinedGateway.planModify(tx, "Catalog.Товары",
-                "Элемент", null, "001", null, null);
+                "Элемент", null, "001", null, null, null, Version.LATEST);
         assertEquals(Boolean.TRUE, keep.codeAvailable, "keeping the own code is not a conflict");
         assertTrue(keep.ok, "a legitimate code change on an editable owner validates: " + keep.message);
 
         PredefinedGateway.ModifyResult clash = PredefinedGateway.planModify(tx, "Catalog.Товары",
-                "Элемент", null, "002", null, null);
+                "Элемент", null, "002", null, null, null, Version.LATEST);
         assertEquals(Boolean.FALSE, clash.codeAvailable);
     }
 
@@ -516,9 +639,9 @@ class PredefinedGatewayTest {
 
         // MCP clients routinely send "" for optional strings: blank must mean omitted, exactly
         // as the plan stage treats it, not "clear the code".
-        PredefinedGateway.modifyInPlace(catalog, target, null, "", null, null);
+        PredefinedGateway.modifyInPlace(catalog, target, null, "", null, null, null);
         assertEquals("001", PredefinedGateway.codeOf(target), "blank code keeps the current value");
-        PredefinedGateway.modifyInPlace(catalog, target, null, "   ", null, null);
+        PredefinedGateway.modifyInPlace(catalog, target, null, "   ", null, null, null);
         assertEquals("001", PredefinedGateway.codeOf(target), "whitespace code keeps the current value");
 
         IBmTransaction tx = transaction(Map.of("Catalog.Товары", catalog));
@@ -594,7 +717,7 @@ class PredefinedGatewayTest {
         IBmTransaction tx = transaction(Map.of("Catalog.Товары", catalog));
 
         PredefinedGateway.ModifyResult result = PredefinedGateway.planModify(tx, "Catalog.Товары",
-                "Группа", null, null, null, false);
+                "Группа", null, null, null, false, null, Version.LATEST);
         assertFalse(result.ok, "a folder with children cannot become an item");
         assertNotNull(result.message);
     }

@@ -643,18 +643,19 @@ public final class PredefinedGateway {
      * are refused with a message naming the field.
      */
     public ModifyResult modifyPredefined(String projectName, String ownerFqn, String itemPath, String newName,
-            String code, String description, Boolean isFolder, boolean apply) {
+            String code, String description, Boolean isFolder, String typeSpec, boolean apply) {
         ModifyResult r = new ModifyResult();
         r.itemPath = itemPath;
         try {
             IProject project = ResourcesPlugin.getWorkspace().getRoot().getProject(projectName);
             IBmModel model = model(projectName);
             IBmModelManager manager = ServiceAccess.get(IBmModelManager.class);
+            final Version version = GatewaySupport.projectVersion(project);
             // Stage 1 - readonly validation and plan.
             ModifyResult plan = model.executeReadonlyTask(new AbstractBmTask<ModifyResult>("edt-bridge.predefined.modify.plan") {
                 @Override
                 public ModifyResult execute(IBmTransaction tx, IProgressMonitor monitor) {
-                    return planModify(tx, ownerFqn, itemPath, newName, code, description, isFolder);
+                    return planModify(tx, ownerFqn, itemPath, newName, code, description, isFolder, typeSpec, version);
                 }
             });
             copyModify(r, plan);
@@ -670,14 +671,16 @@ public final class PredefinedGateway {
             r.applied = model.execute(new AbstractBmTask<Boolean>("edt-bridge.predefined.modify.apply") {
                 @Override
                 public Boolean execute(IBmTransaction tx, IProgressMonitor monitor) {
-                    ModifyResult recheck = planModify(tx, ownerFqn, itemPath, newName, code, description, isFolder);
+                    ModifyResult recheck = planModify(tx, ownerFqn, itemPath, newName, code, description, isFolder, typeSpec, version);
                     copyModify(r, recheck);
                     if (!recheck.ok) {
                         throw new IllegalArgumentException(recheck.message);
                     }
                     EObject owner = tx.getTopObjectByFqn(r.ownerFqn);
                     PredefinedItem item = resolvePath(owner, itemPath);
-                    modifyInPlace(owner, item, newName, code, description, isFolder);
+                    TypeDescription type = typeSpec == null || typeSpec.isBlank() ? null
+                            : new MetadataWriteGateway().typeDescriptionFor(tx, typeSpec, version, false);
+                    modifyInPlace(owner, item, newName, code, description, isFolder, type);
                     return true;
                 }
             });
@@ -712,7 +715,7 @@ public final class PredefinedGateway {
      * the gate then refuses code/description changes EDT marks non-editable.
      */
     static ModifyResult planModify(IBmTransaction tx, String ownerFqn, String itemPath, String newName,
-            String code, String description, Boolean isFolder) {
+            String code, String description, Boolean isFolder, String typeSpec, Version version) {
         ModifyResult r = new ModifyResult();
         r.ownerFqn = GatewaySupport.normalizeOwnerFqn(ownerFqn);
         EObject owner = tx.getTopObjectByFqn(r.ownerFqn);
@@ -801,6 +804,51 @@ public final class PredefinedGateway {
             r.message = "description exceeds the owner's description length " + descriptionLength;
             return r;
         }
+        // CoCT value type: non-empty, contained in the owner type, editability-gated. Containment
+        // runs before the gate so a bad type is reported as such (house availability-first pattern).
+        TypeDescription type = null;
+        if (typeSpec != null) {
+            if (typeSpec.isBlank()) {
+                r.message = "type cannot be cleared: pass a non-empty type";
+                return r;
+            }
+            if (!(owner instanceof ChartOfCharacteristicTypes)) {
+                r.message = "type is only supported for ChartOfCharacteristicTypes items";
+                return r;
+            }
+            if (PredefinedItemUtil.isPredefinedItemFolder(item) && !Boolean.FALSE.equals(isFolder)) {
+                r.message = "type is not applicable to folders";
+                return r;
+            }
+            try {
+                type = new MetadataWriteGateway().typeDescriptionFor(tx, typeSpec, version, false);
+            } catch (RuntimeException unresolvable) {
+                r.message = "type does not resolve: " + GatewaySupport.describeCause(unresolvable);
+                return r;
+            }
+            if (type == null) {
+                r.message = "type is not parseable: \"" + typeSpec + "\"";
+                return r;
+            }
+            String containment = typeContainmentError(type, ((ChartOfCharacteristicTypes) owner).getType());
+            if (containment != null) {
+                r.message = containment;
+                return r;
+            }
+            if (!PredefinedItemUtil.canTypeDescriptionEdit(item)) {
+                r.message = "type is not editable on this item (adopted or support-protected)";
+                return r;
+            }
+        }
+        if (Boolean.FALSE.equals(isFolder) && PredefinedItemUtil.isPredefinedItemFolder(item)
+                && owner instanceof ChartOfCharacteristicTypes) {
+            TypeDescription finalType = type != null ? type
+                    : ((ChartOfCharacteristicTypesPredefinedItem) item).getType();
+            if (finalType == null || McoreUtil.flatTypes(finalType).isEmpty()) {
+                r.message = "converting a folder to an item requires a non-empty type";
+                return r;
+            }
+        }
         r.ok = true;
         List<String> changes = new ArrayList<>();
         if (newName != null) {
@@ -815,6 +863,9 @@ public final class PredefinedGateway {
         if (isFolder != null) {
             changes.add("isFolder -> " + isFolder);
         }
+        if (typeSpec != null) {
+            changes.add("type -> " + GatewaySupport.renderType(type));
+        }
         r.plan = "Modify predefined item " + r.itemPath + " of " + r.ownerFqn
                 + (changes.isEmpty() ? " (nothing requested)" : ": " + String.join(", ", changes));
         r.properties.put("id", item.getId() == null ? null : item.getId().toString());
@@ -824,6 +875,9 @@ public final class PredefinedGateway {
         r.properties.put("code", normalizedCode);
         r.properties.put("description", description);
         r.properties.put("isFolder", isFolder);
+        r.properties.put("currentType", item instanceof ChartOfCharacteristicTypesPredefinedItem c
+                ? GatewaySupport.renderType(c.getType()) : null);
+        r.properties.put("type", GatewaySupport.renderType(type));
         return r;
     }
 
@@ -832,7 +886,7 @@ public final class PredefinedGateway {
      * untouched; codes go through {@code normalizeCode} + {@code mapStringToValue} exactly as on add.
      */
     static void modifyInPlace(EObject owner, PredefinedItem item, String newName, String code,
-            String description, Boolean isFolder) {
+            String description, Boolean isFolder, TypeDescription type) {
         if (newName != null) {
             item.setName(newName);
         }
@@ -851,6 +905,12 @@ public final class PredefinedGateway {
                     PredefinedItemUtil.isNumberCode(dbOwner), PredefinedItemUtil.getCodeLength(dbOwner), code);
             Object mapped = PredefinedItemUtil.mapStringToValue(normalized, dbOwner);
             item.eSet(PredefinedItemUtil.getPredefinedItemCodeFeature(item), mapped);
+        }
+        if (type != null) {
+            EStructuralFeature typeFeature = item.eClass().getEStructuralFeature("type");
+            if (typeFeature != null) {
+                item.eSet(typeFeature, type);
+            }
         }
     }
 

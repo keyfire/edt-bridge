@@ -26,7 +26,9 @@ import com.google.gson.JsonObject;
  * MCP tool: edt_modify_predefined - WRITE. Modifies a predefined item in place, addressed by
  * ownerFqn + itemPath (the slash path edt_predefined / edt_add_predefined return). Omitted
  * parameters keep their current values; the item's id UUID never changes. Fields EDT marks
- * non-editable (adopted/support-protected state) are refused with the field named. Dry-run by
+ * non-editable (adopted/support-protected state) are refused with the field named. The CoCT value
+ * type is editable too: it must be contained in the owner's characteristic type and cannot be
+ * cleared. Dry-run by
  * default; apply=true writes and forces the owner's Predefined.xml export. Requires a configured
  * token; the caller must verify edt_support_status EDITABLE before apply.
  */
@@ -57,6 +59,10 @@ public final class ModifyPredefinedTool {
         props.add("description", strProp("Optional new description; omit to keep the current one"));
         props.add("isFolder", boolProp("Optional folder flag change; omit to keep the current one. "
                 + "true requires a folders-and-items hierarchy."));
+        props.add("type", strProp("ChartOfCharacteristicTypes items only: the new characteristic value type, "
+                + "e.g. Строка(10), Число(15,2), СправочникСсылка.Items; omit to keep the current one. Must be "
+                + "contained in the owner's characteristic type (an empty owner type accepts any); cannot be "
+                + "cleared; refused on folders and on items whose type EDT marks non-editable."));
         props.add("apply", boolProp("false (default) = dry-run: validate + return the plan, write nothing. "
                 + "true = perform the write (set the fields in place and serialize Predefined.xml). Verify "
                 + "edt_support_status EDITABLE first."));
@@ -77,14 +83,16 @@ public final class ModifyPredefinedTool {
                 "WRITE: modify a predefined item in place, addressed by ownerFqn + itemPath (slash path incl. "
                 + "the item name, as returned by edt_predefined / edt_add_predefined). Omitted params keep "
                 + "current values; the item id never changes. Fields EDT marks non-editable "
-                + "(adopted/support-protected) are refused. Dry-run by default; apply=true writes and serializes "
+                + "(adopted/support-protected) are refused. type edits the ChartOfCharacteristicTypes value type "
+                + "(contained in the owner's characteristic type, never cleared). Dry-run by default; apply=true writes and serializes "
                 + "Predefined.xml. Requires a configured token; verify edt_support_status EDITABLE before any "
                 + "apply. Add items with edt_add_predefined.");
         t.addProperty("descriptionRu",
                 "ЗАПИСЬ: изменить предопределенный элемент на месте по ownerFqn + itemPath (путь через слэш "
                 + "включая имя элемента, как возвращают edt_predefined / edt_add_predefined). Пропущенные "
                 + "параметры сохраняют текущие значения; id элемента не меняется. Поля, недоступные для правки "
-                + "по мнению EDT (принятые/защищенные поддержкой), отклоняются. По умолчанию пробный запуск; "
+                + "по мнению EDT (принятые/защищенные поддержкой), отклоняются. type меняет тип значения элемента "
+                + "ПланаВидовХарактеристик (входит в тип характеристики владельца, не очищается). По умолчанию пробный запуск; "
                 + "apply=true записывает и сериализует Predefined.xml. Требуется настроенный токен; перед apply "
                 + "проверить edt_support_status = EDITABLE. Добавление - edt_add_predefined.");
         t.add("inputSchema", schema);
@@ -103,7 +111,8 @@ public final class ModifyPredefinedTool {
         boolean apply = args.has("apply") && !args.get("apply").isJsonNull() && args.get("apply").getAsBoolean();
         try {
             PredefinedGateway.ModifyResult res = gateway.modifyPredefined(project, ownerFqn, itemPath,
-                    getStr(args, "newName"), getStr(args, "code"), getStr(args, "description"), isFolder, apply);
+                    getStr(args, "newName"), getStr(args, "code"), getStr(args, "description"), isFolder,
+                    getStr(args, "type"), apply);
             JsonObject o = new JsonObject();
             o.addProperty("ok", res.ok);
             o.addProperty("applied", res.applied);
