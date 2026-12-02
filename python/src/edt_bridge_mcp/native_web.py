@@ -12,6 +12,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
+from . import highlights as form_highlights
+
 
 ENV_HTTPD = "EDT_BRIDGE_TEST_WEB_HTTPD"
 TEST_PORT = 1538
@@ -82,13 +84,70 @@ tag => {
 """
 
 
+# Shared helpers to locate the target form and collect its DOM elements in the 1C web client.
+_TARGET_HELPERS_JS = r"""
+    const clean = text => String(text || "").replace(/\s+/g, " ").trim();
+    const shown = node => {
+        if (!node || !node.isConnected) return false;
+        const style = getComputedStyle(node);
+        return style.display !== "none" && style.visibility === "visible" && node.getClientRects().length > 0;
+    };
+    const windowTitle = node => {
+        for (let scope = node; scope; scope = scope.parentElement) {
+            const caption = scope.querySelector("[id$=headerTopLine_title]");
+            if (caption) {
+                return caption.getAttribute("title") || caption.parentElement.dataset.title || caption.innerText;
+            }
+        }
+        return "";
+    };
+    const findTarget = wanted => {
+        const forms = [...document.querySelectorAll("[id^=form][id$=_mainGroup]")].filter(shown).map(group => {
+            const floating = group.closest("[id^=ps][id$=win]");
+            return {group, floating, prefix: group.id.slice(0, -"mainGroup".length), title: windowTitle(group),
+                    z: floating ? Number(getComputedStyle(floating).zIndex) || 0 : -1,
+                    area: floating ? floating.querySelector("[id$=formContent]") || floating : group};
+        });
+        if (!forms.length) return null;
+        // The title of a modified object ends with an asterisk that the test manager does not report.
+        const normal = text => clean(text).replace(/\s*\*$/, "").toLowerCase();
+        const named = forms.filter(form => wanted && normal(form.title) === normal(wanted));
+        const target = named.length === 1 ? named[0] : [...forms].sort((a, b) => b.z - a.z)[0];
+        return {target, forms, matchedTitle: named.length === 1};
+    };
+    // The parts of one item: form3_Number is the item, form3_Number_div its frame, form3_Number_i0 its input,
+    // form3_Number#title_text its title, form3_Number_CB a button of the input.
+    const part = /^(.*?)(#.*|_div|_i[0-9]+|_DLB|_CB|_OB|_CLR|_container|_right|_search|_col_[0-9]+|_cmd_[0-9_]+)$/;
+    // Not items of the form layout: the entries of submenus and context menus, the editors of table columns.
+    const service = /^(popup_|allActions)|_(all_)?sub(_submenu)?$|_submenu$|_preloader$/;
+    const collectElements = target => {
+        const items = new Map();
+        const pages = new Map();
+        for (const node of target.area.querySelectorAll("[id]")) {
+            if (node.id.startsWith("thpage_" + target.prefix)) {
+                pages.set(node.id.slice(("thpage_" + target.prefix).length), node);
+                continue;
+            }
+            if (!node.id.startsWith(target.prefix)) continue;
+            const id = node.id.slice(target.prefix.length);
+            const match = part.exec(id);
+            const name = match ? match[1] : id;
+            if (!name || name.startsWith("$") || name === "mainGroup" || service.test(name)) continue;
+            if (node.parentElement.closest(".grid, [id$=_submenu], .submenu")) continue;
+            if (!items.has(name)) items.set(name, {});
+            items.get(name)[match ? match[2] : ""] = node;
+        }
+        return {items, pages};
+    };
+"""
+
 # The form as text for a model without vision. The web client names the parts of an item by suffixes of
 # its id: form3_Number is the item, form3_Number_i0 its input, form3_Number#title_text its title. Some
 # captions are drawn from data attributes by CSS, so innerText misses them: window titles and page tabs
 # are read from those attributes.
 _LAYOUT = r"""
 ({title: wanted, maxItems, maxRows, maxColumns, maxValueLength, maxRawLength, sheetNames = []}) => {
-    const clean = text => String(text || "").replace(/\s+/g, " ").trim();
+""" + _TARGET_HELPERS_JS + r"""
     let rawLength = 0, rawTruncated = false;
     const readText = text => {
         const value = String(text ?? "");
@@ -99,11 +158,6 @@ _LAYOUT = r"""
         rawLength += value.length;
         return value;
     };
-    const shown = node => {
-        if (!node || !node.isConnected) return false;
-        const style = getComputedStyle(node);
-        return style.display !== "none" && style.visibility === "visible" && node.getClientRects().length > 0;
-    };
     const rect = node => {
         const box = node.getBoundingClientRect();
         return [box.left, box.top, box.width, box.height];
@@ -112,27 +166,10 @@ _LAYOUT = r"""
                                                 || node.scrollHeight > node.clientHeight + 1);
     const selected = node => Boolean(node) && (node.classList.contains("select") || node.classList.contains("checked")
                                                || node.getAttribute("aria-checked") === "true");
-    const windowTitle = node => {
-        for (let scope = node; scope; scope = scope.parentElement) {
-            const caption = scope.querySelector("[id$=headerTopLine_title]");
-            if (caption) {
-                return caption.getAttribute("title") || caption.parentElement.dataset.title || caption.innerText;
-            }
-        }
-        return "";
-    };
     // Every form on the screen: the one in the main window and those in the floating windows over it.
-    const forms = [...document.querySelectorAll("[id^=form][id$=_mainGroup]")].filter(shown).map(group => {
-        const floating = group.closest("[id^=ps][id$=win]");
-        return {group, floating, prefix: group.id.slice(0, -"mainGroup".length), title: windowTitle(group),
-                z: floating ? Number(getComputedStyle(floating).zIndex) || 0 : -1,
-                area: floating ? floating.querySelector("[id$=formContent]") || floating : group};
-    });
-    if (!forms.length) return null;
-    // The title of a modified object ends with an asterisk that the test manager does not report.
-    const normal = text => clean(text).replace(/\s*\*$/, "").toLowerCase();
-    const named = forms.filter(form => wanted && normal(form.title) === normal(wanted));
-    const target = named.length === 1 ? named[0] : [...forms].sort((a, b) => b.z - a.z)[0];
+    const found = findTarget(wanted);
+    if (!found) return null;
+    const {target, forms, matchedTitle} = found;
     const origin = rect(target.group);
     const view = rect(target.area);
     // The share of a box inside the window and its scrolled containers: an item can lie in the form and still
@@ -157,27 +194,7 @@ _LAYOUT = r"""
         const [left, top, width, height] = rect(node);
         return `${Math.round(left - origin[0])},${Math.round(top - origin[1])} ${Math.round(width)}x${Math.round(height)}`;
     };
-    // The parts of one item: form3_Number is the item, form3_Number_div its frame, form3_Number_i0 its input,
-    // form3_Number#title_text its title, form3_Number_CB a button of the input.
-    const part = /^(.*?)(#.*|_div|_i[0-9]+|_DLB|_CB|_OB|_CLR|_container|_right|_search|_col_[0-9]+|_cmd_[0-9_]+)$/;
-    // Not items of the form layout: the entries of submenus and context menus, the editors of table columns.
-    const service = /^(popup_|allActions)|_(all_)?sub(_submenu)?$|_submenu$|_preloader$/;
-    const items = new Map();
-    const pages = new Map();
-    for (const node of target.area.querySelectorAll("[id]")) {
-        if (node.id.startsWith("thpage_" + target.prefix)) {
-            pages.set(node.id.slice(("thpage_" + target.prefix).length), node);
-            continue;
-        }
-        if (!node.id.startsWith(target.prefix)) continue;
-        const id = node.id.slice(target.prefix.length);
-        const match = part.exec(id);
-        const name = match ? match[1] : id;
-        if (!name || name.startsWith("$") || name === "mainGroup" || service.test(name)) continue;
-        if (node.parentElement.closest(".grid, [id$=_submenu], .submenu")) continue;
-        if (!items.has(name)) items.set(name, {});
-        items.get(name)[match ? match[2] : ""] = node;
-    }
+    const {items, pages} = collectElements(target);
     const lines = [], hidden = [], tables = [];
     let truncated = false;
     const describe = (name, kind, title, value, box, extra, options = []) => {
@@ -240,7 +257,7 @@ _LAYOUT = r"""
         const press = has("press") ? main : main && main.querySelector(":scope > a.press");
         let title = caption && shown(caption) ? caption.innerText : "";
         let kind, value = "", extra = [], options = [];
-        if (named.length === 1 && sheetNames.includes(name)) {
+        if (matchedTitle && sheetNames.includes(name)) {
             kind = "spreadsheet";
         } else if (input || has("field")) {
             kind = "input";
@@ -304,7 +321,7 @@ _LAYOUT = r"""
     const messages = shown(panel) ? [...panel.querySelectorAll(".gridBody .gridLine")].filter(shown)
         .map(line => line.innerText).filter(Boolean) : [];
     const limited = values => values.slice(0, maxRows).map(readText);
-    return {title: readText(target.title), matchedTitle: named.length === 1, prefix: target.prefix,
+    return {title: readText(target.title), matchedTitle, prefix: target.prefix,
             size: `${Math.round(origin[2])}x${Math.round(origin[3])}`, items: lines, tables, hidden,
             messages: limited(messages), over: limited(over), others: limited(others),
             truncated: truncated || rawTruncated || [messages, over, others].some(values => values.length > maxRows)};
@@ -808,10 +825,96 @@ def read_form(page, flt, title, *, sheets=(), table_columns=None, panel_messages
     return form_text(raw, flt, sheets=sheets, table_columns=table_columns, clips=clips)
 
 
-def capture(page, output, flt, deadline):
+_HIGHLIGHT_OVERLAY_ID = "edt-bridge-highlights-overlay"
+_REMOVE_HIGHLIGHTS = f'() => {{ const el = document.getElementById("{_HIGHLIGHT_OVERLAY_ID}"); if (el) el.remove(); }}'
+_HIGHLIGHT_WEB = r"""
+({specs, title: wanted}) => {
+""" + _TARGET_HELPERS_JS + form_highlights.OVERLAY_HELPER_JS + r"""
+    const old = document.getElementById("edt-bridge-highlights-overlay");
+    if (old) old.remove();
+    const found = findTarget(wanted);
+    if (!found) {
+        return {matched: [], missing: specs.map(s => s.item), otherPage: []};
+    }
+    const {target} = found;
+    const {items, pages} = collectElements(target);
+    const hiddenPageDivs = [];
+    for (const pageName of pages.keys()) {
+        const content = document.getElementById(target.prefix + pageName + "_div");
+        if (content && !shown(content)) hiddenPageDivs.push(content);
+    }
+    const resolveNode = name => {
+        if (pages.has(name)) {
+            const header = pages.get(name);
+            const content = document.getElementById(target.prefix + name + "_div");
+            if (shown(header)) return {box: header, onOtherPage: false};
+            if (shown(content)) return {box: content, onOtherPage: false};
+            return {box: null, onOtherPage: Boolean(content)};
+        }
+        const parts = items.get(name);
+        if (parts) {
+            const main = parts[""] || parts["#text"] || parts["#image"];
+            const input = parts["_i0"];
+            let box = [main, parts["_div"], parts["#text_div"], parts["#image_div"], input].find(shown);
+            if (main && main.classList.contains("grid")) {
+                const grid = document.getElementById("grid_" + target.prefix + name);
+                if (shown(grid)) box = grid;
+            }
+            if (box && box.getBoundingClientRect().width && box.getBoundingClientRect().height) {
+                return {box, onOtherPage: false};
+            }
+            const probe = parts["_div"] || main || parts["#text_div"] || parts["#image_div"] || input;
+            const onOtherPage = Boolean(probe && hiddenPageDivs.some(div => div.contains(probe)));
+            return {box: null, onOtherPage};
+        }
+        const msgMatch = /^(?:\$?message):(\d+)$/.exec(name);
+        if (msgMatch) {
+            const panel = document.getElementById((target.floating ? target.floating.id.slice(0, -3) : "") + "messageCell");
+            if (shown(panel)) {
+                const lines = [...panel.querySelectorAll(".gridBody .gridLine")].filter(shown);
+                const line = lines[Number(msgMatch[1])];
+                if (line) return {box: line, onOtherPage: false};
+            }
+        }
+        return {box: null, onOtherPage: false};
+    };
+    const container = document.createElement("div");
+    container.id = "edt-bridge-highlights-overlay";
+    container.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483647;";
+    document.body.appendChild(container);
+    const matched = [], missing = [], otherPage = [];
+    for (const spec of specs) {
+        const resolved = resolveNode(spec.item);
+        if (!resolved.box) {
+            missing.push(spec.item);
+            if (resolved.onOtherPage) otherPage.push(spec.item);
+            continue;
+        }
+        const rect = resolved.box.getBoundingClientRect();
+        const pad = spec.padding ?? 4;
+        const left = Math.max(0, rect.left - pad);
+        const top = Math.max(0, rect.top - pad);
+        const right = Math.min(innerWidth, rect.right + pad);
+        const bottom = Math.min(innerHeight, rect.bottom + pad);
+        const bounds = {
+            x: Math.round(left),
+            y: Math.round(top),
+            width: Math.max(1, Math.round(right - left)),
+            height: Math.max(1, Math.round(bottom - top)),
+        };
+        appendHighlightBox(container, bounds, spec);
+        matched.push({item: spec.item, bounds});
+    }
+    return {matched, missing, otherPage};
+}
+"""
+
+
+def capture(page, output, flt, deadline, *, highlights=None, title=""):
     """Save the Chromium capture: with the field masks applied when the personal data filter is on."""
     from playwright.sync_api import Error
 
+    highlight_raw = None
     try:
         _freeze(page)
         options = {"animations": "disabled", "caret": "hide", "timeout": _milliseconds(deadline)}
@@ -821,9 +924,24 @@ def capture(page, output, flt, deadline):
                 raise WebError("screenshot_failed", "No visible DOM content was available for filtering.")
             masked = [page.locator(f'[{_TAG}~="{index}"]') for index in mask_indexes(rows, flt)]
             options.update(mask=masked, mask_color="#202020", style=_MASK_STYLE)
-        png = page.screenshot(**options)
+        if highlights is not None:
+            highlight_raw = page.evaluate(_HIGHLIGHT_WEB, {"specs": highlights, "title": title or ""})
+        try:
+            png = page.screenshot(**options)
+        finally:
+            if highlights is not None:
+                try:
+                    page.evaluate(_REMOVE_HIGHLIGHTS)
+                except Error:
+                    pass
     except Error as error:
         raise WebError("screenshot_failed", "Chromium could not capture the masked DOM.") from error
     destination = output / "screenshot.png"
     destination.write_bytes(png)
-    return {"screenshot": str(destination), "screenshotMasked": flt.active}
+    result = {"screenshot": str(destination), "screenshotMasked": flt.active}
+    if highlights is not None:
+        summary, warnings = form_highlights.summarize(highlight_raw)
+        result["highlights"] = summary
+        if warnings:
+            result["warnings"] = warnings
+    return result

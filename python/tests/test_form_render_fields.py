@@ -86,7 +86,7 @@ def test_v85_only_fits_vertical_cards_with_width_limited_fields():
 
     html = build(model).html
     assert html.count('class="card fixed fit-fields"') == 1
-    assert '<div class="card fixed fit-fields"><div class="col">' in html
+    assert '<div class="card fixed fit-fields" data-form-item="Compact"><div class="col">' in html
     assert 'class="card stretch"' in html
 
     taxi = build(model, interface="taxi").html
