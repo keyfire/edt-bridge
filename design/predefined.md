@@ -345,3 +345,43 @@ Verdict: implement with changes, no redesign. Applied:
 - Add result reports `itemPath` (round-trips into modify), not a pseudo-FQN label.
 - `truncated` flag asserted offline via the Proxy fixture style; `ModifyResult` gains `ownerType`;
   changelog PR-link step (`scripts/changelog-link.py`) added to the docs task.
+## Implementation state (offline execution, 2026-12-02)
+
+Tasks 1–5 of the plan landed on `feat/predefined-data-tools`: `PredefinedGateway`
+(read/add/modify), the three registered tools, regenerated catalog (105 tools), docs rows and
+changelog EN/RU. SDK regression: `tests/sdk/.../PredefinedGatewayTest.java` (14 tests) plus the
+existing gateway suites, core suite and the full wrapper suite green.
+
+Task 6 (live verification) was NOT run: the only EDT installed on the execution machine is
+2025.2.5+2, while the codebase compiles against a newer EDT API (the whole-bundle build fails on
+pre-existing gateways). By explicit decision the work proceeded with a reduced offline gate
+(subset compile against the 2025.2.5 pool with the released 0.59.0 jar as binary base). The live
+checklist below remains open for a machine with the matching EDT.
+
+### EDT semantics probed offline (2025.2.5 pool, black-box)
+
+- `normalizeCode(boolean, boolean, int, String)` = `(isFixedStringCode, isNumberCode, length, code)`.
+  Fixed-string codes are space-padded to length; number codes are NOT zero-padded in the model;
+  overlength input is never truncated.
+- Catalog EMF defaults: `codeType=NUMBER`, `codeAllowedLength=FIXED`, `checkUnique=false`.
+- `findPredefinedItemByName` is top-level-only and case-sensitive — the gateway scans
+  `getPredefinedChildItems` with `equalsIgnoreCase` for sibling checks instead.
+- `canCodeEdit` offline is true only for STRING+VARIABLE code owners; `canDescriptionEdit` equals
+  `descriptionLength > 0`. The live adopted/support-protected behavior still needs the live pin.
+- `generatePredefinedItemUniqueCode` returns `""` offline in all probed cases; its live uniqueness
+  semantics are unverified.
+- `typeDescriptionFor`: reference specs resolve offline via the transaction; platform types
+  (`Строка(N)` etc.) need the live `IEObjectProvider` registry.
+
+### Open live checklist (Task 6)
+
+1. Build against the matching EDT pool; sole jar in `dropins/`; headless restart; version check.
+2. `edt_predefined` on existing items; exercise `limit`/`truncated`.
+3. `edt_add_predefined` `apply=false` → plan; `apply=true` → item in model AND `Predefined.xml`
+   on disk; confirm the WARNING wording path when export is not accepted (RF5).
+4. Add/modify for ChartOfCharacteristicTypes (with `type`, including platform types),
+   ChartOfAccounts, ChartOfCalculationTypes; pin `mapStringToValue` return handling and
+   number-code normalization live (RF2); cross-check `isAddEnabledForSelectedPredefinedItem`
+   against the deterministic rules and record any divergence here.
+5. `edt_modify_predefined` preserves `id` live; adopted-object refusal behaves (RF3);
+   `generatePredefinedItemUniqueCode` produces unique codes live.
