@@ -13,6 +13,18 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
+## 2026-12-02 – 0.60.0
+
+### Added
+
+- `edt_form_render` and `edt_test_form` (`webClient=true`) now accept `highlights` to draw
+  non-shifting rectangular frames around named form elements on screenshots and return matched
+  coordinates and missing items. Rendered form HTML annotates elements with `data-form-item` and
+  messages with `data-form-message`, and `data.messages[]` accepts an optional `name`.
+- `data.messages[]` in `edt_form_render` now accepts an optional `title` to draw a two-line
+  important-message banner with a larger heading above the body text and a proportional icon in both
+  "Version 8.5" and Taxi. Messages without `title` keep the compact single-line layout.
+
 ## 2026-12-01 – 0.59.1
 
 ### Fixed
