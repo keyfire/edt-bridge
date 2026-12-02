@@ -241,7 +241,7 @@ public final class PredefinedGateway {
                 return r;
             }
             if (!apply) {
-                r.message = r.plan + " – dry-run: nothing written";
+                r.message = dryRunMessage(r.ok, r.plan, r.message);
                 return r;
             }
             // Stage 2 - apply: re-validate inside the write transaction, then create and attach.
@@ -331,6 +331,11 @@ public final class PredefinedGateway {
             }
             if (PredefinedItemUtil.isPredefinedItemFolder(parentItem) && !foldersAndItems) {
                 r.message = "parent is a folder but the " + r.ownerType + " hierarchy does not allow folders";
+                return r;
+            }
+            if (foldersAndItems && !PredefinedItemUtil.isPredefinedItemFolder(parentItem)) {
+                r.message = "parent is not a folder: the " + r.ownerType
+                        + " hierarchy attaches items to folders only";
                 return r;
             }
             parentPath = pathOf(owner, parentItem);
@@ -511,7 +516,9 @@ public final class PredefinedGateway {
             item.eSet(folderFeature, isFolder);
         }
         BasicDbObject dbOwner = (BasicDbObject) owner;
-        String codeString = code != null ? code : PredefinedItemUtil.generatePredefinedItemUniqueCode(dbOwner);
+        // Blank means omitted, exactly as the plan stage treats it: auto-generate, never store "".
+        String codeString = code != null && !code.isBlank() ? code
+                : PredefinedItemUtil.generatePredefinedItemUniqueCode(dbOwner);
         if (codeString != null) {
             String normalized = PredefinedItemUtil.normalizeCode(PredefinedItemUtil.isFixedStringCode(dbOwner),
                     PredefinedItemUtil.isNumberCode(dbOwner), PredefinedItemUtil.getCodeLength(dbOwner), codeString);
@@ -566,7 +573,7 @@ public final class PredefinedGateway {
                 return r;
             }
             if (!apply) {
-                r.message = r.plan + " – dry-run: nothing written";
+                r.message = dryRunMessage(r.ok, r.plan, r.message);
                 return r;
             }
             // Stage 2 - apply: re-resolve by path, re-check, set in place.
@@ -692,6 +699,11 @@ public final class PredefinedGateway {
             r.message = "isFolder=true rejected: the " + r.ownerType + " hierarchy does not allow folders";
             return r;
         }
+        if (Boolean.FALSE.equals(isFolder) && PredefinedItemUtil.isPredefinedItemFolder(item)
+                && !PredefinedItemUtil.getPredefinedChildItems(item).isEmpty()) {
+            r.message = "isFolder=false rejected: the folder still has children";
+            return r;
+        }
         int descriptionLength = PredefinedItemUtil.getDescriptionLength(dbOwner);
         if (description != null && descriptionLength > 0 && description.length() > descriptionLength) {
             r.message = "description exceeds the owner's description length " + descriptionLength;
@@ -741,7 +753,7 @@ public final class PredefinedGateway {
                 item.eSet(folderFeature, isFolder);
             }
         }
-        if (code != null) {
+        if (code != null && !code.isBlank()) {
             BasicDbObject dbOwner = (BasicDbObject) owner;
             String normalized = PredefinedItemUtil.normalizeCode(PredefinedItemUtil.isFixedStringCode(dbOwner),
                     PredefinedItemUtil.isNumberCode(dbOwner), PredefinedItemUtil.getCodeLength(dbOwner), code);
@@ -784,6 +796,14 @@ public final class PredefinedGateway {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    /**
+     * The dry-run message: the plan on success, the validation failure untouched otherwise.
+     * Overwriting a failed plan's message would destroy the explanation the caller needs.
+     */
+    static String dryRunMessage(boolean ok, String plan, String message) {
+        return ok ? plan + " – dry-run: nothing written" : message;
     }
 
     private static IBmModel model(String projectName) {
