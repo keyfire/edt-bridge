@@ -1519,7 +1519,7 @@
           },
           "engine": {
             "type": "string",
-            "description": "edt (default here): EDT's form editor preview. model: also return the client view model of the form (EDT's layout with titles in the configuration language), which the edt-bridge-mcp wrapper draws in the look of the 1C client. client: drawn by the wrapper only"
+            "description": "edt (default here): EDT's form editor preview. model: return the client view model built directly from the BM form model without EDT's native renderer or display server, which the edt-bridge-mcp wrapper draws in the look of the 1C client. client: drawn by the wrapper only"
           }
         },
         "required": [
@@ -5401,5 +5401,5 @@
       ]
     }
   ],
-  "version": "0.62.1"
+  "version": "0.63.0"
 }
