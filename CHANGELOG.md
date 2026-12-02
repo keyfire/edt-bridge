@@ -55,11 +55,14 @@ to the code and the reasoning behind it.
   descriptions explain both defaults.
 - `edt_predefined` reads the predefined items of a catalog or chart (`Catalog`,
   `ChartOfCharacteristicTypes`, `ChartOfAccounts`, `ChartOfCalculationTypes`) as a tree of slash
-  paths with code, description, folder flag and id UUID. `limit` caps the output;
-  `total`/`truncated` report the cut. ([#123](https://github.com/keyfire/edt-bridge/pull/123))
+  paths with code, description, folder flag, id UUID and, for `ChartOfCharacteristicTypes` items,
+  the value type; a `ChartOfCharacteristicTypes` owner also returns its own `characteristicType`.
+  `limit` caps the output; `total`/`truncated` report the cut. ([#123](https://github.com/keyfire/edt-bridge/pull/123))
 - `edt_add_predefined` and `edt_modify_predefined` add and change predefined items through EDT's
   own model API: sibling name checks, tree-wide code uniqueness, EDT code normalization, folder
-  placement rules and the `ChartOfCharacteristicTypes` value type. Modify preserves the item id
+  placement rules and the `ChartOfCharacteristicTypes` value type – required on add, editable on
+  modify, and checked for containment in the owner's characteristic type before any write (an
+  empty owner type accepts any). Modify preserves the item id
   and refuses fields EDT marks non-editable. Both are dry-run by default; `apply=true` writes
   and serializes `Predefined.xml`. ([#123](https://github.com/keyfire/edt-bridge/pull/123))
 - `edt_form_render` and `edt_test_form` (`webClient=true`) now accept `highlights` to draw
