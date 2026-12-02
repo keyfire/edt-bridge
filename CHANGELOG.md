@@ -13,24 +13,24 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
-## Unreleased
+## 2026-12-02 – 0.60.0, 0.61.0
 
 ### Added
 
+- `edt_add_form_item` now warns on both dry-run and apply when adding a button to a table command
+  bar whose command still has `currentRowUse=Auto` (pointing to `DontUse` for table-wide actions),
+  or to a command bar without explicit `buttonImportance` and `defaultButton=true` (warning about
+  first-button highlighting in Version 8.5). `currentRowUse` and `buttonImportance` schema
+  descriptions explain both defaults.
 - `edt_predefined` reads the predefined items of a catalog or chart (`Catalog`,
   `ChartOfCharacteristicTypes`, `ChartOfAccounts`, `ChartOfCalculationTypes`) as a tree of slash
   paths with code, description, folder flag and id UUID. `limit` caps the output;
-  `total`/`truncated` report the cut.
+  `total`/`truncated` report the cut. ([#123](https://github.com/keyfire/edt-bridge/pull/123))
 - `edt_add_predefined` and `edt_modify_predefined` add and change predefined items through EDT's
   own model API: sibling name checks, tree-wide code uniqueness, EDT code normalization, folder
   placement rules and the `ChartOfCharacteristicTypes` value type. Modify preserves the item id
   and refuses fields EDT marks non-editable. Both are dry-run by default; `apply=true` writes
-  and serializes `Predefined.xml`.
-
-## 2026-12-02 – 0.60.0
-
-### Added
-
+  and serializes `Predefined.xml`. ([#123](https://github.com/keyfire/edt-bridge/pull/123))
 - `edt_form_render` and `edt_test_form` (`webClient=true`) now accept `highlights` to draw
   non-shifting rectangular frames around named form elements on screenshots and return matched
   coordinates and missing items. Rendered form HTML annotates elements with `data-form-item` and
