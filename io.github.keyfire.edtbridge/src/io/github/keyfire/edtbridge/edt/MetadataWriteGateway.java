@@ -1726,22 +1726,11 @@ public final class MetadataWriteGateway {
     // ---- Metadata write, Phase 2: create a top metadata object --------------------------
 
     /**
-     * Normalize the class prefix of a top-object FQN from a Russian metadata kind
-     * (Справочник, Документ, ...) to the English MdClass name (Catalog, Document, ...)
-     * expected by {@code getTopObjectByFqn}. The object NAME (which may be Cyrillic)
-     * is left untouched. FQNs that already use an English prefix, or whose head is
-     * unknown, are returned unchanged.
+     * Normalize the class prefix of a top-object FQN — delegates to
+     * {@link GatewaySupport#normalizeOwnerFqn}.
      */
     private static String normalizeOwnerFqn(String fqn) {
-        if (fqn == null) {
-            return null;
-        }
-        int dot = fqn.indexOf('.');
-        if (dot <= 0) {
-            return fqn;
-        }
-        String en = io.github.keyfire.edtbridge.core.MetadataObjectTypes.resolve(fqn.substring(0, dot));
-        return en == null ? fqn : en + fqn.substring(dot);
+        return GatewaySupport.normalizeOwnerFqn(fqn);
     }
 
     /** Result of {@link #createObject}. */
@@ -3168,8 +3157,8 @@ public final class MetadataWriteGateway {
         List<ParsedType> composite;   // non-null for a composite type: its individual parts (other fields unused)
     }
 
-    /** Legal 1C identifier: a Unicode letter or underscore, then letters/digits/underscores (no spaces). */
-    private static final Pattern IDENT = Pattern.compile("^[\\p{L}_][\\p{L}\\p{N}_]*$");
+    /** Legal 1C identifier — the shared pattern, see {@link GatewaySupport#IDENT}. */
+    private static final Pattern IDENT = GatewaySupport.IDENT;
     private static final Pattern STRING_Q = Pattern.compile("(?i)^Строка\\s*\\(\\s*(\\d+)\\s*\\)$");
     private static final Pattern NUMBER_Q = Pattern.compile("(?i)^Число\\s*\\(\\s*(\\d+)\\s*(?:,\\s*(\\d+)\\s*)?\\)$");
     /** Reference type prefix (Russian, lower-cased) → EDT metadata-class FQN prefix. All produce MD_REF_TYPE. */

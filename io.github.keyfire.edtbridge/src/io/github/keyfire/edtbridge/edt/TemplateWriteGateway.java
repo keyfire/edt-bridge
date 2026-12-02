@@ -71,7 +71,7 @@ import com._1c.g5.wiring.ServiceAccess;
  */
 public final class TemplateWriteGateway {
 
-    private static final Pattern IDENT = Pattern.compile("^[\\p{L}_][\\p{L}\\p{N}_]*$");
+    private static final Pattern IDENT = GatewaySupport.IDENT;
     private static final String MAIN_SCHEMA = "mainDataCompositionSchema";
 
     public static final class AddTemplateResult {

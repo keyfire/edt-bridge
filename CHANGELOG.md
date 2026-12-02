@@ -13,6 +13,20 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
+## Unreleased
+
+### Added
+
+- `edt_predefined` reads the predefined items of a catalog or chart (`Catalog`,
+  `ChartOfCharacteristicTypes`, `ChartOfAccounts`, `ChartOfCalculationTypes`) as a tree of slash
+  paths with code, description, folder flag and id UUID. `limit` caps the output;
+  `total`/`truncated` report the cut.
+- `edt_add_predefined` and `edt_modify_predefined` add and change predefined items through EDT's
+  own model API: sibling name checks, tree-wide code uniqueness, EDT code normalization, folder
+  placement rules and the `ChartOfCharacteristicTypes` value type. Modify preserves the item id
+  and refuses fields EDT marks non-editable. Both are dry-run by default; `apply=true` writes
+  and serializes `Predefined.xml`.
+
 ## 2026-12-02 – 0.60.0
 
 ### Added

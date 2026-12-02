@@ -18,6 +18,7 @@ package io.github.keyfire.edtbridge.edt;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 
 import org.eclipse.core.resources.IProject;
 import com._1c.g5.v8.dt.mcore.NumberQualifiers;
@@ -37,6 +38,28 @@ import com._1c.g5.wiring.ServiceAccess;
 final class GatewaySupport {
 
     private GatewaySupport() {
+    }
+
+    /** Legal 1C identifier: a Unicode letter or underscore, then letters/digits/underscores (no spaces). */
+    static final Pattern IDENT = Pattern.compile("^[\\p{L}_][\\p{L}\\p{N}_]*$");
+
+    /**
+     * Normalize the class prefix of a top-object FQN from a Russian metadata kind
+     * (Справочник, Документ, ...) to the English MdClass name (Catalog, Document, ...)
+     * expected by {@code getTopObjectByFqn}. The object NAME (which may be Cyrillic)
+     * is left untouched. FQNs that already use an English prefix, or whose head is
+     * unknown, are returned unchanged.
+     */
+    static String normalizeOwnerFqn(String fqn) {
+        if (fqn == null) {
+            return null;
+        }
+        int dot = fqn.indexOf('.');
+        if (dot <= 0) {
+            return fqn;
+        }
+        String en = io.github.keyfire.edtbridge.core.MetadataObjectTypes.resolve(fqn.substring(0, dot));
+        return en == null ? fqn : en + fqn.substring(dot);
     }
 
     /**

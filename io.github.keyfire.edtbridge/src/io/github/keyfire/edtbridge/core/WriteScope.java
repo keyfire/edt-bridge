@@ -72,7 +72,9 @@ public final class WriteScope {
             Map.entry("edt_add_form_item", Set.of("dataPath")),
             Map.entry("edt_search_modules", Set.of("pathFilter")),
             Map.entry("edt_search_queries", Set.of("pathFilter")),
-            Map.entry("edt_test_form", Set.of("path")));
+            Map.entry("edt_test_form", Set.of("path")),
+            Map.entry("edt_add_predefined", Set.of("isFolder")),
+            Map.entry("edt_modify_predefined", Set.of("itemPath", "isFolder")));
 
     /** {@code modulePath} is a path inside the named project, checked by {@link #moduleProblem}. */
     public static final String MODULE_PATH = "modulePath";
