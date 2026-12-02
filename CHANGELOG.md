@@ -13,10 +13,14 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
-## 2026-12-02 – 0.60.0, 0.61.0
+## 2026-12-02 – 0.60.0, 0.61.0, 0.62.0
 
 ### Added
 
+- `edt_add_form` and `edt_add_form_attribute` now create and serialize `ListSettings.dcss` with
+  default composition settings for `DynamicList` attributes. `edt_add_form_attribute` also accepts
+  `DynamicList` (`ДинамическийСписок`) with optional `mainTable`, `customQuery`, `queryText`, and
+  `autoSaveUserSettings`.
 - `edt_add_form_item` now warns on both dry-run and apply when adding a button to a table command
   bar whose command still has `currentRowUse=Auto` (pointing to `DontUse` for table-wide actions),
   or to a command bar without explicit `buttonImportance` and `defaultButton=true` (warning about
