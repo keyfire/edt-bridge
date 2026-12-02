@@ -168,6 +168,7 @@ need=(
   com._1c.g5.v8.dt.bsl.compare
   org.eclipse.jgit
   org.eclipse.egit.core
+  com._1c.g5.v8.dt.md
   com._1c.g5.v8.dt.md.compare
   com._1c.g5.v8.dt.metadata
   com._1c.g5.v8.dt.metadata.extension
