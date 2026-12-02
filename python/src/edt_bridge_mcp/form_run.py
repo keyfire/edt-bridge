@@ -20,7 +20,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import jobs, native_form, native_reports, native_scenario
+from . import highlights as form_highlights, jobs, native_form, native_reports, native_scenario
 
 ENV_INFOBASE = "EDT_BRIDGE_TEST_INFOBASE"
 ENV_PLATFORM = "EDT_BRIDGE_TEST_PLATFORM"
@@ -54,8 +54,10 @@ DESCRIPTOR = {
         "x,y wxh | flags, e.g. clipped for cut text, cut or offscreen for an item out of the window, "
         "current for the open page), the rows of form tables, the panel messages and the names of hidden "
         "items. With EDT_BRIDGE_PII its values pass the filter and the answer adds a masked screenshot; "
-        "screenshot=false leaves the image out. In that mode use path and button or steps for an external "
-        "file, or navigationLink and steps for a stored document or catalog item."
+        "screenshot=false leaves the image out. highlights draws non-shifting rectangular frames around named "
+        "items on the web client screenshot and returns matched bounds and missing items. In that mode use "
+        "path and button or steps for an external file, or navigationLink and steps for a stored document or "
+        "catalog item."
     ),
     "descriptionRu": (
         "Запустить основную форму собранного .epf или .erf в свежей копии тестовой базы "
@@ -82,7 +84,9 @@ DESCRIPTOR = {
         "x,y wxh | flags, например clipped для обрезанного текста, cut или offscreen для элемента за "
         "краем окна, current для открытой страницы), строки таблиц формы, сообщения панели и имена "
         "скрытых элементов. При EDT_BRIDGE_PII значения проходят фильтр, а ответ добавляет снимок с "
-        "маской; screenshot=false убирает изображение. Для внешнего файла укажите path и button или "
+        "маской; screenshot=false убирает изображение. Параметр highlights в режиме веб-клиента рисует "
+        "прямоугольные рамки вокруг указанных элементов формы на снимке и возвращает координаты и список "
+        "ненайденных элементов. Для внешнего файла укажите path и button или "
         "steps. Для существующего документа или элемента справочника укажите navigationLink и steps."
     ),
     "inputSchema": {
@@ -96,6 +100,11 @@ DESCRIPTOR = {
             "screenshot": {"type": "boolean",
                            "description": "With webClient: return the masked screenshot as an image (default "
                                           "true). Pass false for a model without vision"},
+            "highlights": form_highlights.schema(
+                "With webClient=true and screenshot enabled: highlight form elements on the screenshot with "
+                "non-shifting rectangular frames. Each entry is an item name (\"ItemName\") or an object "
+                "{\"item\": name, \"color\"?: \"#E53935\", \"label\"?: text, \"padding\"?: 4}."
+            ),
             "navigationLink": {"type": "string",
                                "description": "Internal e1cib/data link to the stored document or catalog item "
                                               "in the test infobase. Pass with webClient=true and steps"},
@@ -166,7 +175,7 @@ _ANSWER_KEYS = ("ok", "status", "error", "stage", "step", "assertions", "reads",
                 "observedFields", "matchedButtons", "observedButtons", "matchedFields", "observedForms",
                 "observedTitles", "defaultForm", "scenarios", "summary", "piiFilter", "clientType",
                 "webForm", "webFormError", "answeredWindows", "screenshotMasked", "screenshotWithheld",
-                "screenshotData")
+                "screenshotData", "highlights", "warnings")
 
 
 def _refusal(status: str, message: str) -> dict:
@@ -242,6 +251,15 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
         return _refusal("invalid_input", "timeoutSeconds must be an integer")
     if not 60 <= timeout <= 900:
         return _refusal("invalid_input", "timeoutSeconds must be between 60 and 900")
+    try:
+        highlight_specs = form_highlights.normalize(arguments.get("highlights"))
+    except form_highlights.HighlightError as error:
+        return _refusal("invalid_input", str(error))
+    if highlight_specs is not None:
+        if not web_client:
+            return _refusal("invalid_input", "highlights requires webClient=true")
+        if arguments.get("screenshot") is False:
+            return _refusal("invalid_input", "highlights requires screenshot (do not pass screenshot=false)")
     with tempfile.TemporaryDirectory(prefix="edt-bridge-form-run-") as temporary:
         root = Path(temporary)
         copy = root / "infobase"
@@ -266,7 +284,8 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
             button=button, scenario=scenario,
             expect_message=arguments.get("expectMessage"), user=environ.get(ENV_USER),
             output_dir=root / "output", timeout=timeout, _on_stage=on_stage,
-            web_screenshot=arguments.get("screenshot") is not False)
+            web_screenshot=arguments.get("screenshot") is not False,
+            web_highlights=highlight_specs)
         report = runner(args)
         if (web_client and arguments.get("screenshot") is not False and report.get("screenshotMasked") is True
                 and isinstance(report.get("screenshot"), str)):

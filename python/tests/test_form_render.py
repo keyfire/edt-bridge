@@ -147,7 +147,7 @@ def test_taxi_underlines_hyperlink_decorations():
     content["children"].append({"_c": "HippoLayStaticText", "name": "Link", "title": "Set a limit",
                                 "hyperlink": True})
     taxi = form_view.build(model, interface="taxi", assets=ASSETS).html
-    assert '<div class="deco link" style="">Set a limit</div>' in taxi
+    assert '<div class="deco link" data-form-item="Link" style="">Set a limit</div>' in taxi
     assert ".deco.link { text-decoration: underline; }" in taxi
 
 
@@ -155,10 +155,10 @@ def test_taxi_places_left_tabs_beside_the_page_content():
     model = view()
     find(model["lay"], "Страницы")["representation"] = "TabsOnLeftHorizontal"
     html = form_view.build(model, interface="taxi", page="Адреса", assets=ASSETS).html
-    assert '<div class="pages stretch side-tabs"><div class="tabs">' in html
-    assert '<span class="tab on">Адреса</span></div><div class="pbody">' in html
+    assert '<div class="pages stretch side-tabs" data-form-item="Страницы"><div class="tabs">' in html
+    assert '<span class="tab on" data-form-item="Адреса">Адреса</span></div><div class="pbody">' in html
     default_html = form_view.build(view(), interface="taxi", assets=ASSETS).html
-    assert '<div class="pages stretch"><div class="tabs">' in default_html
+    assert '<div class="pages stretch" data-form-item="Страницы"><div class="tabs">' in default_html
 
 
 def test_taxi_preserves_the_contents_of_a_command_bar_submenu():
@@ -173,7 +173,7 @@ def test_taxi_preserves_the_contents_of_a_command_bar_submenu():
     })
     html = form_view.build(model, interface="taxi", assets=ASSETS, data={"hidden": ["Hidden"]}).html
     assert '<details class="tsubmenu"><summary class="tbtn tdrop">Создать на основании</summary>' in html
-    assert '<span class="tmenuitem">Публикация: generate</span>' in html
+    assert '<span class="tmenuitem" data-form-item="CreatePublication">Публикация: generate</span>' in html
     assert "Hidden command" not in html
 
 
@@ -181,7 +181,7 @@ def test_taxi_uses_observed_page_captions_and_window_size():
     drawn = form_view.build(view(), interface="taxi", page="Адреса", assets=ASSETS, width=800, height=450,
                             data={"pageTitles": {"Адреса": "Адреса (4)"}})
     assert drawn.page == "Адреса"
-    assert '<span class="tab on">Адреса (4)</span>' in drawn.html
+    assert '<span class="tab on" data-form-item="Адреса">Адреса (4)</span>' in drawn.html
     assert ".win { width:800px; min-width:0; min-height:450px; }" in drawn.html
 
 
@@ -198,7 +198,7 @@ def test_taxi_places_generated_create_based_on_before_custom_commands_and_dims_d
     html = form_view.build(model, interface="taxi", assets=ASSETS, data={"disabled": ["File"]}).html
     bar = html.split('<div class="tbar">', 1)[1].split('<div class="body">', 1)[0]
     assert bar.index("Save") < bar.index("Create based on") < bar.index("Publication file")
-    assert 'class="tbtn tdrop" aria-disabled="true">Publication file</span>' in bar
+    assert 'class="tbtn tdrop" aria-disabled="true" data-form-item="File">Publication file</span>' in bar
 
 
 def test_taxi_has_no_dark_theme():
@@ -263,8 +263,8 @@ def test_taxi_table_bar_shows_picture_commands_and_the_search_field():
                             "formModelElement": {"_ref": "Button", "command": {"source": "standard", "name": "MoveUp"}}})
     assets = form_view.Assets(taxi_pictures={"arrowUp": "data:image/png;base64,AA"})
     drawn = form_view.build(model, interface="taxi", page="Адреса", assets=assets)
-    assert '<span class="cbtn ponly"><span class="tpic p-arrowUp"></span></span>' in drawn.html
-    assert ">Переместить вверх<" not in drawn.html and '<span class="cbtn">Добавить</span>' in drawn.html
+    assert '<span class="cbtn ponly" data-form-item="АдресаВверх"><span class="tpic p-arrowUp"></span></span>' in drawn.html
+    assert ">Переместить вверх<" not in drawn.html and '<span class="cbtn" data-form-item="АдресаДобавить">Добавить</span>' in drawn.html
     # Without the raster the title stands in for the picture.
     plain = form_view.build(model, interface="taxi", page="Адреса", assets=form_view.Assets())
     assert ">Переместить вверх<" in plain.html
@@ -293,7 +293,7 @@ def test_taxi_groups_the_list_search_controls_on_the_right(location, style):
     assets = form_view.Assets(symbols=frozenset({"svg_search"}))
     html = form_view.build(model, interface="taxi", page="Адреса", assets=assets, data={"hidden": ["Отчеты"]}).html
     left, right = html[html.index(f'<div class="{style[0]}bar">'):].split('<span class="right">', 1)
-    assert f'<span class="{style} tdrop">Создать на основании</span>' in left
+    assert f'<span class="{style} tdrop" data-form-item="Создание">Создать на основании</span>' in left
     assert "Отчеты..." not in left and "Управление поиском" not in left
     assert right.index('class="inp btns tsearch"') < right.index('title="Управление поиском"')
     assert right.index('href="#svg_search"') < right.index('tdrop">Еще<') < right.index(">?</span>")
@@ -444,8 +444,28 @@ def test_messages_are_drawn_where_the_form_code_puts_them():
     assert 'style="background:#b8ebff"' in drawn.html and 'style="background:#fff1ab"' in drawn.html
     assert drawn.html.index("Запись заблокирована") < drawn.html.index("Адрес без указания разрешен")
     assert any("messages whose group is not on the drawn page: Нет" in w for w in drawn.warnings)
+    assert 'class="note note-titled' not in drawn.html
     taxi = form_view.build(view(), interface="taxi", page="Адреса", data=data, assets=ASSETS)
     assert "#0f77a1" in taxi.html
+    assert 'class="note note-titled' not in taxi.html
+
+
+@pytest.mark.parametrize("interface, theme", [("v85", "light"), ("v85", "dark"), ("taxi", "light")])
+def test_messages_with_title_render_two_line_block_with_larger_icon(interface, theme):
+    assets = form_view.Assets(
+        sprite="<svg></svg>", symbols=frozenset({"svg_triangleExclamation", "svg_infoSmall"}),
+        taxi_sprite="<svg></svg>", taxi_symbols=frozenset({"svg_triangleExclamation", "svg_infoSmall"}),
+    )
+    data = {"messages": [
+        {"title": "Save token", "text": "It will not be shown again.", "type": "warning", "name": "Warn"},
+        {"text": "Compact line", "type": "info"},
+    ]}
+    drawn = form_view.build(view(), interface=interface, theme=theme, data=data, assets=assets)
+    assert 'class="note note-titled stretch" data-form-message="0" data-form-item="Warn"' in drawn.html
+    assert '<div class="note-title">Save token</div><div class="note-text">It will not be shown again.</div>' in drawn.html
+    assert 'width="24" height="24"' in drawn.html
+    assert 'class="note stretch" data-form-message="1"' in drawn.html
+    assert f'width="{"20" if interface == "v85" else "16"}"' in drawn.html
 
 
 def test_a_message_in_an_empty_group_stands_where_the_group_is():
@@ -513,7 +533,7 @@ def test_v85_left_tabs_keep_the_observed_count_separate_from_the_caption():
     drawn = form_view.build(model, page="Адреса", width=900, height=600,
                             data={"pageTitles": {"Адреса": "Адреса (4)"}})
     markup = drawn.html.split('<div class="stage">', 1)[1]
-    assert '<div class="pages stretch side-tabs">' in markup
+    assert '<div class="pages stretch side-tabs" data-form-item="Страницы">' in markup
     assert 'Адреса<span class="badge">4</span>' in markup
 
 
@@ -577,7 +597,7 @@ def test_v85_disables_toolbar_and_checkbox_controls_and_hides_the_disabled_dropd
     assets = form_view.Assets(symbols=frozenset({"svg_cornerBottom", "pic_plus"}))
     drawn = form_view.build(model, data={"disabled": ["АдресаДобавить", "Владелец", "Remember"]}, assets=assets)
     markup = drawn.html.split('<div class="stage">', 1)[1]
-    assert '<span class="cbtn" aria-disabled="true">' in markup
+    assert '<span class="cbtn" aria-disabled="true" data-form-item="АдресаДобавить">' in markup
     assert '<span class="cbtn-label">Добавить</span>' in markup
     assert 'class="chkrow fixed dis" aria-disabled="true"' in markup
     assert 'href="#svg_cornerBottom"' not in markup.split('<div class="pages', 1)[1]
@@ -625,7 +645,7 @@ def test_v85_table_submenu_arrow_follows_its_caption_and_header_commands_can_be_
     assets = form_view.Assets(symbols=frozenset({"svg_cornerBottom"}))
     drawn = form_view.build(model, page="Адреса", data={"disabled": ["Revoke"]}, assets=assets)
     markup = drawn.html.split('<div class="stage">', 1)[1]
-    assert '<span class="pill" aria-disabled="true">Revoke token</span>' in markup
+    assert '<span class="pill" aria-disabled="true" data-form-item="Revoke">Revoke token</span>' in markup
     assert 'Настройки списка</span><svg width="16" height="16"' in markup
 
 
@@ -717,8 +737,8 @@ def test_selecting_a_nested_page_opens_its_parent():
     drawn = form_view.build(model, page="Provider", data={"values": {"Endpoint": "example.test"}})
 
     assert drawn.page == "Provider"
-    assert '<span class="tab on">Адреса' in drawn.html
-    assert '<span class="tab on">Provider</span>' in drawn.html
+    assert '<span class="tab on" data-form-item="Адреса">Адреса' in drawn.html
+    assert '<span class="tab on" data-form-item="Provider">Provider</span>' in drawn.html
 
 
 def test_a_page_group_without_tabs_draws_only_the_active_page():
@@ -729,5 +749,5 @@ def test_a_page_group_without_tabs_draws_only_the_active_page():
 
     assert drawn.page == "Адреса"
     assert '<div class="tabs">' not in drawn.html
-    assert '<div class="page ghost">' not in drawn.html
-    assert '<div class="page">' in drawn.html
+    assert '<div class="page ghost"' not in drawn.html
+    assert '<div class="page" data-form-item="Адреса">' in drawn.html

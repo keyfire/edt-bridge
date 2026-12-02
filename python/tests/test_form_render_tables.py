@@ -125,7 +125,7 @@ def test_taxi_table_widths_allow_scroll_without_stretching_checkbox_columns():
     html = render_table(column("Preview", columnMode="Check", headerPicture="PictureRef"),
                         column("Address", "Address", width=80, stretchableMode="Hor"))
 
-    assert '<div class="tbox">' in html
+    assert '<div class="tbox" data-form-item="Lines">' in html
     assert '<colgroup><col style="width:34px"><col>' in html
     assert 'style="min-width:647px"' in html
 

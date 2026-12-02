@@ -20,7 +20,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any, Callable
 
-from . import client_assets, form_view, toolsets
+from . import client_assets, form_view, highlights as form_highlights, toolsets
 
 NAME = "edt_form_render"
 ENGINES = ("client", "edt")
@@ -33,9 +33,10 @@ DESCRIPTOR = {
         "or taxi, theme light or dark (dark exists in v85 only), the page chosen by name or title, titles "
         "in the configuration language including the standard commands, the command bars the platform "
         "fills (autoCommandBar), sample values and table rows from data. Icons and fonts are read from the "
-        "1C:Enterprise 8.5 platform installed on this machine; Chromium makes the PNG (pip extra "
-        "edt-bridge-mcp[web], then playwright install chromium). Returns the PNG and HTML paths, the pages "
-        "of the form and warnings about anything left out. engine \"edt\": EDT's form editor preview, as "
+        "Chromium makes the PNG (pip extra edt-bridge-mcp[web], then playwright install chromium). "
+        "Pass highlights to draw non-shifting rectangular frames around named form items on the PNG. "
+        "Returns the PNG and HTML paths, the pages of the form, highlight match bounds when requested, "
+        "and warnings about anything left out. engine \"edt\": EDT's form editor preview, as "
         "before (variant, density, ratio, width, height apply to it)."
     ),
     "descriptionRu": (
@@ -45,9 +46,10 @@ DESCRIPTOR = {
         "на языке конфигурации, включая стандартные команды, командные панели, которые заполняет платформа "
         "(autoCommandBar), значения и строки таблиц примера из data. Значки и шрифты берутся из платформы "
         "1С:Предприятие 8.5, установленной на этой машине; PNG делает Chromium (дополнение "
-        "edt-bridge-mcp[web], затем playwright install chromium). Возвращает пути PNG и HTML, страницы формы "
-        "и предупреждения о том, что не нарисовано. engine \"edt\": снимок редактора форм EDT, как раньше "
-        "(параметры variant, density, ratio, width, height)."
+        "edt-bridge-mcp[web], затем playwright install chromium). Параметр highlights рисует на PNG "
+        "прямоугольные рамки вокруг указанных элементов формы без смещения верстки. Возвращает пути PNG "
+        "и HTML, страницы формы, сводку выделений (если заданы) и предупреждения о том, что не нарисовано. "
+        "engine \"edt\": снимок редактора форм EDT, как раньше (параметры variant, density, ratio, width, height)."
     ),
     "inputSchema": {
         "type": "object",
@@ -75,9 +77,10 @@ DESCRIPTOR = {
                     "visibility the form code changes; disabled - unavailable item and command names; "
                     "pageTitles - {page name: displayed caption}; statuses - [{text, optional picture: common "
                     "picture name}] under the header; messages - [{text, type: info / warning / success / "
-                    "error, group}] important messages the form code puts in a group (none: under the "
-                    "header)"),
+                    "error, group, optional title, optional name}] important messages the form code puts in a "
+                    "group (none: under the header)"),
             },
+            "highlights": form_highlights.schema(),
             "density": {"type": "string",
                         "description": "client engine: auto (default, the form's own scale variant), normal or "
                                        "compact; edt engine: NORMAL or COMPACT"},
@@ -233,7 +236,99 @@ def _taxi_project_picture(bridge: Callable[[str, dict], Any], project: str, name
     return _project_picture(bridge, project, name, interface="taxi", theme="light")
 
 
-def shoot(html_path: Path, png_path: Path, scale: int) -> tuple[int, int]:
+_HIGHLIGHT_STAGE_JS = f"""
+specs => {{
+    {form_highlights.OVERLAY_HELPER_JS}
+    const stage = document.querySelector(".stage");
+    if (!stage) {{
+        return {{matched: [], missing: specs.map(s => s.item), otherPage: []}};
+    }}
+    if (getComputedStyle(stage).position === "static") {{
+        stage.style.position = "relative";
+    }}
+    for (const old of stage.querySelectorAll(":scope > .edt-bridge-highlights")) {{
+        old.remove();
+    }}
+    const container = document.createElement("div");
+    container.className = "edt-bridge-highlights";
+    container.style.cssText = "position:absolute;inset:0;pointer-events:none;z-index:9999;";
+    stage.appendChild(container);
+    const stageRect = stage.getBoundingClientRect();
+    const collectRects = (node) => {{
+        const st = getComputedStyle(node);
+        if (st.display === "none" || st.visibility === "hidden") return [];
+        if (st.display === "contents") {{
+            const out = [];
+            for (const child of node.children) out.push(...collectRects(child));
+            return out;
+        }}
+        const r = node.getBoundingClientRect();
+        return (r.width > 0 && r.height > 0) ? [r] : [];
+    }};
+    const measureItem = (el) => {{
+        if (el.closest(".ghost")) return {{status: "other_page"}};
+        for (let cur = el; cur && cur !== stage; cur = cur.parentElement) {{
+            const st = getComputedStyle(cur);
+            if (st.display === "none" || st.visibility === "hidden") return {{status: "hidden"}};
+        }}
+        const rects = collectRects(el);
+        if (!rects.length) return {{status: "hidden"}};
+        let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+        for (const r of rects) {{
+            left = Math.min(left, r.left);
+            top = Math.min(top, r.top);
+            right = Math.max(right, r.right);
+            bottom = Math.max(bottom, r.bottom);
+        }}
+        return {{status: "visible", rect: {{left, top, right, bottom}}}};
+    }};
+    const allItems = [...stage.querySelectorAll("[data-form-item]")];
+    const allMessages = [...stage.querySelectorAll("[data-form-message]")];
+    const matched = [], missing = [], otherPage = [];
+    for (const spec of specs) {{
+        let candidates = allItems.filter(el => el.getAttribute("data-form-item") === spec.item);
+        if (!candidates.length) {{
+            const msgMatch = /^(?:\\$?message):(\\d+)$/.exec(spec.item);
+            if (msgMatch) {{
+                candidates = allMessages.filter(el => el.getAttribute("data-form-message") === msgMatch[1]);
+            }}
+        }}
+        let chosen = null;
+        let onOtherPage = false;
+        for (const el of candidates) {{
+            const res = measureItem(el);
+            if (res.status === "visible") {{
+                chosen = res;
+                break;
+            }}
+            if (res.status === "other_page") onOtherPage = true;
+        }}
+        if (!chosen) {{
+            missing.push(spec.item);
+            if (onOtherPage) otherPage.push(spec.item);
+            continue;
+        }}
+        const pad = spec.padding ?? 4;
+        const left = Math.max(0, chosen.rect.left - stageRect.left - pad);
+        const top = Math.max(0, chosen.rect.top - stageRect.top - pad);
+        const right = Math.min(stageRect.width, chosen.rect.right - stageRect.left + pad);
+        const bottom = Math.min(stageRect.height, chosen.rect.bottom - stageRect.top + pad);
+        const bounds = {{
+            x: Math.round(left),
+            y: Math.round(top),
+            width: Math.max(1, Math.round(right - left)),
+            height: Math.max(1, Math.round(bottom - top)),
+        }};
+        appendHighlightBox(container, bounds, spec);
+        matched.push({{item: spec.item, bounds}});
+    }}
+    return {{matched, missing, otherPage}};
+}}
+"""
+
+
+def shoot(html_path: Path, png_path: Path, scale: int, highlights: list[dict[str, Any]] | None = None,
+          highlight_report: dict[str, Any] | None = None) -> tuple[int, int]:
     """PNG of the window on the page, at `scale` percent. Returns its size in pixels."""
     try:
         from playwright.sync_api import Error, sync_playwright
@@ -258,6 +353,10 @@ def shoot(html_path: Path, png_path: Path, scale: int) -> tuple[int, int]:
             page = browser.new_page(viewport={"width": 1600, "height": 1200}, device_scale_factor=factor)
             page.goto(html_path.resolve().as_uri())
             page.evaluate("document.fonts.ready")
+            if highlights is not None:
+                outcome = page.evaluate(_HIGHLIGHT_STAGE_JS, highlights)
+                if highlight_report is not None and isinstance(outcome, dict):
+                    highlight_report.update(outcome)
             window = page.locator(".stage")
             window.screenshot(path=str(png_path))
             box = window.bounding_box() or {"width": 0, "height": 0}
@@ -271,7 +370,13 @@ def run(arguments: dict, bridge: Callable[[str, dict], Any]) -> dict:
     engine = str(arguments.get("engine") or "client").lower()
     if engine not in ENGINES:
         raise RenderError(f"engine must be one of {', '.join(ENGINES)}")
+    try:
+        highlight_specs = form_highlights.normalize(arguments.get("highlights"))
+    except form_highlights.HighlightError as error:
+        raise RenderError(str(error)) from error
     if engine == "edt":
+        if highlight_specs is not None:
+            raise RenderError("highlights are only supported with engine \"client\"")
         forwarded = {k: v for k, v in arguments.items() if k in _BRIDGE_ARGUMENTS}
         if arguments.get("interface") and not forwarded.get("variant"):
             forwarded["variant"] = "TAXI" if form_view.normalize_interface(arguments["interface"]) == "taxi" else "VERSION8_5"
@@ -324,13 +429,21 @@ def run(arguments: dict, bridge: Callable[[str, dict], Any]) -> dict:
     except OSError:
         pass
     scale = int(arguments.get("scale") or 150)
-    width, height = shoot(html_path, out, scale)
+    highlight_report: dict[str, Any] = {}
+    if highlight_specs is None:
+        width, height = shoot(html_path, out, scale)
+    else:
+        width, height = shoot(html_path, out, scale, highlights=highlight_specs, highlight_report=highlight_report)
     report = {
         "ok": True, "formFqn": fqn, "engine": "client", "interface": interface, "theme": theme,
         "density": drawing.density, "page": drawing.page, "pages": drawing.pages, "title": drawing.title,
         "pngPath": str(out), "htmlPath": str(html_path), "width": width, "height": height, "scale": scale,
         "assets": assets.source,
     }
+    if highlight_specs is not None:
+        summary, highlight_warnings = form_highlights.summarize(highlight_report)
+        report["highlights"] = summary
+        warnings += highlight_warnings
     warnings += code_notes(_module_source(bridge, project, str(fqn)))
     if drawing.warnings or warnings:
         report["warnings"] = warnings + drawing.warnings

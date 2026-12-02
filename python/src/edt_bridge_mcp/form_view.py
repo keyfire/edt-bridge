@@ -201,6 +201,10 @@ body { background: var(--page); font-family: var(--font); color: var(--text); -w
 .note { display: flex; align-items: flex-start; gap: 8px; border-radius: 14px; padding: 12px 14px; font-size: 13.333px;
         line-height: 20px; color: var(--value); white-space: pre-wrap; }
 .note > .ni { display: inline-flex; flex: 0 0 auto; }
+.note.note-titled { padding: 16px 18px; gap: 12px; border-radius: var(--card-r); }
+.note-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.note-title { font-size: var(--in-fs); line-height: var(--in-lh); color: var(--text); }
+.note-text { font-size: var(--lbl-fs); line-height: var(--lbl-lh); color: var(--text); }
 .chk-gap { width: 0; }
 .tumbler { display: inline-flex; background: var(--fill); border-radius: var(--in-r); padding: 2px; gap: 0; align-self: flex-start; }
 .tumbler .ti { font-size: var(--in-fs); line-height: var(--in-lh); color: var(--muted); padding: calc((var(--in-h) - 4px - var(--in-lh)) / 2) 12px;
@@ -440,6 +444,9 @@ table.grid .tcell-members { display: inline-flex; align-items: center; gap: 10px
 .chk.part { border-color: #a0a0a0; }
 .chk.part::after { left: 3px; right: 3px; top: 3px; bottom: 3px; height: auto; border-radius: 0.075em; background: #a0a0a0; }
 .note { border-radius: 0; padding: 4px 6px 5px 5px; gap: 5px; line-height: 16px; color: #333333; }
+.note.note-titled { border-radius: 0; padding: 8px 12px; gap: 10px; align-items: center; }
+.note.note-titled .note-body { gap: 2px; }
+.note.note-titled .note-title { font-size: var(--card-fs); line-height: var(--card-lh); }
 .rdot { width: 15px; height: 15px; border: 0.8px solid #a0a0a0; }
 .rdot.on { border-color: #a0a0a0; }
 .rdot.on::after { width: 5px; height: 5px; background: #009646; }
@@ -614,6 +621,13 @@ def esc(value: Any) -> str:
     return html.escape("" if value is None else str(value), quote=True)
 
 
+def item_attr(name: str | None) -> str:
+    """HTML data attribute for locating a rendered form element by its 1C item name."""
+    if not name or str(name).startswith("$"):
+        return ""
+    return f' data-form-item="{esc(name)}"'
+
+
 @dataclass
 class Assets:
     """The client's own resources: the 8.5 icon sprite and font faces (CSS), when found."""
@@ -652,7 +666,7 @@ class SampleData:
         self.disabled = set(raw.get("disabled") or [])
         statuses = raw.get("statuses")
         self.statuses = [s for s in statuses if isinstance(s, dict) and s.get("text")] if isinstance(statuses, list) else []
-        self.messages = [m for m in raw.get("messages") or [] if isinstance(m, dict) and m.get("text")]
+        self.messages = [m for m in raw.get("messages") or [] if isinstance(m, dict) and (m.get("text") or m.get("title"))]
         self.used: set[str] = set()
 
     def value(self, keys: list) -> Any:
@@ -864,7 +878,10 @@ class FormHtml:
             if item.get("generated") and bound.get("source") == "standard" and bound.get("name") == "Create":
                 # EDT promotes the list's standard Create command into the form header.
                 icon = self.icon("pic_plus", 24, "currentColor") or self.icon("svg_plus", 24, "currentColor", "+")
-                create_actions.append(f'<span class="create-action">{icon}{esc(self.command_title(command))}</span>')
+                create_actions.append(
+                    f'<span class="create-action"{item_attr(item_name(command))}>'
+                    f'{icon}{esc(self.command_title(command))}</span>'
+                )
             else:
                 header_buttons.append(self.header_pill(command))
         pills = "".join(header_buttons)
@@ -1026,18 +1043,19 @@ class FormHtml:
             return ""
         icon, text = self.command_parts(c)
         state = ' aria-disabled="true"' if self.disabled(c) else ""
+        tag = item_attr(item_name(c))
         if node_class(c) == "HippoLaySubMenu":
-            return f'<span class="pill"{state}>{esc(text)}{self.icon("svg_cornerBottom", 16)}</span>'
+            return f'<span class="pill"{state}{tag}>{esc(text)}{self.icon("svg_cornerBottom", 16)}</span>'
         if not text and icon:
-            return f'<span class="circ"{state}>{icon}</span>'
-        return f'<span class="pill"{state}>{icon}{esc(text)}</span>'
+            return f'<span class="circ"{state}{tag}>{icon}</span>'
+        return f'<span class="pill"{state}{tag}>{icon}{esc(text)}</span>'
 
     def footer_button(self, c: Any) -> str:
         if not isinstance(c, dict) or c.get("_search"):
             return ""
         main = c.get("importance") == "Main" or c.get("defaultButton") is True
         state = ' aria-disabled="true"' if self.disabled(c) else ""
-        return f'<span class="btn{" main" if main else ""}"{state}>{esc(self.command_title(c))}</span>'
+        return f'<span class="btn{" main" if main else ""}"{state}{item_attr(item_name(c))}>{esc(self.command_title(c))}</span>'
 
     @staticmethod
     def is_list_search_menu(c: dict) -> bool:
@@ -1127,7 +1145,7 @@ class FormHtml:
                 and c.get("representation") in (None, "Auto", "Picture")
             title = f' title="{esc(self.command_title(c))}"' if icon and (picture_only or not text) else ""
             label = f'<span class="cbtn-label">{esc(text)}</span>' if text and not picture_only else ""
-            left.append(f'<span class="cbtn"{state}{title}>{icon}{label}{arrow}</span>')
+            left.append(f'<span class="cbtn"{state}{title}{item_attr(item_name(c))}>{icon}{label}{arrow}</span>')
         divider = '<span class="cdiv"></span>'
         cleaned = []
         for part in left:
@@ -1152,9 +1170,10 @@ class FormHtml:
         if node_class(c) == "HippoLaySubMenu":
             return self.taxi_submenu(c, style, image + esc(text))
         state = ' aria-disabled="true"' if self.disabled(c) else ""
+        tag = item_attr(item_name(c))
         if image and representation == "Picture":
-            return f'<span class="{style} ponly"{state}>{image}</span>'
-        return f'<span class="{style}"{state}>{image}{esc(text)}</span>'
+            return f'<span class="{style} ponly"{state}{tag}>{image}</span>'
+        return f'<span class="{style}"{state}{tag}>{image}{esc(text)}</span>'
 
     def taxi_submenu(self, c: dict, style: str, label: str) -> str:
         button = label
@@ -1162,8 +1181,9 @@ class FormHtml:
             button += " ▾"
         else:
             style += " tdrop"
+        tag = item_attr(item_name(c))
         if self.disabled(c):
-            return f'<span class="{style}" aria-disabled="true">{button}</span>'
+            return f'<span class="{style}" aria-disabled="true"{tag}>{button}</span>'
         items = []
         for child in children(c):
             if not self.visible(child):
@@ -1174,12 +1194,12 @@ class FormHtml:
                 items.append(self.taxi_submenu(child, "tmenuitem", title))
             elif cls == "HippoLayCommand":
                 state = ' aria-disabled="true"' if self.disabled(child) else ""
-                items.append(f'<span class="tmenuitem"{state}>{title}</span>')
+                items.append(f'<span class="tmenuitem"{state}{item_attr(item_name(child))}>{title}</span>')
             elif cls == "HippoLayMenuSeparator":
                 items.append('<span class="tmenusep"></span>')
         if not items:
-            return f'<span class="{style}">{button}</span>'
-        return (f'<details class="tsubmenu"><summary class="{style}">{button}</summary>'
+            return f'<span class="{style}"{tag}>{button}</span>'
+        return (f'<details class="tsubmenu"{tag}><summary class="{style}">{button}</summary>'
                 f'<div class="tmenu">{"".join(items)}</div></details>')
 
     def taxi_command_picture(self, c: dict) -> str:
@@ -1227,10 +1247,11 @@ class FormHtml:
         show_tabs = n.get("representation") != "None"
         tabs, content = [], []
         for p in pages:
-            on = item_name(p) == chosen
+            page_name = item_name(p)
+            on = page_name == chosen
             if show_tabs:
-                title = self.data.page_titles.get(item_name(p))
-                original = str(p.get("title") or item_name(p))
+                title = self.data.page_titles.get(page_name)
+                original = str(p.get("title") or page_name)
                 count = 0 if isinstance(title, str) else self.rows_on_page(p)
                 label = title if isinstance(title, str) else original
                 if self.v85 and isinstance(title, str):
@@ -1240,17 +1261,18 @@ class FormHtml:
                 badge = f'<span class="badge">{count}</span>' if count and self.v85 else ""
                 if count and not self.v85:
                     label += f" ({count})"
-                tabs.append(f'<span class="tab{" on" if on else ""}">{esc(label)}{badge}</span>')
+                tabs.append(f'<span class="tab{" on" if on else ""}"{item_attr(page_name)}>{esc(label)}{badge}</span>')
             elif not on:
                 continue
             # Tabbed groups reserve the space of their widest page.
             inner = "".join(self.node(k) for k in children(p))
-            content.append(f'<div class="page{"" if on else " ghost"}">{inner}</div>')
+            page_tag = "" if show_tabs else item_attr(page_name)
+            content.append(f'<div class="page{"" if on else " ghost"}"{page_tag}>{inner}</div>')
         on_left = n.get("representation") == "TabsOnLeftHorizontal"
         self.side_tabs |= on_left
         side = " side-tabs" if on_left else ""
         bar = f'<div class="tabs">{"".join(tabs)}</div>' if show_tabs else ""
-        return (f'<div class="pages stretch{side}">{bar}'
+        return (f'<div class="pages stretch{side}"{item_attr(item_name(n))}>{bar}'
                 f'<div class="pbody">{"".join(content)}</div></div>')
 
     def rows_on_page(self, page: dict) -> int:
@@ -1283,10 +1305,14 @@ class FormHtml:
         handler = {
             "HippoLayPanel": self.panel, "HippoLayFormRichElement": self.rich, "HippoLayLogicGroup": self.group,
             "HippoLayPages": self.pages_html, "HippoLayEdit": lambda x: self.edit(x, None),
-            "HippoLayCheckBox": lambda x: self.checkbox(x, None), "HippoLayTumbler": self.tumbler,
+            "HippoLayCheckBox": lambda x: self.checkbox(x, None),
+            "HippoLayTumbler": lambda x: self.tumbler(x, item=item_name(x)),
             "HippoLaySwitcher": lambda x: self.checkbox(x, None, switcher=True),
-            "HippoLayRadioGroup": self.radios, "HippoLayStaticText": self.static_text, "HippoLayImage": self.image,
-            "HippoLayTable": self.table, "HippoLayCommandBar": self.table_bar, "HippoLayButton": self.button,
+            "HippoLayRadioGroup": lambda x: self.radios(x, item=item_name(x)),
+            "HippoLayStaticText": lambda x: self.static_text(x, item=item_name(x)),
+            "HippoLayImage": lambda x: self.image(x, item=item_name(x)),
+            "HippoLayTable": self.table, "HippoLayCommandBar": self.table_bar,
+            "HippoLayButton": lambda x: self.button(x, item=item_name(x)),
         }.get(cls)
         if handler:
             return handler(n)
@@ -1352,10 +1378,11 @@ class FormHtml:
         if cls in ("HippoLayCheckBox", "HippoLaySwitcher"):
             return self.checkbox(element, caption, info, switcher=cls == "HippoLaySwitcher")
         if cls in ("HippoLayTumbler", "HippoLayRadioGroup"):
-            inner = self.node(element)
+            inner = self.tumbler(element) if cls == "HippoLayTumbler" else self.radios(element)
             if cls == "HippoLayRadioGroup" and element.get("orientation") != "Horizontal" and placement == "Auto":
                 placement = "Top"
-            return self.labeled(inner, caption, info, stretch, required=False, placement=placement)
+            return self.labeled(inner, caption, info, stretch, required=False, placement=placement,
+                                item=item_name(element))
         if cls == "HippoLayLogicGroup" and element.get("role") == "TableGroupRole":
             table = next((k for k in children(element) if node_class(k) == "HippoLayTable"), None)
             if table is not None:
@@ -1378,9 +1405,18 @@ class FormHtml:
                 inner = f'<div class="lbl" style="margin-bottom:6px"><span class="t">{esc(text)}</span></div>' + inner
             vgrow = " vgrow" if self.wants_height(element) else ""
             return f'<div class="col {stretch}{vgrow}">{inner}</div>'
-        inner = "".join(self.node(k) for k in main)
         if caption and cls not in ("HippoLayLogicGroup", "HippoLayPages"):
-            return self.labeled(inner, caption, info, stretch, required=False, placement=placement)
+            if cls == "HippoLayStaticText" and len(main) == 1:
+                inner = self.static_text(element, item=None)
+            elif cls == "HippoLayButton" and len(main) == 1:
+                inner = self.button(element, item=None)
+            elif cls == "HippoLayImage" and len(main) == 1:
+                inner = self.image(element, item=None)
+            else:
+                inner = "".join(self.node(k) for k in main)
+            return self.labeled(inner, caption, info, stretch, required=False, placement=placement,
+                                item=item_name(element))
+        inner = "".join(self.node(k) for k in main)
         if element.get("role") == "PageContentRole" and info is not None and self.visible(info):
             vgrow = " vgrow" if self.wants_height(element) else ""
             tooltip = f' title="{esc(info["extTooltip"])}"' if info.get("extTooltip") else ""
@@ -1392,10 +1428,11 @@ class FormHtml:
         return f'<div class="{stretch}{vgrow}" style="display:flex;flex-direction:column">{inner}</div>'
 
     def labeled(self, inner: str, caption: str | None, info: dict | None, stretch: str, required: bool,
-                placement: str = "Auto", max_width: int | None = None) -> str:
+                placement: str = "Auto", max_width: int | None = None, *, item: str | None = None) -> str:
+        tag = item_attr(item)
         limit = f' style="--field-max-w:{max_width}px"' if max_width is not None else ""
         if not caption and not info:
-            return f'<div class="fld {stretch}"{limit}>{inner}</div>'
+            return f'<div class="fld {stretch}"{tag}{limit}>{inner}</div>'
         req = '<span class="req">*</span>' if required and self.v85 else ""
         info_html = ('<span class="info">' + self.icon("svg_infoSmall", 20, "var(--icon-muted)", "ⓘ") + "</span>"
                      if info is not None else "")
@@ -1408,15 +1445,15 @@ class FormHtml:
             text = (caption or "") + (":" if caption and not str(caption).endswith(":") else "")
             label = f'<div class="lbl"><span class="t">{esc(text)}</span></div>'
             if not caption:
-                return f'<div class="fld hwrap {stretch}">{inner}{help_mark}</div>'
+                return f'<div class="fld hwrap {stretch}"{tag}>{inner}{help_mark}</div>'
             body = f'<div class="hwrap">{inner}{help_mark}</div>' if help_mark else inner
             if left:
-                return f'<div class="fld left {stretch}">{label}{body}</div>'
-            return f'<div class="fld {stretch}">{label}{body}</div>'
+                return f'<div class="fld left {stretch}"{tag}>{label}{body}</div>'
+            return f'<div class="fld {stretch}"{tag}>{label}{body}</div>'
         label = f'<div class="lbl{tall}"><span class="t">{req}{esc(caption or "")}</span>{info_html}</div>'
         if left:
-            return f'<div class="fld left {stretch}"{limit}>{label}{inner}</div>'
-        return f'<div class="fld {stretch}"{limit}>{label}{inner}</div>'
+            return f'<div class="fld left {stretch}"{tag}{limit}>{label}{inner}</div>'
+        return f'<div class="fld {stretch}"{tag}{limit}>{label}{inner}</div>'
 
     def check_box(self, value: Any) -> str:
         """A check box as the client draws it: checked, partly checked (a three-state box) or empty."""
@@ -1455,9 +1492,28 @@ class FormHtml:
             self.notes_drawn.add(index)
             kind = NOTE_KINDS.get(str(message.get("type") or "info").lower(), "info")
             ground, mark = NOTE_COLORS[kind]["taxi" if not self.v85 else self.theme]
-            icon = self.icon(NOTE_ICONS[kind], 20 if self.v85 else 16, mark, "ⓘ")
-            parts.append(f'<div class="note stretch" style="background:{ground}"><span class="ni">{icon}</span>'
-                         f'<span class="nt">{esc(message.get("text"))}</span></div>')
+            raw_title = message.get("title")
+            msg_title = raw_title.strip() if isinstance(raw_title, str) and raw_title.strip() else None
+            msg_text = message.get("text")
+            raw_name = message.get("name")
+            msg_name = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else None
+            if msg_title:
+                icon = self.icon(NOTE_ICONS[kind], 24, mark, "ⓘ")
+                body = f'<div class="note-title">{esc(msg_title)}</div>'
+                if msg_text:
+                    body += f'<div class="note-text">{esc(msg_text)}</div>'
+                parts.append(
+                    f'<div class="note note-titled stretch" data-form-message="{index}"{item_attr(msg_name)}'
+                    f' style="background:{ground}"><span class="ni">{icon}</span>'
+                    f'<div class="note-body">{body}</div></div>'
+                )
+            else:
+                icon = self.icon(NOTE_ICONS[kind], 20 if self.v85 else 16, mark, "ⓘ")
+                parts.append(
+                    f'<div class="note stretch" data-form-message="{index}"{item_attr(msg_name)}'
+                    f' style="background:{ground}"><span class="ni">{icon}</span>'
+                    f'<span class="nt">{esc(msg_text)}</span></div>'
+                )
         return "".join(parts)
 
     def taxi_cell(self, picture: str, glyph: str) -> str:
@@ -1536,8 +1592,8 @@ class FormHtml:
             compact = "" if self.wants_width(n) else " compact"
             box = f'<div class="tedit{compact}" style="--field-w:{width}px">{box}</div>'
             if caption is None and info is None:
-                return f'<div class="fld {stretch}">{box}</div>'
-            return self.labeled(box, caption, info, stretch, False, placement)
+                return f'<div class="fld {stretch}"{item_attr(item_name(n))}>{box}</div>'
+            return self.labeled(box, caption, info, stretch, False, placement, item=item_name(n))
         choice = n.get("choiceButton") and (n.get("openButton") or tags is not None)
         if editable and not disabled and (n.get("dropListButton") or choice):
             buttons += '<span class="ib">' + self.icon("svg_cornerBottom", 20, "var(--icon-muted)", "▾") + "</span>"
@@ -1570,7 +1626,8 @@ class FormHtml:
         if outside:
             box = f'<div class="frow">{box}{outside}</div>'
         box = f'<div class="tedit{compact}" style="{slot}">{box}</div>'
-        return self.labeled(box, caption, info, stretch, bool(n.get("markRequiredComplete")), placement, max_width)
+        return self.labeled(box, caption, info, stretch, bool(n.get("markRequiredComplete")), placement, max_width,
+                            item=item_name(n))
 
     def checkbox(self, n: dict, caption: str | None, info: dict | None = None, *, switcher: bool = False) -> str:
         value = self.value_of(n)
@@ -1599,23 +1656,24 @@ class FormHtml:
         switch_style = " switchrow" if switcher else ""
         disabled_style = " dis" if disabled else ""
         state = ' aria-disabled="true"' if disabled and self.v85 else ""
-        return f'<div class="chkrow fixed{switch_style}{disabled_style}"{state}>{box}{text}{info_html}</div>'
+        return f'<div class="chkrow fixed{switch_style}{disabled_style}"{state}{item_attr(item_name(n))}>{box}{text}{info_html}</div>'
 
-    def tumbler(self, n: dict) -> str:
+    def tumbler(self, n: dict, *, item: str | None = None) -> str:
         items = [i for i in (n.get("items") or []) if isinstance(i, dict)]
         value = self.value_of(n)
         chosen = 0
-        for index, item in enumerate(items):
-            if value is not None and (str(value) == str(item.get("title")) or str(value) == str(index)):
+        for index, item_entry in enumerate(items):
+            if value is not None and (str(value) == str(item_entry.get("title")) or str(value) == str(index)):
                 chosen = index
         if isinstance(value, bool):
             chosen = 0 if value else min(1, len(items) - 1)
-        titles = [str(item.get("title") or "") for item in items]
+        titles = [str(item_entry.get("title") or "") for item_entry in items]
         fits = sum(len(t) for t in titles) + 2 * len(titles) <= self.field_chars(n) + 4
+        tag = item_attr(item)
         if self.v85 and items and not fits:
             # Items that do not fit: the 8.5 client shows the chosen one with a drop-down arrow.
             options = "".join(f'<span class="{"" if i == chosen else "off"}">{esc(t)}</span>' for i, t in enumerate(titles))
-            return ('<div class="tdrop"><span class="opts">' + options + "</span>"
+            return (f'<div class="tdrop"{tag}><span class="opts">' + options + "</span>"
                     + self.icon("svg_cornerBottom", 20, "var(--icon)", "▾") + "</div>")
         longest = max(range(len(titles)), key=lambda i: len(titles[i])) if titles else -1
         # When the items do not fit, the client cuts the longest one short and keeps the others whole.
@@ -1624,43 +1682,45 @@ class FormHtml:
         full = "" if "columnsCount" in n else " full"
         # Items share the width equally, but none gets narrower than its title while they all fit.
         fit = " fit" if fits else ""
-        return f'<div class="tfit{full}"><div class="tumbler{fit}">{parts}</div></div>'
+        return f'<div class="tfit{full}"{tag}><div class="tumbler{fit}">{parts}</div></div>'
 
     def field_chars(self, n: dict) -> int:
         """Width in characters the column of an element gives it: its widest sibling field, 40 by default."""
         return 40
 
-    def radios(self, n: dict) -> str:
+    def radios(self, n: dict, *, item: str | None = None) -> str:
         items = [i for i in (n.get("items") or []) if isinstance(i, dict)]
         if not items and isinstance(n.get("titles"), list):
             items = [{"title": t} for t in n["titles"]]
         value = self.value_of(n)
         horizontal = n.get("orientation") == "Horizontal"
         parts = []
-        for index, item in enumerate(items):
-            on = (value is None and index == 0) or str(value) == str(item.get("title")) or str(value) == str(index)
-            parts.append(f'<span class="radio"><span class="rdot{" on" if on else ""}"></span>{esc(item.get("title"))}</span>')
-        return f'<div class="radios{" h" if horizontal else ""}">{"".join(parts)}</div>'
+        for index, entry in enumerate(items):
+            on = (value is None and index == 0) or str(value) == str(entry.get("title")) or str(value) == str(index)
+            parts.append(f'<span class="radio"><span class="rdot{" on" if on else ""}"></span>{esc(entry.get("title"))}</span>')
+        return f'<div class="radios{" h" if horizontal else ""}"{item_attr(item)}>{"".join(parts)}</div>'
 
-    def button(self, n: dict) -> str:
+    def button(self, n: dict, *, item: str | None = None) -> str:
         """A button placed on the form: 8.5 draws a supplementary one as a link, the others as buttons."""
         text = self.value_of(n)
         text = n.get("title") if text is None else text
         if not text:
             return ""
         state = ' aria-disabled="true"' if self.disabled(n) or n.get("groupEnabled") is False else ""
+        tag = item_attr(item)
         if not self.v85:
-            return f'<span class="tbtn fixed"{state} style="align-self:flex-start">{esc(text)}</span>'
+            return f'<span class="tbtn fixed"{state}{tag} style="align-self:flex-start">{esc(text)}</span>'
         if n.get("buttonImportance") in ("Supplementary", None) or n.get("hyperlink"):
-            return f'<span class="blink fixed"{state}>{esc(text)}</span>'
+            return f'<span class="blink fixed"{state}{tag}>{esc(text)}</span>'
         main = " main" if n.get("defaultButton") or n.get("buttonImportance") == "Main" else ""
-        return f'<span class="btn{main} fixed"{state} style="align-self:flex-start">{esc(text)}</span>'
+        return f'<span class="btn{main} fixed"{state}{tag} style="align-self:flex-start">{esc(text)}</span>'
 
-    def static_text(self, n: dict) -> str:
+    def static_text(self, n: dict, *, item: str | None = None) -> str:
         text = self.value_of(n)
         text = n.get("title") if text is None else text
+        tag = item_attr(item)
         if not text and not self.v85 and n.get("minWidth"):
-            return '<div class="tblank" aria-hidden="true"></div>'
+            return f'<div class="tblank" aria-hidden="true"{tag}></div>'
         if not text:
             return ""
         command_link = lay_name(n).endswith("#text") and "command" in model_of(n)
@@ -1669,18 +1729,20 @@ class FormHtml:
         font = n.get("font") if isinstance(n.get("font"), dict) else {}
         if font.get("bold"):
             style += "font-family:var(--font-medium);"
-        return f'<div class="deco{link}" style="{style}">{esc(text)}</div>'
+        return f'<div class="deco{link}"{tag} style="{style}">{esc(text)}</div>'
 
-    def image(self, n: dict) -> str:
+    def image(self, n: dict, *, item: str | None = None) -> str:
         if lay_name(n).endswith(("#extTooltipBtn", "#extTooltip")):
             return ""
+        tag = item_attr(item)
         if not n.get("height") and n.get("pictureSizeMode") == "Stretch" and not model_of(n).get("dataPath"):
             # A configuration picture stretched along a row with no height of its own: a separator line.
-            return '<div class="sep stretch"></div>' if self.v85 else '<div class="stretch" style="height:6px"></div>'
+            return (f'<div class="sep stretch"{tag}></div>' if self.v85
+                    else f'<div class="stretch"{tag} style="height:6px"></div>')
         if (n.get("width") or 0) <= 8 and (n.get("height") or 0) <= 2:
-            return '<div class="avatar fixed"></div>'
+            return f'<div class="avatar fixed"{tag}></div>'
         text = n.get("nonselectedPictureText") or ""
-        return f'<div class="pic stretch vgrow">{esc(text)}</div>'
+        return f'<div class="pic stretch vgrow"{tag}>{esc(text)}</div>'
 
     def group(self, n: dict) -> str:
         kids = children(n)
@@ -1748,23 +1810,24 @@ class FormHtml:
         if spacing and self.v85 and not horizontal:
             styles.append(f"gap:{spacing}")
         rows = f' style="{";".join(styles)}"' if styles else ""
+        tag = "" if (n.get("role") == "PageContentRole" or lay_name(n).endswith("#content")) else item_attr(item_name(n))
         if n.get("showAsCard") and not n.get("showTitle"):
-            return f'<div class="card {stretch}{vgrow}"><div class="{layout}"{rows}>{inner}</div></div>'
+            return f'<div class="card {stretch}{vgrow}"{tag}><div class="{layout}"{rows}>{inner}</div></div>'
         if n.get("showAsCard") and n.get("showTitle"):
             caption = title.get("title") if title else ""
             if self.v85:
-                return (f'<div class="card {stretch}{vgrow}"><div class="ctitle">{esc(caption)}</div>'
+                return (f'<div class="card {stretch}{vgrow}"{tag}><div class="ctitle">{esc(caption)}</div>'
                         f'<div class="{layout}"{rows}>{inner}</div></div>')
-            return (f'<div class="card {stretch}"><div class="ctitle">{esc(caption)}</div>'
+            return (f'<div class="card {stretch}"{tag}><div class="ctitle">{esc(caption)}</div>'
                     f'<div class="{layout}"{rows}>{inner}</div></div>')
         if n.get("showTitle") and title is not None:
             section = " section" if self.v85 else ""
             heading = f'<div class="gtitle{section}">{esc(title.get("title"))}</div>'
             if not self.v85 and not horizontal:
-                return f'<div class="{layout} titled {stretch}{vgrow}"{rows}>{heading}{inner}</div>'
+                return f'<div class="{layout} titled {stretch}{vgrow}"{tag}{rows}>{heading}{inner}</div>'
             inner = f'{heading}<div class="{layout}"{rows}>{inner}</div>'
-            return f'<div class="col {stretch}{vgrow if self.v85 else ""}">{inner}</div>'
-        return f'<div class="{layout} {stretch}{vgrow}"{rows}>{inner}</div>'
+            return f'<div class="col {stretch}{vgrow if self.v85 else ""}"{tag}>{inner}</div>'
+        return f'<div class="{layout} {stretch}{vgrow}"{tag}{rows}>{inner}</div>'
 
     def visible_control(self, n: dict, control_class: str) -> dict:
         if node_class(n) == "HippoLayFormRichElement":
@@ -2081,10 +2144,12 @@ class FormHtml:
                 label = "No items" if str(self.view.get("languageCode", "ru")).startswith("en") else "Список пуст"
                 empty = f'<div class="grid-empty">{label}</div>'
                 filler = ""
-            return (f'<div class="tbox"{box_style}><table class="{classes}" style="{style}">{colgroup}{header}'
+            tag = item_attr(item_name(n))
+            return (f'<div class="tbox"{tag}{box_style}><table class="{classes}" style="{style}">{colgroup}{header}'
                     f'<tbody>{"".join(body)}{filler}</tbody></table>{empty}</div>')
         style, colgroup = self.taxi_table_widths(n, columns, together)
-        return (f'<div class="tbox"><table class="{classes}" style="{style}">{colgroup}{header}'
+        tag = item_attr(item_name(n))
+        return (f'<div class="tbox"{tag}><table class="{classes}" style="{style}">{colgroup}{header}'
                 f'<tbody>{"".join(body)}{filler}</tbody></table></div>')
 
     def cell_value(self, row: Any, keys: list, index: int) -> Any:

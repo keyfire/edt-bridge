@@ -274,3 +274,48 @@ def test_the_candidates_of_a_selector_stay_in_the_short_answer(setup):
                                 "button": "Generate"}, runner=lambda args: report, environ=environ)
     assert answer["matchedButtons"] == matched
     assert "clientEnvironment" not in answer
+
+
+def test_highlights_schema_and_validation(setup):
+    _, artifact, environ = setup
+    assert "highlights" in form_run.DESCRIPTOR["inputSchema"]["properties"]
+    # Requires webClient=true.
+    desktop = call({"path": str(artifact), "form": "ExternalDataProcessor.Check.Form.Form",
+                    "button": "Run", "highlights": ["Code"]}, environ)
+    assert desktop["status"] == "invalid_input" and "webClient" in desktop["error"]
+    # Requires screenshot enabled.
+    no_shot = call({"path": str(artifact), "form": "ExternalDataProcessor.Check.Form.Form",
+                    "button": "Run", "webClient": True, "screenshot": False, "highlights": ["Code"]}, environ)
+    assert no_shot["status"] == "invalid_input" and "screenshot" in no_shot["error"]
+    # Invalid color is refused before copying infobase or running client.
+    bad_color = call({"path": str(artifact), "form": "ExternalDataProcessor.Check.Form.Form",
+                      "button": "Run", "webClient": True,
+                      "highlights": [{"item": "Code", "color": "not-a-color"}]}, environ)
+    assert bad_color["status"] == "invalid_input"
+
+
+def test_highlights_and_warnings_stay_in_short_answer(setup):
+    _, artifact, environ = setup
+    seen = []
+
+    def runner(args):
+        seen.append(args.web_highlights)
+        return {
+            "ok": True, "status": "scenario_completed",
+            "highlights": {"matched": [{"item": "Code", "bounds": {"x": 10, "y": 20, "width": 80, "height": 24}}],
+                           "missing": ["Ghost"]},
+            "warnings": ["highlighted items not found on the drawn page: Ghost"],
+            "timings": {"stages": {}},
+        }
+
+    answer = form_run.run_tool(
+        {"path": str(artifact), "form": "ExternalDataProcessor.Check.Form.Form",
+         "button": "Run", "webClient": True, "highlights": ["Code", "Ghost"]},
+        runner=runner, environ=environ,
+    )
+    assert seen == [[{"item": "Code", "color": "#E53935", "label": None, "padding": 4},
+                     {"item": "Ghost", "color": "#E53935", "label": None, "padding": 4}]]
+    assert answer["highlights"]["matched"][0]["item"] == "Code"
+    assert answer["highlights"]["missing"] == ["Ghost"]
+    assert answer["warnings"] == ["highlighted items not found on the drawn page: Ghost"]
+    assert "timings" not in answer
