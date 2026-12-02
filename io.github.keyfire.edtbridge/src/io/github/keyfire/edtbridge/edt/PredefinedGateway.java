@@ -686,7 +686,9 @@ public final class PredefinedGateway {
             return r;
         }
         // Editability gate: adopted/support-protected fields refuse with the field named.
-        if (code != null && !PredefinedItemUtil.canCodeEdit(item)) {
+        // Blank code is treated as omitted, matching modifyInPlace.
+        boolean hasCode = code != null && !code.isBlank();
+        if (hasCode && !PredefinedItemUtil.canCodeEdit(item)) {
             r.message = "code is not editable on this item (adopted or support-protected)";
             return r;
         }
@@ -714,7 +716,7 @@ public final class PredefinedGateway {
         if (newName != null) {
             changes.add("name -> " + newName);
         }
-        if (code != null) {
+        if (hasCode) {
             changes.add("code -> " + normalizedCode);
         }
         if (description != null) {

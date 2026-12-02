@@ -386,6 +386,26 @@ class PredefinedGatewayTest {
         assertEquals("001", PredefinedGateway.codeOf(target), "blank code keeps the current value");
         PredefinedGateway.modifyInPlace(catalog, target, null, "   ", null, null);
         assertEquals("001", PredefinedGateway.codeOf(target), "whitespace code keeps the current value");
+
+        IBmTransaction tx = transaction(Map.of("Catalog.Товары", catalog));
+        PredefinedGateway.ModifyResult planBlank = PredefinedGateway.planModify(tx, "Catalog.Товары",
+                "Элемент", null, "   ", null, null);
+        assertTrue(planBlank.ok, planBlank.message);
+        assertFalse(planBlank.plan.contains("code ->"), "blank code must not appear as a planned code change: " + planBlank.plan);
+
+        // Blank code must also pass when code is non-editable (treated as omitted).
+        Catalog locked = catalog("Закрытый");
+        locked.setCodeLength(9);
+        CatalogPredefined lockedContainer = MdClassFactory.eINSTANCE.createCatalogPredefined();
+        locked.setPredefined(lockedContainer);
+        CatalogPredefinedItem lockedItem = item("Элемент", false);
+        lockedItem.setId(java.util.UUID.randomUUID());
+        lockedContainer.getItems().add(lockedItem);
+        assertFalse(PredefinedItemUtil.canCodeEdit(lockedItem));
+        PredefinedGateway.ModifyResult planNonEditableBlank = PredefinedGateway.planModify(
+                transaction(Map.of("Catalog.Закрытый", locked)), "Catalog.Закрытый",
+                "Элемент", "НовоеИмя", "", null, null);
+        assertTrue(planNonEditableBlank.ok, planNonEditableBlank.message);
     }
 
     @Test
