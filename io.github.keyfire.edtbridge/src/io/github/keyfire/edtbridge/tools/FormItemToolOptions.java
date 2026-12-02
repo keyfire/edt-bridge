@@ -79,7 +79,11 @@ final class FormItemToolOptions {
         JsonArray treeViews = new JsonArray(); treeViews.add("NoExpand"); treeViews.add("ExpandTopLevel"); treeViews.add("ExpandAllLevels");
         initialTreeView.add("enum", treeViews); props.add("initialTreeView", initialTreeView);
         props.add("defaultButton", ToolJson.boolProp("Mark as the form's default button. Optional; button only (including buttons in autoCommandBar)."));
-        JsonObject importance = ToolJson.strProp("Button importance: Main, Normal or Supplementary. Optional; button only (including buttons in autoCommandBar).");
+        JsonObject importance = ToolJson.strProp("Button importance: Main, Normal or Supplementary. "
+                + "In the Version 8.5 interface, the first visible button of a command bar without "
+                + "buttonImportance=\"Normal\" (and without defaultButton=true) may be highlighted as the main "
+                + "(yellow) button - pass Normal explicitly for ordinary buttons. Optional; button only "
+                + "(including buttons in autoCommandBar).");
         JsonArray importances = new JsonArray(); importances.add("Main"); importances.add("Normal"); importances.add("Supplementary");
         importance.add("enum", importances); props.add("buttonImportance", importance);
         JsonObject choices = new JsonObject(); choices.addProperty("type", "array");

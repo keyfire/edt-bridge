@@ -2467,7 +2467,7 @@
           },
           "currentRowUse": {
             "type": "string",
-            "description": "Current-row usage of a table command: Use, DontUse or Auto. Optional.",
+            "description": "Current-row usage of a table command: Use, DontUse or Auto (default Auto). On a table command bar, Auto disables the button when no row is current; set DontUse for table-wide commands (e.g. Refresh). Optional.",
             "enum": [
               "Use",
               "DontUse",
@@ -2635,7 +2635,7 @@
           },
           "currentRowUse": {
             "type": "string",
-            "description": "Current-row usage of a table command: Use, DontUse or Auto. Optional.",
+            "description": "Current-row usage of a table command: Use, DontUse or Auto (default Auto). On a table command bar, Auto disables the button when no row is current; set DontUse for table-wide commands (e.g. Refresh). Optional.",
             "enum": [
               "Use",
               "DontUse",
@@ -2962,7 +2962,7 @@
           },
           "buttonImportance": {
             "type": "string",
-            "description": "Button importance: Main, Normal or Supplementary. Optional; button only (including buttons in autoCommandBar).",
+            "description": "Button importance: Main, Normal or Supplementary. In the Version 8.5 interface, the first visible button of a command bar without buttonImportance=\"Normal\" (and without defaultButton=true) may be highlighted as the main (yellow) button - pass Normal explicitly for ordinary buttons. Optional; button only (including buttons in autoCommandBar).",
             "enum": [
               "Main",
               "Normal",
@@ -3213,7 +3213,7 @@
           },
           "buttonImportance": {
             "type": "string",
-            "description": "Button importance: Main, Normal or Supplementary. Optional; button only (including buttons in autoCommandBar).",
+            "description": "Button importance: Main, Normal or Supplementary. In the Version 8.5 interface, the first visible button of a command bar without buttonImportance=\"Normal\" (and without defaultButton=true) may be highlighted as the main (yellow) button - pass Normal explicitly for ordinary buttons. Optional; button only (including buttons in autoCommandBar).",
             "enum": [
               "Main",
               "Normal",

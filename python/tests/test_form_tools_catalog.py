@@ -46,3 +46,15 @@ def test_both_item_tools_take_a_picture_for_a_picture_decoration():
         picture = tools[name]["inputSchema"]["properties"]["picture"]
         assert picture["type"] == "string", name
         assert "StdPicture." in picture["description"] and "decoration" in picture["description"], name
+
+
+def test_command_and_button_options_explain_table_row_use_and_85_importance():
+    tools = _tools()
+    for name in ("edt_add_form_command", "edt_modify_form_command"):
+        row_use = tools[name]["inputSchema"]["properties"]["currentRowUse"]["description"]
+        assert "Auto" in row_use and "DontUse" in row_use, name
+        assert "table command bar" in row_use, name
+    for name in ("edt_add_form_item", "edt_modify_form_item"):
+        importance = tools[name]["inputSchema"]["properties"]["buttonImportance"]["description"]
+        assert "Version 8.5" in importance and "Normal" in importance, name
+        assert "defaultButton" in importance, name

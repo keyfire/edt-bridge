@@ -79,7 +79,9 @@ public final class AddFormCommandTool {
         props.add("actionPurpose", purpose);
         props.add("associatedTable", ToolJson.strProp("Name of the form Table item associated with this command"
                 + (allowClearTable ? "; an empty string clears it" : "") + ". Optional."));
-        JsonObject rowUse = ToolJson.strProp("Current-row usage of a table command: Use, DontUse or Auto. Optional.");
+        JsonObject rowUse = ToolJson.strProp("Current-row usage of a table command: Use, DontUse or Auto "
+                + "(default Auto). On a table command bar, Auto disables the button when no row is current; "
+                + "set DontUse for table-wide commands (e.g. Refresh). Optional.");
         JsonArray rowModes = new JsonArray();
         rowModes.add("Use"); rowModes.add("DontUse"); rowModes.add("Auto");
         rowUse.add("enum", rowModes);

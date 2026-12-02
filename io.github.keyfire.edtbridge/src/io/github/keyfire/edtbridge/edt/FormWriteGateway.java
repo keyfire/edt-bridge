@@ -2351,6 +2351,7 @@ public final class FormWriteGateway {
 
         final String[] problem = {null};
         final String[] placement = {null};
+        final String[] buttonWarning = {null};
         model.executeReadonlyTask(new AbstractBmTask<Object>("edt-bridge.addFormItem.validate") {
             @Override
             public Object execute(IBmTransaction tx, IProgressMonitor monitor) {
@@ -2374,8 +2375,12 @@ public final class FormWriteGateway {
                                 + dataPath + "\"";
                     }
                 }
-                if (command != null && !command.isBlank() && findCommand(form, command) == null) {
-                    problem[0] = "the form has no command \"" + command + "\"";
+                FormCommand resolvedCommand = null;
+                if (command != null && !command.isBlank()) {
+                    resolvedCommand = findCommand(form, command);
+                    if (resolvedCommand == null) {
+                        problem[0] = "the form has no command \"" + command + "\"";
+                    }
                 }
                 try {
                     FormItemEdits.Position destination = FormItemEdits.position(form, null, parentName,
@@ -2391,6 +2396,9 @@ public final class FormWriteGateway {
                         FormItem prototype = itemPrototype(itemKind, group, decorationKind, dataPath, destination.parent,
                                 form, version);
                         FormItemEdits.validateSettings(prototype, FormPictures.resolve(options, tx, version));
+                    }
+                    if ("button".equals(itemKind) && problem[0] == null) {
+                        buttonWarning[0] = FormItemEdits.buttonWarning(destination.parent, resolvedCommand, options);
                     }
                 } catch (RuntimeException invalid) {
                     problem[0] = GatewaySupport.describeCause(invalid);
@@ -2425,6 +2433,9 @@ public final class FormWriteGateway {
         }
 
         if (!apply) {
+            if (r.ok && buttonWarning[0] != null) {
+                r.warning = buttonWarning[0];
+            }
             return r;
         }
         if (!r.ok) {
@@ -2534,6 +2545,9 @@ public final class FormWriteGateway {
         }
         r.ok = true;
         finishItem(r, mm, model, formFqn, "added " + itemKind + " \"" + r.name + "\" to ");
+        if (r.ok && buttonWarning[0] != null) {
+            r.warning = buttonWarning[0];
+        }
         return r;
     }
 

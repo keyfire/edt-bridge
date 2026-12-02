@@ -159,6 +159,70 @@ public final class FormItemEdits {
         return type == ManagedFormGroupType.COMMAND_BAR || type == ManagedFormGroupType.BUTTON_GROUP
                 || type == ManagedFormGroupType.POPUP;
     }
+
+    static boolean isTableCommandBar(FormItemContainer parent) {
+        boolean inCommandBar = false;
+        for (EObject o = parent; o != null; o = o.eContainer()) {
+            if (o instanceof AutoCommandBar
+                    || (o instanceof FormGroup group && group.getType() == ManagedFormGroupType.COMMAND_BAR)) {
+                inCommandBar = true;
+            } else if (o instanceof Table) {
+                return inCommandBar;
+            }
+        }
+        return false;
+    }
+
+    static boolean isCommandBarPlacement(FormItemContainer parent) {
+        if (parent instanceof AutoCommandBar) {
+            return true;
+        }
+        if (parent instanceof FormGroup group) {
+            ManagedFormGroupType type = group.getType();
+            if (type == ManagedFormGroupType.COMMAND_BAR) {
+                return true;
+            }
+            if (type == ManagedFormGroupType.BUTTON_GROUP) {
+                for (EObject o = parent.eContainer(); o != null; o = o.eContainer()) {
+                    if (o instanceof AutoCommandBar
+                            || (o instanceof FormGroup ancestor && ancestor.getType() == ManagedFormGroupType.COMMAND_BAR)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Advisory warning for a button added to a command bar: table commands left at
+     * {@code currentRowUse=Auto} stay disabled without a current row, and command-bar buttons
+     * without an explicit {@code buttonImportance} (and not {@code defaultButton=true}) may be
+     * highlighted as the main button in the Version 8.5 interface.
+     */
+    public static String buttonWarning(FormItemContainer parent, FormCommand command, Map<String, Object> settings) {
+        if (parent == null) {
+            return null;
+        }
+        List<String> hints = new ArrayList<>();
+        if (isTableCommandBar(parent) && command != null) {
+            CurrentRowUse rowUse = command.getCurrentRowUse();
+            if (rowUse == null || rowUse == CurrentRowUse.AUTO) {
+                hints.add("Button on a table command bar uses command \"" + command.getName()
+                        + "\" with currentRowUse=Auto, so it will be disabled without a current row; "
+                        + "for table-wide commands (e.g. Refresh), set currentRowUse=\"DontUse\" via "
+                        + "edt_add_form_command / edt_modify_form_command.");
+            }
+        }
+        boolean hasImportance = settings != null && settings.get("buttonImportance") != null;
+        boolean isDefault = settings != null && Boolean.TRUE.equals(settings.get("defaultButton"));
+        if (isCommandBarPlacement(parent) && !hasImportance && !isDefault) {
+            hints.add("In the Version 8.5 interface, the first visible button of a command bar without "
+                    + "buttonImportance=\"Normal\" may be highlighted as the main (yellow) button; set "
+                    + "buttonImportance=\"Normal\" explicitly for ordinary buttons.");
+        }
+        return hints.isEmpty() ? null : String.join(" ", hints);
+    }
     private static void compatible(FormItem item, FormItemContainer parent) {
         if (item.eContainer() == parent) { return; }
         Table sourceTable = tableOf(item.eContainer()), targetTable = tableOf(parent);
