@@ -61,12 +61,16 @@ public final class PredefinedTool {
         t.addProperty("description",
                 "Read the predefined items of a metadata object - Catalog, ChartOfCharacteristicTypes, "
                 + "ChartOfAccounts, ChartOfCalculationTypes - as a tree: slash path, name, id (UUID), code, "
-                + "description, isFolder. total counts all nodes; truncated marks a capped output. "
+                + "description, isFolder and, for ChartOfCharacteristicTypes items, the value type (absent when "
+                + "unset). A ChartOfCharacteristicTypes owner also returns characteristicType, its own value type. "
+                + "total counts all nodes; truncated marks a capped output. "
                 + "Add items with edt_add_predefined; change them with edt_modify_predefined.");
         t.addProperty("descriptionRu",
                 "Прочитать предопределенные элементы объекта метаданных - Справочник, "
                 + "ПланВидовХарактеристик, ПланСчетов, ПланВидовРасчета - деревом: путь через слэш, имя, "
-                + "id (UUID), код, описание, isFolder. total считает все узлы; truncated отмечает обрезанный "
+                + "id (UUID), код, описание, isFolder и, для элементов ПланаВидовХарактеристик, тип значения "
+                + "(отсутствует, если не задан). Владелец-ПланВидовХарактеристик также возвращает "
+                + "characteristicType - свой тип значения. total считает все узлы; truncated отмечает обрезанный "
                 + "вывод. Добавление - edt_add_predefined; изменение - edt_modify_predefined.");
         t.add("inputSchema", schema);
         return t;
@@ -93,6 +97,9 @@ public final class PredefinedTool {
             o.addProperty("ownerFqn", res.ownerFqn);
             if (res.ownerType != null) {
                 o.addProperty("ownerType", res.ownerType);
+            }
+            if (res.characteristicType != null) {
+                o.addProperty("characteristicType", res.characteristicType);
             }
             o.addProperty("total", res.total);
             o.addProperty("truncated", res.truncated);
@@ -124,6 +131,9 @@ public final class PredefinedTool {
         }
         if (n.description != null) {
             o.addProperty("description", n.description);
+        }
+        if (n.type != null) {
+            o.addProperty("type", n.type);
         }
         o.addProperty("isFolder", n.isFolder);
         if (!n.children.isEmpty()) {

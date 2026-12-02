@@ -44,6 +44,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.CatalogCodeType;
 import com._1c.g5.v8.dt.metadata.mdclass.CatalogPredefined;
 import com._1c.g5.v8.dt.metadata.mdclass.CatalogPredefinedItem;
 import com._1c.g5.v8.dt.metadata.mdclass.ChartOfCharacteristicTypes;
+import com._1c.g5.v8.dt.metadata.mdclass.ChartOfCharacteristicTypesPredefined;
 import com._1c.g5.v8.dt.metadata.mdclass.ChartOfCharacteristicTypesPredefinedItem;
 import com._1c.g5.v8.dt.metadata.mdclass.Document;
 import com._1c.g5.v8.dt.metadata.mdclass.HierarchyType;
@@ -269,6 +270,44 @@ class PredefinedGatewayTest {
     }
 
     @Test
+    void treeRendersCoctItemType() {
+        ChartOfCharacteristicTypes coct = coct("Характеристики");
+        ChartOfCharacteristicTypesPredefined container = MdClassFactory.eINSTANCE.createChartOfCharacteristicTypesPredefined();
+        coct.setPredefined(container);
+        ChartOfCharacteristicTypesPredefinedItem color = coctItem("Цвет", false);
+        color.setType(stringType(10));
+        container.getItems().add(color);
+        container.getItems().add(coctItem("Группа", true));
+
+        List<PredefinedGateway.ItemNode> nodes = PredefinedGateway.treeOf(container, 0);
+        assertEquals(2, nodes.size());
+        assertEquals("Строка(10)", nodes.get(0).type);
+        assertNull(nodes.get(1).type, "a folder has no value type");
+
+        Catalog catalog = catalog("Товары");
+        CatalogPredefined catalogContainer = MdClassFactory.eINSTANCE.createCatalogPredefined();
+        catalog.setPredefined(catalogContainer);
+        catalogContainer.getItems().add(item("Элемент", false));
+        assertNull(PredefinedGateway.treeOf(catalogContainer, 0).get(0).type, "Catalog items have no value type");
+    }
+
+    @Test
+    void readTreeExposesOwnerCharacteristicType() {
+        ChartOfCharacteristicTypes coct = coct("Характеристики");
+        coct.setType(stringType(10));
+        String fqn = "ChartOfCharacteristicTypes.Характеристики";
+        PredefinedGateway.PredefinedResult result = PredefinedGateway.readTree(
+                transaction(Map.of(fqn, coct)), fqn, 200);
+        assertTrue(result.ok, result.message);
+        assertEquals("Строка(10)", result.characteristicType);
+
+        PredefinedGateway.PredefinedResult catalogResult = PredefinedGateway.readTree(
+                transaction(Map.of("Catalog.Товары", catalog("Товары"))), "Catalog.Товары", 200);
+        assertTrue(catalogResult.ok);
+        assertNull(catalogResult.characteristicType, "only CoCT owners have a characteristic type");
+    }
+
+    @Test
     void modifyPreservesId() {
         Catalog catalog = hierarchicalCatalog("Товары");
         CatalogPredefined container = MdClassFactory.eINSTANCE.createCatalogPredefined();
@@ -463,6 +502,31 @@ class PredefinedGatewayTest {
                 "Группа", null, null, null, false);
         assertFalse(result.ok, "a folder with children cannot become an item");
         assertNotNull(result.message);
+    }
+
+    private static ChartOfCharacteristicTypes coct(String name) {
+        ChartOfCharacteristicTypes coct = MdClassFactory.eINSTANCE.createChartOfCharacteristicTypes();
+        coct.setName(name);
+        return coct;
+    }
+
+    private static ChartOfCharacteristicTypesPredefinedItem coctItem(String name, boolean folder) {
+        ChartOfCharacteristicTypesPredefinedItem item = MdClassFactory.eINSTANCE.createChartOfCharacteristicTypesPredefinedItem();
+        item.setName(name);
+        item.setIsFolder(folder);
+        return item;
+    }
+
+    /** Hand-built Строка(length) TypeDescription, the coctTypeViaSharedEntryPoint pattern. */
+    private static TypeDescription stringType(int length) {
+        Type string = McoreFactory.eINSTANCE.createType();
+        string.setName("Строка");
+        TypeDescription td = McoreFactory.eINSTANCE.createTypeDescription();
+        td.getTypes().add(string);
+        StringQualifiers qualifiers = McoreFactory.eINSTANCE.createStringQualifiers();
+        qualifiers.setLength(length);
+        td.setStringQualifiers(qualifiers);
+        return td;
     }
 
     private static Catalog refCatalog(String name) {

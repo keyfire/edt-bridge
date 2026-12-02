@@ -47,6 +47,7 @@ import com._1c.g5.v8.dt.mcore.StringValue;
 import com._1c.g5.v8.dt.mcore.TypeDescription;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicDbObject;
 import com._1c.g5.v8.dt.metadata.mdclass.ChartOfCharacteristicTypes;
+import com._1c.g5.v8.dt.metadata.mdclass.ChartOfCharacteristicTypesPredefinedItem;
 import com._1c.g5.v8.dt.metadata.mdclass.Predefined;
 import com._1c.g5.v8.dt.metadata.mdclass.PredefinedItem;
 import com._1c.g5.v8.dt.platform.version.Version;
@@ -63,7 +64,7 @@ public final class PredefinedGateway {
 
     /** One rendered item or folder; {@code path} is the slash-joined names from the owner root. */
     public static final class ItemNode {
-        public String path, name, id, code, description;
+        public String path, name, id, code, description, type;
         public boolean isFolder;
         public List<ItemNode> children = new ArrayList<>();
     }
@@ -72,7 +73,7 @@ public final class PredefinedGateway {
     public static final class PredefinedResult {
         public boolean ok, truncated;
         public int total;
-        public String ownerFqn, ownerType, message;
+        public String ownerFqn, ownerType, characteristicType, message;
         public List<ItemNode> items = new ArrayList<>();
     }
 
@@ -116,6 +117,9 @@ public final class PredefinedGateway {
             r.message = r.ownerType + " does not support predefined items";
             return r;
         }
+        if (owner instanceof ChartOfCharacteristicTypes c) {
+            r.characteristicType = GatewaySupport.renderType(c.getType());
+        }
         Predefined container = PredefinedItemUtil.getPredefined(owner);
         if (container == null) {
             r.ok = true;
@@ -154,6 +158,8 @@ public final class PredefinedGateway {
         n.code = codeOf(item);
         n.description = item.getDescription();
         n.isFolder = PredefinedItemUtil.isPredefinedItemFolder(item);
+        n.type = item instanceof ChartOfCharacteristicTypesPredefinedItem c
+                ? GatewaySupport.renderType(c.getType()) : null;
         out.add(n);
         for (PredefinedItem child : PredefinedItemUtil.getPredefinedChildItems(item)) {
             ItemNode rendered = appendNode(child, n.path, cap, out);
