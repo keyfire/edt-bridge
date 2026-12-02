@@ -751,3 +751,50 @@ def test_a_page_group_without_tabs_draws_only_the_active_page():
     assert '<div class="tabs">' not in drawn.html
     assert '<div class="page ghost"' not in drawn.html
     assert '<div class="page" data-form-item="Адреса">' in drawn.html
+
+
+def test_engine_client_succeeds_from_direct_model_without_native_png(tmp_path, monkeypatch):
+    def bridge(name, args):
+        if name == "edt_form_render":
+            assert args["engine"] == "model"
+            return reply({
+                "ok": True,
+                "layModel": view(),
+                "variant": "VERSION8_5",
+                "theme": "ECIT_LIGHT",
+                "diagnostics": {"runtime": "direct", "stage": "complete"},
+            })
+        return reply({})
+
+    monkeypatch.setattr(client_assets, "load", lambda platform=None: ASSETS)
+    monkeypatch.setattr(form_render, "shoot", lambda html, png, scale: (320, 240))
+    out = tmp_path / "direct.png"
+    report = form_render.run({"projectName": "P", "formFqn": "CommonForm.F", "outPath": str(out)}, bridge)
+    assert report["ok"] is True
+    assert report["engine"] == "client"
+    assert report["width"] == 320 and report["height"] == 240
+    assert (tmp_path / "direct.html").is_file()
+
+
+def test_direct_client_model_builder_has_no_native_renderer_or_swt_dependency():
+    import re
+    from pathlib import Path
+
+    def strip_comments(src: str) -> str:
+        src = re.sub(r"/\*.*?\*/", "", src, flags=re.S)
+        return re.sub(r"//.*", "", src)
+
+    java_root = Path(__file__).resolve().parents[2] / "io.github.keyfire.edtbridge" / "src" / "io" / "github" / "keyfire" / "edtbridge"
+    forbidden = ("HippoLayoutService", "NativeRenderService", "FormNativeVisualizerLoader", "org.eclipse.swt")
+    for rel in ("core/FormClientLayout.java", "edt/DirectFormClientModel.java"):
+        code = strip_comments((java_root / rel).read_text(encoding="utf-8"))
+        for token in forbidden:
+            assert token not in code, f"{rel} must not depend on {token}"
+    gateway = (java_root / "edt/FormGateway.java").read_text(encoding="utf-8")
+    method = strip_comments(
+        gateway.split("public RenderResult buildClientModel(", 1)[1]
+        .split("private static Display workbenchDisplayOrNull", 1)[0]
+    )
+    for token in ("HippoLayoutService", "NativeRenderService", "renderOnUi", "RENDER_EXECUTOR"):
+        assert token not in method, f"buildClientModel must not invoke {token}"
+

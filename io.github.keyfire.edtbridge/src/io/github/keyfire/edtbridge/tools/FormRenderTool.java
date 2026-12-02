@@ -52,9 +52,9 @@ public final class FormRenderTool {
         props.add("height", intProp("Viewport height px (default 800)"));
         props.add("scale", intProp("Upscale the finished PNG by this percent (>100; default 100 = native size). E.g. 150 to roughly match a 150% display. Raster upscale – the render itself is at 100%."));
         props.add("outPath", strProp("Absolute PNG output path (default: <tmp>/edt_form_<...>.png)"));
-        props.add("engine", strProp("edt (default here): EDT's form editor preview. model: also return the client view "
-                + "model of the form (EDT's layout with titles in the configuration language), which the edt-bridge-mcp "
-                + "wrapper draws in the look of the 1C client. client: drawn by the wrapper only"));
+        props.add("engine", strProp("edt (default here): EDT's form editor preview. model: return the client view "
+                + "model built directly from the BM form model without EDT's native renderer or display server, "
+                + "which the edt-bridge-mcp wrapper draws in the look of the 1C client. client: drawn by the wrapper only"));
 
         JsonArray req = new JsonArray();
         req.add("projectName");
@@ -112,13 +112,23 @@ public final class FormRenderTool {
             o.addProperty("formFqn", res.fqn);
             o.addProperty("fqn", res.fqn);  // the old key, kept while callers move to formFqn
             if (res.ok) {
-                o.addProperty("pngPath", res.pngPath);
-                o.addProperty("width", res.width);
-                o.addProperty("height", res.height);
-                o.addProperty("variant", res.variant);
-                o.addProperty("theme", res.theme);
-                File f = new File(res.pngPath);
-                o.addProperty("fileBytes", f.isFile() ? f.length() : 0);
+                if (res.pngPath != null) {
+                    o.addProperty("pngPath", res.pngPath);
+                    File f = new File(res.pngPath);
+                    o.addProperty("fileBytes", f.isFile() ? f.length() : 0);
+                }
+                if (res.width != null) {
+                    o.addProperty("width", res.width);
+                }
+                if (res.height != null) {
+                    o.addProperty("height", res.height);
+                }
+                if (res.variant != null) {
+                    o.addProperty("variant", res.variant);
+                }
+                if (res.theme != null) {
+                    o.addProperty("theme", res.theme);
+                }
             } else {
                 o.addProperty("message", res.message);
             }

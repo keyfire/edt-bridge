@@ -997,6 +997,10 @@ public final class FormGateway {
             runtime = gui ? "gui" : "headless";
         }
 
+        RenderDiagnostics(String mode) {
+            runtime = mode;
+        }
+
         private static boolean hasDisplayVariable(String name) {
             String value = System.getenv(name);
             return value != null && !value.isBlank();
@@ -1016,10 +1020,17 @@ public final class FormGateway {
                 outPath, false);
     }
 
-    /** As above; {@code layModel} also returns EDT's laid-out form model next to the PNG. */
+    /**
+     * As above; when {@code layModel} is true (engine "model" / "client"), builds the client view
+     * model directly from the BM {@link Form} inside a read-only transaction without SWT, native
+     * visualizers, or {@code HippoLayoutService}.
+     */
     public RenderResult renderForm(String projectName, String fqn, String variantName, String themeName,
             String densityName, int commonRatio, int width, int height, int scale, String outPath,
             boolean layModel) {
+        if (layModel) {
+            return buildClientModel(projectName, fqn, variantName, themeName);
+        }
         RenderResult r = new RenderResult();
         r.fqn = fqn;
         IProject p = ResourcesPlugin.getWorkspace().getRoot().getProject(projectName);
@@ -1058,7 +1069,7 @@ public final class FormGateway {
                 // GUI EDT: marshal onto the workbench UI thread. syncExec briefly blocks the editor
                 // for the render (~1-2 s) – the same thread EDT's own form preview uses.
                 final Display wd = workbenchDisplay;
-                wd.syncExec(() -> renderOnUi(r, wd, model, mm, fqn, variant, theme, density, ratio, w, h, zoom, outPath, layModel));
+                wd.syncExec(() -> renderOnUi(r, wd, model, mm, fqn, variant, theme, density, ratio, w, h, zoom, outPath));
             } else {
                 // Headless CLI: private Display on the dedicated render thread.
                 RENDER_EXECUTOR.submit(() -> {
@@ -1066,7 +1077,7 @@ public final class FormGateway {
                     if (d == null) {
                         d = new Display();
                     }
-                    renderOnUi(r, d, model, mm, fqn, variant, theme, density, ratio, w, h, zoom, outPath, layModel);
+                    renderOnUi(r, d, model, mm, fqn, variant, theme, density, ratio, w, h, zoom, outPath);
                     return null;
                 }).get();
             }
@@ -1078,6 +1089,90 @@ public final class FormGateway {
                     r.message = "EDT could not initialize a graphical session. Start headless EDT with a working "
                             + "X server such as Xvfb, or use the form preview in GUI EDT. " + r.message;
                 }
+            }
+        }
+        return r;
+    }
+
+    /**
+     * Build the client view model ({@code layModel}) directly from the BM {@link Form} in a
+     * read-only transaction. Does not initialize SWT or invoke {@code HippoLayoutService} /
+     * {@code NativeRenderService}, so {@code engine: "client"} works in headless environments
+     * without a display server or EDT's native form visualizer libraries.
+     */
+    public RenderResult buildClientModel(String projectName, String fqn, String variantName, String themeName) {
+        RenderResult r = new RenderResult();
+        r.fqn = fqn;
+        RenderDiagnostics diagnostics = new RenderDiagnostics("direct");
+        diagnostics.stage = "direct-model";
+        r.diagnostics = diagnostics;
+
+        IProject p = ResourcesPlugin.getWorkspace().getRoot().getProject(projectName);
+        if (!p.exists() || !p.isOpen()) {
+            r.message = "project not found or closed: " + projectName;
+            return r;
+        }
+        IBmModelManager mm = ServiceAccess.get(IBmModelManager.class);
+        if (mm == null) {
+            r.message = "BM model manager unavailable";
+            return r;
+        }
+        IBmModel model = mm.getModel(p);
+        if (model == null) {
+            r.message = "no BM model for project: " + projectName;
+            return r;
+        }
+        final ClientInterfaceVariant variant = parseVariant(variantName);
+        final ClientInterfaceTheme theme = parseTheme(themeName);
+        final boolean v85 = variant == ClientInterfaceVariant.VERSION8_5;
+        try {
+            model.executeReadonlyTask(new AbstractBmTask<Object>("edt-bridge.clientFormModel") {
+                @Override
+                public Object execute(IBmTransaction tx, IProgressMonitor monitor) {
+                    EObject mdForm = tx.getTopObjectByFqn(fqn);
+                    Form form = asFormContent(mdForm);
+                    if (form == null) {
+                        int idx = fqn.lastIndexOf(".Form.");
+                        if (idx > 0) {
+                            EObject owner = tx.getTopObjectByFqn(fqn.substring(0, idx));
+                            if (owner != null) {
+                                mdForm = findForm(owner, fqn.substring(idx + ".Form.".length()));
+                                form = asFormContent(mdForm);
+                            }
+                        }
+                    }
+                    if (form == null) {
+                        r.message = "form not found / not a form: " + fqn;
+                        return null;
+                    }
+                    DirectFormClientModel.Built built = DirectFormClientModel.build(tx, form, mdForm, v85);
+                    com.google.gson.JsonObject o = new com.google.gson.JsonObject();
+                    o.addProperty("languageCode", built.languageCode);
+                    o.addProperty("interface", v85 ? "v85" : "taxi");
+                    o.add("form", formFacts(form, mdForm, built.languageCode));
+                    o.add("lay", built.lay);
+                    o.add("emptyGroups", emptyGroups(form));
+                    try {
+                        CommandInterfaceMapping cmi = buildCmi(form, model, mm);
+                        if (cmi != null) {
+                            o.add("commandInterface", new FormClientView(built.languageCode, v85, 4000).plain(cmi));
+                            o.add("navigation", navigationItems(tx, cmi, built.languageCode));
+                        }
+                    } catch (Throwable cmiError) {
+                        o.addProperty("commandInterfaceError", cmiError.toString());
+                    }
+                    o.addProperty("truncated", built.truncated);
+                    r.layModel = o;
+                    r.ok = true;
+                    r.variant = variant.getName();
+                    r.theme = theme.getName();
+                    diagnostics.stage = "complete";
+                    return null;
+                }
+            });
+        } catch (Throwable t) {
+            if (r.message == null) {
+                r.message = describeThrowable(t);
             }
         }
         return r;
@@ -1098,7 +1193,7 @@ public final class FormGateway {
     /** The whole render, on the SWT UI thread. Fills {@code r}; never throws. */
     private void renderOnUi(RenderResult r, Display d, IBmModel model, IBmModelManager mm, String fqn,
             ClientInterfaceVariant variant, ClientInterfaceTheme theme, ClientInterfaceScale scale,
-            int commonRatio, int w, int h, int zoom, String outPath, boolean layModel) {
+            int commonRatio, int w, int h, int zoom, String outPath) {
         final boolean isDark = theme == ClientInterfaceTheme.ECIT_DARK;
         final LFTargetPlatform targetPlatform = LFTargetPlatform.ELFT_THIN_THICK_CLIENT;
         final Version version = Version.LATEST;
@@ -1193,8 +1288,6 @@ public final class FormGateway {
                         err[0] = "form not found / not a form: " + fqn;
                         return null;
                     }
-                    Map<String, Map<String, String>> written = layModel ? writtenTitles(form) : null;
-                    com.google.gson.JsonObject empty = layModel ? emptyGroups(form) : null;
                     CommandInterfaceMapping cmi = buildCmi(form, model, mm);
                     IHippoLayModelSession session = HippoLayoutService.INSTANCE.createHippoSession(
                             tx, form, ts, rs, fpvc, cmi, variant, theme, targetPlatform, scale,
@@ -1202,9 +1295,6 @@ public final class FormGateway {
                             NativeRenderEvent.buildUpdateEvent(), false);
                     try {
                         out[0] = session.getFormImageData();
-                        if (layModel) {
-                            r.layModel = clientModel(tx, session, cmi, form, mdForm, variant, written, empty);
-                        }
                     } finally {
                         session.dispose();
                     }
@@ -1272,42 +1362,6 @@ public final class FormGateway {
                 shell.dispose();
             }
         }
-    }
-
-    /**
-     * The client view model of a laid-out form: EDT's layout description with plain values and
-     * texts in the configuration language, the command interface the form fills its panels from,
-     * and the form facts a window title is made of.
-     */
-    private com.google.gson.JsonObject clientModel(IBmTransaction tx, IHippoLayModelSession session, CommandInterfaceMapping cmi,
-            Form form, EObject mdForm, ClientInterfaceVariant variant, Map<String, Map<String, String>> written,
-            com.google.gson.JsonObject emptyGroups) {
-        EObject lay = session.getHippoForm();
-        String lang = null;
-        EStructuralFeature lf = lay == null ? null : lay.eClass().getEStructuralFeature("languageCode");
-        if (lf != null && lay.eGet(lf) != null) {
-            lang = String.valueOf(lay.eGet(lf));
-        }
-        boolean v85 = variant == ClientInterfaceVariant.VERSION8_5;
-        FormClientView view = new FormClientView(lang, v85, 40000, written)
-                .standardTitles(mdForm == null ? null : mdForm.eContainer())
-                .valueKinds(valueKinds(form, mdForm == null ? null : mdForm.eContainer()));
-        com.google.gson.JsonObject o = new com.google.gson.JsonObject();
-        o.addProperty("languageCode", lang == null ? "ru" : lang);
-        o.addProperty("interface", v85 ? "v85" : "taxi");
-        o.add("form", formFacts(form, mdForm, lang == null ? "ru" : lang));
-        o.add("lay", view.view(lay));
-        o.add("emptyGroups", emptyGroups);
-        if (cmi != null) {
-            try {
-                o.add("commandInterface", new FormClientView(lang, v85, 4000).plain(cmi));
-                o.add("navigation", navigationItems(tx, cmi, lang == null ? "ru" : lang));
-            } catch (RuntimeException e) {
-                o.addProperty("commandInterfaceError", e.toString());
-            }
-        }
-        o.addProperty("truncated", view.truncated());
-        return o;
     }
 
     /** Russian type names of command interface items and the English ones a top object FQN takes. */
@@ -1406,109 +1460,6 @@ public final class FormGateway {
             groups.add(((FormGroup) x).getName(), place);
         }
         return groups;
-    }
-
-    /**
-     * Data paths of the form whose value is a date, with its parts ("date", "dateTime", "time"): the
-     * client puts a calendar button in an editable date field. Form attributes and their columns, and
-     * through the main attribute the owner's fields, tabular section columns and standard date.
-     */
-    private static Map<String, String> valueKinds(Form form, EObject owner) {
-        Map<String, String> kinds = new java.util.HashMap<>();
-        for (FormAttribute a : form.getAttributes()) {
-            String name = a.getName();
-            putKind(kinds, name, a.getValueType());
-            for (EObject column : eObjects(a, "columns")) {
-                putKind(kinds, name + "." + nameOf(column), typeOf(column, "valueType"));
-            }
-            // The object attribute: the main one, or one of the owner's object type (a form may leave it unmarked).
-            String type = owner == null ? null : GatewaySupport.renderType(a.getValueType());
-            String ownerName = owner == null ? "" : nameOf(owner);
-            if (owner == null || !(a.isMain() || type != null && !ownerName.isEmpty()
-                    && (type.endsWith("Объект." + ownerName) || type.endsWith("Object." + ownerName)))) {
-                continue;
-            }
-            for (String feature : List.of("attributes", "dimensions", "resources")) {
-                for (EObject attribute : eObjects(owner, feature)) {
-                    putKind(kinds, name + "." + nameOf(attribute), typeOf(attribute, "type"));
-                }
-            }
-            for (EObject section : eObjects(owner, "tabularSections")) {
-                for (EObject attribute : eObjects(section, "attributes")) {
-                    putKind(kinds, name + "." + nameOf(section) + "." + nameOf(attribute), typeOf(attribute, "type"));
-                }
-            }
-            String kind = owner.eClass().getName();
-            if ("Document".equals(kind) || "BusinessProcess".equals(kind) || "Task".equals(kind)) {
-                kinds.put(name + ".Date", "dateTime");
-            }
-        }
-        return kinds;
-    }
-
-    private static void putKind(Map<String, String> kinds, String path,
-            com._1c.g5.v8.dt.mcore.TypeDescription type) {
-        if (type == null || type.getTypes() == null || type.getTypes().size() != 1) {
-            return;
-        }
-        String typeName;
-        try {
-            typeName = com._1c.g5.v8.dt.mcore.util.McoreUtil.getTypeName(type.getTypes().get(0));
-        } catch (RuntimeException e) {
-            return;
-        }
-        if (!"Date".equals(typeName)) {
-            return;
-        }
-        com._1c.g5.v8.dt.mcore.DateQualifiers q = type.getDateQualifiers();
-        com._1c.g5.v8.dt.mcore.DateFractions fractions = q == null ? null : q.getDateFractions();
-        kinds.put(path, fractions == com._1c.g5.v8.dt.mcore.DateFractions.DATE_TIME ? "dateTime"
-                : fractions == com._1c.g5.v8.dt.mcore.DateFractions.TIME ? "time" : "date");
-    }
-
-    private static List<EObject> eObjects(EObject owner, String feature) {
-        EStructuralFeature f = owner.eClass().getEStructuralFeature(feature);
-        Object v = f == null ? null : owner.eGet(f);
-        List<EObject> found = new ArrayList<>();
-        if (v instanceof List) {
-            for (Object x : (List<?>) v) {
-                if (x instanceof EObject) {
-                    found.add((EObject) x);
-                }
-            }
-        }
-        return found;
-    }
-
-    private static String nameOf(EObject o) {
-        EStructuralFeature f = o.eClass().getEStructuralFeature("name");
-        Object v = f == null ? null : o.eGet(f);
-        return v == null ? "" : String.valueOf(v);
-    }
-
-    private static com._1c.g5.v8.dt.mcore.TypeDescription typeOf(EObject o, String feature) {
-        EStructuralFeature f = o.eClass().getEStructuralFeature(feature);
-        Object v = f == null ? null : o.eGet(f);
-        return v instanceof com._1c.g5.v8.dt.mcore.TypeDescription ? (com._1c.g5.v8.dt.mcore.TypeDescription) v : null;
-    }
-
-    /** Titles of the form's items as written, by item name: taken before the layout fills its defaults. */
-    private static Map<String, Map<String, String>> writtenTitles(Form form) {
-        Map<String, Map<String, String>> titles = new java.util.HashMap<>();
-        for (java.util.Iterator<EObject> it = form.eAllContents(); it.hasNext();) {
-            EObject x = it.next();
-            if (x instanceof FormItem && x instanceof Titled) {
-                Map<String, String> copy = new java.util.HashMap<>();
-                org.eclipse.emf.common.util.EMap<String, String> t = ((Titled) x).getTitle();
-                if (t != null) {
-                    for (Map.Entry<String, String> e : t.entrySet()) {
-                        copy.put(e.getKey(), e.getValue());
-                    }
-                }
-                titles.put(((FormItem) x).getName(), copy);
-            }
-        }
-        return titles;
     }
 
     /** Title, owner presentations and main attribute: what the client builds a window title from. */

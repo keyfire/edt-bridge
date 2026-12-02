@@ -1,10 +1,10 @@
 """edt_form_render in the wrapper: a managed form drawn the way the 1C client shows it.
 
-The bridge inside EDT knows the form: it lays it out with EDT's own engine and hands over the client
-view model (edt_form_render with engine "model"). The wrapper draws that model as an HTML page in the
-look of the web client - "Version 8.5" or "Taxi", light or dark theme, any page of the form, sample
-data from the call - and takes a PNG of it with Chromium. Icons and fonts are the web client's own,
-read from the 1C:Enterprise platform installed here (client_assets.py).
+The bridge inside EDT reads the BM form model directly (edt_form_render with engine "model", without
+SWT or EDT's native form visualizer) and hands over the client view model. The wrapper draws that
+model as an HTML page in the look of the web client - "Version 8.5" or "Taxi", light or dark theme,
+any page of the form, sample data from the call - and takes a PNG of it with Chromium. Icons and
+fonts are the web client's own, read from the 1C:Enterprise platform installed here (client_assets.py).
 
 engine "edt" keeps the earlier behaviour: the bridge's picture of the EDT form editor, passed through
 unchanged.
