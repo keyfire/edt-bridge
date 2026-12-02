@@ -18,6 +18,7 @@ package io.github.keyfire.edtbridge.edt;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -32,12 +33,25 @@ import org.junit.jupiter.api.Test;
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.dt.md.PredefinedItemUtil;
 import com._1c.g5.v8.dt.mcore.McoreFactory;
+import com._1c.g5.v8.dt.mcore.NumberValue;
+import com._1c.g5.v8.dt.mcore.StringQualifiers;
 import com._1c.g5.v8.dt.mcore.StringValue;
+import com._1c.g5.v8.dt.mcore.Type;
+import com._1c.g5.v8.dt.mcore.TypeDescription;
+import com._1c.g5.v8.dt.metadata.common.AllowedLength;
 import com._1c.g5.v8.dt.metadata.mdclass.Catalog;
+import com._1c.g5.v8.dt.metadata.mdclass.CatalogCodeType;
 import com._1c.g5.v8.dt.metadata.mdclass.CatalogPredefined;
 import com._1c.g5.v8.dt.metadata.mdclass.CatalogPredefinedItem;
+import com._1c.g5.v8.dt.metadata.mdclass.ChartOfCharacteristicTypes;
+import com._1c.g5.v8.dt.metadata.mdclass.ChartOfCharacteristicTypesPredefinedItem;
 import com._1c.g5.v8.dt.metadata.mdclass.Document;
+import com._1c.g5.v8.dt.metadata.mdclass.HierarchyType;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
+import com._1c.g5.v8.dt.metadata.mdclass.PredefinedItem;
+import com._1c.g5.v8.dt.metadata.mdtype.CatalogTypes;
+import com._1c.g5.v8.dt.metadata.mdtype.MdTypeFactory;
+import com._1c.g5.v8.dt.platform.version.Version;
 
 /**
  * Offline regression for the predefined read path: real {@code MdClassFactory} EMF fixtures,
@@ -113,6 +127,165 @@ class PredefinedGatewayTest {
         assertEquals(0, result.total);
         assertFalse(result.truncated);
         assertTrue(result.items.isEmpty());
+    }
+
+    @Test
+    void siblingNameConflictOnlyWithinParent() {
+        Catalog catalog = hierarchicalCatalog("Товары");
+        CatalogPredefined container = MdClassFactory.eINSTANCE.createCatalogPredefined();
+        catalog.setPredefined(container);
+        CatalogPredefinedItem a = item("А", true);
+        CatalogPredefinedItem b = item("Б", true);
+        a.getContent().add(item("Элемент", false));
+        container.getItems().add(a);
+        container.getItems().add(b);
+        IBmTransaction tx = transaction(Map.of("Catalog.Товары", catalog));
+
+        PredefinedGateway.AddResult underB = PredefinedGateway.planAdd(tx, "Catalog.Товары",
+                "Элемент", "Б", null, null, false, null, Version.LATEST);
+        assertTrue(underB.ok, underB.message);
+        assertEquals(Boolean.TRUE, underB.nameAvailable);
+        assertEquals("Б/Элемент", underB.itemPath);
+
+        PredefinedGateway.AddResult underA = PredefinedGateway.planAdd(tx, "Catalog.Товары",
+                "Элемент", "А", null, null, false, null, Version.LATEST);
+        assertFalse(underA.ok);
+        assertEquals(Boolean.FALSE, underA.nameAvailable);
+        assertTrue(underA.conflictingPaths.contains("А/Элемент"), underA.conflictingPaths.toString());
+    }
+
+    @Test
+    void codeConflictIsTreeWide() {
+        Catalog catalog = hierarchicalCatalog("Товары");
+        catalog.setCheckUnique(true);
+        assertTrue(PredefinedItemUtil.isCheckUnique(catalog));
+        CatalogPredefined container = MdClassFactory.eINSTANCE.createCatalogPredefined();
+        catalog.setPredefined(container);
+        CatalogPredefinedItem a = item("А", true);
+        CatalogPredefinedItem existing = item("Существующий", false);
+        existing.setCode(stringValue("001"));
+        a.getContent().add(existing);
+        container.getItems().add(a);
+        container.getItems().add(item("Б", true));
+        IBmTransaction tx = transaction(Map.of("Catalog.Товары", catalog));
+
+        PredefinedGateway.AddResult result = PredefinedGateway.planAdd(tx, "Catalog.Товары",
+                "Другой", "Б", "001", null, false, null, Version.LATEST);
+        assertFalse(result.ok);
+        assertEquals(Boolean.FALSE, result.codeAvailable);
+        assertTrue(result.conflictingPaths.contains("А/Существующий"), result.conflictingPaths.toString());
+    }
+
+    @Test
+    void numberCodeNormalized() {
+        // Number-code owner: the code is stored as an mcore Value, never a raw String. EDT does
+        // not zero-pad number codes in the model (probed offline): normalizeCode leaves "1" as "1".
+        Catalog number = catalog("Нумерация");
+        number.setCodeType(CatalogCodeType.NUMBER);
+        number.setCodeLength(9);
+        PredefinedItem created = PredefinedGateway.createAndAttach(number, null, "Первый", "1", null, false, null);
+        Object stored = PredefinedItemUtil.getPredefinedItemCode(created);
+        assertTrue(stored instanceof NumberValue, "number-code owner stores a Value, not a raw String");
+        assertEquals(PredefinedItemUtil.normalizeCode(false, true, 9, "1"), PredefinedGateway.codeOf(created));
+
+        // Fixed-string owner: normalization visibly changes the code (space-padded to length).
+        Catalog fixed = catalog("Фиксированный");
+        fixed.setCodeType(CatalogCodeType.STRING);
+        fixed.setCodeAllowedLength(AllowedLength.FIXED);
+        fixed.setCodeLength(9);
+        PredefinedItem padded = PredefinedGateway.createAndAttach(fixed, null, "Первый", "1", null, false, null);
+        assertTrue(PredefinedItemUtil.getPredefinedItemCode(padded) instanceof StringValue);
+        assertEquals(PredefinedItemUtil.normalizeCode(true, false, 9, "1"), PredefinedGateway.codeOf(padded));
+        assertNotEquals("1", PredefinedGateway.codeOf(padded), "the raw input must not be stored");
+
+        // Auto-code path: null code goes through generatePredefinedItemUniqueCode AND
+        // mapStringToValue - the stored object is the Value kind, not a String. (EDT's generator
+        // returns "" offline; its live uniqueness semantics are pinned in the live task.)
+        PredefinedItem auto = PredefinedGateway.createAndAttach(number, null, "Второй", null, null, false, null);
+        Object autoStored = PredefinedItemUtil.getPredefinedItemCode(auto);
+        assertTrue(autoStored instanceof NumberValue, "the auto-generated code goes through mapStringToValue too");
+        assertNotNull(PredefinedGateway.codeOf(auto));
+    }
+
+    @Test
+    void folderRulesFollowHierarchy() {
+        Catalog flat = catalog("Плоский");
+        IBmTransaction tx = transaction(Map.of("Catalog.Плоский", flat));
+
+        PredefinedGateway.AddResult folder = PredefinedGateway.planAdd(tx, "Catalog.Плоский",
+                "Группа", null, null, null, true, null, Version.LATEST);
+        assertFalse(folder.ok);
+        assertNotNull(folder.message);
+
+        PredefinedGateway.AddResult parented = PredefinedGateway.planAdd(tx, "Catalog.Плоский",
+                "Элемент", "Группа", null, null, false, null, Version.LATEST);
+        assertFalse(parented.ok);
+        assertNotNull(parented.message);
+    }
+
+    @Test
+    void containerAutoCreatedWithId() {
+        Catalog catalog = catalog("Пустой");
+        assertNull(catalog.getPredefined());
+
+        PredefinedItem created = PredefinedGateway.createAndAttach(catalog, null, "Первый", null, "описание", false, null);
+        assertNotNull(catalog.getPredefined(), "the container is auto-created when null");
+        assertNotNull(created.getId());
+        assertEquals("Первый", created.getName());
+        assertEquals("описание", created.getDescription());
+        assertEquals(1, PredefinedItemUtil.getPredefinedChildItems(catalog.getPredefined()).size());
+    }
+
+    @Test
+    void coctTypeViaSharedEntryPoint() {
+        ChartOfCharacteristicTypes coct = MdClassFactory.eINSTANCE.createChartOfCharacteristicTypes();
+        coct.setName("Характеристики");
+        String fqn = "ChartOfCharacteristicTypes.Характеристики";
+        IBmTransaction tx = transaction(Map.of(fqn, coct, "Catalog.Товары", refCatalog("Товары")));
+
+        // Unparseable spec: typeDescriptionFor's null path becomes a validation message (offline).
+        PredefinedGateway.AddResult bad = PredefinedGateway.planAdd(tx, fqn,
+                "Цвет", null, null, null, false, "НеТип(", Version.LATEST);
+        assertFalse(bad.ok);
+        assertNotNull(bad.message);
+
+        // A parseable reference spec resolves through the shared entry point against the transaction.
+        PredefinedGateway.AddResult ok = PredefinedGateway.planAdd(tx, fqn,
+                "Цвет", null, null, null, false, "СправочникСсылка.Товары", Version.LATEST);
+        assertTrue(ok.ok, ok.message);
+
+        // The item carries the TypeDescription; a hand-built Строка(10) renders exactly so.
+        // (Platform-type parsing needs EDT's live provider registry - pinned in the live task.)
+        Type string = McoreFactory.eINSTANCE.createType();
+        string.setName("Строка");
+        TypeDescription td = McoreFactory.eINSTANCE.createTypeDescription();
+        td.getTypes().add(string);
+        StringQualifiers qualifiers = McoreFactory.eINSTANCE.createStringQualifiers();
+        qualifiers.setLength(10);
+        td.setStringQualifiers(qualifiers);
+        PredefinedItem created = PredefinedGateway.createAndAttach(coct, null, "Цвет", null, null, false, td);
+        assertEquals("Строка(10)",
+                GatewaySupport.renderType(((ChartOfCharacteristicTypesPredefinedItem) created).getType()));
+    }
+
+    private static Catalog refCatalog(String name) {
+        Catalog catalog = catalog(name);
+        CatalogTypes types = MdTypeFactory.eINSTANCE.createCatalogTypes();
+        types.setRefType(MdTypeFactory.eINSTANCE.createMdRefType());
+        types.getRefType().setType(McoreFactory.eINSTANCE.createType());
+        catalog.setProducedTypes(types);
+        return catalog;
+    }
+
+    private static Catalog hierarchicalCatalog(String name) {
+        Catalog catalog = catalog(name);
+        catalog.setHierarchical(true);
+        catalog.setHierarchyType(HierarchyType.HIERARCHY_FOLDERS_AND_ITEMS);
+        catalog.setCodeType(CatalogCodeType.STRING);
+        catalog.setCodeAllowedLength(AllowedLength.VARIABLE);
+        catalog.setCodeLength(9);
+        catalog.setDescriptionLength(100);
+        return catalog;
     }
 
     private static Catalog catalog(String name) {

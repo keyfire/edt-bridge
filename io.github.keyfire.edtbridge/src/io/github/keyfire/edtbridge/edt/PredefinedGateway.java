@@ -17,29 +17,47 @@
 package io.github.keyfire.edtbridge.edt;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.Platform;
+import org.eclipse.emf.common.util.EList;
+import org.eclipse.emf.ecore.EClass;
 import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.EReference;
+import org.eclipse.emf.ecore.EStructuralFeature;
+import org.osgi.framework.Bundle;
 
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.bm.integration.AbstractBmTask;
 import com._1c.g5.v8.bm.integration.IBmModel;
+import com._1c.g5.v8.dt.core.model.IModelObjectFactory;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
+import com._1c.g5.v8.dt.core.platform.IDtProject;
+import com._1c.g5.v8.dt.core.platform.IV8Project;
+import com._1c.g5.v8.dt.core.platform.IV8ProjectManager;
 import com._1c.g5.v8.dt.md.PredefinedItemUtil;
 import com._1c.g5.v8.dt.mcore.NumberValue;
 import com._1c.g5.v8.dt.mcore.StringValue;
+import com._1c.g5.v8.dt.mcore.TypeDescription;
+import com._1c.g5.v8.dt.metadata.mdclass.BasicDbObject;
+import com._1c.g5.v8.dt.metadata.mdclass.ChartOfCharacteristicTypes;
 import com._1c.g5.v8.dt.metadata.mdclass.Predefined;
 import com._1c.g5.v8.dt.metadata.mdclass.PredefinedItem;
+import com._1c.g5.v8.dt.platform.version.Version;
 import com._1c.g5.wiring.ServiceAccess;
+import com.google.inject.Injector;
 
 /**
  * Predefined items of a metadata object (Catalog, ChartOfCharacteristicTypes, ChartOfAccounts,
  * ChartOfCalculationTypes). EDT unifies the four owner types behind {@link PredefinedItemUtil};
- * this gateway reads their item tree and, in later steps, adds and modifies items through the
- * house plan/apply pattern. All EDT/EMF access stays inside this package.
+ * this gateway reads their item tree and adds items through the house plan/apply pattern.
+ * All EDT/EMF access stays inside this package.
  */
 public final class PredefinedGateway {
 
@@ -183,6 +201,369 @@ public final class PredefinedGateway {
             return nv.getValue() == null ? null : nv.getValue().toPlainString();
         }
         return String.valueOf(code);
+    }
+
+    /** Result of {@link #addPredefined}; {@code itemPath} round-trips into {@code edt_modify_predefined}. */
+    public static final class AddResult {
+        public boolean ok, applied;
+        public String ownerFqn, ownerType, name, parent, itemPath, plan, message;
+        public Boolean nameAvailable, codeAvailable;
+        public List<String> conflictingPaths = new ArrayList<>();
+        public Map<String, Object> properties = new LinkedHashMap<>();
+    }
+
+    /**
+     * Add a predefined item or folder. Dry-run by default: the readonly stage validates and
+     * builds the plan; {@code apply=true} re-validates inside a write transaction, creates the
+     * item (EDT's own wizard pattern: factory + UUID + BM attachment) and forces the owner's
+     * export so EDT writes {@code Predefined.xml}.
+     */
+    public AddResult addPredefined(String projectName, String ownerFqn, String name, String parent,
+            String code, String description, Boolean isFolder, String typeSpec, boolean apply) {
+        AddResult r = new AddResult();
+        r.name = name;
+        r.parent = parent;
+        try {
+            IProject project = ResourcesPlugin.getWorkspace().getRoot().getProject(projectName);
+            IBmModel model = model(projectName);
+            IBmModelManager manager = ServiceAccess.get(IBmModelManager.class);
+            final Version version = GatewaySupport.projectVersion(project);
+            // Stage 1 - readonly validation and plan.
+            AddResult plan = model.executeReadonlyTask(new AbstractBmTask<AddResult>("edt-bridge.predefined.add.plan") {
+                @Override
+                public AddResult execute(IBmTransaction tx, IProgressMonitor monitor) {
+                    return planAdd(tx, ownerFqn, name, parent, code, description, isFolder, typeSpec, version);
+                }
+            });
+            copyPlan(r, plan);
+            if (apply && !r.ok) {
+                r.message = (r.message == null ? "validation failed" : r.message) + " – apply refused (nothing written).";
+                return r;
+            }
+            if (!apply) {
+                r.message = r.plan + " – dry-run: nothing written";
+                return r;
+            }
+            // Stage 2 - apply: re-validate inside the write transaction, then create and attach.
+            r.applied = model.execute(new AbstractBmTask<Boolean>("edt-bridge.predefined.add.apply") {
+                @Override
+                public Boolean execute(IBmTransaction tx, IProgressMonitor monitor) {
+                    AddResult recheck = planAdd(tx, ownerFqn, name, parent, code, description, isFolder, typeSpec, version);
+                    copyPlan(r, recheck);
+                    if (!recheck.ok) {
+                        throw new IllegalArgumentException(recheck.message);
+                    }
+                    EObject owner = tx.getTopObjectByFqn(r.ownerFqn);
+                    PredefinedItem parentItem = parent == null || parent.isBlank() ? null : resolvePath(owner, parent);
+                    TypeDescription type = typeSpec == null || typeSpec.isBlank() ? null
+                            : new MetadataWriteGateway().typeDescriptionFor(tx, typeSpec, version, false);
+                    createAndAttach(owner, parentItem, name, code, description, Boolean.TRUE.equals(isFolder), type);
+                    return true;
+                }
+            });
+            r.ok = true;
+            IDtProject dtProject = manager == null ? null : manager.getDtProject(model);
+            boolean exported = dtProject != null && manager.forceExport(dtProject, r.ownerFqn);
+            r.message = "Added " + r.itemPath + (exported ? " and serialized the owner (Predefined.xml)"
+                    : " in the model - WARNING: Predefined.xml serialization was not confirmed; inspect the working tree");
+        } catch (RuntimeException failure) {
+            r.ok = false;
+            r.message = (r.applied ? "The model changed, but export failed: " : "Nothing written: ")
+                    + GatewaySupport.describeCause(failure);
+        }
+        return r;
+    }
+
+    private static void copyPlan(AddResult target, AddResult source) {
+        target.ok = source.ok;
+        target.ownerFqn = source.ownerFqn;
+        target.ownerType = source.ownerType;
+        target.itemPath = source.itemPath;
+        target.plan = source.plan;
+        target.message = source.message;
+        target.nameAvailable = source.nameAvailable;
+        target.codeAvailable = source.codeAvailable;
+        target.conflictingPaths = source.conflictingPaths;
+        target.properties = source.properties;
+    }
+
+    /**
+     * The add validation body, split out so the offline regression can drive it with a Proxy
+     * transaction. Deterministic placement checks are primary (the EDT UI-selection helper
+     * {@code isAddEnabledForSelectedPredefinedItem} is a live cross-check only); name conflicts
+     * are sibling-scoped, code conflicts tree-wide when the owner checks uniqueness.
+     */
+    static AddResult planAdd(IBmTransaction tx, String ownerFqn, String name, String parent, String code,
+            String description, Boolean isFolder, String typeSpec, Version version) {
+        AddResult r = new AddResult();
+        r.ownerFqn = GatewaySupport.normalizeOwnerFqn(ownerFqn);
+        r.name = name;
+        r.parent = parent;
+        EObject owner = tx.getTopObjectByFqn(r.ownerFqn);
+        if (owner == null) {
+            r.message = "owner not found: " + r.ownerFqn;
+            return r;
+        }
+        r.ownerType = owner.eClass().getName();
+        if (!PredefinedItemUtil.isPredefinedSupports(owner)) {
+            r.message = r.ownerType + " does not support predefined items";
+            return r;
+        }
+        if (name == null || name.isBlank() || !GatewaySupport.IDENT.matcher(name).matches()) {
+            r.message = "name is not a valid 1C identifier: \"" + name + "\"";
+            return r;
+        }
+        BasicDbObject dbOwner = (BasicDbObject) owner;
+        boolean folder = Boolean.TRUE.equals(isFolder);
+        boolean hierarchical = PredefinedItemUtil.isHierarchical(owner);
+        boolean foldersAndItems = PredefinedItemUtil.isHierarchyFoldersAndItems(dbOwner);
+        PredefinedItem parentItem = null;
+        String parentPath = "";
+        if (parent != null && !parent.isBlank()) {
+            if (!hierarchical) {
+                r.message = "parent path rejected: " + r.ownerType + " is not hierarchical";
+                return r;
+            }
+            parentItem = resolvePath(owner, parent);
+            if (parentItem == null) {
+                r.message = "parent not found: " + parent;
+                return r;
+            }
+            if (PredefinedItemUtil.isPredefinedItemFolder(parentItem) && !foldersAndItems) {
+                r.message = "parent is a folder but the " + r.ownerType + " hierarchy does not allow folders";
+                return r;
+            }
+            parentPath = pathOf(owner, parentItem);
+        }
+        if (folder && (!hierarchical || !foldersAndItems)) {
+            r.message = "isFolder=true rejected: the " + r.ownerType + " hierarchy does not allow folders";
+            return r;
+        }
+        // Sibling name check (names are sibling-scoped, matched case-insensitively). EDT's
+        // findPredefinedItemByName is top-level-only AND case-sensitive (probed offline), so the
+        // house convention is enforced with a direct scan of the attach point's children.
+        r.nameAvailable = true;
+        EObject attachPoint = parentItem != null ? parentItem : PredefinedItemUtil.getPredefined(owner);
+        if (attachPoint != null) {
+            for (PredefinedItem sibling : PredefinedItemUtil.getPredefinedChildItems(attachPoint)) {
+                if (name.equalsIgnoreCase(sibling.getName())) {
+                    r.nameAvailable = false;
+                    r.conflictingPaths.add(parentPath.isEmpty() ? sibling.getName() : parentPath + "/" + sibling.getName());
+                    break;
+                }
+            }
+        }
+        // Tree-wide code check, on the EDT-normalized code.
+        r.codeAvailable = true;
+        String normalizedCode = null;
+        if (code != null && !code.isBlank()) {
+            normalizedCode = PredefinedItemUtil.normalizeCode(PredefinedItemUtil.isFixedStringCode(dbOwner),
+                    PredefinedItemUtil.isNumberCode(dbOwner), PredefinedItemUtil.getCodeLength(dbOwner), code);
+            int codeLength = PredefinedItemUtil.getCodeLength(dbOwner);
+            if (codeLength > 0 && normalizedCode.length() > codeLength) {
+                r.message = "code exceeds the owner's code length " + codeLength + ": \"" + code + "\"";
+                return r;
+            }
+            if (PredefinedItemUtil.isCheckUnique(dbOwner)) {
+                String conflict = codeConflict(PredefinedItemUtil.getPredefined(owner), "", normalizedCode);
+                if (conflict != null) {
+                    r.codeAvailable = false;
+                    r.conflictingPaths.add(conflict);
+                }
+            }
+        }
+        int descriptionLength = PredefinedItemUtil.getDescriptionLength(dbOwner);
+        if (description != null && descriptionLength > 0 && description.length() > descriptionLength) {
+            r.message = "description exceeds the owner's description length " + descriptionLength;
+            return r;
+        }
+        // CoCT items take a type through the EXISTING shared entry point (no grammar of our own).
+        TypeDescription type = null;
+        if (typeSpec != null && !typeSpec.isBlank()) {
+            if (!(owner instanceof ChartOfCharacteristicTypes)) {
+                r.message = "type is only supported for ChartOfCharacteristicTypes items";
+                return r;
+            }
+            try {
+                type = new MetadataWriteGateway().typeDescriptionFor(tx, typeSpec, version, false);
+            } catch (RuntimeException unresolvable) {
+                r.message = "type does not resolve: " + GatewaySupport.describeCause(unresolvable);
+                return r;
+            }
+            if (type == null) {
+                r.message = "type is not parseable: \"" + typeSpec + "\"";
+                return r;
+            }
+        }
+        if (!r.nameAvailable) {
+            r.message = "name already exists among siblings: " + String.join(", ", r.conflictingPaths);
+            return r;
+        }
+        if (!r.codeAvailable) {
+            r.message = "code already exists in the tree: " + String.join(", ", r.conflictingPaths);
+            return r;
+        }
+        r.itemPath = (parentPath.isEmpty() ? "" : parentPath + "/") + name;
+        r.ok = true;
+        r.plan = "Add predefined " + (folder ? "folder " : "item ") + r.itemPath + " to " + r.ownerFqn;
+        r.properties.put("name", name);
+        r.properties.put("parent", parentPath.isEmpty() ? null : parentPath);
+        r.properties.put("code", normalizedCode != null ? normalizedCode : "auto-generated");
+        r.properties.put("description", description);
+        r.properties.put("isFolder", folder);
+        r.properties.put("type", GatewaySupport.renderType(type));
+        return r;
+    }
+
+    /** Walk a slash path from the owner's container; segments match case-insensitively. */
+    static PredefinedItem resolvePath(EObject owner, String path) {
+        if (path == null || path.isBlank()) {
+            return null;
+        }
+        Predefined container = PredefinedItemUtil.getPredefined(owner);
+        if (container == null) {
+            return null;
+        }
+        EObject current = container;
+        PredefinedItem found = null;
+        for (String segment : path.split("/")) {
+            if (segment.isBlank()) {
+                return null;
+            }
+            found = null;
+            for (PredefinedItem child : PredefinedItemUtil.getPredefinedChildItems(current)) {
+                if (segment.equalsIgnoreCase(child.getName())) {
+                    found = child;
+                    break;
+                }
+            }
+            if (found == null) {
+                return null;
+            }
+            current = found;
+        }
+        return found;
+    }
+
+    /** The slash path of an item already in the tree, built from the stored names. */
+    private static String pathOf(EObject owner, PredefinedItem target) {
+        Predefined container = PredefinedItemUtil.getPredefined(owner);
+        return container == null ? null : pathOf(container, "", target);
+    }
+
+    private static String pathOf(EObject current, String prefix, PredefinedItem target) {
+        for (PredefinedItem child : PredefinedItemUtil.getPredefinedChildItems(current)) {
+            String path = prefix.isEmpty() ? child.getName() : prefix + "/" + child.getName();
+            if (child == target) {
+                return path;
+            }
+            String deeper = pathOf(child, path, target);
+            if (deeper != null) {
+                return deeper;
+            }
+        }
+        return null;
+    }
+
+    /** First item in the tree whose rendered code equals the given one, as its slash path. */
+    private static String codeConflict(EObject current, String prefix, String normalizedCode) {
+        if (current == null) {
+            return null;
+        }
+        for (PredefinedItem child : PredefinedItemUtil.getPredefinedChildItems(current)) {
+            String path = prefix.isEmpty() ? child.getName() : prefix + "/" + child.getName();
+            if (normalizedCode.equals(codeOf(child))) {
+                return path;
+            }
+            String deeper = codeConflict(child, path, normalizedCode);
+            if (deeper != null) {
+                return deeper;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Create an item and attach it under {@code parent} (or the owner's container root when
+     * {@code parent} is null), EDT's own wizard pattern: factory + {@code UUID.randomUUID()} +
+     * BM attachment. The container is auto-created when the owner has none. Codes ALWAYS go
+     * through {@code normalizeCode} + {@code mapStringToValue} - including the auto-generated
+     * one - so a Value-typed owner never stores a raw String.
+     */
+    static PredefinedItem createAndAttach(EObject owner, PredefinedItem parent, String name, String code,
+            String description, boolean isFolder, TypeDescription type) {
+        Predefined container = PredefinedItemUtil.getPredefined(owner);
+        if (container == null) {
+            EReference feature = PredefinedItemUtil.getPredefinedFeature(owner);
+            container = (Predefined) createObject(feature.getEReferenceType(), owner);
+            owner.eSet(feature, container);
+        }
+        EObject attachPoint = parent != null ? parent : container;
+        EReference itemsFeature = PredefinedItemUtil.getItemsFeature(attachPoint);
+        PredefinedItem item = (PredefinedItem) createObject(itemsFeature.getEReferenceType(), owner);
+        item.setId(UUID.randomUUID());
+        item.setName(name);
+        if (description != null) {
+            item.setDescription(description);
+        }
+        EStructuralFeature folderFeature = item.eClass().getEStructuralFeature("isFolder");
+        if (folderFeature != null) {
+            item.eSet(folderFeature, isFolder);
+        }
+        BasicDbObject dbOwner = (BasicDbObject) owner;
+        String codeString = code != null ? code : PredefinedItemUtil.generatePredefinedItemUniqueCode(dbOwner);
+        if (codeString != null) {
+            String normalized = PredefinedItemUtil.normalizeCode(PredefinedItemUtil.isFixedStringCode(dbOwner),
+                    PredefinedItemUtil.isNumberCode(dbOwner), PredefinedItemUtil.getCodeLength(dbOwner), codeString);
+            Object mapped = PredefinedItemUtil.mapStringToValue(normalized, dbOwner);
+            item.eSet(PredefinedItemUtil.getPredefinedItemCodeFeature(item), mapped);
+        }
+        if (type != null) {
+            EStructuralFeature typeFeature = item.eClass().getEStructuralFeature("type");
+            if (typeFeature != null) {
+                item.eSet(typeFeature, type);
+            }
+        }
+        @SuppressWarnings("unchecked")
+        EList<EObject> items = (EList<EObject>) attachPoint.eGet(itemsFeature);
+        items.add(item);
+        return item;
+    }
+
+    /**
+     * Prefer EDT's version-aware {@link IModelObjectFactory} (the {@code addMember} pattern);
+     * fall back to the EMF package factory when the factory or the project context is absent -
+     * which is always the case in the offline fixtures.
+     */
+    private static EObject createObject(EClass eClass, EObject owner) {
+        IModelObjectFactory factory = modelObjectFactory();
+        if (factory != null) {
+            IV8ProjectManager projects = ServiceAccess.get(IV8ProjectManager.class);
+            IV8Project v8Project = projects == null ? null : projects.getProject(owner);
+            if (v8Project != null) {
+                return factory.create(eClass, v8Project);
+            }
+        }
+        return eClass.getEPackage().getEFactoryInstance().create(eClass);
+    }
+
+    /** The md bundle's Guice injector holds the model object factory; reflection-only, null offline. */
+    private static IModelObjectFactory modelObjectFactory() {
+        try {
+            Bundle b = Platform.getBundle("com._1c.g5.v8.dt.md");
+            if (b == null) {
+                return null;
+            }
+            Class<?> pluginCls = b.loadClass("com._1c.g5.v8.dt.md.MdPlugin");
+            Object plugin = pluginCls.getMethod("getDefault").invoke(null);
+            if (plugin == null) {
+                return null;
+            }
+            Injector inj = (Injector) pluginCls.getMethod("getInjector").invoke(plugin);
+            return inj == null ? null : inj.getInstance(IModelObjectFactory.class);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private static IBmModel model(String projectName) {
