@@ -385,3 +385,7 @@ checklist below remains open for a machine with the matching EDT.
    against the deterministic rules and record any divergence here.
 5. `edt_modify_predefined` preserves `id` live; adopted-object refusal behaves (RF3);
    `generatePredefinedItemUniqueCode` produces unique codes live.
+6. Code edit on a plain NUMBER-code catalog succeeds live (offline acceptance is pinned only for
+   STRING+VARIABLE owners, the one case `canCodeEdit` accepts offline). If `canCodeEdit` refuses
+   NUMBER-code owners live, the gate needs a support-state check instead of `canCodeEdit` —
+   record the divergence here before changing the gate.
