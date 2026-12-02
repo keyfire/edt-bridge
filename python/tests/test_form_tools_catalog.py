@@ -58,3 +58,12 @@ def test_command_and_button_options_explain_table_row_use_and_85_importance():
         importance = tools[name]["inputSchema"]["properties"]["buttonImportance"]["description"]
         assert "Version 8.5" in importance and "Normal" in importance, name
         assert "defaultButton" in importance, name
+
+
+def test_add_form_attribute_documents_dynamic_list_parameters():
+    props = _tools()["edt_add_form_attribute"]["inputSchema"]["properties"]
+    assert props["mainTable"]["type"] == "string"
+    assert "DynamicList" in props["mainTable"]["description"]
+    assert props["customQuery"]["type"] == "boolean"
+    assert props["queryText"]["type"] == "string"
+    assert props["autoSaveUserSettings"]["type"] == "boolean"

@@ -2215,8 +2215,8 @@
     },
     {
       "name": "edt_add_form_attribute",
-      "description": "WRITE (Phase 2): add an attribute to a managed form. The id comes from EDT's own form identifier service and the type from the same grammar edt_add_attribute uses, so the attribute is indistinguishable from one added in the form editor. Dry-run by default: validates and returns the plan WITHOUT writing. apply=true adds it and serializes Form.form. Additive - no force needed - but requires a configured token.",
-      "descriptionRu": "ЗАПИСЬ (Phase 2): добавить реквизит управляемой формы. Идентификатор выдает штатная служба идентификаторов формы, тип разбирается той же грамматикой, что у edt_add_attribute, поэтому реквизит неотличим от добавленного в редакторе формы. По умолчанию dry-run: проверяет и возвращает план БЕЗ записи. apply=true добавляет реквизит и сериализует Form.form. Аддитивно - force не нужен - но требует токен.",
+      "description": "WRITE (Phase 2): add an attribute to a managed form. The id comes from EDT's own form identifier service and the type from the same grammar edt_add_attribute uses, so the attribute is indistinguishable from one added in the form editor. Supports DynamicList / ДинамическийСписок with optional mainTable, customQuery, queryText and autoSaveUserSettings, creating and serializing ListSettings.dcss automatically. Dry-run by default: validates and returns the plan WITHOUT writing. apply=true adds it and serializes Form.form. Additive - no force needed - but requires a configured token.",
+      "descriptionRu": "ЗАПИСЬ (Phase 2): добавить реквизит управляемой формы. Идентификатор выдает штатная служба идентификаторов формы, тип разбирается той же грамматикой, что у edt_add_attribute, поэтому реквизит неотличим от добавленного в редакторе формы. Поддерживает DynamicList / ДинамическийСписок с необязательными mainTable, customQuery, queryText и autoSaveUserSettings, автоматически создавая и сериализуя ListSettings.dcss. По умолчанию dry-run: проверяет и возвращает план БЕЗ записи. apply=true добавляет реквизит и сериализует Form.form. Аддитивно - force не нужен - но требует токен.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2247,6 +2247,22 @@
           "columnOf": {
             "type": "string",
             "description": "Work on a COLUMN of this value-table form attribute instead of a form attribute, e.g. columnOf=Курсы addresses the columns of the Курсы attribute. Optional."
+          },
+          "mainTable": {
+            "type": "string",
+            "description": "Main table of a DynamicList attribute: metadata object FQN (English or Russian prefix, e.g. Document.Order, Catalog.Products, InformationRegister.Runs, Документ.Заказ). Optional; DynamicList only."
+          },
+          "customQuery": {
+            "type": "boolean",
+            "description": "Use a custom query instead of reading mainTable directly. Optional, default false; DynamicList only."
+          },
+          "queryText": {
+            "type": "string",
+            "description": "Custom query text for a DynamicList attribute; when non-empty, enables customQuery=true. Optional; DynamicList only."
+          },
+          "autoSaveUserSettings": {
+            "type": "boolean",
+            "description": "Automatically save user settings of a DynamicList attribute. Optional, default true; DynamicList only."
           },
           "apply": {
             "type": "boolean",
