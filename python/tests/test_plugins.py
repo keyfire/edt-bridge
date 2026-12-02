@@ -386,3 +386,178 @@ def test_call_tool_turns_a_protocol_error_into_an_exception(monkeypatch):
     })
     with pytest.raises(RuntimeError, match="unknown tool"):
         backend.call_tool("no_such_tool", {})
+
+
+# -- offline documentation hint for edt_platform_help -----------------------
+
+
+def _make_server_with_plugins(monkeypatch, plugin_map):
+    monkeypatch.setattr(server, "load_plugin_tools", lambda: (plugin_map, None))
+    backend = server.Backend()
+    monkeypatch.setattr(
+        backend, "ensure",
+        lambda wait=True, allow_empty_workspace=False: (
+            False, "bridge is not running and autostart is disabled (EDT_BRIDGE_AUTOSTART=0)",
+        ),
+    )
+    srv = server.StdioServer(backend)
+    sent = []
+    monkeypatch.setattr(srv, "_send", sent.append)
+    return srv, sent
+
+
+def test_platform_help_unavailable_without_plugins_adds_no_offline_hint(monkeypatch):
+    srv, sent = _make_server_with_plugins(monkeypatch, {})
+    srv.handle({
+        "jsonrpc": "2.0", "id": 10, "method": "tools/call",
+        "params": {"name": "edt_platform_help", "arguments": {"query": "ValueTable"}},
+    })
+    answer = result_of(sent)
+    assert answer["isError"] is True
+    text = answer["content"][0]["text"]
+    assert "edt-bridge backend is unavailable" in text
+    assert "without starting EDT" not in text
+
+
+def test_platform_help_unavailable_lists_offline_doc_plugins_only(monkeypatch):
+    plugin_map = {
+        "edt_sample_doc_search": tool("edt_sample_doc_search", description="Search offline docs."),
+        "edt_sample_doc_grep": tool("edt_sample_doc_grep", description="Grep offline docs."),
+        "edt_sample_doc_page": tool("edt_sample_doc_page", description="Read offline doc page."),
+        "edt_probe_echo": tool("edt_probe_echo", description="Echo arguments."),
+        "edt_live_doc_search": tool(
+            "edt_live_doc_search",
+            description="Search docs through the live bridge.",
+            handler=lambda arguments, bridge: bridge("edt_platform_help", arguments),
+        ),
+    }
+    srv, sent = _make_server_with_plugins(monkeypatch, plugin_map)
+    srv.handle({
+        "jsonrpc": "2.0", "id": 11, "method": "tools/call",
+        "params": {"name": "edt_platform_help", "arguments": {"query": "ValueTable"}},
+    })
+    answer = result_of(sent)
+    assert answer["isError"] is True
+    text = answer["content"][0]["text"]
+    assert (
+        "Offline documentation tools available without starting EDT: "
+        "edt_sample_doc_grep, edt_sample_doc_page, edt_sample_doc_search."
+    ) in text
+    assert "edt_probe_echo" not in text
+    assert "edt_live_doc_search" not in text
+
+
+def test_platform_help_unavailable_falls_back_to_other_offline_plugins(monkeypatch):
+    plugin_map = {
+        "edt_probe_echo": tool("edt_probe_echo", description="Echo arguments."),
+        "edt_live_only": tool("edt_live_only", handler=lambda arguments, bridge: "ok"),
+    }
+    srv, sent = _make_server_with_plugins(monkeypatch, plugin_map)
+    srv.handle({
+        "jsonrpc": "2.0", "id": 12, "method": "tools/call",
+        "params": {"name": "edt_platform_help", "arguments": {"query": "ValueTable"}},
+    })
+    text = result_of(sent)["content"][0]["text"]
+    assert "Offline plugin tools available without starting EDT: edt_probe_echo." in text
+    assert "edt_live_only" not in text
+
+
+def test_platform_help_unavailable_skips_bridge_only_plugins(monkeypatch):
+    plugin_map = {
+        "edt_live_doc_search": tool("edt_live_doc_search", handler=lambda arguments, bridge: "ok"),
+    }
+    srv, sent = _make_server_with_plugins(monkeypatch, plugin_map)
+    srv.handle({
+        "jsonrpc": "2.0", "id": 13, "method": "tools/call",
+        "params": {"name": "edt_platform_help", "arguments": {"query": "ValueTable"}},
+    })
+    text = result_of(sent)["content"][0]["text"]
+    assert "without starting EDT" not in text
+
+
+def test_platform_help_unavailable_respects_active_toolset(monkeypatch):
+    monkeypatch.setenv("EDT_BRIDGE_TOOLSET", "report")
+    plugin_map = {
+        "edt_report_doc_search": tool("edt_report_doc_search", toolsets=["report"]),
+        "edt_other_doc_search": tool("edt_other_doc_search", toolsets=["extension"]),
+    }
+    srv, sent = _make_server_with_plugins(monkeypatch, plugin_map)
+    srv.handle({
+        "jsonrpc": "2.0", "id": 14, "method": "tools/call",
+        "params": {"name": "edt_platform_help", "arguments": {"query": "ValueTable"}},
+    })
+    text = result_of(sent)["content"][0]["text"]
+    assert "Offline documentation tools available without starting EDT: edt_report_doc_search." in text
+    assert "edt_other_doc_search" not in text
+
+
+def test_other_bridge_tool_unavailable_does_not_add_offline_doc_hint(monkeypatch):
+    plugin_map = {
+        "edt_sample_doc_search": tool("edt_sample_doc_search"),
+    }
+    srv, sent = _make_server_with_plugins(monkeypatch, plugin_map)
+    srv.handle({
+        "jsonrpc": "2.0", "id": 15, "method": "tools/call",
+        "params": {"name": "edt_projects", "arguments": {}},
+    })
+    text = result_of(sent)["content"][0]["text"]
+    assert "edt-bridge backend is unavailable" in text
+    assert "without starting EDT" not in text
+
+
+def test_platform_help_forward_failure_adds_offline_doc_hint(monkeypatch):
+    plugin_map = {
+        "edt_sample_doc_search": tool("edt_sample_doc_search"),
+    }
+    monkeypatch.setattr(server, "load_plugin_tools", lambda: (plugin_map, None))
+    backend = server.Backend()
+    monkeypatch.setattr(backend, "ensure", lambda wait=True, allow_empty_workspace=False: (True, "up"))
+    monkeypatch.setattr(backend, "forward", lambda payload: (_ for _ in ()).throw(OSError("connection refused")))
+    srv = server.StdioServer(backend)
+    sent = []
+    monkeypatch.setattr(srv, "_send", sent.append)
+    srv.handle({
+        "jsonrpc": "2.0", "id": 16, "method": "tools/call",
+        "params": {"name": "edt_platform_help", "arguments": {"query": "ValueTable"}},
+    })
+    text = result_of(sent)["content"][0]["text"]
+    assert "edt-bridge request failed" in text
+    assert "Offline documentation tools available without starting EDT: edt_sample_doc_search." in text
+
+
+def test_cli_call_platform_help_unavailable_includes_offline_doc_hint(monkeypatch, capsys):
+    monkeypatch.setattr(plugins, "entry_points", scan_of(
+        FakeEntryPoint("docs", [tool("edt_sample_doc_search"), tool("edt_sample_doc_grep")]),
+    ))
+    monkeypatch.setattr(
+        server.Backend, "ensure",
+        lambda self, wait=True, allow_empty_workspace=False: (False, "bridge is not running"),
+    )
+    assert cli.run("call", ["edt_platform_help", "--json", '{"query": "ValueTable"}']) == 1
+    err = capsys.readouterr().err
+    assert "no bridge to call: bridge is not running" in err
+    assert (
+        "Offline documentation tools available without starting EDT: "
+        "edt_sample_doc_grep, edt_sample_doc_search."
+    ) in err
+
+
+def test_cli_call_platform_help_unavailable_without_plugins_has_no_hint(monkeypatch, capsys):
+    monkeypatch.setattr(plugins, "entry_points", scan_of())
+    monkeypatch.setattr(
+        server.Backend, "ensure",
+        lambda self, wait=True, allow_empty_workspace=False: (False, "bridge is not running"),
+    )
+    assert cli.run("call", ["edt_platform_help", "--json", '{"query": "ValueTable"}']) == 1
+    err = capsys.readouterr().err
+    assert "no bridge to call: bridge is not running" in err
+    assert "without starting EDT" not in err
+
+
+def test_platform_help_catalog_description_mentions_offline_doc_plugins():
+    from edt_bridge_mcp import catalog
+
+    descriptor = next(t for t in catalog.bridge_tools() if t["name"] == "edt_platform_help")
+    assert "Requires a running EDT bridge" in descriptor["description"]
+    assert "offline documentation plugins" in descriptor["description"]
+    assert "Требует запущенный мост EDT" in descriptor["descriptionRu"]

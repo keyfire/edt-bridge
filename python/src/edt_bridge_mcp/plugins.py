@@ -52,6 +52,9 @@ _FALSY = {"", "0", "false", "no"}
 #: Tool names stay in the bridge's own style: lowercase, digits, underscores.
 _NAME_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789_"
 
+_DOC_HINT_TOOLS = frozenset({"edt_platform_help"})
+_OFFLINE_DOC_MARKERS = ("doc", "help", "search", "grep")
+
 
 class PluginError(RuntimeError):
     pass
@@ -69,6 +72,39 @@ def wants_bridge(handler: Callable) -> bool:
         return "bridge" in inspect.signature(handler).parameters
     except (TypeError, ValueError):
         return False
+
+
+def offline_doc_hint(
+    tool_name: str | None,
+    plugin_tools_map: dict[str, "Tool"],
+    selection=None,
+) -> str:
+    """Suggest installed offline plugin tools when a bridge help tool cannot reach EDT."""
+    if tool_name not in _DOC_HINT_TOOLS or not plugin_tools_map:
+        return ""
+    offline: list[Tool] = []
+    for name in sorted(plugin_tools_map):
+        tool = plugin_tools_map[name]
+        if wants_bridge(tool.handler):
+            continue
+        if selection is not None and not selection.shows(tool.descriptor()):
+            continue
+        offline.append(tool)
+    if not offline:
+        return ""
+    doc_tools = [
+        tool.name for tool in offline
+        if any(marker in tool.name for marker in _OFFLINE_DOC_MARKERS)
+    ]
+    if doc_tools:
+        return (
+            "Offline documentation tools available without starting EDT: "
+            + ", ".join(doc_tools) + "."
+        )
+    return (
+        "Offline plugin tools available without starting EDT: "
+        + ", ".join(tool.name for tool in offline) + "."
+    )
 
 
 def disabled() -> bool:

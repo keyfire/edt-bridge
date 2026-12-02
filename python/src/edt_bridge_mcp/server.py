@@ -2266,8 +2266,11 @@ class StdioServer:
             else:
                 ready, msg = self.backend.ensure(wait=True)
             if not ready:
-                self._tool_error(req_id, f"edt-bridge backend is unavailable: {msg}. "
-                                 + self.backend.start_hint())
+                detail = f"edt-bridge backend is unavailable: {msg}. " + self.backend.start_hint()
+                hint = plugins.offline_doc_hint(name, self._plugin_tools, self._toolset)
+                if hint:
+                    detail = f"{detail} {hint}"
+                self._tool_error(req_id, detail)
                 return
             outside = self._scope_problem()
             if outside:
@@ -2509,7 +2512,12 @@ class StdioServer:
             reply = self.backend.forward(message)
         except (OSError, ValueError) as exc:
             if message.get("method") == "tools/call":
-                self._tool_error(req_id, f"edt-bridge request failed: {request_failure(exc)}")
+                params = message.get("params") or {}
+                detail = f"edt-bridge request failed: {request_failure(exc)}"
+                hint = plugins.offline_doc_hint(params.get("name"), self._plugin_tools, self._toolset)
+                if hint:
+                    detail = f"{detail} {hint}"
+                self._tool_error(req_id, detail)
             else:
                 self._error(req_id, -32000, f"edt-bridge request failed: {request_failure(exc)}")
             return

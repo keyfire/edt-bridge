@@ -840,7 +840,14 @@ def _run(command: str, argv: list[str]) -> int:
     else:
         ready, why = backend.ensure(wait=True)
     if not ready:
-        print(f"no bridge to call: {why}", file=sys.stderr)
+        detail = f"no bridge to call: {why}"
+        if command == "call":
+            from . import plugins
+
+            hint = plugins.offline_doc_hint(args.tool, plugin_tools, selection)
+            if hint:
+                detail = f"{detail} {hint}"
+        print(detail, file=sys.stderr)
         return 1
 
     if command == "call" and args.tool == "edt_form_render":
