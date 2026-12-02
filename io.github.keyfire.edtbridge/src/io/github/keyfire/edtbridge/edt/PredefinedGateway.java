@@ -365,7 +365,7 @@ public final class PredefinedGateway {
                 return r;
             }
             if (PredefinedItemUtil.isCheckUnique(dbOwner)) {
-                String conflict = codeConflict(PredefinedItemUtil.getPredefined(owner), "", normalizedCode);
+                String conflict = codeConflict(PredefinedItemUtil.getPredefined(owner), "", normalizedCode, null);
                 if (conflict != null) {
                     r.codeAvailable = false;
                     r.conflictingPaths.add(conflict);
@@ -466,16 +466,16 @@ public final class PredefinedGateway {
     }
 
     /** First item in the tree whose rendered code equals the given one, as its slash path. */
-    private static String codeConflict(EObject current, String prefix, String normalizedCode) {
+    private static String codeConflict(EObject current, String prefix, String normalizedCode, PredefinedItem exclude) {
         if (current == null) {
             return null;
         }
         for (PredefinedItem child : PredefinedItemUtil.getPredefinedChildItems(current)) {
             String path = prefix.isEmpty() ? child.getName() : prefix + "/" + child.getName();
-            if (normalizedCode.equals(codeOf(child))) {
+            if (child != exclude && normalizedCode.equals(codeOf(child))) {
                 return path;
             }
-            String deeper = codeConflict(child, path, normalizedCode);
+            String deeper = codeConflict(child, path, normalizedCode, exclude);
             if (deeper != null) {
                 return deeper;
             }
@@ -528,6 +528,226 @@ public final class PredefinedGateway {
         EList<EObject> items = (EList<EObject>) attachPoint.eGet(itemsFeature);
         items.add(item);
         return item;
+    }
+
+    /** Result of {@link #modifyPredefined}; omitted params keep current values, {@code id} never changes. */
+    public static final class ModifyResult {
+        public boolean ok, applied;
+        public String ownerFqn, ownerType, itemPath, plan, message;
+        public Boolean nameAvailable, codeAvailable;
+        public Map<String, Object> properties = new LinkedHashMap<>();
+    }
+
+    /**
+     * Modify a predefined item in place, addressed by its slash path. Dry-run by default;
+     * {@code apply=true} re-resolves and re-checks inside a write transaction, sets the requested
+     * fields (omitted ones keep their values) and forces the owner's export. The item's {@code id}
+     * UUID is never touched, and fields EDT marks non-editable (adopted/support-protected state)
+     * are refused with a message naming the field.
+     */
+    public ModifyResult modifyPredefined(String projectName, String ownerFqn, String itemPath, String newName,
+            String code, String description, Boolean isFolder, boolean apply) {
+        ModifyResult r = new ModifyResult();
+        r.itemPath = itemPath;
+        try {
+            IProject project = ResourcesPlugin.getWorkspace().getRoot().getProject(projectName);
+            IBmModel model = model(projectName);
+            IBmModelManager manager = ServiceAccess.get(IBmModelManager.class);
+            // Stage 1 - readonly validation and plan.
+            ModifyResult plan = model.executeReadonlyTask(new AbstractBmTask<ModifyResult>("edt-bridge.predefined.modify.plan") {
+                @Override
+                public ModifyResult execute(IBmTransaction tx, IProgressMonitor monitor) {
+                    return planModify(tx, ownerFqn, itemPath, newName, code, description, isFolder);
+                }
+            });
+            copyModify(r, plan);
+            if (apply && !r.ok) {
+                r.message = (r.message == null ? "validation failed" : r.message) + " – apply refused (nothing written).";
+                return r;
+            }
+            if (!apply) {
+                r.message = r.plan + " – dry-run: nothing written";
+                return r;
+            }
+            // Stage 2 - apply: re-resolve by path, re-check, set in place.
+            r.applied = model.execute(new AbstractBmTask<Boolean>("edt-bridge.predefined.modify.apply") {
+                @Override
+                public Boolean execute(IBmTransaction tx, IProgressMonitor monitor) {
+                    ModifyResult recheck = planModify(tx, ownerFqn, itemPath, newName, code, description, isFolder);
+                    copyModify(r, recheck);
+                    if (!recheck.ok) {
+                        throw new IllegalArgumentException(recheck.message);
+                    }
+                    EObject owner = tx.getTopObjectByFqn(r.ownerFqn);
+                    PredefinedItem item = resolvePath(owner, itemPath);
+                    modifyInPlace(owner, item, newName, code, description, isFolder);
+                    return true;
+                }
+            });
+            r.ok = true;
+            IDtProject dtProject = manager == null ? null : manager.getDtProject(model);
+            boolean exported = dtProject != null && manager.forceExport(dtProject, r.ownerFqn);
+            r.message = "Modified " + r.itemPath + (exported ? " and serialized the owner (Predefined.xml)"
+                    : " in the model - WARNING: Predefined.xml serialization was not confirmed; inspect the working tree");
+        } catch (RuntimeException failure) {
+            r.ok = false;
+            r.message = (r.applied ? "The model changed, but export failed: " : "Nothing written: ")
+                    + GatewaySupport.describeCause(failure);
+        }
+        return r;
+    }
+
+    private static void copyModify(ModifyResult target, ModifyResult source) {
+        target.ok = source.ok;
+        target.ownerFqn = source.ownerFqn;
+        target.ownerType = source.ownerType;
+        target.itemPath = source.itemPath;
+        target.plan = source.plan;
+        target.message = source.message;
+        target.nameAvailable = source.nameAvailable;
+        target.codeAvailable = source.codeAvailable;
+        target.properties = source.properties;
+    }
+
+    /**
+     * The modify validation body, split out for the offline Proxy-transaction fixtures.
+     * Availability checks run before the editability gate so a conflict is reported as such;
+     * the gate then refuses code/description changes EDT marks non-editable.
+     */
+    static ModifyResult planModify(IBmTransaction tx, String ownerFqn, String itemPath, String newName,
+            String code, String description, Boolean isFolder) {
+        ModifyResult r = new ModifyResult();
+        r.ownerFqn = GatewaySupport.normalizeOwnerFqn(ownerFqn);
+        EObject owner = tx.getTopObjectByFqn(r.ownerFqn);
+        if (owner == null) {
+            r.message = "owner not found: " + r.ownerFqn;
+            return r;
+        }
+        r.ownerType = owner.eClass().getName();
+        if (!PredefinedItemUtil.isPredefinedSupports(owner)) {
+            r.message = r.ownerType + " does not support predefined items";
+            return r;
+        }
+        PredefinedItem item = resolvePath(owner, itemPath);
+        if (item == null) {
+            r.message = "item not found: " + itemPath;
+            return r;
+        }
+        r.itemPath = pathOf(owner, item);
+        BasicDbObject dbOwner = (BasicDbObject) owner;
+        // Rename check: sibling-scoped, case-insensitive, excluding the item itself.
+        r.nameAvailable = true;
+        if (newName != null) {
+            if (newName.isBlank() || !GatewaySupport.IDENT.matcher(newName).matches()) {
+                r.message = "newName is not a valid 1C identifier: \"" + newName + "\"";
+                return r;
+            }
+            String parentPath = r.itemPath.contains("/") ? r.itemPath.substring(0, r.itemPath.lastIndexOf('/')) : "";
+            EObject attachPoint = parentPath.isEmpty() ? PredefinedItemUtil.getPredefined(owner)
+                    : resolvePath(owner, parentPath);
+            if (attachPoint != null) {
+                for (PredefinedItem sibling : PredefinedItemUtil.getPredefinedChildItems(attachPoint)) {
+                    if (sibling != item && newName.equalsIgnoreCase(sibling.getName())) {
+                        r.nameAvailable = false;
+                        r.message = "name already exists among siblings: "
+                                + (parentPath.isEmpty() ? sibling.getName() : parentPath + "/" + sibling.getName());
+                        break;
+                    }
+                }
+            }
+        }
+        // Tree-wide code check on the EDT-normalized code, excluding the item itself.
+        r.codeAvailable = true;
+        String normalizedCode = null;
+        if (code != null && !code.isBlank()) {
+            normalizedCode = PredefinedItemUtil.normalizeCode(PredefinedItemUtil.isFixedStringCode(dbOwner),
+                    PredefinedItemUtil.isNumberCode(dbOwner), PredefinedItemUtil.getCodeLength(dbOwner), code);
+            int codeLength = PredefinedItemUtil.getCodeLength(dbOwner);
+            if (codeLength > 0 && normalizedCode.length() > codeLength) {
+                r.message = "code exceeds the owner's code length " + codeLength + ": \"" + code + "\"";
+                return r;
+            }
+            if (PredefinedItemUtil.isCheckUnique(dbOwner)) {
+                String conflict = codeConflict(PredefinedItemUtil.getPredefined(owner), "", normalizedCode, item);
+                if (conflict != null) {
+                    r.codeAvailable = false;
+                    r.message = "code already exists in the tree: " + conflict;
+                }
+            }
+        }
+        if (!r.nameAvailable || !r.codeAvailable) {
+            return r;
+        }
+        // Editability gate: adopted/support-protected fields refuse with the field named.
+        if (code != null && !PredefinedItemUtil.canCodeEdit(item)) {
+            r.message = "code is not editable on this item (adopted or support-protected)";
+            return r;
+        }
+        if (description != null && !PredefinedItemUtil.canDescriptionEdit(item)) {
+            r.message = "description is not editable on this item (adopted or support-protected)";
+            return r;
+        }
+        if (Boolean.TRUE.equals(isFolder)
+                && (!PredefinedItemUtil.isHierarchical(owner) || !PredefinedItemUtil.isHierarchyFoldersAndItems(dbOwner))) {
+            r.message = "isFolder=true rejected: the " + r.ownerType + " hierarchy does not allow folders";
+            return r;
+        }
+        int descriptionLength = PredefinedItemUtil.getDescriptionLength(dbOwner);
+        if (description != null && descriptionLength > 0 && description.length() > descriptionLength) {
+            r.message = "description exceeds the owner's description length " + descriptionLength;
+            return r;
+        }
+        r.ok = true;
+        List<String> changes = new ArrayList<>();
+        if (newName != null) {
+            changes.add("name -> " + newName);
+        }
+        if (code != null) {
+            changes.add("code -> " + normalizedCode);
+        }
+        if (description != null) {
+            changes.add("description");
+        }
+        if (isFolder != null) {
+            changes.add("isFolder -> " + isFolder);
+        }
+        r.plan = "Modify predefined item " + r.itemPath + " of " + r.ownerFqn
+                + (changes.isEmpty() ? " (nothing requested)" : ": " + String.join(", ", changes));
+        r.properties.put("id", item.getId() == null ? null : item.getId().toString());
+        r.properties.put("currentName", item.getName());
+        r.properties.put("currentCode", codeOf(item));
+        r.properties.put("newName", newName);
+        r.properties.put("code", normalizedCode);
+        r.properties.put("description", description);
+        r.properties.put("isFolder", isFolder);
+        return r;
+    }
+
+    /**
+     * The apply-stage setter: requested fields only, in place. The {@code id} UUID is deliberately
+     * untouched; codes go through {@code normalizeCode} + {@code mapStringToValue} exactly as on add.
+     */
+    static void modifyInPlace(EObject owner, PredefinedItem item, String newName, String code,
+            String description, Boolean isFolder) {
+        if (newName != null) {
+            item.setName(newName);
+        }
+        if (description != null) {
+            item.setDescription(description);
+        }
+        if (isFolder != null) {
+            EStructuralFeature folderFeature = item.eClass().getEStructuralFeature("isFolder");
+            if (folderFeature != null) {
+                item.eSet(folderFeature, isFolder);
+            }
+        }
+        if (code != null) {
+            BasicDbObject dbOwner = (BasicDbObject) owner;
+            String normalized = PredefinedItemUtil.normalizeCode(PredefinedItemUtil.isFixedStringCode(dbOwner),
+                    PredefinedItemUtil.isNumberCode(dbOwner), PredefinedItemUtil.getCodeLength(dbOwner), code);
+            Object mapped = PredefinedItemUtil.mapStringToValue(normalized, dbOwner);
+            item.eSet(PredefinedItemUtil.getPredefinedItemCodeFeature(item), mapped);
+        }
     }
 
     /**

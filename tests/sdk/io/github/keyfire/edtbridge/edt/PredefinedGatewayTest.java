@@ -268,6 +268,107 @@ class PredefinedGatewayTest {
                 GatewaySupport.renderType(((ChartOfCharacteristicTypesPredefinedItem) created).getType()));
     }
 
+    @Test
+    void modifyPreservesId() {
+        Catalog catalog = hierarchicalCatalog("Товары");
+        CatalogPredefined container = MdClassFactory.eINSTANCE.createCatalogPredefined();
+        catalog.setPredefined(container);
+        CatalogPredefinedItem folder = item("А", true);
+        CatalogPredefinedItem target = item("Элемент", false);
+        target.setId(java.util.UUID.randomUUID());
+        target.setCode(stringValue("001"));
+        target.setDescription("старое");
+        folder.getContent().add(target);
+        container.getItems().add(folder);
+        java.util.UUID before = target.getId();
+
+        PredefinedGateway.modifyInPlace(catalog, target, null, "002", "новое", null);
+        assertEquals(before, target.getId(), "modify never changes the item id");
+        assertEquals("002", PredefinedGateway.codeOf(target));
+        assertEquals("новое", target.getDescription());
+        assertEquals("Элемент", target.getName());
+    }
+
+    @Test
+    void renameChecksSiblingsOnly() {
+        Catalog catalog = hierarchicalCatalog("Товары");
+        CatalogPredefined container = MdClassFactory.eINSTANCE.createCatalogPredefined();
+        catalog.setPredefined(container);
+        CatalogPredefinedItem a = item("А", true);
+        a.getContent().add(item("Элемент", false));
+        a.getContent().add(item("Сосед", false));
+        CatalogPredefinedItem b = item("Б", true);
+        b.getContent().add(item("Другой", false));
+        container.getItems().add(a);
+        container.getItems().add(b);
+        IBmTransaction tx = transaction(Map.of("Catalog.Товары", catalog));
+
+        PredefinedGateway.ModifyResult other = PredefinedGateway.planModify(tx, "Catalog.Товары",
+                "А/Элемент", "Другой", null, null, null);
+        assertTrue(other.ok, other.message);
+        assertEquals(Boolean.TRUE, other.nameAvailable);
+
+        PredefinedGateway.ModifyResult own = PredefinedGateway.planModify(tx, "Catalog.Товары",
+                "А/Элемент", "Сосед", null, null, null);
+        assertFalse(own.ok);
+        assertEquals(Boolean.FALSE, own.nameAvailable);
+
+        PredefinedGateway.ModifyResult same = PredefinedGateway.planModify(tx, "Catalog.Товары",
+                "А/Элемент", "Элемент", null, null, null);
+        assertTrue(same.ok, "keeping the own name is not a conflict: " + same.message);
+    }
+
+    @Test
+    void nonEditableFieldRefused() {
+        // NUMBER/FIXED code defaults: canCodeEdit is false offline for every code kind except
+        // variable-length STRING (probed); descriptionLength 0 makes canDescriptionEdit false.
+        // The live adopted/support-protected state is Task 6's pin.
+        Catalog catalog = catalog("Товары");
+        catalog.setCodeLength(9);
+        CatalogPredefined container = MdClassFactory.eINSTANCE.createCatalogPredefined();
+        catalog.setPredefined(container);
+        CatalogPredefinedItem target = item("Элемент", false);
+        target.setId(java.util.UUID.randomUUID());
+        container.getItems().add(target);
+        assertFalse(PredefinedItemUtil.canCodeEdit(target));
+        assertFalse(PredefinedItemUtil.canDescriptionEdit(target));
+        IBmTransaction tx = transaction(Map.of("Catalog.Товары", catalog));
+
+        PredefinedGateway.ModifyResult code = PredefinedGateway.planModify(tx, "Catalog.Товары",
+                "Элемент", null, "009", null, null);
+        assertFalse(code.ok);
+        assertTrue(code.message.contains("code"), code.message);
+
+        PredefinedGateway.ModifyResult description = PredefinedGateway.planModify(tx, "Catalog.Товары",
+                "Элемент", null, null, "новое", null);
+        assertFalse(description.ok);
+        assertTrue(description.message.contains("description"), description.message);
+    }
+
+    @Test
+    void codeConflictExcludesSelf() {
+        Catalog catalog = hierarchicalCatalog("Товары");
+        catalog.setCheckUnique(true);
+        CatalogPredefined container = MdClassFactory.eINSTANCE.createCatalogPredefined();
+        catalog.setPredefined(container);
+        CatalogPredefinedItem target = item("Элемент", false);
+        target.setId(java.util.UUID.randomUUID());
+        target.setCode(stringValue("001"));
+        CatalogPredefinedItem other = item("Другой", false);
+        other.setCode(stringValue("002"));
+        container.getItems().add(target);
+        container.getItems().add(other);
+        IBmTransaction tx = transaction(Map.of("Catalog.Товары", catalog));
+
+        PredefinedGateway.ModifyResult keep = PredefinedGateway.planModify(tx, "Catalog.Товары",
+                "Элемент", null, "001", null, null);
+        assertEquals(Boolean.TRUE, keep.codeAvailable, "keeping the own code is not a conflict");
+
+        PredefinedGateway.ModifyResult clash = PredefinedGateway.planModify(tx, "Catalog.Товары",
+                "Элемент", null, "002", null, null);
+        assertEquals(Boolean.FALSE, clash.codeAvailable);
+    }
+
     private static Catalog refCatalog(String name) {
         Catalog catalog = catalog(name);
         CatalogTypes types = MdTypeFactory.eINSTANCE.createCatalogTypes();
