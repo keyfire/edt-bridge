@@ -13,7 +13,7 @@
 
   <groupId>io.github.keyfire.edtbridge</groupId>
   <artifactId>edt-bridge-parent</artifactId>
-  <version>0.0.1-SNAPSHOT</version>
+  <version>0.59.0-SNAPSHOT</version>
   <packaging>pom</packaging>
 
   <properties>
@@ -40,11 +40,15 @@
         <configuration>
           <!-- Tycho 3.0+ supports referencing a .target file directly. If your Tycho
                rejects <file>, convert edt-bridge.target into an eclipse-target-definition
-               module and reference it via <target><artifact>. -->
+               module and reference it via <target><artifact>. The path must resolve from the
+               reactor root, not ${project.basedir}: this configuration is inherited by the
+               bundle module, whose basedir is the module directory. -->
           <target>
-            <file>${project.basedir}/edt-bridge.target</file>
+            <file>${maven.multiModuleProjectDirectory}/edt-bridge.target</file>
           </target>
-          <executionEnvironment>JavaSE-17</executionEnvironment>
+          <!-- Resolution environment of the EDT 2026.2 bundles (osgi.ee JavaSE 25). The
+               bundle bytecode still targets Java 17 via the manifest BREE. -->
+          <executionEnvironment>JavaSE-25</executionEnvironment>
           <environments>
             <environment>
               <os>win32</os>
