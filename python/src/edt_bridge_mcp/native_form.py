@@ -583,8 +583,18 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
                     if page is None:
                         report.update(_capture(stack, client_env, root, output))
                     else:
-                        capture = native_web.capture(page, output, args._web_filter, deadline)
+                        web_highlights = getattr(args, "web_highlights", None)
+                        if web_highlights is not None:
+                            capture = native_web.capture(
+                                page, output, args._web_filter, deadline,
+                                highlights=web_highlights, title=web_title or _observed_title(report),
+                            )
+                        else:
+                            capture = native_web.capture(page, output, args._web_filter, deadline)
                         args._web_screenshots.add(capture["screenshot"])
+                        highlight_warnings = capture.pop("warnings", None)
+                        if highlight_warnings:
+                            report.setdefault("warnings", []).extend(highlight_warnings)
                         report.update(capture)
                 except (native_web.WebError, OSError) as error:
                     report["screenshotError"] = str(error)

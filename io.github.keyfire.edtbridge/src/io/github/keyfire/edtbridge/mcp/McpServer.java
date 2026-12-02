@@ -42,6 +42,7 @@ import io.github.keyfire.edtbridge.core.BoundedRead;
 import io.github.keyfire.edtbridge.core.FileUrlPaths;
 import io.github.keyfire.edtbridge.core.JobTools;
 import io.github.keyfire.edtbridge.core.Jobs;
+import io.github.keyfire.edtbridge.core.ServiceWait;
 import io.github.keyfire.edtbridge.core.ToolSets;
 import io.github.keyfire.edtbridge.core.WriteScope;
 import io.github.keyfire.edtbridge.edt.ProjectGateway;
@@ -794,6 +795,7 @@ applyI18n();loadStatus();loadTools();
             // The model or the job manager did not answer in time: the bridge is busy with heavy
             // calls. The answer still says that the bridge is up and which workspace it serves.
             o.add("toolset", toolsetStatus(false));
+            o.addProperty("servicesReady", gateway.servicesReady());
             JsonArray rows = new JsonArray();
             for (JsonElement name : projects) {
                 JsonObject row = new JsonObject();
@@ -818,6 +820,13 @@ applyI18n();loadStatus();loadTools();
             new BoundedRead<>("edt-bridge-status", STATUS_DETAIL_MILLIS, this::readStatusDetail);
 
     private JsonObject readStatusDetail() {
+        return readStatusDetail(gateway::servicesReady, gateway::listProjectsDetailedImmediate, gateway::backgroundJobs);
+    }
+
+    /** Package-private seam for unit tests of cold-start status reporting. */
+    JsonObject readStatusDetail(java.util.function.BooleanSupplier servicesReadyProbe,
+            java.util.function.Supplier<java.util.List<ProjectGateway.ProjInfo>> projectsReader,
+            java.util.function.Supplier<java.util.Map<String, Object>> jobsReader) {
         JsonObject o = new JsonObject();
         o.add("toolset", toolsetStatus(true));
         try {
@@ -828,9 +837,25 @@ applyI18n();loadStatus();loadTools();
             resources.addProperty("unavailableReason", unavailable.getClass().getSimpleName());
             o.add("resources", resources);
         }
-        o.add("backgroundJobs", gson.toJsonTree(gateway.backgroundJobs()));
         try {
-            o.add("projects", gson.toJsonTree(gateway.listProjectsDetailed()));
+            o.add("backgroundJobs", gson.toJsonTree(jobsReader.get()));
+        } catch (RuntimeException | LinkageError unavailable) {
+            o.add("backgroundJobs", new JsonObject());
+        }
+        boolean servicesReady;
+        try {
+            servicesReady = servicesReadyProbe.getAsBoolean();
+        } catch (RuntimeException | LinkageError unavailable) {
+            servicesReady = false;
+        }
+        o.addProperty("servicesReady", servicesReady);
+        if (!servicesReady) {
+            o.add("projects", new JsonArray());
+            o.addProperty("modelStatusHint", "EDT core services (IBmModelManager) are not registered yet");
+            return o;
+        }
+        try {
+            o.add("projects", gson.toJsonTree(projectsReader.get()));
         } catch (RuntimeException unavailable) {
             o.add("projects", new JsonArray());
             o.addProperty("modelStatusHint", "Project model status is not available yet");
@@ -1186,6 +1211,12 @@ applyI18n();loadStatus();loadTools();
         if (cancelJob.name().equals(name)) {
             JsonObject denied = writeTokenGate(cancelJob.isWrite(), name);
             return denied != null ? denied : cancelJob.call(args);
+        }
+        if (declaredArguments().containsKey(name)) {
+            JsonObject notReady = serviceReadinessGate(name);
+            if (notReady != null) {
+                return notReady;
+            }
         }
         if (compareConfigurations.name().equals(name)) {
             return compareConfigurations.call(args);
@@ -1691,6 +1722,40 @@ applyI18n();loadStatus();loadTools();
                     + "(set EDT_BRIDGE_TOKEN); refusing on an unauthenticated server");
         }
         return null;
+    }
+
+    /**
+     * In an OSGi runtime, wait briefly for EDT's core services ({@code IBmModelManager}) before
+     * running a model tool, so a call arriving right after {@code McpServerComponent} activates
+     * does not fail immediately with a raw {@code ServiceUnavailableException}. Outside OSGi
+     * (offline unit tests) this gate is a no-op.
+     */
+    private JsonObject serviceReadinessGate(String toolName) {
+        if (FrameworkUtil.getBundle(McpServer.class) == null) {
+            return null;
+        }
+        return awaitServicesForTool(toolName, ProjectGateway::bmModelManagerNow,
+                ProjectGateway.serviceWaitMillis(), ProjectGateway.SERVICE_POLL_MILLIS);
+    }
+
+    /** Package-private seam for unit tests of cold-start tool waiting and retryable errors. */
+    static JsonObject awaitServicesForTool(String toolName, java.util.function.Supplier<?> probe,
+            long timeoutMillis, long pollMillis) {
+        if (ServiceWait.tryGet(probe) != null) {
+            return null;
+        }
+        try {
+            Object service = ServiceWait.await(probe, timeoutMillis, pollMillis);
+            if (service != null) {
+                return null;
+            }
+            return toolError(toolName + ": "
+                    + ServiceWait.unavailableMessage("IBmModelManager", timeoutMillis));
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return toolError(toolName + ": interrupted while waiting for EDT core services "
+                    + "(IBmModelManager); retry the call.");
+        }
     }
 
     // ---- JSON-RPC envelope helpers ----

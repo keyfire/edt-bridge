@@ -27,6 +27,27 @@ to the code and the reasoning behind it.
   and refuses fields EDT marks non-editable. Both are dry-run by default; `apply=true` writes
   and serializes `Predefined.xml`.
 
+## 2026-12-02 – 0.60.0
+
+### Added
+
+- `edt_form_render` and `edt_test_form` (`webClient=true`) now accept `highlights` to draw
+  non-shifting rectangular frames around named form elements on screenshots and return matched
+  coordinates and missing items. Rendered form HTML annotates elements with `data-form-item` and
+  messages with `data-form-message`, and `data.messages[]` accepts an optional `name`.
+- `data.messages[]` in `edt_form_render` now accepts an optional `title` to draw a two-line
+  important-message banner with a larger heading above the body text and a proportional icon in both
+  "Version 8.5" and Taxi. Messages without `title` keep the compact single-line layout.
+
+## 2026-12-01 – 0.59.1
+
+### Fixed
+
+- `/status` now reports `servicesReady` so `edt-bridge-mcp` waits until EDT registers its core OSGi
+  services before declaring a fresh headless bridge ready, including under `--allow-empty-workspace`.
+  Tool calls during those first startup seconds wait briefly for `IBmModelManager` instead of failing
+  immediately on the cold-start race. ([#122](https://github.com/keyfire/edt-bridge/pull/122))
+
 ## 2026-11-30 – 0.59.0
 
 ### Added

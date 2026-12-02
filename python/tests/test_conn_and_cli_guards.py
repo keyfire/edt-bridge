@@ -145,6 +145,108 @@ def test_cli_call_start_and_status_empty_workspace_behavior(monkeypatch, capsys)
     assert status_out["openProjects"] == []
 
 
+# -- Cold-start servicesReady gating -----------------------------------------------------------
+
+
+def test_services_ready_helper_is_backwards_compatible():
+    assert server.services_ready(None) is False
+    assert server.services_ready({"name": "edt-bridge", "openProjects": []}) is True
+    assert server.services_ready({"name": "edt-bridge", "servicesReady": True}) is True
+    assert server.services_ready({"name": "edt-bridge", "servicesReady": False}) is False
+
+
+def test_is_ready_requires_services_ready_when_reported(monkeypatch):
+    backend = server.Backend()
+    monkeypatch.setattr(backend, "status", lambda: {
+        "name": "edt-bridge", "servicesReady": False, "openProjects": [],
+    })
+    assert backend.is_ready() is False
+    assert backend.is_ready(allow_empty_workspace=True) is False
+
+    monkeypatch.setattr(backend, "status", lambda: {
+        "name": "edt-bridge", "servicesReady": False, "openProjects": ["Demo"],
+    })
+    assert backend.is_ready() is False
+    assert backend.is_ready(allow_empty_workspace=True) is False
+
+    monkeypatch.setattr(backend, "status", lambda: {
+        "name": "edt-bridge", "servicesReady": True, "openProjects": [],
+    })
+    assert backend.is_ready() is False
+    assert backend.is_ready(allow_empty_workspace=True) is True
+
+    monkeypatch.setattr(backend, "status", lambda: {
+        "name": "edt-bridge", "servicesReady": True, "openProjects": ["Demo"],
+    })
+    assert backend.is_ready() is True
+
+
+def test_ensure_waits_for_services_ready_after_launch_on_empty_workspace(monkeypatch):
+    backend = server.Backend()
+    backend.start_timeout = 5
+    monkeypatch.setattr(server.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(backend, "_busy", lambda: False)
+    statuses = iter([
+        None,
+        {"name": "edt-bridge", "servicesReady": False, "openProjects": []},
+        {"name": "edt-bridge", "servicesReady": False, "openProjects": []},
+        {"name": "edt-bridge", "servicesReady": True, "openProjects": []},
+    ])
+    polls = 0
+
+    def fake_status():
+        nonlocal polls
+        polls += 1
+        return next(statuses)
+
+    launched = []
+    monkeypatch.setattr(backend, "status", fake_status)
+    monkeypatch.setattr(backend, "_launch_headless", lambda: launched.append(True) or (True, "launched"))
+
+    assert backend.ensure(wait=True, allow_empty_workspace=True) == (True, "started")
+    assert launched == [True]
+    assert polls == 4
+
+
+def test_ensure_waits_without_relaunching_when_bridge_answers_services_not_ready(monkeypatch):
+    backend = server.Backend()
+    backend.start_timeout = 5
+    monkeypatch.setattr(server.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(backend, "_busy", lambda: False)
+    monkeypatch.setattr(backend, "_launch_headless", lambda: pytest.fail("must not launch a second EDT"))
+
+    # wait=False reports starting instead of up while servicesReady is False.
+    monkeypatch.setattr(backend, "status", lambda: {
+        "name": "edt-bridge", "servicesReady": False, "openProjects": [],
+    })
+    assert backend.ensure(wait=False, allow_empty_workspace=True) == (False, "starting")
+
+    # wait=True waits for servicesReady to become True without relaunching.
+    statuses = iter([
+        {"name": "edt-bridge", "servicesReady": False, "openProjects": []},
+        {"name": "edt-bridge", "servicesReady": False, "openProjects": []},
+        {"name": "edt-bridge", "servicesReady": True, "openProjects": []},
+    ])
+    monkeypatch.setattr(backend, "status", lambda: next(statuses))
+    assert backend.ensure(wait=True, allow_empty_workspace=True) == (True, "started")
+
+
+def test_ensure_timeout_reports_services_ready_false(monkeypatch):
+    backend = server.Backend()
+    backend.start_timeout = 1
+    clock = iter([0.0, 0.0, 0.5, 2.0])
+    monkeypatch.setattr(server.time, "monotonic", lambda: next(clock, 2.0))
+    monkeypatch.setattr(server.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(backend, "_busy", lambda: False)
+    monkeypatch.setattr(backend, "status", lambda: {
+        "name": "edt-bridge", "servicesReady": False, "openProjects": [],
+    })
+
+    ok, message = backend.ensure(wait=True, allow_empty_workspace=True)
+    assert ok is False
+    assert "servicesReady=false" in message
+
+
 # -- Task 2: workspace discovery regardless of port & auto free port ---------------------------
 
 

@@ -387,8 +387,21 @@ def _unreadable_jar(jar: Path) -> str | None:
 
 
 #: Tools that operate on an empty workspace (no projects open yet), so autostart readiness
-#: requires only a live /status response (`is_up()`) rather than a non-empty `openProjects` list.
+#: requires only a live /status response with core EDT services ready rather than open projects.
 EMPTY_WORKSPACE_TOOLS = frozenset({"edt_import_project"})
+
+
+def services_ready(status: dict | None) -> bool:
+    """Whether a /status payload reports core EDT OSGi services as ready.
+
+    Older bridges do not emit ``servicesReady``; omitting the field stays compatible and counts
+    as ready so older plugins keep working unchanged. An explicit ``False`` means Equinox DS has
+    not finished registering ``IBmModelManager`` yet.
+    """
+    if not isinstance(status, dict):
+        return False
+    value = status.get("servicesReady")
+    return True if value is None else bool(value)
 
 
 class Backend:
@@ -737,16 +750,27 @@ class Backend:
                 + "For a token-protected bridge, set EDT_BRIDGE_TOKEN to the token in EDT preferences.")
 
     def is_ready(self, *, allow_empty_workspace: bool = False) -> bool:
-        """Ready = server up AND the model serves at least one open project (or just up when allowed)."""
+        """Ready = server up, core EDT services registered (when reported), and at least one open
+        project (or an empty workspace when explicitly allowed)."""
         if allow_empty_workspace or self.allow_empty_workspace:
-            return self.is_up()
+            return self.is_up() and self._services_ready_now()
         s = self.status()
-        return bool(s and s.get("openProjects"))
+        return bool(s and services_ready(s) and s.get("openProjects"))
 
     def is_up(self) -> bool:
         """A bridge answered /status, or it is busy: see _busy."""
         self._local.why = None
-        return self.status() is not None or self._busy()
+        self._local.status = None
+        s = self.status()
+        if s is not None:
+            self._local.status = s
+            return True
+        return self._busy()
+
+    def _services_ready_now(self) -> bool:
+        """Whether the /status observed by the last is_up() on this thread reported servicesReady."""
+        last = getattr(self._local, "status", None)
+        return True if last is None else services_ready(last)
 
     def _busy(self) -> bool:
         """Whether the bridge is there but slow to answer /status or to accept a connection.
@@ -763,8 +787,9 @@ class Backend:
             return self._accepts(port)
         if not self._listening(port):
             return False
-        if self._target_status(port, BUSY_STATUS_TIMEOUT) is not None:
+        if (s := self._target_status(port, BUSY_STATUS_TIMEOUT)) is not None:
             self._confirmed_port = port
+            self._local.status = s
             return True
         if port not in self._other:
             holder = self._port_listener(port)
@@ -873,11 +898,16 @@ class Backend:
 
         wait=True blocks until ready (or timeout); wait=False only kicks off a background
         start. When `allow_empty_workspace` is set (either here or on the backend), a live
-        `/status` response (`is_up()`) counts as ready even with no open projects.
-        Returns (ready, message) - message explains a False.
+        `/status` response with `servicesReady` not False counts as ready even with no open
+        projects. Returns (ready, message) - message explains a False.
         """
+        accept_empty = allow_empty_workspace or self.allow_empty_workspace
         if self.is_up():
-            return True, "up"
+            if self._services_ready_now():
+                return True, "up"
+            if not wait:
+                return False, "starting"
+            return self._wait_until_ready(accept_empty=accept_empty)
         if not self.autostart:
             return False, (self._why_not_up() or self._down_diagnostic())
         with self._start_lock:
@@ -897,7 +927,9 @@ class Backend:
                 self._starting = self._headless_process is not None
         if not wait:
             return False, "starting"
-        accept_empty = allow_empty_workspace or self.allow_empty_workspace
+        return self._wait_until_ready(accept_empty=accept_empty)
+
+    def _wait_until_ready(self, *, accept_empty: bool) -> tuple[bool, str]:
         deadline = time.monotonic() + self.start_timeout
         while True:
             with self._start_lock:
@@ -907,7 +939,8 @@ class Backend:
                 if failure:
                     self._starting = False
                     return False, failure
-            if (self.is_up() if accept_empty else self.is_ready()):
+            ready_now = (self.is_up() and self._services_ready_now()) if accept_empty else self.is_ready()
+            if ready_now:
                 self._starting = False
                 return True, "started"
             remaining = deadline - time.monotonic()
@@ -922,6 +955,9 @@ class Backend:
         console already answered means the plugin is not running, and waiting will not help."""
         waited = f"headless EDT did not become ready in {self.start_timeout}s"
         if self.is_up():
+            if not self._services_ready_now():
+                return (waited + " (the bridge answered /status, but EDT core services are not "
+                        "registered yet: servicesReady=false - retry, or raise EDT_BRIDGE_START_TIMEOUT)")
             return (waited + " (first model load of a big workspace can take longer – retry, or "
                     "raise EDT_BRIDGE_START_TIMEOUT)")
         process = self._headless_process
@@ -2102,7 +2138,8 @@ class StdioServer:
     def _announce_when_ready(self) -> None:
         deadline = time.monotonic() + self.backend.start_timeout
         while time.monotonic() < deadline:
-            ready = (self.backend.is_up() if self.backend.allow_empty_workspace
+            ready = (self.backend.is_up() and self.backend._services_ready_now()
+                     if self.backend.allow_empty_workspace
                      else self.backend.is_ready())
             if ready:
                 if not self._announced_ready:

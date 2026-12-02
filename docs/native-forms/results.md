@@ -138,7 +138,9 @@ screenshot sets `screenshotMasked` and appears in `result.json` and the Allure a
 MCP tool returns the final masked screenshot as image content. Set `screenshot=false` to skip
 capture. With the filter off, the CLI saves an unmasked screenshot and sets `screenshotMasked`
 to `false`. MCP sends images only with the filter enabled. If capture fails, the report sets
-`screenshotWithheld` and gives the reason in `screenshotError`.
+`screenshotWithheld` and gives the reason in `screenshotError`. In `edt_test_form` with `webClient=true`,
+pass `highlights` (item names or `{item, color?, label?, padding?}` objects) to draw non-shifting
+rectangular frames over matched items on the screenshot and return `highlights` (`matched` and `missing`).
 
 | Result | Meaning |
 | --- | --- |

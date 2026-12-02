@@ -238,6 +238,59 @@ def test_a_bridge_without_readiness_rows_is_refused(monkeypatch, capsys):
     assert "does not report per-project readiness" in err
 
 
+def test_wait_ready_waits_for_services_ready_on_empty_workspace(monkeypatch, capsys):
+    backend = FakeBackend([
+        None,
+        {"name": "edt-bridge", "version": "0.60.0", "servicesReady": False, "projects": []},
+        {"name": "edt-bridge", "version": "0.60.0", "servicesReady": True, "projects": []},
+    ])
+
+    code, summary, err = _wait(backend, "--allow-empty-workspace", monkeypatch=monkeypatch, capsys=capsys)
+
+    assert code == 0
+    assert summary["ready"] is True
+    assert summary["servicesReady"] is True
+    assert summary["projects"] == []
+    assert "waiting for EDT core services" in err
+    assert backend.polls == 3
+
+
+def test_wait_ready_waits_for_services_ready_before_project_readiness(monkeypatch, capsys):
+    backend = FakeBackend([
+        {"name": "edt-bridge", "version": "0.60.0", "servicesReady": False, "projects": []},
+        {"name": "edt-bridge", "version": "0.60.0", "servicesReady": True,
+         "projects": [{"name": "Demo", "open": True, "dtProject": True, "modelReady": False}]},
+        {"name": "edt-bridge", "version": "0.60.0", "servicesReady": True,
+         "projects": [{"name": "Demo", "open": True, "dtProject": True, "modelReady": True}]},
+    ])
+
+    code, summary, err = _wait(backend, "--project", "Demo", monkeypatch=monkeypatch, capsys=capsys)
+
+    assert code == 0
+    assert summary["ready"] is True
+    assert summary["servicesReady"] is True
+    assert summary["projects"] == [{"name": "Demo", "modelReady": True}]
+    assert "waiting for EDT core services" in err
+    assert backend.polls == 3
+
+
+def test_wait_ready_timeout_names_services_ready_false(monkeypatch, capsys):
+    clock = iter(range(0, 10_000, 30))
+    monkeypatch.setattr(cli.time, "monotonic", lambda: next(clock))
+    backend = FakeBackend([
+        {"name": "edt-bridge", "version": "0.60.0", "servicesReady": False, "projects": []},
+    ])
+
+    code, summary, err = _wait(backend, "--allow-empty-workspace", "--timeout", "100",
+                               monkeypatch=monkeypatch, capsys=capsys)
+
+    assert code == 2
+    assert summary["ready"] is False
+    assert summary["servicesReady"] is False
+    assert "servicesReady=false" in summary["reason"]
+    assert "servicesReady=false" in err
+
+
 def test_the_command_is_reachable_from_the_shell(tmp_path):
     # --no-autostart and a port nobody listens on: nothing runs, so the command says so with code 1.
     done = subprocess.run([sys.executable, "-c", "import sys; from edt_bridge_mcp.server import main; "

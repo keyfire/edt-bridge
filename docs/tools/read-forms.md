@@ -45,7 +45,12 @@ wrapper draws it as an HTML page and saves a PNG made by Chromium. Arguments:
     with the name of a common picture in the configuration, for example
     `{"text":"Active","picture":"ReadyIcon"}`.
   - `messages` sets important messages with `text`, `type` (`info`, `warning`, `success` or
-    `error`) and the target group name `group`. Messages without a group appear below the header.
+    `error`), the target group name `group`, an optional `title` for a two-line heading block and an
+    optional `name` for highlighting. Messages without a group appear below the header.
+- `highlights` draws non-shifting rectangular frames around named form elements on the PNG. Pass a
+  list of item names (`"ItemName"`) or objects `{"item": name, "color": "#E53935", "label": text, "padding": 4}`.
+  When specified, the response includes `highlights` (`matched` bounds in CSS pixels and `missing`
+  names) and warns about missing items or items on another page.
 - `density` – `auto` (the form's own scale variant), `normal` or `compact`. The client may also
   choose compact for a form whose scale variant is Auto; that choice is made by the server and is
   not in the form, so pass `density="compact"` for such a form.
