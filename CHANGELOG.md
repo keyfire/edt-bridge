@@ -13,6 +13,16 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
+## 2026-12-03 – 0.63.0
+
+### Changed
+
+- `edt_form_render` with `engine="client"` and `engine="model"` now builds the client layout model
+  directly from EDT's read-only BM form model instead of invoking `HippoLayoutService`,
+  `NativeRenderService`, or SWT. Managed forms can now be rendered in headless Linux environments
+  that lack native platform visualizers (`core85`) or a graphical display. `engine="edt"` keeps using
+  EDT's native form visualizer.
+
 ## 2026-12-02 – 0.60.0, 0.61.0, 0.62.0, 0.62.1
 
 ### Added
