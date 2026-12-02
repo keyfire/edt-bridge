@@ -491,6 +491,133 @@
       "toolsets": []
     },
     {
+      "name": "edt_predefined",
+      "description": "Read the predefined items of a metadata object - Catalog, ChartOfCharacteristicTypes, ChartOfAccounts, ChartOfCalculationTypes - as a tree: slash path, name, id (UUID), code, description, isFolder. total counts all nodes; truncated marks a capped output. Add items with edt_add_predefined; change them with edt_modify_predefined.",
+      "descriptionRu": "Прочитать предопределенные элементы объекта метаданных - Справочник, ПланВидовХарактеристик, ПланСчетов, ПланВидовРасчета - деревом: путь через слэш, имя, id (UUID), код, описание, isFolder. total считает все узлы; truncated отмечает обрезанный вывод. Добавление - edt_add_predefined; изменение - edt_modify_predefined.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectName": {
+            "type": "string",
+            "description": "EDT project name"
+          },
+          "ownerFqn": {
+            "type": "string",
+            "description": "Metadata owner FQN, e.g. Catalog.Items or ChartOfCharacteristicTypes.Characteristics (Russian kind prefixes work too)"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max item nodes returned (default 200; <= 0 = no cap). total/truncated report what was left out."
+          }
+        },
+        "required": [
+          "projectName",
+          "ownerFqn"
+        ]
+      },
+      "toolsets": []
+    },
+    {
+      "name": "edt_add_predefined",
+      "description": "WRITE: add a predefined item or folder to a Catalog, ChartOfCharacteristicTypes, ChartOfAccounts or ChartOfCalculationTypes. parent is a slash path of folders; code is normalized and uniqueness-checked by EDT; type applies to ChartOfCharacteristicTypes items only. Dry-run by default (apply=false): validate + plan, write nothing. apply=true creates the item (UUID id) and serializes Predefined.xml. Requires a configured token; caller must verify edt_support_status EDITABLE before any apply. Read the tree with edt_predefined; change an item with edt_modify_predefined.",
+      "descriptionRu": "ЗАПИСЬ: добавить предопределенный элемент или группу в Справочник, ПланВидовХарактеристик, ПланСчетов или ПланВидовРасчета. parent - путь групп через слэш; код нормализуется и проверяется на уникальность средствами EDT; type только для элементов ПланаВидовХарактеристик. По умолчанию пробный запуск (apply=false): проверка + план, без записи. apply=true создает элемент (UUID id) и сериализует Predefined.xml. Требуется настроенный токен; перед apply вызывающий обязан проверить edt_support_status = EDITABLE. Чтение дерева - edt_predefined; изменение элемента - edt_modify_predefined.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectName": {
+            "type": "string",
+            "description": "EDT project name"
+          },
+          "ownerFqn": {
+            "type": "string",
+            "description": "Metadata owner FQN, e.g. Catalog.Items or ChartOfCharacteristicTypes.Characteristics (Russian kind prefixes work too)"
+          },
+          "name": {
+            "type": "string",
+            "description": "New item name, a valid 1C identifier, e.g. Основной"
+          },
+          "parent": {
+            "type": "string",
+            "description": "Optional slash path of the parent folder(s), e.g. Группа/Подгруппа. Omit for a top-level item. Hierarchical owners only."
+          },
+          "code": {
+            "type": "string",
+            "description": "Optional item code. EDT normalizes it (fixed-string padding, number kind) and checks tree-wide uniqueness; omit to auto-generate a unique code."
+          },
+          "description": {
+            "type": "string",
+            "description": "Optional description (within the owner's description length)"
+          },
+          "isFolder": {
+            "type": "boolean",
+            "description": "true = create a folder (hierarchical owners with folders-and-items hierarchy only); false (default) = an item"
+          },
+          "type": {
+            "type": "string",
+            "description": "ChartOfCharacteristicTypes items only: the characteristic value type, e.g. Строка(10), Число(15,2), СправочникСсылка.Items. Parsed by the shared type grammar."
+          },
+          "apply": {
+            "type": "boolean",
+            "description": "false (default) = dry-run: validate + return the plan, write nothing. true = perform the write (create the item and serialize Predefined.xml). Verify edt_support_status EDITABLE first."
+          }
+        },
+        "required": [
+          "projectName",
+          "ownerFqn",
+          "name"
+        ]
+      },
+      "toolsets": []
+    },
+    {
+      "name": "edt_modify_predefined",
+      "description": "WRITE: modify a predefined item in place, addressed by ownerFqn + itemPath (slash path incl. the item name, as returned by edt_predefined / edt_add_predefined). Omitted params keep current values; the item id never changes. Fields EDT marks non-editable (adopted/support-protected) are refused. Dry-run by default; apply=true writes and serializes Predefined.xml. Requires a configured token; verify edt_support_status EDITABLE before any apply. Add items with edt_add_predefined.",
+      "descriptionRu": "ЗАПИСЬ: изменить предопределенный элемент на месте по ownerFqn + itemPath (путь через слэш включая имя элемента, как возвращают edt_predefined / edt_add_predefined). Пропущенные параметры сохраняют текущие значения; id элемента не меняется. Поля, недоступные для правки по мнению EDT (принятые/защищенные поддержкой), отклоняются. По умолчанию пробный запуск; apply=true записывает и сериализует Predefined.xml. Требуется настроенный токен; перед apply проверить edt_support_status = EDITABLE. Добавление - edt_add_predefined.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectName": {
+            "type": "string",
+            "description": "EDT project name"
+          },
+          "ownerFqn": {
+            "type": "string",
+            "description": "Metadata owner FQN, e.g. Catalog.Items or ChartOfCharacteristicTypes.Characteristics (Russian kind prefixes work too)"
+          },
+          "itemPath": {
+            "type": "string",
+            "description": "Slash path of the item including its name, e.g. Группа/Подгруппа/Элемент, as returned by edt_predefined / edt_add_predefined. Segments match case-insensitively."
+          },
+          "newName": {
+            "type": "string",
+            "description": "Optional new name (a valid 1C identifier); omit to keep the current one. Checked against siblings only."
+          },
+          "code": {
+            "type": "string",
+            "description": "Optional new code; EDT normalizes it and checks tree-wide uniqueness (the item's own code is not a conflict). Omit to keep the current one."
+          },
+          "description": {
+            "type": "string",
+            "description": "Optional new description; omit to keep the current one"
+          },
+          "isFolder": {
+            "type": "boolean",
+            "description": "Optional folder flag change; omit to keep the current one. true requires a folders-and-items hierarchy."
+          },
+          "apply": {
+            "type": "boolean",
+            "description": "false (default) = dry-run: validate + return the plan, write nothing. true = perform the write (set the fields in place and serialize Predefined.xml). Verify edt_support_status EDITABLE first."
+          }
+        },
+        "required": [
+          "projectName",
+          "ownerFqn",
+          "itemPath"
+        ]
+      },
+      "toolsets": []
+    },
+    {
       "name": "edt_metadata_objects",
       "description": "List top-level metadata objects (optionally by type and name substring) from the live EDT model. projectName is OPTIONAL: omit it to search across ALL open projects (each result is tagged with its project).",
       "descriptionRu": "Список объектов метаданных верхнего уровня (опционально по типу и подстроке имени) из живой модели EDT. projectName НЕОБЯЗАТЕЛЕН: без него поиск по ВСЕМ открытым проектам (у каждого результата указан его проект).",
