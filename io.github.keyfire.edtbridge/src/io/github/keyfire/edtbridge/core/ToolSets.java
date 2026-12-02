@@ -146,6 +146,10 @@ public final class ToolSets {
             "edt_add_attribute",
             "edt_modify_attribute",
             "edt_remove_attribute",
+            // Predefined items of catalogs and charts: read/add/modify.
+            "edt_predefined",
+            "edt_add_predefined",
+            "edt_modify_predefined",
             "edt_add_route",
             "edt_update_subsystem",
             "edt_rename",
