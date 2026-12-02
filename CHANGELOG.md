@@ -13,7 +13,7 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
-## 2026-12-02 – 0.60.0, 0.61.0, 0.62.0
+## 2026-12-02 – 0.60.0, 0.61.0, 0.62.0, 0.62.1
 
 ### Added
 
@@ -42,6 +42,13 @@ to the code and the reasoning behind it.
 - `data.messages[]` in `edt_form_render` now accepts an optional `title` to draw a two-line
   important-message banner with a larger heading above the body text and a proportional icon in both
   "Version 8.5" and Taxi. Messages without `title` keep the compact single-line layout.
+
+### Fixed
+
+- `edt_platform_help` now lists active offline documentation plugin tools when the EDT bridge is
+  unavailable or unreachable. Callers can switch straight to installed offline reference tools
+  instead of retrying without EDT. The tool description also notes this behavior.
+  ([#124](https://github.com/keyfire/edt-bridge/pull/124))
 
 ## 2026-12-01 – 0.59.1
 
