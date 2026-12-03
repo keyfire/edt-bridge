@@ -395,8 +395,8 @@ usage: edt-bridge-mcp test-form [-h] --platform-bin PLATFORM_BIN --test-infobase
                                 EPF | --erf ERF | --navigation-link NAVIGATION_LINK)
                                 --form FORM [--form-title FORM_TITLE] (--button BUTTON |
                                 --scenario SCENARIO) [--expect-message EXPECT_MESSAGE]
-                                [--user USER] [--web-client] --output-dir OUTPUT_DIR
-                                [--timeout TIMEOUT] [--version]
+                                [--user USER] [--web-client] [--interface {taxi,v85}]
+                                --output-dir OUTPUT_DIR [--timeout TIMEOUT] [--version]
 ```
 
 **Options**
@@ -417,6 +417,7 @@ usage: edt-bridge-mcp test-form [-h] --platform-bin PLATFORM_BIN --test-infobase
 | `--expect-message EXPECT_MESSAGE` | exact new user message required to confirm the command result |
 | `--user USER` | test infobase user name for a login that does not require a password |
 | `--web-client` | open the form in the web client: describe it as text in webForm and save a screenshot, masked with EDT_BRIDGE_PII |
+| `--interface {taxi,v85}` | client interface mode: taxi (Taxi) or v85 (Version 8.5); omit to use the configuration default |
 | `--output-dir OUTPUT_DIR` | new directory for the JSON report and PNG screenshot; missing parent directories are created |
 | `--timeout TIMEOUT` | check time limit in seconds, default 120 |
 | `--version` | show the version and exit |

@@ -20,11 +20,12 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import highlights as form_highlights, jobs, native_form, native_reports, native_scenario
+from . import form_view, highlights as form_highlights, jobs, native_form, native_reports, native_scenario
 
 ENV_INFOBASE = "EDT_BRIDGE_TEST_INFOBASE"
 ENV_PLATFORM = "EDT_BRIDGE_TEST_PLATFORM"
 ENV_USER = "EDT_BRIDGE_TEST_USER"
+ENV_INTERFACE = form_view.ENV_INTERFACE
 DATA_FILE = "1Cv8.1CD"
 
 DESCRIPTOR = {
@@ -57,7 +58,8 @@ DESCRIPTOR = {
         "screenshot=false leaves the image out. highlights draws non-shifting rectangular frames around named "
         "items on the web client screenshot and returns matched bounds and missing items. In that mode use "
         "path and button or steps for an external file, or navigationLink and steps for a stored document or "
-        "catalog item."
+        "catalog item. Pass interface (taxi or v85) to request Taxi or Version 8.5 instead of the "
+        "configuration default."
     ),
     "descriptionRu": (
         "Запустить основную форму собранного .epf или .erf в свежей копии тестовой базы "
@@ -87,7 +89,9 @@ DESCRIPTOR = {
         "маской; screenshot=false убирает изображение. Параметр highlights в режиме веб-клиента рисует "
         "прямоугольные рамки вокруг указанных элементов формы на снимке и возвращает координаты и список "
         "ненайденных элементов. Для внешнего файла укажите path и button или "
-        "steps. Для существующего документа или элемента справочника укажите navigationLink и steps."
+        "steps. Для существующего документа или элемента справочника укажите navigationLink и steps. "
+        "Параметр interface (taxi или v85) запрашивает интерфейс Такси или Версия 8.5 вместо "
+        "настройки конфигурации."
     ),
     "inputSchema": {
         "type": "object",
@@ -97,6 +101,9 @@ DESCRIPTOR = {
             "webClient": {"type": "boolean",
                           "description": "Use the web client: the answer adds webForm, the form as text, and with "
                                          "EDT_BRIDGE_PII a masked screenshot. Pass button or steps"},
+            "interface": {"type": "string", "enum": list(native_form.INTERFACE_FLAGS),
+                          "description": "Client interface mode: taxi (\"Taxi\") or v85 (\"Version 8.5\"). "
+                                         "Optional: omit to use EDT_BRIDGE_INTERFACE or the configuration default"},
             "screenshot": {"type": "boolean",
                            "description": "With webClient: return the masked screenshot as an image (default "
                                           "true). Pass false for a model without vision"},
@@ -174,6 +181,7 @@ VERDICTS = frozenset({"scenario_completed", "command_completed"}) | native_repor
 _ANSWER_KEYS = ("ok", "status", "error", "stage", "step", "assertions", "reads", "messages", "dialog",
                 "observedFields", "matchedButtons", "observedButtons", "matchedFields", "observedForms",
                 "observedTitles", "defaultForm", "scenarios", "summary", "piiFilter", "clientType",
+                "interfaceRequested",
                 "webForm", "webFormError", "answeredWindows", "screenshotMasked", "screenshotWithheld",
                 "screenshotData", "highlights", "warnings")
 
@@ -220,6 +228,19 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
         return _refusal("not_configured", f"{ENV_INFOBASE} points to {source}, which has no {DATA_FILE}")
     path = Path(str(arguments.get("path") or ""))
     web_client = arguments.get("webClient") is True
+    interface = arguments.get("interface")
+    if interface is None:
+        env_interface = (environ.get(ENV_INTERFACE) or "").strip()
+        if env_interface:
+            try:
+                interface = native_form.validate_interface(env_interface.lower())
+            except ValueError as error:
+                return _refusal("not_configured", f"{ENV_INTERFACE}: {error}")
+    else:
+        try:
+            native_form.validate_interface(interface)
+        except ValueError as error:
+            return _refusal("invalid_input", str(error))
     navigation_link = arguments.get("navigationLink")
     suffix = path.suffix.lower()
     button, steps, scenarios = arguments.get("button"), arguments.get("steps"), arguments.get("scenarios")
@@ -279,7 +300,8 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
             platform_bin=Path(platform), test_infobase=source if web_client else copy,
             scope="application" if navigation_link is not None else "fixture",
             epf=path if suffix == ".epf" else None, erf=path if suffix == ".erf" else None,
-            web_client=web_client, navigation_link=navigation_link, form=str(arguments.get("form") or ""),
+            web_client=web_client, interface=interface, navigation_link=navigation_link,
+            form=str(arguments.get("form") or ""),
             form_title=None if arguments.get("formTitle") is None else str(arguments["formTitle"]),
             button=button, scenario=scenario,
             expect_message=arguments.get("expectMessage"), user=environ.get(ENV_USER),

@@ -145,7 +145,9 @@ characters; the object type and metadata name must match `--form`. Only internal
 to commands, and additional query parameters are rejected.
 
 `--scope` records the caller's declared coverage: `empty`, `fixture`, or `application`.
-It does not inspect the database to verify that classification. `--output-dir` must be
+It does not inspect the database to verify that classification. `--interface` selects the
+client interface mode (`taxi` or `v85`; `/iTaxi` or `/i85` for the desktop client, `iTaxi`
+or `i85` in the web client URL); omitting it keeps the configuration default. `--output-dir` must be
 a new directory outside the infobase; missing parent directories are created. `--timeout`
 is 1–900 seconds, with a default of 120; it covers setup and all scenario phases. Process
 cleanup has a separate short deadline. See the [CLI reference](/cli#edt-bridge-mcp-test-form) for all options.

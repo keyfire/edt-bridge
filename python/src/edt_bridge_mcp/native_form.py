@@ -26,6 +26,7 @@ from . import event_log, i18n, native_cache, native_report, native_reports, nati
 
 
 _SCOPES = ("empty", "fixture", "application")
+INTERFACE_FLAGS = {key: "/" + flag for key, flag in native_web.INTERFACE_FLAGS.items()}
 _START_FLAGS = ("/DisableStartupDialogs", "/DisableStartupMessages", "/DisableSplash")
 _ACCESS_DENIED = (
     "access denied", "insufficient rights", "insufficient access rights",
@@ -150,8 +151,15 @@ def add_arguments(parser):
     parser.add_argument("--expect-message", help=i18n.t("test-form.expect-message"))
     parser.add_argument("--user", help=i18n.t("test-form.user"))
     parser.add_argument("--web-client", action="store_true", help=i18n.t("test-form.web-client"))
+    parser.add_argument("--interface", choices=INTERFACE_FLAGS, help=i18n.t("test-form.interface"))
     parser.add_argument("--output-dir", required=True, type=Path, help=i18n.t("test-form.output-dir"))
     parser.add_argument("--timeout", type=int, default=120, help=i18n.t("test-form.timeout"))
+
+
+def validate_interface(interface):
+    if interface is not None and (not isinstance(interface, str) or interface not in INTERFACE_FLAGS):
+        raise ValueError("interface must be taxi or v85.")
+    return interface
 
 
 def _form_key(name):
@@ -183,6 +191,10 @@ def _validated_paths(args):
         raise _CheckError("unsupported", "The native form check requires isolated Linux with Xvfb.")
     if not 1 <= args.timeout <= 900:
         raise _CheckError("invalid_input", "Timeout must be between 1 and 900 seconds.")
+    try:
+        validate_interface(getattr(args, "interface", None))
+    except ValueError as error:
+        raise _CheckError("invalid_input", str(error)) from error
     key = _form_key(args.form)
     if key is None:
         raise _CheckError("invalid_input", "Use the fully qualified managed form name of the selected target.")
@@ -422,11 +434,14 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
     pause = time.sleep
     with contextlib.ExitStack() as stack:
         try:
+            interface = getattr(args, "interface", None)
+            if interface is not None:
+                report["interfaceRequested"] = interface
             if getattr(args, "_web_filter", None):
                 report.update(stage="web_publication", clientType="web")
                 client, page, client_id, answered = native_web.start(
                     stack, args._web_paths, Path(enterprise[0]).parent, args.navigation_link, external, args.user,
-                    args._web_language, deadline, _spawn, _free_port, _owns_listener)
+                    args._web_language, deadline, _spawn, _free_port, _owns_listener, interface=interface)
                 if answered:
                     # Windows of the configuration over the main window that the bridge answered before File - Open.
                     report["answeredWindows"] = answered
@@ -437,10 +452,11 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
                 client_env = _display(stack, xvfb, root / "client-display", deadline)
                 port = _free_port()
                 auth = ["/N" + args.user] if args.user else []
+                interface_args = [INTERFACE_FLAGS[interface]] if interface is not None else []
                 target = (["/Execute", str(launch_external or external)] if external
                           else ["/URL", args.navigation_link])
-                client = _spawn(stack, [*enterprise, "/F" + str(base), *auth, "/TestClient", f"-TPort{port}",
-                                       *target, "/Out", str(client_log)],
+                client = _spawn(stack, [*enterprise, *interface_args, "/F" + str(base), *auth, "/TestClient",
+                                       f"-TPort{port}", *target, "/Out", str(client_log)],
                                 client_env, client_process_log)
                 _wait_for_client(client, port, deadline)
 

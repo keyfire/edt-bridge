@@ -21,6 +21,7 @@ from typing import Any, Callable
 
 INTERFACES = ("v85", "taxi")
 THEMES = ("light", "dark")
+ENV_INTERFACE = "EDT_BRIDGE_INTERFACE"
 
 #: Platform pictures of standard commands and the 8.5 client picture they are drawn with (pic_<file>
 #: from core85_root.res, svg_<id> from the client sprite as a fallback).

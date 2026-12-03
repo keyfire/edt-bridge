@@ -1051,3 +1051,101 @@ def test_the_driver_resolves_a_table_the_same_way_for_every_table_step():
             in driver)
     for key in ("matchedButtons", "observedButtons", "matchedFields"):
         assert f'Report.Insert("{key}"' in driver
+
+
+def test_native_form_command_accepts_interface_choices():
+    parser = cli.build_parser("test-form")
+    option = next(action for action in parser._actions if action.dest == "interface")
+    assert set(option.choices) == {"taxi", "v85"}
+
+
+def test_invalid_interface_is_refused_before_starting_a_client(monkeypatch, tmp_path):
+    monkeypatch.setattr(native_form.sys, "platform", "linux")
+    args = _fixture_args(tmp_path)
+    args.interface = "classic"
+
+    result = native_form.run(args)
+
+    assert result["status"] == "invalid_input"
+    assert "taxi or v85" in result["error"]
+    assert not args.output_dir.exists()
+
+
+@pytest.mark.parametrize(("interface", "flag"), [("taxi", "/iTaxi"), ("v85", "/i85"), (None, None)])
+def test_desktop_session_passes_interface_flag(monkeypatch, tmp_path, interface, flag):
+    args = _fixture_args(tmp_path)
+    args.output_dir.mkdir()
+    args.interface = interface
+    args.expect_message = "Done"
+    monkeypatch.setattr(native_form, "_display", lambda *args: {})
+    monkeypatch.setattr(native_form, "_owns_listener", lambda *args: True)
+    monkeypatch.setattr(native_form, "_capture", lambda *args: {"screenshot": "screenshot.png"})
+    client_argvs = []
+
+    def spawn(_stack, argv, _env, _log):
+        if "/TestClient" in argv:
+            client_argvs.append(argv)
+        if "/TestManager" in argv:
+            request = json.loads(Path(next(arg[2:] for arg in argv if arg.startswith("/C")))
+                                 .read_text(encoding="utf-8"))
+            Path(request["result"]).write_text(json.dumps(
+                {"status": "command_completed", "clickReturned": True, "messages": ["Done"]}), encoding="utf-8")
+        return SimpleNamespace(poll=lambda: None)
+
+    monkeypatch.setattr(native_form, "_spawn", spawn)
+    report = native_form._run_session(args, args.test_infobase, args.epf, args.output_dir,
+                                      tmp_path / "session", tmp_path / "manager", {},
+                                      ["1cv8", "ENTERPRISE"], "Xvfb", time.monotonic() + 30, None)
+
+    assert report["ok"] is True
+    assert len(client_argvs) == 1
+    if flag is None:
+        assert "/iTaxi" not in client_argvs[0] and "/i85" not in client_argvs[0]
+        assert "interfaceRequested" not in report
+    else:
+        assert flag in client_argvs[0]
+        assert report["interfaceRequested"] == interface
+
+
+@pytest.mark.parametrize("interface", ["taxi", "v85", None])
+def test_web_session_forwards_interface_to_native_web_start(monkeypatch, tmp_path, interface):
+    from edt_bridge_mcp import native_web, pii
+
+    args = _fixture_args(tmp_path)
+    args.output_dir.mkdir()
+    args.interface = interface
+    args.expect_message = "Done"
+    args._web_filter = pii.Filter()
+    args._web_paths = (tmp_path, args.test_infobase)
+    args._web_language = "ru"
+    args._web_screenshots = set()
+    args.web_screenshot = False
+    seen = []
+
+    def fake_start(*pos, **kw):
+        seen.append(kw.get("interface"))
+        return SimpleNamespace(poll=lambda: None), object(), "EdtClient1", []
+
+    def spawn(_stack, argv, _env, _log):
+        if "/TestManager" in argv:
+            request = json.loads(Path(next(arg[2:] for arg in argv if arg.startswith("/C")))
+                                 .read_text(encoding="utf-8"))
+            Path(request["result"]).write_text(json.dumps(
+                {"status": "command_completed", "clickReturned": True, "messages": ["Done"]}), encoding="utf-8")
+        return SimpleNamespace(poll=lambda: None)
+
+    monkeypatch.setattr(native_web, "start", fake_start)
+    monkeypatch.setattr(native_web, "wait_for_browser", lambda page, seconds: None)
+    monkeypatch.setattr(native_web, "read_form", lambda *a, **kw: {"title": "Form", "items": []})
+    monkeypatch.setattr(native_form, "_spawn", spawn)
+
+    report = native_form._run_session(args, args.test_infobase, args.epf, args.output_dir,
+                                      tmp_path / "session", tmp_path / "manager", {},
+                                      ["1cv8", "ENTERPRISE"], "Xvfb", time.monotonic() + 30, None)
+
+    assert report["ok"] is True
+    assert seen == [interface]
+    if interface is None:
+        assert "interfaceRequested" not in report
+    else:
+        assert report["interfaceRequested"] == interface

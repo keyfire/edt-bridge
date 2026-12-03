@@ -395,8 +395,8 @@ usage: edt-bridge-mcp test-form [-h] --platform-bin PLATFORM_BIN --test-infobase
                                 EPF | --erf ERF | --navigation-link NAVIGATION_LINK)
                                 --form FORM [--form-title FORM_TITLE] (--button BUTTON |
                                 --scenario SCENARIO) [--expect-message EXPECT_MESSAGE]
-                                [--user USER] [--web-client] --output-dir OUTPUT_DIR
-                                [--timeout TIMEOUT] [--version]
+                                [--user USER] [--web-client] [--interface {taxi,v85}]
+                                --output-dir OUTPUT_DIR [--timeout TIMEOUT] [--version]
 ```
 
 **Параметры**
@@ -417,6 +417,7 @@ usage: edt-bridge-mcp test-form [-h] --platform-bin PLATFORM_BIN --test-infobase
 | `--expect-message EXPECT_MESSAGE` | точное новое сообщение после команды для подтверждения результата |
 | `--user USER` | имя пользователя тестовой базы, если оно необходимо для входа без пароля |
 | `--web-client` | открыть форму в веб-клиенте: описать ее текстом в webForm и сохранить снимок, с маской при EDT_BRIDGE_PII |
+| `--interface {taxi,v85}` | вариант интерфейса клиента: taxi (Такси) или v85 (Версия 8.5); без флага используется настройка конфигурации |
 | `--output-dir OUTPUT_DIR` | новый каталог для отчета JSON и снимка PNG; недостающие родительские каталоги создаются |
 | `--timeout TIMEOUT` | предел времени проверки в секундах, по умолчанию 120 |
 | `--version` | показать версию и выйти |

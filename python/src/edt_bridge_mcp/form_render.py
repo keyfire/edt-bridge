@@ -24,6 +24,7 @@ from . import client_assets, form_view, highlights as form_highlights, toolsets
 
 NAME = "edt_form_render"
 ENGINES = ("client", "edt")
+ENV_INTERFACE = form_view.ENV_INTERFACE
 
 DESCRIPTOR = {
     "name": NAME,
@@ -61,7 +62,8 @@ DESCRIPTOR = {
             "engine": {"type": "string", "enum": list(ENGINES),
                        "description": "client (default): the look of the 1C client; edt: EDT's form editor preview"},
             "interface": {"type": "string",
-                          "description": "client engine: v85 (default, \"Version 8.5\") or taxi"},
+                          "description": "client engine: v85 (\"Version 8.5\") or taxi "
+                                         "(default: EDT_BRIDGE_INTERFACE or v85)"},
             "theme": {"type": "string", "description": "light (default) or dark; dark exists in v85 only"},
             "page": {"type": "string",
                      "description": "client engine: the page to show, by name or title (default: the first one)"},
@@ -374,18 +376,22 @@ def run(arguments: dict, bridge: Callable[[str, dict], Any]) -> dict:
         highlight_specs = form_highlights.normalize(arguments.get("highlights"))
     except form_highlights.HighlightError as error:
         raise RenderError(str(error)) from error
+    default_interface = (os.environ.get(ENV_INTERFACE) or "").strip()
     if engine == "edt":
         if highlight_specs is not None:
             raise RenderError("highlights are only supported with engine \"client\"")
         forwarded = {k: v for k, v in arguments.items() if k in _BRIDGE_ARGUMENTS}
-        if arguments.get("interface") and not forwarded.get("variant"):
-            forwarded["variant"] = "TAXI" if form_view.normalize_interface(arguments["interface"]) == "taxi" else "VERSION8_5"
+        effective_interface = arguments.get("interface") or default_interface
+        if effective_interface and not forwarded.get("variant"):
+            forwarded["variant"] = "TAXI" if form_view.normalize_interface(effective_interface) == "taxi" else "VERSION8_5"
         return _bridge_json(bridge(NAME, forwarded))
     fqn = arguments.get("formFqn") or arguments.get("fqn")
     project = arguments.get("projectName")
     if not project or not fqn:
         raise RenderError("projectName and formFqn are required")
-    interface = form_view.normalize_interface(arguments.get("interface") or arguments.get("variant") or "v85")
+    interface = form_view.normalize_interface(
+        arguments.get("interface") or arguments.get("variant") or default_interface or "v85"
+    )
     theme = str(arguments.get("theme") or "light").lower()
     theme = "dark" if "dark" in theme else "light" if "light" in theme else theme
     density = str(arguments.get("density") or "auto").lower()

@@ -18,6 +18,7 @@ from . import highlights as form_highlights
 ENV_HTTPD = "EDT_BRIDGE_TEST_WEB_HTTPD"
 TEST_PORT = 1538
 COPY_PREFIX = "edt-bridge-web-"
+INTERFACE_FLAGS = {"taxi": "iTaxi", "v85": "i85"}
 _FIELD = re.compile(r"form[0-9]+_(.+?)(?:_[a-z][0-9]+)?$")
 #: What one text of the web form holds at most: items, rows and columns of a table, characters of a value.
 LAYOUT_LIMITS = {"maxItems": 300, "maxRows": 30, "maxColumns": 30, "maxValueLength": 2048, "maxRawLength": 512_000}
@@ -399,9 +400,14 @@ class WebError(Exception):
         self.details = details or {}
 
 
-def client_url(port, client_id, navigation_link, language, user):
+def client_url(port, client_id, navigation_link, language, user, interface=None):
     locale = "ru_RU" if language.casefold().startswith("ru") else "en_US"
-    query = "TestClient&" + urlencode({"TestClientID": client_id, **({"N": user} if user else {})})
+    flags = ["TestClient"]
+    if interface is not None:
+        if interface not in INTERFACE_FLAGS:
+            raise ValueError("interface must be taxi or v85.")
+        flags.append(INTERFACE_FLAGS[interface])
+    query = "&".join([*flags, urlencode({"TestClientID": client_id, **({"N": user} if user else {})})])
     fragment = "#" + quote(navigation_link, safe="/.:?=") if navigation_link else ""
     return f"http://127.0.0.1:{port}/test/{locale}/?{query}{fragment}"
 
@@ -613,7 +619,7 @@ def _open_external(page, external, deadline, failure):
 
 
 def start(stack, paths, platform, navigation_link, external, user, language, deadline, spawn, free_port,
-          owns_listener):
+          owns_listener, *, interface=None):
     httpd = Path(os.environ.get(ENV_HTTPD, "/usr/local/apache2/bin/httpd")).resolve()
     modules = httpd.parent.parent / "modules"
     if not modules.is_dir() and httpd.name == "apache2":
@@ -648,7 +654,7 @@ def start(stack, paths, platform, navigation_link, external, user, language, dea
         page.route_web_socket("**/*", lambda route:
                               route.connect_to_server() if route.url.startswith(websocket_prefix) else route.close())
         client_id = "EdtBridge" + secrets.token_hex(12)
-        url = client_url(port, client_id, navigation_link, language, user)
+        url = client_url(port, client_id, navigation_link, language, user, interface=interface)
         response = page.goto(url, wait_until="domcontentloaded", timeout=_milliseconds(deadline))
     except Error as error:
         raise WebError("web_publication_failed", "Chromium could not open the temporary publication.") from error

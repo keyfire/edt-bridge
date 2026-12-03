@@ -349,6 +349,18 @@ def test_web_external_upload_has_no_navigation_fragment():
     assert url == "http://127.0.0.1:8080/test/en_US/?TestClient&TestClientID=EdtClient23"
 
 
+@pytest.mark.parametrize(("interface", "flag"), [("taxi", "iTaxi"), ("v85", "i85")])
+def test_web_address_adds_interface_flag(interface, flag):
+    from urllib.parse import parse_qs, urlsplit
+
+    url = native_web.client_url(8080, "EdtClient23", None, "ru", "Admin", interface=interface)
+    parsed = urlsplit(url)
+    assert parsed.path == "/test/ru_RU/"
+    assert parse_qs(parsed.query, keep_blank_values=True) == {
+        "TestClient": [""], flag: [""], "TestClientID": ["EdtClient23"], "N": ["Admin"]}
+    assert f"TestClient&{flag}&" in parsed.query
+
+
 def test_mcp_web_external_form_uses_private_runner_copy(tmp_path):
     (tmp_path / "1Cv8.1CD").write_bytes(b"fixture")
     artifact = tmp_path / "Report.erf"

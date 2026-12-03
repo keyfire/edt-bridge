@@ -419,6 +419,32 @@ def test_engine_client_draws_the_model_and_names_what_is_missing(tmp_path, monke
     assert any("no platform here" in w for w in report["warnings"])
 
 
+def test_env_interface_sets_default_for_form_render(tmp_path, monkeypatch):
+    calls = []
+
+    def bridge(name, args):
+        if name == form_render.NAME:
+            calls.append(args)
+        return reply({"ok": True, "layModel": view()})
+
+    def no_assets(platform=None):
+        raise client_assets.AssetError("no platform here")
+
+    monkeypatch.setenv(form_render.ENV_INTERFACE, "taxi")
+    monkeypatch.setattr(client_assets, "load", no_assets)
+    monkeypatch.setattr(form_render, "shoot", lambda html, png, scale: (100, 50))
+    out = tmp_path / "form.png"
+    report = form_render.run({"projectName": "P", "formFqn": "CommonForm.F", "outPath": str(out)}, bridge)
+    assert report["interface"] == "taxi"
+
+    override = form_render.run(
+        {"projectName": "P", "formFqn": "CommonForm.F", "outPath": str(out), "interface": "v85"},
+        bridge,
+    )
+    assert override["interface"] == "v85"
+    assert [call["variant"] for call in calls] == ["TAXI", "VERSION8_5"]
+
+
 def test_what_the_form_code_decides_is_named():
     source = """
     Процедура ПриСозданииНаСервере(Отказ, СтандартнаяОбработка)

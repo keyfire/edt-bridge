@@ -65,6 +65,7 @@ flag twin, documented in [Commands](/cli).
 | `EDT_BRIDGE_TEST_INFOBASE` | – | – | a file infobase with test data for `edt_test_form` and `edt_unit_tests`; every run works on a fresh copy of its `1Cv8.1CD`; `edt_unit_tests` needs the YAXUNIT extension in it |
 | `EDT_BRIDGE_TEST_PLATFORM` | – | – | the platform `bin` directory with `1cv8` and `ibcmd` that `edt_test_form` and `edt_unit_tests` run |
 | `EDT_BRIDGE_TEST_USER` | – | – | the infobase user `edt_test_form` and `edt_unit_tests` sign in as, when the test infobase has users |
+| `EDT_BRIDGE_INTERFACE` | – | – | default client interface (`taxi` or `v85`) for `edt_form_render` and `edt_test_form` when a call omits `interface` |
 | `EDT_BRIDGE_TEST_WEB_HTTPD` | – | `/usr/local/apache2/bin/httpd` | Apache 2.4 executable for the optional [masked web client](/native-forms/results#masked-web-client-screenshots) |
 | `EDT_BRIDGE_TEST_CACHE` | – | `~/.cache/edt-bridge/test-manager` | where `test-form` and `edt_test_form` keep the prepared manager infobase of each platform build, so only the first check of a build creates it; `off` prepares it for every check. A runner image can carry a filled one; see [Prepare the environment](/native-forms#prepare-the-environment) |
 | `EDT_BRIDGE_PLATFORM` | – | `C:\Program Files\1cv8\8.5.1.1529\bin` | the 1C:Enterprise 8.5 installation `edt_form_render` reads the web client icons and fonts from; by default the newest one installed. The call's `platformPath` takes precedence |

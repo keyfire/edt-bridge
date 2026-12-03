@@ -319,3 +319,67 @@ def test_highlights_and_warnings_stay_in_short_answer(setup):
     assert answer["highlights"]["missing"] == ["Ghost"]
     assert answer["warnings"] == ["highlighted items not found on the drawn page: Ghost"]
     assert "timings" not in answer
+
+
+def test_interface_schema_validation_and_short_answer(setup, monkeypatch):
+    _, artifact, environ = setup
+    prop = form_run.DESCRIPTOR["inputSchema"]["properties"]["interface"]
+    assert prop["enum"] == ["taxi", "v85"]
+
+    copies = []
+    monkeypatch.setattr(form_run.shutil, "copyfile", lambda *args: copies.append(args))
+    bad = form_run.run_tool(
+        {"path": str(artifact), "form": "ExternalDataProcessor.Check.Form.Form",
+         "button": "Run", "interface": "classic"},
+        runner=lambda args: pytest.fail("no run for invalid interface"), environ=environ,
+    )
+    assert bad["status"] == "invalid_input" and "taxi or v85" in bad["error"]
+    assert copies == []
+
+    for mode in ("taxi", "v85"):
+        seen = []
+
+        def runner(args):
+            seen.append(args.interface)
+            return {"ok": True, "status": "scenario_completed", "clientType": "web",
+                    "interfaceRequested": args.interface, "timings": {"stages": {}}}
+
+        answer = form_run.run_tool(
+            {"path": str(artifact), "form": "ExternalDataProcessor.Check.Form.Form",
+             "button": "Run", "webClient": True, "interface": mode},
+            runner=runner, environ=environ,
+        )
+        assert seen == [mode]
+        assert answer["interfaceRequested"] == mode
+        assert "timings" not in answer
+
+
+def test_env_interface_sets_default_and_argument_overrides(setup):
+    _, artifact, environ = setup
+    seen = []
+
+    def runner(args):
+        seen.append(args.interface)
+        return {"ok": True, "status": "scenario_completed", "interfaceRequested": args.interface}
+
+    env_taxi = {**environ, form_run.ENV_INTERFACE: "taxi"}
+    default_ans = form_run.run_tool(
+        {"path": str(artifact), "form": "ExternalDataProcessor.Check.Form.Form", "button": "Run"},
+        runner=runner, environ=env_taxi,
+    )
+    assert default_ans["ok"] is True and default_ans["interfaceRequested"] == "taxi"
+
+    override_ans = form_run.run_tool(
+        {"path": str(artifact), "form": "ExternalDataProcessor.Check.Form.Form", "button": "Run",
+         "interface": "v85"},
+        runner=runner, environ=env_taxi,
+    )
+    assert override_ans["ok"] is True and override_ans["interfaceRequested"] == "v85"
+    assert seen == ["taxi", "v85"]
+
+    bad_env = form_run.run_tool(
+        {"path": str(artifact), "form": "ExternalDataProcessor.Check.Form.Form", "button": "Run"},
+        runner=lambda args: pytest.fail("no run for bad env interface"),
+        environ={**environ, form_run.ENV_INTERFACE: "classic"},
+    )
+    assert bad_env["status"] == "not_configured" and form_run.ENV_INTERFACE in bad_env["error"]

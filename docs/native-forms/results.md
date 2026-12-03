@@ -44,7 +44,9 @@ the original values. The desktop client's screenshot is withheld and the report 
 ## Web client
 
 `--web-client` of `test-form` and `webClient=true` of `edt_test_form` open the form in the web
-client of a temporary publication. The result describes the form as text in `webForm` and keeps
+client of a temporary publication. Pass `--interface` (`interface` in `edt_test_form`) with
+`taxi` or `v85` to request Taxi or Version 8.5; the report records it in `interfaceRequested`.
+The result describes the form as text in `webForm` and keeps
 a screenshot. `EDT_BRIDGE_PII` is optional: with it set to `redact` or `pseudonym`, the values in
 `webForm` pass the filter and the screenshot is masked.
 

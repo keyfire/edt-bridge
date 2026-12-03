@@ -101,6 +101,10 @@ MESSAGES = {
         "en": "open the form in the web client: describe it as text in webForm and save a screenshot, masked "
               "with EDT_BRIDGE_PII",
     },
+    "test-form.interface": {
+        "ru": "вариант интерфейса клиента: taxi (Такси) или v85 (Версия 8.5); без флага используется настройка конфигурации",
+        "en": "client interface mode: taxi (Taxi) or v85 (Version 8.5); omit to use the configuration default",
+    },
     "test-form.output-dir": {
         "ru": "новый каталог для отчета JSON и снимка PNG; недостающие родительские каталоги создаются",
         "en": "new directory for the JSON report and PNG screenshot; missing parent directories are created",

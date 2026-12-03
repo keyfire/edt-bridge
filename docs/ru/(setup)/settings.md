@@ -64,6 +64,7 @@ sidebar:
 | `EDT_BRIDGE_TEST_INFOBASE` | – | – | файловая база с тестовыми данными для `edt_test_form` и `edt_unit_tests`; каждый запуск работает со свежей копией ее `1Cv8.1CD`; для `edt_unit_tests` в ней нужно расширение YAXUNIT |
 | `EDT_BRIDGE_TEST_PLATFORM` | – | – | каталог `bin` платформы с `1cv8` и `ibcmd`, которую запускают `edt_test_form` и `edt_unit_tests` |
 | `EDT_BRIDGE_TEST_USER` | – | – | пользователь базы для `edt_test_form` и `edt_unit_tests`, если в тестовой базе есть пользователи |
+| `EDT_BRIDGE_INTERFACE` | – | – | вариант интерфейса клиента по умолчанию (`taxi` или `v85`) для `edt_form_render` и `edt_test_form`, если вызов не передает `interface` |
 | `EDT_BRIDGE_TEST_WEB_HTTPD` | – | `/usr/local/apache2/bin/httpd` | исполняемый файл Apache 2.4 для [снимков веб-клиента с маской](/ru/native-forms/results#masked-web-client-screenshots) |
 | `EDT_BRIDGE_TEST_CACHE` | – | `~/.cache/edt-bridge/test-manager` | где `test-form` и `edt_test_form` хранят готовую служебную базу каждой сборки платформы, чтобы ее создавала только первая проверка сборки; `off` готовит ее для каждой проверки. Образ стенда может нести уже заполненный каталог; см. [Подготовка окружения](/ru/native-forms#подготовка-окружения) |
 | `EDT_BRIDGE_PLATFORM` | – | `C:\Program Files\1cv8\8.5.1.1529\bin` | установка 1С:Предприятия 8.5, из которой `edt_form_render` берет значки и шрифты веб-клиента; по умолчанию самая новая из установленных. Параметр вызова `platformPath` важнее |
