@@ -19,11 +19,12 @@ to the code and the reasoning behind it.
 
 - `edt_predefined` now returns the value type of `ChartOfCharacteristicTypes` items as `type` on
   each node, and the owner's own characteristic type as `characteristicType` in the result.
+  ([#125](https://github.com/keyfire/edt-bridge/pull/125))
 - `edt_add_predefined` requires `type` for `ChartOfCharacteristicTypes` items and checks it for
   containment in the owner's characteristic type before any write; an empty owner type accepts
   any. `edt_modify_predefined` changes the type under the same check and preserves the item id.
   Fields EDT marks non-editable (adopted or support-protected items) are refused, and the refusal
-  names the field.
+  names the field. ([#125](https://github.com/keyfire/edt-bridge/pull/125))
 
 ## 2026-12-03 – 0.63.0, 0.63.1, 0.63.2
 
