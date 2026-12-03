@@ -13,6 +13,18 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
+## Unreleased
+
+### Changed
+
+- `edt_predefined` now returns the value type of `ChartOfCharacteristicTypes` items as `type` on
+  each node, and the owner's own characteristic type as `characteristicType` in the result.
+- `edt_add_predefined` requires `type` for `ChartOfCharacteristicTypes` items and checks it for
+  containment in the owner's characteristic type before any write; an empty owner type accepts
+  any. `edt_modify_predefined` changes the type under the same check and preserves the item id.
+  Fields EDT marks non-editable (adopted or support-protected items) are refused, and the refusal
+  names the field.
+
 ## 2026-12-03 – 0.63.0, 0.63.1, 0.63.2
 
 ### Added
@@ -55,14 +67,11 @@ to the code and the reasoning behind it.
   descriptions explain both defaults.
 - `edt_predefined` reads the predefined items of a catalog or chart (`Catalog`,
   `ChartOfCharacteristicTypes`, `ChartOfAccounts`, `ChartOfCalculationTypes`) as a tree of slash
-  paths with code, description, folder flag, id UUID and, for `ChartOfCharacteristicTypes` items,
-  the value type; a `ChartOfCharacteristicTypes` owner also returns its own `characteristicType`.
-  `limit` caps the output; `total`/`truncated` report the cut. ([#123](https://github.com/keyfire/edt-bridge/pull/123))
+  paths with code, description, folder flag and id UUID. `limit` caps the output;
+  `total`/`truncated` report the cut. ([#123](https://github.com/keyfire/edt-bridge/pull/123))
 - `edt_add_predefined` and `edt_modify_predefined` add and change predefined items through EDT's
   own model API: sibling name checks, tree-wide code uniqueness, EDT code normalization, folder
-  placement rules and the `ChartOfCharacteristicTypes` value type – required on add, editable on
-  modify, and checked for containment in the owner's characteristic type before any write (an
-  empty owner type accepts any). Modify preserves the item id
+  placement rules and the `ChartOfCharacteristicTypes` value type. Modify preserves the item id
   and refuses fields EDT marks non-editable. Both are dry-run by default; `apply=true` writes
   and serializes `Predefined.xml`. ([#123](https://github.com/keyfire/edt-bridge/pull/123))
 - `edt_form_render` and `edt_test_form` (`webClient=true`) now accept `highlights` to draw
