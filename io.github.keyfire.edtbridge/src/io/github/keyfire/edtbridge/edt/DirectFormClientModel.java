@@ -412,7 +412,7 @@ final class DirectFormClientModel {
         } else if (ext instanceof PageGroupExtInfo page) {
             spec.childrenGrouping = enumLiteral(page.getGroup(), "Vertical");
             spec.verticalSpacing = enumLiteral(page.getVerticalSpacing(), "Auto");
-            spec.showTitle = boolOrDefault(page, "showTitle", true);
+            spec.showTitle = boolOrDefault(page, "showTitle", false);
         } else if (ext instanceof ColumnGroupExtInfo col) {
             spec.columnGrouping = enumLiteral(col.getGroup(), "Horizontal");
             spec.showInHeader = boolOrDefault(col, "showInHeader", true);
@@ -543,15 +543,23 @@ final class DirectFormClientModel {
             EStructuralFeature f = usual.eClass().getEStructuralFeature("showTitle851");
             if (f != null && usual.eIsSet(f)) {
                 String lit = enumLiteral(usual.eGet(f), null);
-                if ("true".equalsIgnoreCase(lit)) {
+                if ("true".equalsIgnoreCase(lit) || "Show".equalsIgnoreCase(lit)) {
                     return true;
                 }
-                if ("false".equalsIgnoreCase(lit)) {
+                if ("false".equalsIgnoreCase(lit) || "DontShow".equalsIgnoreCase(lit)) {
                     return false;
+                }
+                if ("auto".equalsIgnoreCase(lit)) {
+                    String rep = enumLiteral(usual.getRepresentation(), null);
+                    return usual.isShowAsCard()
+                            || "StrongSeparation".equalsIgnoreCase(rep)
+                            || "NormalSeparation".equalsIgnoreCase(rep)
+                            || "NoneBigTitle".equalsIgnoreCase(rep)
+                            || boolOrDefault(usual, "showTitle", false);
                 }
             }
         }
-        return boolOrDefault(usual, "showTitle", true);
+        return boolOrDefault(usual, "showTitle", false);
     }
 
     private String deriveDataTitle(String dataPath, String itemName, PathMeta pm) {
@@ -837,7 +845,10 @@ final class DirectFormClientModel {
             return defaultValue;
         }
         EStructuralFeature f = obj.eClass().getEStructuralFeature(featureName);
-        if (f == null || !obj.eIsSet(f)) {
+        if (f == null) {
+            return defaultValue;
+        }
+        if (f.isUnsettable() && !obj.eIsSet(f)) {
             return defaultValue;
         }
         Object v = obj.eGet(f);
@@ -849,7 +860,10 @@ final class DirectFormClientModel {
             return null;
         }
         EStructuralFeature f = obj.eClass().getEStructuralFeature(featureName);
-        if (f == null || !obj.eIsSet(f)) {
+        if (f == null) {
+            return null;
+        }
+        if (f.isUnsettable() && !obj.eIsSet(f)) {
             return null;
         }
         Object v = obj.eGet(f);

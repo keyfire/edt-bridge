@@ -367,4 +367,102 @@ class FormClientLayoutTest {
         assertNotNull(res.lay);
         assertNull(find(res.lay, "Field9"));
     }
+
+    @Test
+    void hidesUntitledGroupsNormalizesAutoScreenTypeSensitiveAndPropagatesStretch() {
+        FormClientLayout.FormSpec spec = new FormClientLayout.FormSpec();
+        spec.languageCode = "ru";
+
+        FormClientLayout.ItemSpec mainRow = new FormClientLayout.ItemSpec();
+        mainRow.kind = "FormGroup";
+        mainRow.itemType = "UsualGroup";
+        mainRow.name = "MainRow";
+        mainRow.title = "Main row";
+        mainRow.showTitle = false;
+        mainRow.childrenGrouping = "AlwaysHorizontal";
+
+        FormClientLayout.ItemSpec leftWrap = new FormClientLayout.ItemSpec();
+        leftWrap.kind = "FormGroup";
+        leftWrap.itemType = "UsualGroup";
+        leftWrap.name = "LeftWrap";
+        leftWrap.title = "Left wrap";
+        leftWrap.showTitle = false;
+
+        FormClientLayout.ItemSpec pages = new FormClientLayout.ItemSpec();
+        pages.kind = "FormGroup";
+        pages.itemType = "Pages";
+        pages.name = "Pages";
+
+        FormClientLayout.ItemSpec pMain = new FormClientLayout.ItemSpec();
+        pMain.kind = "FormGroup";
+        pMain.itemType = "Page";
+        pMain.name = "PageMain";
+        pMain.title = "Main";
+
+        FormClientLayout.ItemSpec cols = new FormClientLayout.ItemSpec();
+        cols.kind = "FormGroup";
+        cols.itemType = "UsualGroup";
+        cols.name = "FormColumns";
+        cols.title = "Form columns";
+        cols.showTitle = false;
+        cols.childrenGrouping = "AutoScreenTypeSensitive";
+
+        FormClientLayout.ItemSpec colLeft = new FormClientLayout.ItemSpec();
+        colLeft.kind = "FormGroup";
+        colLeft.itemType = "UsualGroup";
+        colLeft.name = "ColLeft";
+        colLeft.title = "Left column";
+        colLeft.showTitle = false;
+        colLeft.horizontalStretch = Boolean.FALSE;
+
+        FormClientLayout.ItemSpec field = new FormClientLayout.ItemSpec();
+        field.kind = "FormField";
+        field.itemType = "InputField";
+        field.name = "Code";
+        field.title = "Code";
+        colLeft.children.add(field);
+        cols.children.add(colLeft);
+        pMain.children.add(cols);
+
+        FormClientLayout.ItemSpec pHidden = new FormClientLayout.ItemSpec();
+        pHidden.kind = "FormGroup";
+        pHidden.itemType = "Page";
+        pHidden.name = "PageHidden";
+        pHidden.title = "Hidden";
+        pHidden.visible = false;
+
+        pages.children.add(pMain);
+        pages.children.add(pHidden);
+        leftWrap.children.add(pages);
+        mainRow.children.add(leftWrap);
+        spec.items.add(mainRow);
+
+        FormClientLayout.BuildResult res = FormClientLayout.build(spec, true);
+        assertFalse(res.truncated);
+
+        Map<String, Object> mainNode = find(res.lay, "MainRow");
+        assertNotNull(mainNode);
+        assertNull(mainNode.get("showTitle"));
+        assertNull(find(mainNode, "MainRow#title"));
+        assertEquals(Boolean.TRUE, mainNode.get("horStretchable"));
+
+        Map<String, Object> leftNode = find(res.lay, "LeftWrap");
+        assertNotNull(leftNode);
+        assertNull(leftNode.get("showTitle"));
+        assertEquals(Boolean.TRUE, leftNode.get("horStretchable"));
+        assertEquals("Any", leftNode.get("stretchableMode"));
+
+        Map<String, Object> colsNode = find(res.lay, "FormColumns");
+        assertNotNull(colsNode);
+        assertEquals("HorizontalIfPossible", colsNode.get("childrenGrouping"));
+        assertNull(colsNode.get("showTitle"));
+
+        Map<String, Object> colLeftNode = find(res.lay, "ColLeft");
+        assertNotNull(colLeftNode);
+        assertEquals(Boolean.FALSE, colLeftNode.get("horStretchable"));
+
+        Map<String, Object> hiddenPage = find(res.lay, "PageHidden");
+        assertNotNull(hiddenPage);
+        assertEquals(Boolean.FALSE, hiddenPage.get("visible"));
+    }
 }

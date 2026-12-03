@@ -1750,7 +1750,9 @@ class FormHtml:
         rest = [k for k in kids if k is not title]
         if n.get("role") == "TableGroupRole":
             return self.table_group(n)
-        horizontal = str(n.get("childrenGrouping") or "Vertical").startswith(("Horizontal", "AlwaysHorizontal"))
+        horizontal = str(n.get("childrenGrouping") or "Vertical").startswith(
+            ("Horizontal", "AlwaysHorizontal", "AutoScreenTypeSensitive")
+        )
         shown = [k for k in rest if self.visible(k)]
         parts = [self.node(k) for k in shown]
         aligned_rows, balanced_width = 0, 0

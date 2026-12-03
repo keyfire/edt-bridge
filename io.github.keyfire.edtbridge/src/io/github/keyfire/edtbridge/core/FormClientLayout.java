@@ -854,13 +854,6 @@ public final class FormClientLayout {
             if (showTitle) {
                 grp.put("showTitle", true);
             }
-            if (item.horizontalStretch != null) {
-                grp.put("horStretchable", item.horizontalStretch);
-            }
-            String stretchMode = stretchMode(item.horizontalStretch, item.verticalStretch, false, false);
-            if (stretchMode != null) {
-                grp.put("stretchableMode", stretchMode);
-            }
             grp.put("formModelElement", groupModelElement(item, disabled));
             List<Object> kids = new ArrayList<>();
             if (showTitle) {
@@ -874,7 +867,9 @@ public final class FormClientLayout {
                     kids.add(titleNode);
                 }
             }
-            kids.addAll(buildItems(item.children, readOnly, disabled));
+            List<Object> builtChildren = buildItems(item.children, readOnly, disabled);
+            applyGroupStretch(grp, item, builtChildren);
+            kids.addAll(builtChildren);
             grp.put("children", kids);
             return grp;
         }
@@ -953,7 +948,9 @@ public final class FormClientLayout {
             if (spacing != null) {
                 content.put("verticalSpacing", spacing);
             }
-            content.put("children", buildItems(item.children, readOnly, disabled));
+            List<Object> builtChildren = buildItems(item.children, readOnly, disabled);
+            applyGroupStretch(content, item, builtChildren);
+            content.put("children", builtChildren);
 
             if (item.extendedTooltip != null && !item.extendedTooltip.isBlank()) {
                 Map<String, Object> rich = node("HippoLayFormRichElement");
@@ -1724,14 +1721,53 @@ public final class FormClientLayout {
         }
 
         private static boolean isHorizontalGrouping(String grouping) {
-            return grouping != null && (grouping.startsWith("Horizontal") || grouping.startsWith("AlwaysHorizontal"));
+            return grouping != null && (grouping.startsWith("Horizontal")
+                    || grouping.startsWith("AlwaysHorizontal")
+                    || "AutoScreenTypeSensitive".equalsIgnoreCase(grouping));
         }
 
         private static String normalizeGrouping(String grouping) {
             if (grouping == null || grouping.isBlank() || "Auto".equalsIgnoreCase(grouping)) {
                 return "Vertical";
             }
+            if ("AutoScreenTypeSensitive".equalsIgnoreCase(grouping)) {
+                return "HorizontalIfPossible";
+            }
             return grouping;
+        }
+
+        private static void applyGroupStretch(Map<String, Object> grp, ItemSpec item, List<Object> builtChildren) {
+            boolean childHor = anyChildStretches(builtChildren, true);
+            boolean childVer = anyChildStretches(builtChildren, false);
+            if (item.horizontalStretch != null) {
+                grp.put("horStretchable", item.horizontalStretch);
+            } else if (childHor) {
+                grp.put("horStretchable", true);
+            }
+            String mode = stretchMode(item.horizontalStretch, item.verticalStretch, childHor, childVer);
+            if (mode != null) {
+                grp.put("stretchableMode", mode);
+            }
+        }
+
+        private static boolean anyChildStretches(List<Object> nodes, boolean horizontal) {
+            for (Object o : nodes) {
+                if (!(o instanceof Map<?, ?> m) || Boolean.FALSE.equals(m.get("visible"))) {
+                    continue;
+                }
+                Object cls = m.get("_c");
+                if ("HippoLayPages".equals(cls) || "HippoLayTable".equals(cls)) {
+                    return true;
+                }
+                if (horizontal && Boolean.TRUE.equals(m.get("horStretchable"))) {
+                    return true;
+                }
+                Object mode = m.get("stretchableMode");
+                if ("Any".equals(mode) || (horizontal && "Hor".equals(mode)) || (!horizontal && "Ver".equals(mode))) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private static String normalizeSpacing(String spacing) {
