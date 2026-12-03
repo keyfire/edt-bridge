@@ -13,7 +13,16 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
-## 2026-12-03 – 0.63.0, 0.63.1
+## 2026-12-03 – 0.63.0, 0.63.1, 0.63.2
+
+### Added
+
+- `edt_test_form` and `edt-bridge-mcp test-form` now accept `interface` (`--interface`) with `taxi`
+  or `v85` to launch the client in "Taxi" or "Version 8.5" instead of the configuration default
+  (`iTaxi` / `i85` in the web client URL, `/iTaxi` / `/i85` for the desktop client) and report
+  `interfaceRequested` in the result.
+- Environment variable `EDT_BRIDGE_INTERFACE` (`taxi` or `v85`) sets the default client interface
+  for both `edt_form_render` and `edt_test_form` when a call omits `interface`.
 
 ### Changed
 
