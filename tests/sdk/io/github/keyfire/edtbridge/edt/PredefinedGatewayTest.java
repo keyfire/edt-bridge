@@ -646,7 +646,7 @@ class PredefinedGatewayTest {
 
         IBmTransaction tx = transaction(Map.of("Catalog.Товары", catalog));
         PredefinedGateway.ModifyResult planBlank = PredefinedGateway.planModify(tx, "Catalog.Товары",
-                "Элемент", null, "   ", null, null);
+                "Элемент", null, "   ", null, null, null, Version.LATEST);
         assertTrue(planBlank.ok, planBlank.message);
         assertFalse(planBlank.plan.contains("code ->"), "blank code must not appear as a planned code change: " + planBlank.plan);
 
@@ -661,7 +661,7 @@ class PredefinedGatewayTest {
         assertFalse(PredefinedItemUtil.canCodeEdit(lockedItem));
         PredefinedGateway.ModifyResult planNonEditableBlank = PredefinedGateway.planModify(
                 transaction(Map.of("Catalog.Закрытый", locked)), "Catalog.Закрытый",
-                "Элемент", "НовоеИмя", "", null, null);
+                "Элемент", "НовоеИмя", "", null, null, null, Version.LATEST);
         assertTrue(planNonEditableBlank.ok, planNonEditableBlank.message);
     }
 
