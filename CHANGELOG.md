@@ -13,6 +13,15 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
+## 2026-12-04 – 0.63.3
+
+### Fixed
+
+- `edt_test_form` with `webClient=true` and `interface="v85"` now opens external processors and
+  reports in the Version 8.5 web client. Previously it failed to detect Version 8.5 modal overlays
+  without `#modalSurface`, could click `#fileSelectDialogOk` while still disabled, and relied solely
+  on the Taxi menu path instead of trying `Ctrl+O`.
+
 ## 2026-12-03 – 0.63.0, 0.63.1, 0.63.2
 
 ### Added
