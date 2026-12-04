@@ -18,6 +18,7 @@
 - `edt_modify_object`, `edt_create_object`, `edt_property_reference` и `edt_metadata_details`
   теперь поддерживают `descriptionLength` (для справочников, планов, планов обмена и задач) и
   `orderLength` (для планов счетов) с пробным запуском и проверкой неотрицательного целого значения.
+  ([#126](https://github.com/keyfire/edt-bridge/pull/126))
 
 ### Изменено
 
@@ -25,6 +26,7 @@
   показывают рабочий синтаксис `edt-bridge-mcp call` (`--json`, `--json-file`, `--stdin`, без
   `--args`) и предлагают запуск на свободном порту (`--port auto --workspace <scratch>`) либо
   автономную проверку через `edt-bridge-mcp validate` / `1cedtcli`.
+  ([#126](https://github.com/keyfire/edt-bridge/pull/126))
 - `edt_predefined` теперь возвращает тип значения элементов ПланаВидовХарактеристик в поле `type`
   каждого узла, а собственный тип характеристики владельца – в поле `characteristicType` результата.
   ([#125](https://github.com/keyfire/edt-bridge/pull/125))
