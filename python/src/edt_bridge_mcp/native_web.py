@@ -560,7 +560,26 @@ def _window_titles(page):
 
 
 def _modal(page):
-    return page.locator("#modalSurface").is_visible()
+    if page.locator("#modalSurface").is_visible():
+        return True
+    # Version 8.5 renders modal dialogs as [id^=ps][id$=win].surfaceBlack without #modalSurface.
+    overlay = page.locator("[id^=ps][id$=win].surfaceBlack")
+    first = getattr(overlay, "first", overlay)
+    return bool(first.is_visible())
+
+
+def _find_start_answer(page):
+    for caption in START_ANSWERS:
+        locator = page.get_by_title(caption, exact=True)
+        if locator.count():
+            return locator
+    get_by_text = getattr(page, "get_by_text", None)
+    if callable(get_by_text):
+        for caption in START_ANSWERS:
+            locator = get_by_text(caption, exact=True)
+            if locator.count():
+                return locator
+    return None
 
 
 def _answer_start_windows(page, deadline, failure):
@@ -573,8 +592,7 @@ def _answer_start_windows(page, deadline, failure):
     waited = 0.0
     while _modal(page):
         titles = _window_titles(page)
-        button = next((locator for locator in (page.get_by_title(caption, exact=True) for caption in START_ANSWERS)
-                       if locator.count()), None)
+        button = _find_start_answer(page)
         if button is not None and len(answered) < 3:
             try:
                 button.first.click(timeout=min(5_000, _milliseconds(deadline)))
@@ -592,7 +610,21 @@ def _answer_start_windows(page, deadline, failure):
     return answered
 
 
-def _open_external(page, external, deadline, failure):
+def _open_dialog_by_shortcut(page, timeout_ms, failure):
+    """Try Ctrl+O and wait briefly for #fileSelectInput; return True when the upload input appeared."""
+    page.keyboard.press("Control+o")
+    file_input = page.locator("#fileSelectInput")
+    wait_for = getattr(file_input, "wait_for", None)
+    if callable(wait_for):
+        try:
+            wait_for(state="attached", timeout=min(5_000, timeout_ms))
+            return True
+        except failure:
+            return False
+    return bool(file_input.is_visible())
+
+
+def _open_external(page, external, deadline, failure, *, interface=None):
     """Submit the upload dialog; the titles of the start windows answered on the way.
 
     The platform handles any subsequent security prompt. A window can open over the main window after the menu was
@@ -602,18 +634,27 @@ def _open_external(page, external, deadline, failure):
     for attempt in range(3):
         answered += _answer_start_windows(page, deadline, failure)
         step = min(OPEN_STEP_MS, _milliseconds(deadline))
+        if interface == "v85" and _open_dialog_by_shortcut(page, step, failure):
+            break
         try:
             page.locator("#captionbarMore").click(timeout=step)
             page.locator("#FileButton").hover(timeout=step)
             page.locator("#fileOpen").click(timeout=step)
             break
         except failure:
+            if attempt == 2 and _open_dialog_by_shortcut(page, min(5_000, _milliseconds(deadline)), failure):
+                break
             if attempt == 2 or _milliseconds(deadline) <= 1_000:
                 raise
             page.keyboard.press("Escape")
     page.locator("#fileSelectInput").set_input_files(str(external), timeout=_milliseconds(deadline))
     confirm = page.locator("#fileSelectDialogOk")
     if confirm.is_visible():
+        # In Version 8.5, #fileSelectDialogOk is an <a> gated by the pressDisabled class until the file attaches.
+        ready = page.locator("#fileSelectDialogOk:not(.pressDisabled)")
+        wait_for = getattr(ready, "wait_for", None)
+        if callable(wait_for):
+            wait_for(state="visible", timeout=min(OPEN_STEP_MS, _milliseconds(deadline)))
         confirm.click(timeout=_milliseconds(deadline))
     return answered
 
@@ -665,10 +706,14 @@ def start(stack, paths, platform, navigation_link, external, user, language, dea
     answered = []
     if external:
         try:
-            answered = _open_external(page, external, deadline, Error)
+            answered = _open_external(page, external, deadline, Error, interface=interface)
         except Error as error:
+            detail = " ".join(str(error).splitlines()[:2]).strip()[:240]
+            info = {"blockingWindows": _window_titles(page)}
+            if detail:
+                info["cause"] = detail
             raise WebError("web_publication_failed", "Chromium could not open the external file upload dialog.",
-                           {"blockingWindows": _window_titles(page)}) from error
+                           info) from error
     return process, page, client_id, answered
 
 

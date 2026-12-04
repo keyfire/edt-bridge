@@ -391,8 +391,12 @@ class _StartPage:
     makes the first click on an answer fail, as when a list a navigation link opened lies over the window.
     """
 
-    def __init__(self, windows=(), covered=False, refuse_menu=0):
+    def __init__(self, windows=(), covered=False, refuse_menu=0, *, v85_modal=False, text_only_answers=False,
+                 shortcut_opens=False, wait_for_ok_ready=False):
         self.windows, self.covered, self.refuse_menu = [dict(window) for window in windows], covered, refuse_menu
+        self.v85_modal, self.text_only_answers = v85_modal, text_only_answers
+        self.shortcut_opens, self.wait_for_ok_ready = shortcut_opens, wait_for_ok_ready
+        self.dialog_open = False
         self.actions, self.uploaded = [], None
         self.keyboard = self
 
@@ -400,6 +404,8 @@ class _StartPage:
         self.actions.append(("press", key))
         if key == "Escape" and self.covered:
             self.covered = False
+        if key == "Control+o" and self.shortcut_opens and not self.windows:
+            self.dialog_open = True
 
     def wait_for_timeout(self, milliseconds):
         self.actions.append(("wait", milliseconds))
@@ -410,18 +416,24 @@ class _StartPage:
 
     def get_by_title(self, caption, exact):
         assert exact is True
-        return _Answer(self, caption)
+        return _Answer(self, caption, enabled=not self.text_only_answers)
+
+    def get_by_text(self, caption, exact):
+        assert exact is True
+        return _Answer(self, caption, enabled=self.text_only_answers)
 
     def locator(self, selector):
         return _Element(self, selector)
 
 
 class _Answer:
-    def __init__(self, page, caption):
-        self.page, self.caption = page, caption
+    def __init__(self, page, caption, *, enabled=True):
+        self.page, self.caption, self.enabled = page, caption, enabled
         self.first = self
 
     def count(self):
+        if not self.enabled:
+            return 0
         return int(any(window.get("answer") == self.caption for window in self.page.windows[:1]))
 
     def click(self, timeout):
@@ -434,11 +446,27 @@ class _Answer:
 class _Element:
     def __init__(self, page, selector):
         self.page, self.selector = page, selector
+        self.first = self
 
     def is_visible(self):
         if self.selector == "#modalSurface":
-            return bool(self.page.windows)
+            return bool(self.page.windows) and not self.page.v85_modal
+        if self.selector == "[id^=ps][id$=win].surfaceBlack":
+            return bool(self.page.windows) and self.page.v85_modal
+        if self.selector == "#fileSelectInput":
+            return self.page.dialog_open
         return self.selector == "#fileSelectDialogOk"
+
+    def wait_for(self, *, state, timeout):
+        self.page.actions.append(("wait_for", self.selector, state))
+        if self.selector == "#fileSelectInput":
+            if not self.page.dialog_open:
+                raise _Refused("waiting for #fileSelectInput timed out")
+            return
+        if self.selector == "#fileSelectDialogOk:not(.pressDisabled)":
+            if not self.page.wait_for_ok_ready or self.page.uploaded is not None:
+                return
+            raise _Refused("confirm button is still disabled")
 
     def click(self, timeout):
         self.page.actions.append(("click", self.selector))
@@ -503,6 +531,27 @@ def test_a_menu_refused_once_is_tried_again_after_escape(tmp_path):
     page = _StartPage(refuse_menu=1)
     assert native_web._open_external(page, tmp_path / "Sample.epf", time.monotonic() + 60, _Refused) == []
     assert _clicks(page)[:3] == [("click", "#captionbarMore"), ("press", "Escape"), ("click", "#captionbarMore")]
+    assert page.uploaded == str(tmp_path / "Sample.epf")
+
+
+def test_v85_modal_without_modal_surface_is_answered_and_opened_with_ctrl_o(tmp_path):
+    page = _StartPage([_MOVED], v85_modal=True, text_only_answers=True, shortcut_opens=True, wait_for_ok_ready=True)
+    answered = native_web._open_external(page, tmp_path / "Sample.epf", time.monotonic() + 60, _Refused,
+                                         interface="v85")
+    assert answered == [_MOVED["title"]]
+    assert _clicks(page) == [("answer", "Это копия информационной базы"), ("press", "Control+o"),
+                             ("click", "#fileSelectDialogOk")]
+    assert ("wait_for", "#fileSelectDialogOk:not(.pressDisabled)", "visible") in page.actions
+    assert page.uploaded == str(tmp_path / "Sample.epf")
+
+
+def test_v85_falls_back_to_menu_when_ctrl_o_does_not_open_dialog(tmp_path):
+    page = _StartPage(v85_modal=True, shortcut_opens=False)
+    answered = native_web._open_external(page, tmp_path / "Sample.epf", time.monotonic() + 60, _Refused,
+                                         interface="v85")
+    assert answered == []
+    assert _clicks(page) == [("press", "Control+o"), ("click", "#captionbarMore"),
+                             ("click", "#fileOpen"), ("click", "#fileSelectDialogOk")]
     assert page.uploaded == str(tmp_path / "Sample.epf")
 
 
