@@ -13,7 +13,7 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
-## Unreleased
+## 2026-12-04 – 0.63.3, 0.64.0
 
 ### Added
 
@@ -37,8 +37,6 @@ to the code and the reasoning behind it.
   any. `edt_modify_predefined` changes the type under the same check and preserves the item id.
   Fields EDT marks non-editable (adopted or support-protected items) are refused, and the refusal
   names the field. ([#125](https://github.com/keyfire/edt-bridge/pull/125))
-
-## 2026-12-04 – 0.63.3
 
 ### Fixed
 
