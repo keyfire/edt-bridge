@@ -13,6 +13,31 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
+## Unreleased
+
+### Added
+
+- `edt_modify_object`, `edt_create_object`, `edt_property_reference` and `edt_metadata_details` now
+  support `descriptionLength` (for catalogs, charts, exchange plans and tasks) and `orderLength`
+  (for charts of accounts), with dry-run planning and nonnegative-integer validation.
+  ([#126](https://github.com/keyfire/edt-bridge/pull/126))
+
+### Changed
+
+- Error messages when the bridge is down with `EDT_BRIDGE_AUTOSTART=0` or when the port is held by
+  another process now show the working `edt-bridge-mcp call` syntax (`--json`, `--json-file`,
+  `--stdin`, without `--args`) and suggest starting an isolated bridge on a free port
+  (`--port auto --workspace <scratch>`) or running offline checks with `edt-bridge-mcp validate` /
+  `1cedtcli`. ([#126](https://github.com/keyfire/edt-bridge/pull/126))
+- `edt_predefined` now returns the value type of `ChartOfCharacteristicTypes` items as `type` on
+  each node, and the owner's own characteristic type as `characteristicType` in the result.
+  ([#125](https://github.com/keyfire/edt-bridge/pull/125))
+- `edt_add_predefined` requires `type` for `ChartOfCharacteristicTypes` items and checks it for
+  containment in the owner's characteristic type before any write; an empty owner type accepts
+  any. `edt_modify_predefined` changes the type under the same check and preserves the item id.
+  Fields EDT marks non-editable (adopted or support-protected items) are refused, and the refusal
+  names the field. ([#125](https://github.com/keyfire/edt-bridge/pull/125))
+
 ## 2026-12-04 – 0.63.3
 
 ### Fixed

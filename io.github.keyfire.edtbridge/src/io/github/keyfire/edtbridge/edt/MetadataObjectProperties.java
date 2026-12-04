@@ -24,7 +24,8 @@ final class MetadataObjectProperties {
     private static final String DATA_LOCK_FIELDS = "dataLockFields";
     private static final MetadataProperties SCALARS = new MetadataProperties(
             "rootURL", "includeInCommandInterface", "methodName",
-            "codeType", "codeLength", "numberType", "numberLength", "posting",
+            "codeType", "codeLength", "descriptionLength", "orderLength",
+            "numberType", "numberLength", "posting",
             "dataLockControlMode", "createOnInput",
             "objectPresentationRu", "extendedObjectPresentationRu", "listPresentationRu",
             "extendedListPresentationRu", "recordPresentationRu", "extendedRecordPresentationRu",

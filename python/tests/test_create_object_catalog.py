@@ -35,3 +35,9 @@ def test_both_descriptions_send_the_rights_of_a_new_role_to_the_tool_that_sets_t
         assert "Rights.rights" in create[field], field
         assert "edt_modify_role_rights" in create[field], field
     assert "edt_modify_role_rights" in tools
+
+
+def test_modify_object_catalog_mentions_description_length_alongside_code_length():
+    props_desc = _tools()["edt_modify_object"]["inputSchema"]["properties"]["properties"]["description"]
+    assert "codeLength" in props_desc
+    assert "descriptionLength" in props_desc

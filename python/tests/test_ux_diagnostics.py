@@ -4,7 +4,7 @@ import socket
 
 import pytest
 
-from edt_bridge_mcp import server, toolsets
+from edt_bridge_mcp import cli, server, toolsets
 
 
 @pytest.fixture(autouse=True)
@@ -92,6 +92,9 @@ def test_down_diagnostic_reports_holder_or_free_port_without_leaking_token(monke
     assert "PID 7777 (java.exe)" in why
     assert "status --all" in why
     assert "shutdown --force" in why
+    assert "--port auto --workspace <scratch>" in why
+    assert "edt-bridge-mcp validate" in why
+    assert "1cedtcli" in why
     assert "super-secret-bearer" not in why
 
     backend_free = server.Backend()
@@ -106,6 +109,67 @@ def test_down_diagnostic_reports_holder_or_free_port_without_leaking_token(monke
     assert why_free.startswith("bridge is not running and autostart is disabled")
     assert f"Nothing is listening on 127.0.0.1:{backend_free.port}" in why_free
     assert "super-secret-bearer" not in why_free
+
+
+def test_unavailable_backend_hints_cli_call_syntax_and_busy_port_workarounds(monkeypatch, capsys):
+    monkeypatch.setenv("EDT_BRIDGE_PORT", "8770")
+    monkeypatch.setenv("EDT_BRIDGE_PORT_SCAN", "0")
+    monkeypatch.setenv("EDT_BRIDGE_AUTOSTART", "0")
+    monkeypatch.setenv("EDT_BRIDGE_TOKEN", "do-not-leak-token")
+
+    backend = server.Backend()
+    monkeypatch.setattr(backend, "status", lambda: None)
+    monkeypatch.setattr(backend, "_listening", lambda port, timeout=None: False)
+
+    srv, frames = _recorder(monkeypatch, backend)
+    srv.handle({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "edt_metadata_details", "arguments": {"projectName": "Demo", "fqn": "Catalog.Items"}},
+    })
+    mcp_text = frames[-1]["result"]["content"][0]["text"]
+    assert frames[-1]["result"]["isError"] is True
+    for expected in (
+        "EDT_BRIDGE_AUTOSTART=0",
+        "edt-bridge-mcp call <tool>",
+        "--json",
+        "--json-file",
+        "--stdin",
+        "no `--args`",
+        "--port auto --workspace <scratch>",
+        "edt-bridge-mcp validate",
+        "1cedtcli",
+    ):
+        assert expected in mcp_text, f"missing {expected!r} in MCP error: {mcp_text}"
+    assert "do-not-leak-token" not in mcp_text
+
+    monkeypatch.setattr(server, "Backend", lambda: backend)
+    rc = cli.run("call", ["edt_metadata_details"])
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert "no bridge to call:" in err
+    assert "--json-file" in err
+    assert "--port auto --workspace <scratch>" in err
+    assert "edt-bridge-mcp validate" in err
+    assert "1cedtcli" in err
+    assert "do-not-leak-token" not in err
+
+
+def test_busy_port_diagnostic_suggests_free_port_and_offline_validate(monkeypatch):
+    monkeypatch.setenv("EDT_BRIDGE_PORT", "8770")
+    monkeypatch.setenv("EDT_BRIDGE_PORT_SCAN", "0")
+    monkeypatch.setenv("EDT_BRIDGE_AUTOSTART", "0")
+
+    backend = server.Backend()
+    monkeypatch.setattr(backend, "_listening", lambda port, timeout=None: True)
+    monkeypatch.setattr(backend, "_target_status", lambda port, timeout=None: None)
+    monkeypatch.setattr(backend, "_port_listener", lambda port: (9090, "1cedtc.exe"))
+
+    ready, why = backend.ensure(wait=True)
+    assert ready is False
+    assert "PID 9090 (1cedtc.exe)" in why
+    assert "--port auto --workspace <scratch>" in why
+    assert "edt-bridge-mcp validate" in why
+    assert "1cedtcli" in why
 
 
 # -- 2. Unknown arguments and edt_support_status alias -----------------------

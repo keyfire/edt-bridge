@@ -42,11 +42,16 @@ import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IV8Project;
 import com._1c.g5.v8.dt.core.platform.IV8ProjectManager;
 import com._1c.g5.v8.dt.md.PredefinedItemUtil;
+import com._1c.g5.v8.dt.mcore.NumberQualifiers;
 import com._1c.g5.v8.dt.mcore.NumberValue;
+import com._1c.g5.v8.dt.mcore.StringQualifiers;
 import com._1c.g5.v8.dt.mcore.StringValue;
 import com._1c.g5.v8.dt.mcore.TypeDescription;
+import com._1c.g5.v8.dt.mcore.TypeItem;
+import com._1c.g5.v8.dt.mcore.util.McoreUtil;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicDbObject;
 import com._1c.g5.v8.dt.metadata.mdclass.ChartOfCharacteristicTypes;
+import com._1c.g5.v8.dt.metadata.mdclass.ChartOfCharacteristicTypesPredefinedItem;
 import com._1c.g5.v8.dt.metadata.mdclass.Predefined;
 import com._1c.g5.v8.dt.metadata.mdclass.PredefinedItem;
 import com._1c.g5.v8.dt.platform.version.Version;
@@ -63,7 +68,7 @@ public final class PredefinedGateway {
 
     /** One rendered item or folder; {@code path} is the slash-joined names from the owner root. */
     public static final class ItemNode {
-        public String path, name, id, code, description;
+        public String path, name, id, code, description, type;
         public boolean isFolder;
         public List<ItemNode> children = new ArrayList<>();
     }
@@ -72,7 +77,7 @@ public final class PredefinedGateway {
     public static final class PredefinedResult {
         public boolean ok, truncated;
         public int total;
-        public String ownerFqn, ownerType, message;
+        public String ownerFqn, ownerType, characteristicType, message;
         public List<ItemNode> items = new ArrayList<>();
     }
 
@@ -116,6 +121,9 @@ public final class PredefinedGateway {
             r.message = r.ownerType + " does not support predefined items";
             return r;
         }
+        if (owner instanceof ChartOfCharacteristicTypes c) {
+            r.characteristicType = GatewaySupport.renderType(c.getType());
+        }
         Predefined container = PredefinedItemUtil.getPredefined(owner);
         if (container == null) {
             r.ok = true;
@@ -154,6 +162,8 @@ public final class PredefinedGateway {
         n.code = codeOf(item);
         n.description = item.getDescription();
         n.isFolder = PredefinedItemUtil.isPredefinedItemFolder(item);
+        n.type = item instanceof ChartOfCharacteristicTypesPredefinedItem c
+                ? GatewaySupport.renderType(c.getType()) : null;
         out.add(n);
         for (PredefinedItem child : PredefinedItemUtil.getPredefinedChildItems(item)) {
             ItemNode rendered = appendNode(child, n.path, cap, out);
@@ -201,6 +211,80 @@ public final class PredefinedGateway {
             return nv.getValue() == null ? null : nv.getValue().toPlainString();
         }
         return String.valueOf(code);
+    }
+
+    /**
+     * The CoCT value-type containment contract: every item type must be one of the owner's
+     * characteristic types, and string/number qualifiers on the item must fit any finite bounds
+     * on the owner (including composite owner/item types; length 0 / precision 0 on the item side
+     * means unlimited and exceeds any finite owner bound). An empty owner type means "any" and
+     * passes. Returns null when contained, else the refusal message. Offline-driveable with
+     * hand-built EMF types (house seam style).
+     */
+    static String typeContainmentError(TypeDescription itemType, TypeDescription ownerType) {
+        List<TypeItem> ownerTypes = ownerType == null ? List.of() : McoreUtil.flatTypes(ownerType);
+        if (ownerTypes.isEmpty()) {
+            return null;
+        }
+        List<TypeItem> itemTypes = itemType == null ? List.of() : McoreUtil.flatTypes(itemType);
+        if (itemTypes.isEmpty()) {
+            return "item type is empty";
+        }
+        boolean hasString = false;
+        boolean hasNumber = false;
+        for (TypeItem item : itemTypes) {
+            String name = McoreUtil.getTypeName(item);
+            boolean member = false;
+            for (TypeItem owner : ownerTypes) {
+                // Same model object = same type (offline fixtures carry unnamed Types the shared
+                // parser resolves by identity); otherwise match the canonical type name.
+                if (item == owner || (name != null && name.equals(McoreUtil.getTypeName(owner)))) {
+                    member = true;
+                    break;
+                }
+            }
+            if (!member) {
+                return notContained(itemType, ownerType);
+            }
+            if ("String".equals(name) || "Строка".equals(name)) {
+                hasString = true;
+            } else if ("Number".equals(name) || "Число".equals(name)) {
+                hasNumber = true;
+            }
+        }
+        if (hasString) {
+            StringQualifiers ownerQ = ownerType.getStringQualifiers();
+            int ownerLength = ownerQ == null ? 0 : ownerQ.getLength();
+            if (ownerLength > 0) {
+                StringQualifiers itemQ = itemType.getStringQualifiers();
+                int itemLength = itemQ == null ? 0 : itemQ.getLength();
+                if (itemLength == 0 || itemLength > ownerLength) {
+                    return notContained(itemType, ownerType);
+                }
+            }
+        }
+        if (hasNumber) {
+            NumberQualifiers ownerQ = ownerType.getNumberQualifiers();
+            if (ownerQ != null) {
+                NumberQualifiers itemQ = itemType.getNumberQualifiers();
+                int ownerPrecision = ownerQ.getPrecision();
+                int itemPrecision = itemQ == null ? 0 : itemQ.getPrecision();
+                int ownerScale = ownerQ.getScale();
+                int itemScale = itemQ == null ? 0 : itemQ.getScale();
+                if (ownerPrecision > 0 && (itemPrecision == 0 || itemPrecision > ownerPrecision)) {
+                    return notContained(itemType, ownerType);
+                }
+                if (ownerPrecision > 0 && itemScale > ownerScale) {
+                    return notContained(itemType, ownerType);
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String notContained(TypeDescription itemType, TypeDescription ownerType) {
+        return "type \"" + GatewaySupport.renderType(itemType) + "\" is not contained in the owner type \""
+                + GatewaySupport.renderType(ownerType) + "\"";
     }
 
     /** Result of {@link #addPredefined}; {@code itemPath} round-trips into {@code edt_modify_predefined}. */
@@ -383,12 +467,23 @@ public final class PredefinedGateway {
             return r;
         }
         // CoCT items take a type through the EXISTING shared entry point (no grammar of our own).
+        // Required for items, refused on folders, and contained in the owner's characteristic type
+        // (an empty owner type means "any").
         TypeDescription type = null;
-        if (typeSpec != null && !typeSpec.isBlank()) {
-            if (!(owner instanceof ChartOfCharacteristicTypes)) {
-                r.message = "type is only supported for ChartOfCharacteristicTypes items";
-                return r;
-            }
+        boolean hasTypeSpec = typeSpec != null && !typeSpec.isBlank();
+        if (hasTypeSpec && folder) {
+            r.message = "type is not applicable to folders";
+            return r;
+        }
+        if (hasTypeSpec && !(owner instanceof ChartOfCharacteristicTypes)) {
+            r.message = "type is only supported for ChartOfCharacteristicTypes items";
+            return r;
+        }
+        if (owner instanceof ChartOfCharacteristicTypes && !folder && !hasTypeSpec) {
+            r.message = "type is required for ChartOfCharacteristicTypes items";
+            return r;
+        }
+        if (hasTypeSpec) {
             try {
                 type = new MetadataWriteGateway().typeDescriptionFor(tx, typeSpec, version, false);
             } catch (RuntimeException unresolvable) {
@@ -397,6 +492,11 @@ public final class PredefinedGateway {
             }
             if (type == null) {
                 r.message = "type is not parseable: \"" + typeSpec + "\"";
+                return r;
+            }
+            String containment = typeContainmentError(type, ((ChartOfCharacteristicTypes) owner).getType());
+            if (containment != null) {
+                r.message = containment;
                 return r;
             }
         }
@@ -553,18 +653,19 @@ public final class PredefinedGateway {
      * are refused with a message naming the field.
      */
     public ModifyResult modifyPredefined(String projectName, String ownerFqn, String itemPath, String newName,
-            String code, String description, Boolean isFolder, boolean apply) {
+            String code, String description, Boolean isFolder, String typeSpec, boolean apply) {
         ModifyResult r = new ModifyResult();
         r.itemPath = itemPath;
         try {
             IProject project = ResourcesPlugin.getWorkspace().getRoot().getProject(projectName);
             IBmModel model = model(projectName);
             IBmModelManager manager = ServiceAccess.get(IBmModelManager.class);
+            final Version version = GatewaySupport.projectVersion(project);
             // Stage 1 - readonly validation and plan.
             ModifyResult plan = model.executeReadonlyTask(new AbstractBmTask<ModifyResult>("edt-bridge.predefined.modify.plan") {
                 @Override
                 public ModifyResult execute(IBmTransaction tx, IProgressMonitor monitor) {
-                    return planModify(tx, ownerFqn, itemPath, newName, code, description, isFolder);
+                    return planModify(tx, ownerFqn, itemPath, newName, code, description, isFolder, typeSpec, version);
                 }
             });
             copyModify(r, plan);
@@ -580,14 +681,16 @@ public final class PredefinedGateway {
             r.applied = model.execute(new AbstractBmTask<Boolean>("edt-bridge.predefined.modify.apply") {
                 @Override
                 public Boolean execute(IBmTransaction tx, IProgressMonitor monitor) {
-                    ModifyResult recheck = planModify(tx, ownerFqn, itemPath, newName, code, description, isFolder);
+                    ModifyResult recheck = planModify(tx, ownerFqn, itemPath, newName, code, description, isFolder, typeSpec, version);
                     copyModify(r, recheck);
                     if (!recheck.ok) {
                         throw new IllegalArgumentException(recheck.message);
                     }
                     EObject owner = tx.getTopObjectByFqn(r.ownerFqn);
                     PredefinedItem item = resolvePath(owner, itemPath);
-                    modifyInPlace(owner, item, newName, code, description, isFolder);
+                    TypeDescription type = typeSpec == null || typeSpec.isBlank() ? null
+                            : new MetadataWriteGateway().typeDescriptionFor(tx, typeSpec, version, false);
+                    modifyInPlace(owner, item, newName, code, description, isFolder, type);
                     return true;
                 }
             });
@@ -622,7 +725,7 @@ public final class PredefinedGateway {
      * the gate then refuses code/description changes EDT marks non-editable.
      */
     static ModifyResult planModify(IBmTransaction tx, String ownerFqn, String itemPath, String newName,
-            String code, String description, Boolean isFolder) {
+            String code, String description, Boolean isFolder, String typeSpec, Version version) {
         ModifyResult r = new ModifyResult();
         r.ownerFqn = GatewaySupport.normalizeOwnerFqn(ownerFqn);
         EObject owner = tx.getTopObjectByFqn(r.ownerFqn);
@@ -711,6 +814,52 @@ public final class PredefinedGateway {
             r.message = "description exceeds the owner's description length " + descriptionLength;
             return r;
         }
+        // CoCT value type: non-empty, contained in the owner type, editability-gated. Containment
+        // runs before the gate so a bad type is reported as such (house availability-first pattern).
+        TypeDescription type = null;
+        if (typeSpec != null) {
+            if (typeSpec.isBlank()) {
+                r.message = "type cannot be cleared: pass a non-empty type";
+                return r;
+            }
+            if (!(owner instanceof ChartOfCharacteristicTypes)) {
+                r.message = "type is only supported for ChartOfCharacteristicTypes items";
+                return r;
+            }
+            boolean targetFolder = isFolder != null ? isFolder : PredefinedItemUtil.isPredefinedItemFolder(item);
+            if (targetFolder) {
+                r.message = "type is not applicable to folders";
+                return r;
+            }
+            try {
+                type = new MetadataWriteGateway().typeDescriptionFor(tx, typeSpec, version, false);
+            } catch (RuntimeException unresolvable) {
+                r.message = "type does not resolve: " + GatewaySupport.describeCause(unresolvable);
+                return r;
+            }
+            if (type == null) {
+                r.message = "type is not parseable: \"" + typeSpec + "\"";
+                return r;
+            }
+            String containment = typeContainmentError(type, ((ChartOfCharacteristicTypes) owner).getType());
+            if (containment != null) {
+                r.message = containment;
+                return r;
+            }
+            if (!PredefinedItemUtil.canTypeDescriptionEdit(item)) {
+                r.message = "type is not editable on this item (adopted or support-protected)";
+                return r;
+            }
+        }
+        if (Boolean.FALSE.equals(isFolder) && PredefinedItemUtil.isPredefinedItemFolder(item)
+                && owner instanceof ChartOfCharacteristicTypes) {
+            TypeDescription finalType = type != null ? type
+                    : ((ChartOfCharacteristicTypesPredefinedItem) item).getType();
+            if (finalType == null || McoreUtil.flatTypes(finalType).isEmpty()) {
+                r.message = "converting a folder to an item requires a non-empty type";
+                return r;
+            }
+        }
         r.ok = true;
         List<String> changes = new ArrayList<>();
         if (newName != null) {
@@ -725,6 +874,9 @@ public final class PredefinedGateway {
         if (isFolder != null) {
             changes.add("isFolder -> " + isFolder);
         }
+        if (typeSpec != null) {
+            changes.add("type -> " + GatewaySupport.renderType(type));
+        }
         r.plan = "Modify predefined item " + r.itemPath + " of " + r.ownerFqn
                 + (changes.isEmpty() ? " (nothing requested)" : ": " + String.join(", ", changes));
         r.properties.put("id", item.getId() == null ? null : item.getId().toString());
@@ -734,6 +886,9 @@ public final class PredefinedGateway {
         r.properties.put("code", normalizedCode);
         r.properties.put("description", description);
         r.properties.put("isFolder", isFolder);
+        r.properties.put("currentType", item instanceof ChartOfCharacteristicTypesPredefinedItem c
+                ? GatewaySupport.renderType(c.getType()) : null);
+        r.properties.put("type", GatewaySupport.renderType(type));
         return r;
     }
 
@@ -742,7 +897,7 @@ public final class PredefinedGateway {
      * untouched; codes go through {@code normalizeCode} + {@code mapStringToValue} exactly as on add.
      */
     static void modifyInPlace(EObject owner, PredefinedItem item, String newName, String code,
-            String description, Boolean isFolder) {
+            String description, Boolean isFolder, TypeDescription type) {
         if (newName != null) {
             item.setName(newName);
         }
@@ -761,6 +916,12 @@ public final class PredefinedGateway {
                     PredefinedItemUtil.isNumberCode(dbOwner), PredefinedItemUtil.getCodeLength(dbOwner), code);
             Object mapped = PredefinedItemUtil.mapStringToValue(normalized, dbOwner);
             item.eSet(PredefinedItemUtil.getPredefinedItemCodeFeature(item), mapped);
+        }
+        if (type != null) {
+            EStructuralFeature typeFeature = item.eClass().getEStructuralFeature("type");
+            if (typeFeature != null) {
+                item.eSet(typeFeature, type);
+            }
         }
     }
 

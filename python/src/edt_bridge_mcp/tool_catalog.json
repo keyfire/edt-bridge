@@ -492,8 +492,8 @@
     },
     {
       "name": "edt_predefined",
-      "description": "Read the predefined items of a metadata object - Catalog, ChartOfCharacteristicTypes, ChartOfAccounts, ChartOfCalculationTypes - as a tree: slash path, name, id (UUID), code, description, isFolder. total counts all nodes; truncated marks a capped output. Add items with edt_add_predefined; change them with edt_modify_predefined.",
-      "descriptionRu": "Прочитать предопределенные элементы объекта метаданных - Справочник, ПланВидовХарактеристик, ПланСчетов, ПланВидовРасчета - деревом: путь через слэш, имя, id (UUID), код, описание, isFolder. total считает все узлы; truncated отмечает обрезанный вывод. Добавление - edt_add_predefined; изменение - edt_modify_predefined.",
+      "description": "Read the predefined items of a metadata object - Catalog, ChartOfCharacteristicTypes, ChartOfAccounts, ChartOfCalculationTypes - as a tree: slash path, name, id (UUID), code, description, isFolder and, for ChartOfCharacteristicTypes items, the value type (absent when unset). A ChartOfCharacteristicTypes owner also returns characteristicType, its own value type. total counts all nodes; truncated marks a capped output. Add items with edt_add_predefined; change them with edt_modify_predefined.",
+      "descriptionRu": "Прочитать предопределенные элементы объекта метаданных - Справочник, ПланВидовХарактеристик, ПланСчетов, ПланВидовРасчета - деревом: путь через слэш, имя, id (UUID), код, описание, isFolder и, для элементов ПланаВидовХарактеристик, тип значения (отсутствует, если не задан). Владелец-ПланВидовХарактеристик также возвращает characteristicType - свой тип значения. total считает все узлы; truncated отмечает обрезанный вывод. Добавление - edt_add_predefined; изменение - edt_modify_predefined.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -519,8 +519,8 @@
     },
     {
       "name": "edt_add_predefined",
-      "description": "WRITE: add a predefined item or folder to a Catalog, ChartOfCharacteristicTypes, ChartOfAccounts or ChartOfCalculationTypes. parent is a slash path of folders; code is normalized and uniqueness-checked by EDT; type applies to ChartOfCharacteristicTypes items only. Dry-run by default (apply=false): validate + plan, write nothing. apply=true creates the item (UUID id) and serializes Predefined.xml. Requires a configured token; caller must verify edt_support_status EDITABLE before any apply. Read the tree with edt_predefined; change an item with edt_modify_predefined.",
-      "descriptionRu": "ЗАПИСЬ: добавить предопределенный элемент или группу в Справочник, ПланВидовХарактеристик, ПланСчетов или ПланВидовРасчета. parent - путь групп через слэш; код нормализуется и проверяется на уникальность средствами EDT; type только для элементов ПланаВидовХарактеристик. По умолчанию пробный запуск (apply=false): проверка + план, без записи. apply=true создает элемент (UUID id) и сериализует Predefined.xml. Требуется настроенный токен; перед apply вызывающий обязан проверить edt_support_status = EDITABLE. Чтение дерева - edt_predefined; изменение элемента - edt_modify_predefined.",
+      "description": "WRITE: add a predefined item or folder to a Catalog, ChartOfCharacteristicTypes, ChartOfAccounts or ChartOfCalculationTypes. parent is a slash path of folders; code is normalized and uniqueness-checked by EDT; type is required for ChartOfCharacteristicTypes items and must be contained in the owner's characteristic type (an empty owner type accepts any); folders take no type. Dry-run by default (apply=false): validate + plan, write nothing. apply=true creates the item (UUID id) and serializes Predefined.xml. Requires a configured token; caller must verify edt_support_status EDITABLE before any apply. Read the tree with edt_predefined; change an item with edt_modify_predefined.",
+      "descriptionRu": "ЗАПИСЬ: добавить предопределенный элемент или группу в Справочник, ПланВидовХарактеристик, ПланСчетов или ПланВидовРасчета. parent - путь групп через слэш; код нормализуется и проверяется на уникальность средствами EDT; type обязателен для элементов ПланаВидовХарактеристик и должен входить в тип характеристики владельца (пустой тип владельца допускает любой); группам тип не задается. По умолчанию пробный запуск (apply=false): проверка + план, без записи. apply=true создает элемент (UUID id) и сериализует Predefined.xml. Требуется настроенный токен; перед apply вызывающий обязан проверить edt_support_status = EDITABLE. Чтение дерева - edt_predefined; изменение элемента - edt_modify_predefined.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -554,7 +554,7 @@
           },
           "type": {
             "type": "string",
-            "description": "ChartOfCharacteristicTypes items only: the characteristic value type, e.g. Строка(10), Число(15,2), СправочникСсылка.Items. Parsed by the shared type grammar."
+            "description": "ChartOfCharacteristicTypes items only, required for items: the characteristic value type, e.g. Строка(10), Число(15,2), СправочникСсылка.Items. Must be contained in the owner's characteristic type (an empty owner type accepts any); refused on folders. Parsed by the shared type grammar."
           },
           "apply": {
             "type": "boolean",
@@ -571,8 +571,8 @@
     },
     {
       "name": "edt_modify_predefined",
-      "description": "WRITE: modify a predefined item in place, addressed by ownerFqn + itemPath (slash path incl. the item name, as returned by edt_predefined / edt_add_predefined). Omitted params keep current values; the item id never changes. Fields EDT marks non-editable (adopted/support-protected) are refused. Dry-run by default; apply=true writes and serializes Predefined.xml. Requires a configured token; verify edt_support_status EDITABLE before any apply. Add items with edt_add_predefined.",
-      "descriptionRu": "ЗАПИСЬ: изменить предопределенный элемент на месте по ownerFqn + itemPath (путь через слэш включая имя элемента, как возвращают edt_predefined / edt_add_predefined). Пропущенные параметры сохраняют текущие значения; id элемента не меняется. Поля, недоступные для правки по мнению EDT (принятые/защищенные поддержкой), отклоняются. По умолчанию пробный запуск; apply=true записывает и сериализует Predefined.xml. Требуется настроенный токен; перед apply проверить edt_support_status = EDITABLE. Добавление - edt_add_predefined.",
+      "description": "WRITE: modify a predefined item in place, addressed by ownerFqn + itemPath (slash path incl. the item name, as returned by edt_predefined / edt_add_predefined). Omitted params keep current values; the item id never changes. Fields EDT marks non-editable (adopted/support-protected) are refused. type edits the ChartOfCharacteristicTypes value type (contained in the owner's characteristic type, never cleared). Dry-run by default; apply=true writes and serializes Predefined.xml. Requires a configured token; verify edt_support_status EDITABLE before any apply. Add items with edt_add_predefined.",
+      "descriptionRu": "ЗАПИСЬ: изменить предопределенный элемент на месте по ownerFqn + itemPath (путь через слэш включая имя элемента, как возвращают edt_predefined / edt_add_predefined). Пропущенные параметры сохраняют текущие значения; id элемента не меняется. Поля, недоступные для правки по мнению EDT (принятые/защищенные поддержкой), отклоняются. type меняет тип значения элемента ПланаВидовХарактеристик (входит в тип характеристики владельца, не очищается). По умолчанию пробный запуск; apply=true записывает и сериализует Predefined.xml. Требуется настроенный токен; перед apply проверить edt_support_status = EDITABLE. Добавление - edt_add_predefined.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -603,6 +603,10 @@
           "isFolder": {
             "type": "boolean",
             "description": "Optional folder flag change; omit to keep the current one. true requires a folders-and-items hierarchy."
+          },
+          "type": {
+            "type": "string",
+            "description": "ChartOfCharacteristicTypes items only: the new characteristic value type, e.g. Строка(10), Число(15,2), СправочникСсылка.Items; omit to keep the current one. Must be contained in the owner's characteristic type (an empty owner type accepts any); cannot be cleared; refused on folders and on items whose type EDT marks non-editable."
           },
           "apply": {
             "type": "boolean",
@@ -3937,7 +3941,7 @@
           },
           "properties": {
             "type": "object",
-            "description": "Typed settings listed by edt_property_reference for the target. Examples: type for a constant, codeType and codeLength for a catalog, numberType, numberLength and posting for a document, dataLockControlMode, an array of dataLockFields, or Russian presentations such as objectPresentationRu, listPresentationRu and recordPresentationRu."
+            "description": "Typed settings listed by edt_property_reference for the target. Examples: type for a constant, codeType, codeLength and descriptionLength for a catalog, numberType, numberLength and posting for a document, dataLockControlMode, an array of dataLockFields, or Russian presentations such as objectPresentationRu, listPresentationRu and recordPresentationRu."
           },
           "extendModule": {
             "type": "boolean",

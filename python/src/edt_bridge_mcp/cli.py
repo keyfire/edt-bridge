@@ -841,6 +841,10 @@ def _run(command: str, argv: list[str]) -> int:
         ready, why = backend.ensure(wait=True)
     if not ready:
         detail = f"no bridge to call: {why}"
+        hint_fn = getattr(backend, "start_hint", None)
+        if callable(hint_fn):
+            sep = " " if detail.endswith(".") else ". "
+            detail = f"{detail}{sep}{hint_fn()}"
         if command == "call":
             from . import plugins
 
