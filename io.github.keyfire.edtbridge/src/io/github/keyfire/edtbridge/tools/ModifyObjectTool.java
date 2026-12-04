@@ -38,9 +38,10 @@ public final class ModifyObjectTool {
         JsonObject settings = new JsonObject();
         settings.addProperty("type", "object");
         settings.addProperty("description", "Typed settings listed by edt_property_reference for the target. "
-                + "Examples: type for a constant, codeType and codeLength for a catalog, numberType, numberLength "
-                + "and posting for a document, dataLockControlMode, an array of dataLockFields, or Russian "
-                + "presentations such as objectPresentationRu, listPresentationRu and recordPresentationRu.");
+                + "Examples: type for a constant, codeType, codeLength and descriptionLength for a catalog, "
+                + "numberType, numberLength and posting for a document, dataLockControlMode, an array of "
+                + "dataLockFields, or Russian presentations such as objectPresentationRu, listPresentationRu "
+                + "and recordPresentationRu.");
         props.add("properties", settings);
         props.add("extendModule", ToolJson.boolProp("true sets the adopted common module control state to "
                 + "Extended; preserves its module body. Default false. CommonModule only."));

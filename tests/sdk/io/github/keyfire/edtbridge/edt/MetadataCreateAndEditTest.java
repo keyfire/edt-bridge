@@ -147,4 +147,38 @@ class MetadataCreateAndEditTest {
         assertTrue(MetadataObjectProperties.reference(constant).stream().anyMatch(entry ->
                 "type".equals(entry.get("name"))));
     }
+
+    @Test void updatesDescriptionLengthAndOrderLengthWithDryRunAndValidation() {
+        var catalog = MD.createCatalog();
+        catalog.setDescriptionLength(25);
+        var plan = MetadataObjectProperties.update(catalog, Map.of("descriptionLength", 150), ignored -> null, false);
+        assertEquals(new MetadataSettingsGateway.Change(25, 150), plan.get("descriptionLength"));
+        assertEquals(25, catalog.getDescriptionLength(), "dry-run must not mutate descriptionLength");
+
+        assertThrows(IllegalArgumentException.class, () -> MetadataObjectProperties.update(
+                catalog, Map.of("descriptionLength", -1), ignored -> null, true));
+        assertThrows(IllegalArgumentException.class, () -> MetadataObjectProperties.update(
+                catalog, Map.of("descriptionLength", "150"), ignored -> null, true));
+        assertEquals(25, catalog.getDescriptionLength());
+
+        var applied = MetadataObjectProperties.update(catalog, Map.of("descriptionLength", 150), ignored -> null, true);
+        assertEquals(new MetadataSettingsGateway.Change(25, 150), applied.get("descriptionLength"));
+        assertEquals(150, catalog.getDescriptionLength());
+        assertTrue(MetadataObjectProperties.reference(catalog).stream().anyMatch(entry ->
+                "descriptionLength".equals(entry.get("name")) && Integer.valueOf(150).equals(entry.get("current"))));
+
+        var coct = MD.createChartOfCharacteristicTypes();
+        MetadataObjectProperties.update(coct, Map.of("codeLength", 10, "descriptionLength", 100), ignored -> null, true);
+        assertEquals(10, coct.getCodeLength());
+        assertEquals(100, coct.getDescriptionLength());
+
+        var coa = MD.createChartOfAccounts();
+        MetadataObjectProperties.update(coa, Map.of("descriptionLength", 120, "orderLength", 6), ignored -> null, true);
+        assertEquals(120, coa.getDescriptionLength());
+        assertEquals(6, coa.getOrderLength());
+
+        var document = MD.createDocument();
+        assertThrows(IllegalArgumentException.class, () -> MetadataObjectProperties.update(
+                document, Map.of("descriptionLength", 50), ignored -> null, false));
+    }
 }

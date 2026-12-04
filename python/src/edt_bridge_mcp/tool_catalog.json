@@ -3941,7 +3941,7 @@
           },
           "properties": {
             "type": "object",
-            "description": "Typed settings listed by edt_property_reference for the target. Examples: type for a constant, codeType and codeLength for a catalog, numberType, numberLength and posting for a document, dataLockControlMode, an array of dataLockFields, or Russian presentations such as objectPresentationRu, listPresentationRu and recordPresentationRu."
+            "description": "Typed settings listed by edt_property_reference for the target. Examples: type for a constant, codeType, codeLength and descriptionLength for a catalog, numberType, numberLength and posting for a document, dataLockControlMode, an array of dataLockFields, or Russian presentations such as objectPresentationRu, listPresentationRu and recordPresentationRu."
           },
           "extendModule": {
             "type": "boolean",
