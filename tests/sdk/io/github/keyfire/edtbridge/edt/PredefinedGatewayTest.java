@@ -490,6 +490,48 @@ class PredefinedGatewayTest {
     }
 
     @Test
+    void itemToFolderRejectsTypeOnModify() {
+        ChartOfCharacteristicTypes coct = coct("Характеристики");
+        coct.setHierarchical(true);
+        ChartOfCharacteristicTypesPredefined container = MdClassFactory.eINSTANCE.createChartOfCharacteristicTypesPredefined();
+        coct.setPredefined(container);
+        ChartOfCharacteristicTypesPredefinedItem target = coctItem("Цвет", false);
+        target.setId(java.util.UUID.randomUUID());
+        target.setType(stringType(10));
+        container.getItems().add(target);
+        String fqn = "ChartOfCharacteristicTypes.Характеристики";
+        IBmTransaction tx = transaction(Map.of(fqn, coct));
+        PredefinedGateway.ModifyResult res = PredefinedGateway.planModify(tx, fqn, "Цвет",
+                null, null, null, true, "Строка(5)", Version.LATEST);
+        assertFalse(res.ok);
+        assertTrue(res.message.contains("folders"), res.message);
+    }
+
+    @Test
+    void compositeOwnerEnforcesStringAndNumberQualifiers() {
+        TypeDescription owner = compositeType("Строка", "Число", "Булево");
+        StringQualifiers sq = McoreFactory.eINSTANCE.createStringQualifiers();
+        sq.setLength(10);
+        owner.setStringQualifiers(sq);
+        NumberQualifiers nq = McoreFactory.eINSTANCE.createNumberQualifiers();
+        nq.setPrecision(15);
+        nq.setScale(2);
+        owner.setNumberQualifiers(nq);
+
+        assertNull(PredefinedGateway.typeContainmentError(stringType(5), owner));
+        assertTrue(PredefinedGateway.typeContainmentError(stringType(20), owner).contains("not contained"));
+        assertTrue(PredefinedGateway.typeContainmentError(stringType(0), owner).contains("not contained"));
+        assertNull(PredefinedGateway.typeContainmentError(numberType(10, 2), owner));
+        assertTrue(PredefinedGateway.typeContainmentError(numberType(16, 2), owner).contains("not contained"));
+        assertTrue(PredefinedGateway.typeContainmentError(numberType(10, 3), owner).contains("not contained"));
+
+        // Composite owner without qualifiers still allows qualified items.
+        TypeDescription unconstrained = compositeType("Строка", "Число", "Булево");
+        assertNull(PredefinedGateway.typeContainmentError(numberType(10, 2), unconstrained));
+        assertNull(PredefinedGateway.typeContainmentError(stringType(20), unconstrained));
+    }
+
+    @Test
     void renameAndTypeCompose() {
         ChartOfCharacteristicTypes coct = coct("Характеристики");
         ChartOfCharacteristicTypesPredefined container = MdClassFactory.eINSTANCE.createChartOfCharacteristicTypesPredefined();

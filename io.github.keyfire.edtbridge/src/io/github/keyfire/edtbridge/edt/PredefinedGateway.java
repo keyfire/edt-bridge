@@ -215,10 +215,11 @@ public final class PredefinedGateway {
 
     /**
      * The CoCT value-type containment contract: every item type must be one of the owner's
-     * characteristic types, and a single string/number type must fit the owner's qualifiers
-     * (length 0 / precision 0 on the item side means unlimited and exceeds any finite owner
-     * bound). An empty owner type means "any" and passes. Returns null when contained, else
-     * the refusal message. Offline-driveable with hand-built EMF types (house seam style).
+     * characteristic types, and string/number qualifiers on the item must fit any finite bounds
+     * on the owner (including composite owner/item types; length 0 / precision 0 on the item side
+     * means unlimited and exceeds any finite owner bound). An empty owner type means "any" and
+     * passes. Returns null when contained, else the refusal message. Offline-driveable with
+     * hand-built EMF types (house seam style).
      */
     static String typeContainmentError(TypeDescription itemType, TypeDescription ownerType) {
         List<TypeItem> ownerTypes = ownerType == null ? List.of() : McoreUtil.flatTypes(ownerType);
@@ -229,6 +230,8 @@ public final class PredefinedGateway {
         if (itemTypes.isEmpty()) {
             return "item type is empty";
         }
+        boolean hasString = false;
+        boolean hasNumber = false;
         for (TypeItem item : itemTypes) {
             String name = McoreUtil.getTypeName(item);
             boolean member = false;
@@ -243,28 +246,35 @@ public final class PredefinedGateway {
             if (!member) {
                 return notContained(itemType, ownerType);
             }
-        }
-        if (itemTypes.size() == 1 && ownerTypes.size() == 1) {
-            String name = McoreUtil.getTypeName(itemTypes.get(0));
             if ("String".equals(name) || "Строка".equals(name)) {
-                StringQualifiers ownerQ = ownerType.getStringQualifiers();
+                hasString = true;
+            } else if ("Number".equals(name) || "Число".equals(name)) {
+                hasNumber = true;
+            }
+        }
+        if (hasString) {
+            StringQualifiers ownerQ = ownerType.getStringQualifiers();
+            int ownerLength = ownerQ == null ? 0 : ownerQ.getLength();
+            if (ownerLength > 0) {
                 StringQualifiers itemQ = itemType.getStringQualifiers();
-                int ownerLength = ownerQ == null ? 0 : ownerQ.getLength();
                 int itemLength = itemQ == null ? 0 : itemQ.getLength();
-                if (ownerLength > 0 && (itemLength == 0 || itemLength > ownerLength)) {
+                if (itemLength == 0 || itemLength > ownerLength) {
                     return notContained(itemType, ownerType);
                 }
-            } else if ("Number".equals(name) || "Число".equals(name)) {
-                NumberQualifiers ownerQ = ownerType.getNumberQualifiers();
+            }
+        }
+        if (hasNumber) {
+            NumberQualifiers ownerQ = ownerType.getNumberQualifiers();
+            if (ownerQ != null) {
                 NumberQualifiers itemQ = itemType.getNumberQualifiers();
-                int ownerPrecision = ownerQ == null ? 0 : ownerQ.getPrecision();
+                int ownerPrecision = ownerQ.getPrecision();
                 int itemPrecision = itemQ == null ? 0 : itemQ.getPrecision();
-                int ownerScale = ownerQ == null ? 0 : ownerQ.getScale();
+                int ownerScale = ownerQ.getScale();
                 int itemScale = itemQ == null ? 0 : itemQ.getScale();
                 if (ownerPrecision > 0 && (itemPrecision == 0 || itemPrecision > ownerPrecision)) {
                     return notContained(itemType, ownerType);
                 }
-                if (itemScale > ownerScale) {
+                if (ownerPrecision > 0 && itemScale > ownerScale) {
                     return notContained(itemType, ownerType);
                 }
             }
@@ -816,7 +826,8 @@ public final class PredefinedGateway {
                 r.message = "type is only supported for ChartOfCharacteristicTypes items";
                 return r;
             }
-            if (PredefinedItemUtil.isPredefinedItemFolder(item) && !Boolean.FALSE.equals(isFolder)) {
+            boolean targetFolder = isFolder != null ? isFolder : PredefinedItemUtil.isPredefinedItemFolder(item);
+            if (targetFolder) {
                 r.message = "type is not applicable to folders";
                 return r;
             }
