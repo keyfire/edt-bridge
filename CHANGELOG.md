@@ -15,8 +15,19 @@ to the code and the reasoning behind it.
 
 ## Unreleased
 
+### Added
+
+- `edt_modify_object`, `edt_create_object`, `edt_property_reference` and `edt_metadata_details` now
+  support `descriptionLength` (for catalogs, charts, exchange plans and tasks) and `orderLength`
+  (for charts of accounts), with dry-run planning and nonnegative-integer validation.
+
 ### Changed
 
+- Error messages when the bridge is down with `EDT_BRIDGE_AUTOSTART=0` or when the port is held by
+  another process now show the working `edt-bridge-mcp call` syntax (`--json`, `--json-file`,
+  `--stdin`, without `--args`) and suggest starting an isolated bridge on a free port
+  (`--port auto --workspace <scratch>`) or running offline checks with `edt-bridge-mcp validate` /
+  `1cedtcli`.
 - `edt_predefined` now returns the value type of `ChartOfCharacteristicTypes` items as `type` on
   each node, and the owner's own characteristic type as `characteristicType` in the result.
   ([#125](https://github.com/keyfire/edt-bridge/pull/125))

@@ -732,11 +732,14 @@ class Backend:
         if holder is not None:
             detail = (f"Port 127.0.0.1:{port} is held by {self._format_holder(holder)}, "
                       "which did not answer as the bridge of this workspace")
+            bypass = (". To avoid a held port or GUI EDT workspace, launch an isolated bridge with "
+                      "`--port auto --workspace <scratch>` or use `edt-bridge-mcp validate` / `1cedtcli`")
         else:
             detail = f"Nothing is listening on 127.0.0.1:{port}"
+            bypass = ""
         return (
             "bridge is not running and autostart is disabled (EDT_BRIDGE_AUTOSTART=0). "
-            f"{detail}. {self._diagnostic_commands(port)}"
+            f"{detail}. {self._diagnostic_commands(port)}{bypass}"
         )
 
     def start_hint(self) -> str:
@@ -745,9 +748,15 @@ class Backend:
         if self.edt_dir:
             command += ["--edt-dir", self.edt_dir]
         formatted = subprocess.list2cmdline(command) if _WINDOWS else shlex.join(command)
-        return ("Start EDT with the bridge plugin, or run " + formatted
-                + " with EDT_BRIDGE_AUTOSTART=1 in its environment. "
-                + "For a token-protected bridge, set EDT_BRIDGE_TOKEN to the token in EDT preferences.")
+        return (
+            "Start EDT with the bridge plugin, or run " + formatted
+            + " with EDT_BRIDGE_AUTOSTART=1 in its environment. "
+            + "Pass tool arguments to `edt-bridge-mcp call <tool>` via `--json '{...}'`, "
+            + "`--json-file <path>`, or `--stdin` (there is no `--args` flag). "
+            + "If the default port or workspace is held by GUI EDT, launch an isolated bridge on a free port with "
+            + "`--port auto --workspace <scratch>`, or run offline checks via `edt-bridge-mcp validate` / `1cedtcli`. "
+            + "For a token-protected bridge, set EDT_BRIDGE_TOKEN to the token in EDT preferences."
+        )
 
     def is_ready(self, *, allow_empty_workspace: bool = False) -> bool:
         """Ready = server up, core EDT services registered (when reported), and at least one open
@@ -797,7 +806,9 @@ class Backend:
             self._local.why = (
                 f"port {port} accepts connections{who}, but /status gave no answer in {BUSY_STATUS_TIMEOUT} s, "
                 "so it is not known to be the bridge of this workspace: EDT may be busy, or another "
-                f"program holds the port. Retry the call. {self._diagnostic_commands(port)}")
+                f"program holds the port. Retry the call, isolate on a free port with "
+                "`--port auto --workspace <scratch>`, or use `edt-bridge-mcp validate` / `1cedtcli`. "
+                f"{self._diagnostic_commands(port)}")
         return False
 
     def _accepts(self, port: int) -> bool:
