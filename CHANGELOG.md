@@ -13,7 +13,16 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
-## 2026-12-05 – 0.64.1
+## 2026-12-05 – 0.64.1, 0.65.0
+
+### Added
+
+- `edt_test_form` and `edt-bridge-mcp test-form` now accept `cropToForm` (`--crop-to-form`) to
+  crop screenshots to the active form area while keeping full captures by default. In the web
+  client, cropping clips to the active form container in the DOM, keeps `EDT_BRIDGE_PII` masking,
+  and recalculates `highlights` bounds relative to the cropped image. In the desktop client, it
+  removes empty Xvfb margins and surrounding client panels in "Version 8.5" and "Taxi", and reports
+  `screenshotCropped` and `screenshotCrop`.
 
 ### Fixed
 
