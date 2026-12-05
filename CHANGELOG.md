@@ -13,6 +13,19 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
+## 2026-12-05 – 0.64.1
+
+### Fixed
+
+- `edt-bridge-mcp` now sends the `Authorization: Bearer` header on `GET /status` probes when
+  `EDT_BRIDGE_TOKEN` is set. Previously `/status` went out without the header, so an authenticating
+  reverse proxy in front of the bridge answered HTTP 401 and made the wrapper treat a live bridge
+  as missing.
+- Diagnostics when the bridge is unreachable no longer report "Nothing is listening" on a port that
+  accepted a connection when the OS hides the owning PID. The message now says that something is
+  listening on the port, includes the HTTP status code from `/status` when one arrived, and hints
+  to check `EDT_BRIDGE_TOKEN` on 401 or 403.
+
 ## 2026-12-04 – 0.63.3, 0.64.0
 
 ### Added
