@@ -111,6 +111,89 @@ def test_down_diagnostic_reports_holder_or_free_port_without_leaking_token(monke
     assert "super-secret-bearer" not in why_free
 
 
+def test_down_diagnostic_reports_listening_port_when_holder_is_unknown(monkeypatch):
+    import io
+    import urllib.error
+
+    monkeypatch.setenv("EDT_BRIDGE_PORT", "8776")
+    monkeypatch.setenv("EDT_BRIDGE_PORT_SCAN", "0")
+    monkeypatch.setenv("EDT_BRIDGE_AUTOSTART", "0")
+    monkeypatch.setenv("EDT_BRIDGE_TOKEN", "secret-proxy-token")
+
+    backend = server.Backend()
+    monkeypatch.setattr(backend, "_listening", lambda port, timeout=None: True)
+    monkeypatch.setattr(backend, "_port_listener", lambda port: None)
+
+    def _raise_401(req, timeout=None):
+        raise urllib.error.HTTPError(
+            "http://127.0.0.1:8776/status", 401, "Unauthorized", {}, io.BytesIO(b""),
+        )
+
+    monkeypatch.setattr(server.urllib.request, "urlopen", _raise_401)
+
+    ready, why = backend.ensure(wait=True)
+    assert ready is False
+    assert "Nothing is listening" not in why
+    assert "Something is listening on 127.0.0.1:8776" in why
+    assert "HTTP 401" in why
+    assert "EDT_BRIDGE_TOKEN" in why
+    assert "secret-proxy-token" not in why
+
+    with pytest.raises(RuntimeError) as exc_info:
+        backend.call_tool("edt_projects", {})
+    err_text = str(exc_info.value)
+    assert "Nothing is listening" not in err_text
+    assert "Something is listening on 127.0.0.1:8776" in err_text
+    assert "HTTP 401" in err_text
+    assert "EDT_BRIDGE_TOKEN" in err_text
+    assert "secret-proxy-token" not in err_text
+
+
+def test_down_diagnostic_reports_http_code_and_non_bridge_without_holder(monkeypatch):
+    import io
+    import urllib.error
+
+    monkeypatch.setenv("EDT_BRIDGE_PORT", "8777")
+    monkeypatch.setenv("EDT_BRIDGE_PORT_SCAN", "0")
+    monkeypatch.setenv("EDT_BRIDGE_AUTOSTART", "0")
+
+    backend = server.Backend()
+    monkeypatch.setattr(backend, "_listening", lambda port, timeout=None: True)
+    monkeypatch.setattr(backend, "_port_listener", lambda port: None)
+
+    def _raise_404(req, timeout=None):
+        raise urllib.error.HTTPError(
+            "http://127.0.0.1:8777/status", 404, "Not Found", {}, io.BytesIO(b""),
+        )
+
+    monkeypatch.setattr(server.urllib.request, "urlopen", _raise_404)
+    ready, why = backend.ensure(wait=True)
+    assert ready is False
+    assert "Nothing is listening" not in why
+    assert "Something is listening on 127.0.0.1:8777" in why
+    assert "HTTP 404" in why
+    assert "did not answer as the bridge of this workspace" in why
+
+    backend_other = server.Backend()
+    backend_other._other.add(8777)
+    monkeypatch.setattr(backend_other, "status", lambda: None)
+    monkeypatch.setattr(backend_other, "_listening", lambda port, timeout=None: True)
+    monkeypatch.setattr(backend_other, "_port_listener", lambda port: None)
+    ready_other, why_other = backend_other.ensure(wait=True)
+    assert ready_other is False
+    assert "Nothing is listening" not in why_other
+    assert "Something is listening on 127.0.0.1:8777" in why_other
+    assert "did not answer as the bridge of this workspace" in why_other
+
+    # When PID is known and /status returned 401, both the holder and the HTTP 401 hint appear.
+    monkeypatch.setattr(backend, "_port_listener", lambda port: (5150, "nginx"))
+    ready_holder, why_holder = backend.ensure(wait=True)
+    assert ready_holder is False
+    assert "PID 5150 (nginx)" in why_holder
+    assert "HTTP 401" not in why_holder  # backend saw 404 above
+    assert "HTTP 404" in why_holder
+
+
 def test_unavailable_backend_hints_cli_call_syntax_and_busy_port_workarounds(monkeypatch, capsys):
     monkeypatch.setenv("EDT_BRIDGE_PORT", "8770")
     monkeypatch.setenv("EDT_BRIDGE_PORT_SCAN", "0")

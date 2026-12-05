@@ -93,8 +93,8 @@ class _Response:
     def __init__(self, payload):
         self._payload = json.dumps(payload).encode("utf-8")
 
-    def read(self):
-        return self._payload
+    def read(self, size: int = -1):
+        return self._payload if size is None or size < 0 else self._payload[:size]
 
     def __enter__(self):
         return self
@@ -136,6 +136,111 @@ def test_forward_without_a_token_sends_no_authorization(monkeypatch):
     backend.forward({"jsonrpc": "2.0"})
 
     assert "Authorization" not in seen["headers"]
+
+
+def test_status_probes_send_bearer_token_when_configured(monkeypatch):
+    monkeypatch.setenv("EDT_BRIDGE_TOKEN", "guard-token")
+    backend = server.Backend()
+    monkeypatch.setattr(backend, "_listening", lambda _port, timeout=None: True)
+    requests = []
+
+    def _urlopen(request, timeout=None):
+        requests.append(request)
+        return _Response({
+            "name": "edt-bridge",
+            "version": "0.64.1",
+            "workspace": "/work/demo",
+            "openProjects": ["Demo"],
+        })
+
+    monkeypatch.setattr(server.urllib.request, "urlopen", _urlopen)
+
+    status = backend._status_on(8770)
+    snapshot = backend._status_snapshot(8770)
+
+    assert status["openProjects"] == ["Demo"]
+    assert snapshot["state"] == "bridge"
+    assert len(requests) == 2
+    for req in requests:
+        assert isinstance(req, server.urllib.request.Request)
+        assert req.full_url == "http://127.0.0.1:8770/status"
+        assert req.headers["Authorization"] == "Bearer guard-token"
+
+
+def test_status_probes_without_token_send_no_authorization(monkeypatch):
+    backend = server.Backend()
+    monkeypatch.setattr(backend, "_listening", lambda _port, timeout=None: True)
+    seen = []
+
+    def _urlopen(request, timeout=None):
+        seen.append(request)
+        return _Response({
+            "name": "edt-bridge",
+            "version": "0.64.1",
+            "workspace": "/work/demo",
+            "openProjects": ["Demo"],
+        })
+
+    monkeypatch.setattr(server.urllib.request, "urlopen", _urlopen)
+
+    assert backend._status_on(8770)["openProjects"] == ["Demo"]
+    assert backend._status_snapshot(8770)["state"] == "bridge"
+    assert seen == ["http://127.0.0.1:8770/status", "http://127.0.0.1:8770/status"]
+
+
+def test_status_succeeds_through_authenticating_proxy_with_bearer_token(monkeypatch):
+    import http.server
+    import threading
+
+    expected_auth = "Bearer proxy-secret"
+    payload = {
+        "name": "edt-bridge",
+        "version": "0.64.1",
+        "workspace": "/work/demo",
+        "openProjects": ["Demo"],
+    }
+
+    class AuthStatusHandler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            if self.headers.get("Authorization") != expected_auth:
+                self.send_response(401)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            body = json.dumps(payload).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            pass
+
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), AuthStatusHandler)
+    port = httpd.server_address[1]
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        monkeypatch.setenv("EDT_BRIDGE_PORT", str(port))
+        monkeypatch.setenv("EDT_BRIDGE_PORT_SCAN", "0")
+        monkeypatch.setenv("EDT_BRIDGE_AUTOSTART", "0")
+
+        no_token = server.Backend()
+        assert no_token.status() is None
+        assert port in no_token._other
+        assert no_token._other_http[port] == 401
+        assert no_token.status_all([port])[0] == {"port": port, "state": "http_error", "httpStatus": 401}
+
+        monkeypatch.setenv("EDT_BRIDGE_TOKEN", "proxy-secret")
+        with_token = server.Backend()
+        assert with_token.status() == payload
+        assert with_token.is_up() is True
+        assert with_token.status_all([port])[0]["state"] == "bridge"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join()
 
 
 @pytest.mark.parametrize("name,arguments,expected_timeout", [

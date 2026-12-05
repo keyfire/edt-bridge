@@ -426,6 +426,7 @@ class Backend:
         self._active_port = self.port  # the port the live bridge was last found on
         self._confirmed_port = None  # the port whose bridge answered this wrapper, workspace checked
         self._other = set()  # ports whose last answer was not the bridge of this workspace
+        self._other_http: dict[int, int] = {}  # last HTTP error status seen on a port in _other
         self._local = threading.local()  # why the last is_up() of this thread did not take a held port
         self._start_lock = threading.Lock()
         self._starting = False
@@ -543,18 +544,35 @@ class Backend:
             probe.bind(("127.0.0.1", 0))
             return probe.getsockname()[1]
 
+    def _status_request(self, port: int) -> str | urllib.request.Request:
+        url = f"http://127.0.0.1:{port}/status"
+        if self.token:
+            return urllib.request.Request(url, headers={"Authorization": "Bearer " + self.token})
+        return url
+
     def _status_on(self, port: int, timeout: float | None = None) -> dict | None:
         """The /status of the port, or None. A port that answers, but not with the status of a
         bridge, is noted in _other; one that only lets the request run out is not."""
         if not self._listening(port):
+            self._other.discard(port)
+            self._other_http.pop(port, None)
             return None
         try:
             with urllib.request.urlopen(
-                f"http://127.0.0.1:{port}/status", timeout=timeout or STATUS_TIMEOUT
+                self._status_request(port), timeout=timeout or STATUS_TIMEOUT
             ) as resp:
-                return json.loads(resp.read().decode("utf-8"))
-        except (urllib.error.HTTPError, ValueError):
+                data = json.loads(resp.read().decode("utf-8"))
+                self._other_http.pop(port, None)
+                return data
+        except urllib.error.HTTPError as error:
             self._other.add(port)
+            self._other_http[port] = error.code
+            with contextlib.suppress(Exception):
+                error.close()
+            return None
+        except ValueError:
+            self._other.add(port)
+            self._other_http.pop(port, None)
             return None
         except (OSError, http.client.HTTPException):
             return None
@@ -659,7 +677,7 @@ class Backend:
         if not self._listening(port):
             return {**row, "state": "unavailable"}
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/status", timeout=3) as response:
+            with urllib.request.urlopen(self._status_request(port), timeout=3) as response:
                 raw = response.read(1 << 20)
             try:
                 status = json.loads(raw.decode("utf-8"))
@@ -679,7 +697,10 @@ class Backend:
             row.setdefault("bridgeBundleVersion", None)
             return row
         except urllib.error.HTTPError as error:
-            return {**row, "state": "http_error", "httpStatus": error.code}
+            code = error.code
+            with contextlib.suppress(Exception):
+                error.close()
+            return {**row, "state": "http_error", "httpStatus": code}
         except http.client.HTTPException:
             return {**row, "state": "non_http"}
         except (OSError, ValueError):
@@ -695,6 +716,7 @@ class Backend:
                 self._other.add(port)
                 return None
         self._other.discard(port)
+        self._other_http.pop(port, None)
         return status
 
     @staticmethod
@@ -726,17 +748,35 @@ class Backend:
         pid, name = holder
         return f"PID {pid} ({name})" if name else f"PID {pid}"
 
-    def _down_diagnostic(self) -> str:
-        port = self._active_port
-        holder = self._port_listener(port) if (port in self._other or self._listening(port)) else None
+    def _port_down_detail(self, port: int) -> tuple[str, bool]:
+        """Human-readable status of `port` when no bridge answered, plus whether anything is bound."""
+        occupied = port in self._other or self._listening(port)
+        if not occupied:
+            return f"Nothing is listening on 127.0.0.1:{port}", False
+        holder = self._port_listener(port)
+        code = self._other_http.get(port)
         if holder is not None:
             detail = (f"Port 127.0.0.1:{port} is held by {self._format_holder(holder)}, "
                       "which did not answer as the bridge of this workspace")
-            bypass = (". To avoid a held port or GUI EDT workspace, launch an isolated bridge with "
-                      "`--port auto --workspace <scratch>` or use `edt-bridge-mcp validate` / `1cedtcli`")
-        else:
-            detail = f"Nothing is listening on 127.0.0.1:{port}"
-            bypass = ""
+            if code is not None:
+                auth_hint = "; check EDT_BRIDGE_TOKEN" if code in (401, 403) else ""
+                detail += f" (/status returned HTTP {code}{auth_hint})"
+            return detail, True
+        if code in (401, 403):
+            return (f"Something is listening on 127.0.0.1:{port}, "
+                    f"but /status returned HTTP {code} (check EDT_BRIDGE_TOKEN)"), True
+        if code is not None:
+            return (f"Something is listening on 127.0.0.1:{port}, "
+                    f"but /status returned HTTP {code} and did not answer as the bridge of this workspace"), True
+        return (f"Something is listening on 127.0.0.1:{port}, "
+                "but it did not answer as the bridge of this workspace"), True
+
+    def _down_diagnostic(self) -> str:
+        port = self._active_port
+        detail, occupied = self._port_down_detail(port)
+        bypass = (". To avoid a held port or GUI EDT workspace, launch an isolated bridge with "
+                  "`--port auto --workspace <scratch>` or use `edt-bridge-mcp validate` / `1cedtcli`"
+                  if occupied else "")
         return (
             "bridge is not running and autostart is disabled (EDT_BRIDGE_AUTOSTART=0). "
             f"{detail}. {self._diagnostic_commands(port)}{bypass}"
@@ -863,10 +903,8 @@ class Backend:
             why = self._why_not_up()
             if why is None:
                 port = self._active_port
-                holder = self._port_listener(port) if (port in self._other or self._listening(port)) else None
-                detail = (f"Port 127.0.0.1:{port} is held by {self._format_holder(holder)}."
-                          if holder is not None else f"Nothing is listening on 127.0.0.1:{port}.")
-                why = f"no EDT bridge is running. {detail} {self._diagnostic_commands(port)}. " + self.start_hint()
+                detail, _ = self._port_down_detail(port)
+                why = f"no EDT bridge is running. {detail}. {self._diagnostic_commands(port)}. " + self.start_hint()
             raise RuntimeError(why)
         try:
             answer = self.forward({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
