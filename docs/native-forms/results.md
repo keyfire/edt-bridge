@@ -140,7 +140,12 @@ screenshot sets `screenshotMasked` and appears in `result.json` and the Allure a
 MCP tool returns the final masked screenshot as image content. Set `screenshot=false` to skip
 capture. With the filter off, the CLI saves an unmasked screenshot and sets `screenshotMasked`
 to `false`. MCP sends images only with the filter enabled. If capture fails, the report sets
-`screenshotWithheld` and gives the reason in `screenshotError`. In `edt_test_form` with `webClient=true`,
+`screenshotWithheld` and gives the reason in `screenshotError`. Pass `cropToForm=true` in
+`edt_test_form` (or `--crop-to-form` in `test-form`) to crop the screenshot to the active form
+area without the client panels (and without empty Xvfb margins in the desktop client); the default
+keeps the full capture. In the web client, cropping preserves `EDT_BRIDGE_PII` masking and
+recalculates `highlights` frames and their reported bounds relative to the cropped image; the
+report adds `screenshotCropped` and `screenshotCrop`. In `edt_test_form` with `webClient=true`,
 pass `highlights` (item names or `{item, color?, label?, padding?}` objects) to draw non-shifting
 rectangular frames over matched items on the screenshot and return `highlights` (`matched` and `missing`).
 

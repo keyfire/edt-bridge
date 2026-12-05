@@ -152,6 +152,7 @@ def add_arguments(parser):
     parser.add_argument("--user", help=i18n.t("test-form.user"))
     parser.add_argument("--web-client", action="store_true", help=i18n.t("test-form.web-client"))
     parser.add_argument("--interface", choices=INTERFACE_FLAGS, help=i18n.t("test-form.interface"))
+    parser.add_argument("--crop-to-form", action="store_true", help=i18n.t("test-form.crop-to-form"))
     parser.add_argument("--output-dir", required=True, type=Path, help=i18n.t("test-form.output-dir"))
     parser.add_argument("--timeout", type=int, default=120, help=i18n.t("test-form.timeout"))
 
@@ -376,11 +377,16 @@ def _wait_for_client(client, port, deadline):
         time.sleep(min(0.2, _seconds_left(deadline)))
 
 
-def _capture(stack, env, root, output):
+def _capture(stack, env, root, output, crop_to_form=False):
     image = root / "screenshot.png"
     script = Path(__file__).with_name("_x11_capture.py")
     log = root / "screenshot.log"
-    process = _spawn(stack, [sys.executable, "-B", str(script), str(image)], env, log)
+    command = [sys.executable, "-B", str(script), str(image)]
+    meta_file = None
+    if crop_to_form:
+        meta_file = root / "screenshot-meta.json"
+        command.extend(["--crop-to-form", "--meta", str(meta_file)])
+    process = _spawn(stack, command, env, log)
     try:
         _require_exit(process, time.monotonic() + 3, "Could not capture the Xvfb display")
         with image.open("rb") as stream:
@@ -390,7 +396,21 @@ def _capture(stack, env, root, output):
         return {"screenshotError": _log(log) or str(error)}
     destination = output / "screenshot.png"
     shutil.copyfile(image, destination)
-    return {"screenshot": str(destination)}
+    result = {"screenshot": str(destination)}
+    if crop_to_form:
+        meta = {}
+        if meta_file is not None and meta_file.is_file():
+            with contextlib.suppress(OSError, ValueError):
+                loaded = json.loads(meta_file.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    meta = loaded
+        cropped = bool(meta.get("cropped"))
+        result["screenshotCropped"] = cropped
+        if cropped and isinstance(meta.get("crop"), dict):
+            result["screenshotCrop"] = meta["crop"]
+        elif not cropped:
+            result["warnings"] = ["cropToForm: active form area not detected; saved full screenshot"]
+    return result
 
 
 def _interaction(data):
@@ -596,21 +616,29 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
             if client is not None and screenshot_required:
                 timeline.enter("screenshot")
                 try:
+                    crop_to_form = bool(getattr(args, "crop_to_form", False))
                     if page is None:
-                        report.update(_capture(stack, client_env, root, output))
+                        capture = (_capture(stack, client_env, root, output, True) if crop_to_form
+                                   else _capture(stack, client_env, root, output))
+                        capture_warnings = capture.pop("warnings", None)
+                        if capture_warnings:
+                            report.setdefault("warnings", []).extend(capture_warnings)
+                        report.update(capture)
                     else:
                         web_highlights = getattr(args, "web_highlights", None)
-                        if web_highlights is not None:
-                            capture = native_web.capture(
-                                page, output, args._web_filter, deadline,
-                                highlights=web_highlights, title=web_title or _observed_title(report),
-                            )
+                        if web_highlights is not None or crop_to_form:
+                            capture_kwargs = {"title": web_title or _observed_title(report)}
+                            if web_highlights is not None:
+                                capture_kwargs["highlights"] = web_highlights
+                            if crop_to_form:
+                                capture_kwargs["crop_to_form"] = True
+                            capture = native_web.capture(page, output, args._web_filter, deadline, **capture_kwargs)
                         else:
                             capture = native_web.capture(page, output, args._web_filter, deadline)
                         args._web_screenshots.add(capture["screenshot"])
-                        highlight_warnings = capture.pop("warnings", None)
-                        if highlight_warnings:
-                            report.setdefault("warnings", []).extend(highlight_warnings)
+                        capture_warnings = capture.pop("warnings", None)
+                        if capture_warnings:
+                            report.setdefault("warnings", []).extend(capture_warnings)
                         report.update(capture)
                 except (native_web.WebError, OSError) as error:
                     report["screenshotError"] = str(error)

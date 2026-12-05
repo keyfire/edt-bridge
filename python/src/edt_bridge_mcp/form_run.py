@@ -55,7 +55,10 @@ DESCRIPTOR = {
         "x,y wxh | flags, e.g. clipped for cut text, cut or offscreen for an item out of the window, "
         "current for the open page), the rows of form tables, the panel messages and the names of hidden "
         "items. With EDT_BRIDGE_PII its values pass the filter and the answer adds a masked screenshot; "
-        "screenshot=false leaves the image out. highlights draws non-shifting rectangular frames around named "
+        "screenshot=false leaves the image out. cropToForm=true crops the screenshot to the active form area "
+        "without client panels (and without empty Xvfb margins in the desktop client), keeping EDT_BRIDGE_PII "
+        "masking and recalculating highlights bounds relative to the cropped image (default false). "
+        "highlights draws non-shifting rectangular frames around named "
         "items on the web client screenshot and returns matched bounds and missing items. In that mode use "
         "path and button or steps for an external file, or navigationLink and steps for a stored document or "
         "catalog item. Pass interface (taxi or v85) to request Taxi or Version 8.5 instead of the "
@@ -86,7 +89,10 @@ DESCRIPTOR = {
         "x,y wxh | flags, например clipped для обрезанного текста, cut или offscreen для элемента за "
         "краем окна, current для открытой страницы), строки таблиц формы, сообщения панели и имена "
         "скрытых элементов. При EDT_BRIDGE_PII значения проходят фильтр, а ответ добавляет снимок с "
-        "маской; screenshot=false убирает изображение. Параметр highlights в режиме веб-клиента рисует "
+        "маской; screenshot=false убирает изображение. Параметр cropToForm=true обрезает снимок до области "
+        "активной формы без панелей клиента (и без пустых полей Xvfb в тонком клиенте), сохраняя маскирование "
+        "EDT_BRIDGE_PII и пересчитывая координаты highlights относительно обрезанного кадра (по умолчанию false). "
+        "Параметр highlights в режиме веб-клиента рисует "
         "прямоугольные рамки вокруг указанных элементов формы на снимке и возвращает координаты и список "
         "ненайденных элементов. Для внешнего файла укажите path и button или "
         "steps. Для существующего документа или элемента справочника укажите navigationLink и steps. "
@@ -107,6 +113,10 @@ DESCRIPTOR = {
             "screenshot": {"type": "boolean",
                            "description": "With webClient: return the masked screenshot as an image (default "
                                           "true). Pass false for a model without vision"},
+            "cropToForm": {"type": "boolean",
+                           "description": "Crop the screenshot to the active form area without client chrome "
+                                          "and Xvfb margins (default false). Keeps EDT_BRIDGE_PII masking and "
+                                          "recalculates highlights coordinates relative to the cropped frame"},
             "highlights": form_highlights.schema(
                 "With webClient=true and screenshot enabled: highlight form elements on the screenshot with "
                 "non-shifting rectangular frames. Each entry is an item name (\"ItemName\") or an object "
@@ -183,6 +193,7 @@ _ANSWER_KEYS = ("ok", "status", "error", "stage", "step", "assertions", "reads",
                 "observedTitles", "defaultForm", "scenarios", "summary", "piiFilter", "clientType",
                 "interfaceRequested",
                 "webForm", "webFormError", "answeredWindows", "screenshotMasked", "screenshotWithheld",
+                "screenshotCropped", "screenshotCrop",
                 "screenshotData", "highlights", "warnings")
 
 
@@ -272,6 +283,12 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
         return _refusal("invalid_input", "timeoutSeconds must be an integer")
     if not 60 <= timeout <= 900:
         return _refusal("invalid_input", "timeoutSeconds must be between 60 and 900")
+    raw_crop = arguments.get("cropToForm")
+    if raw_crop is not None and not isinstance(raw_crop, bool):
+        return _refusal("invalid_input", "cropToForm must be a boolean")
+    crop_to_form = raw_crop is True
+    if crop_to_form and web_client and arguments.get("screenshot") is False:
+        return _refusal("invalid_input", "cropToForm requires screenshot (do not pass screenshot=false)")
     try:
         highlight_specs = form_highlights.normalize(arguments.get("highlights"))
     except form_highlights.HighlightError as error:
@@ -307,7 +324,8 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
             expect_message=arguments.get("expectMessage"), user=environ.get(ENV_USER),
             output_dir=root / "output", timeout=timeout, _on_stage=on_stage,
             web_screenshot=arguments.get("screenshot") is not False,
-            web_highlights=highlight_specs)
+            web_highlights=highlight_specs,
+            crop_to_form=crop_to_form)
         report = runner(args)
         if (web_client and arguments.get("screenshot") is not False and report.get("screenshotMasked") is True
                 and isinstance(report.get("screenshot"), str)):

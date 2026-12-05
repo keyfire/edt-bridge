@@ -876,10 +876,79 @@ def read_form(page, flt, title, *, sheets=(), table_columns=None, panel_messages
     return form_text(raw, flt, sheets=sheets, table_columns=table_columns, clips=clips)
 
 
+_FORM_CROP_BOX = r"""
+({title: wanted}) => {
+""" + _TARGET_HELPERS_JS + r"""
+    const found = findTarget(wanted);
+    if (!found) return null;
+    const {target} = found;
+    const clampRect = (left, top, right, bottom) => {
+        const l = Math.max(0, Math.floor(left));
+        const t = Math.max(0, Math.floor(top));
+        const r = Math.min(innerWidth, Math.ceil(right));
+        const b = Math.min(innerHeight, Math.ceil(bottom));
+        if (r <= l || b <= t) return null;
+        return {x: l, y: t, width: r - l, height: b - t};
+    };
+    const isShellContainer = node => {
+        if (!node || node === document.body || node === document.documentElement) return true;
+        if (node.classList.contains("surfaceBlack")) return true;
+        return Boolean(node.querySelector(
+            "#themesCell, #captionbar, #openedCell, #sidebar, #sidebarCell, #openbar, #openbarCell, #toolbar, #toolbarCell"
+        ));
+    };
+    const groupRect = target.group.getBoundingClientRect();
+    const formContent = target.group.closest("[id$=formContent]");
+    const candidates = [];
+    const workItem = target.group.closest(
+        "[id^=workAreaItem_]:not([id$=formContent]), "
+        + "[id^=workAreaDialog_]:not([id$=_div]):not([id$=formContent]), #mainWorkArea"
+    );
+    if (workItem) candidates.push(workItem);
+    if (formContent) {
+        if (formContent.parentElement) candidates.push(formContent.parentElement);
+        candidates.push(formContent);
+    }
+    if (target.floating && !target.floating.classList.contains("surfaceBlack")) {
+        candidates.push(target.floating);
+    }
+    if (target.group.parentElement) candidates.push(target.group.parentElement);
+    candidates.push(target.group);
+    for (const node of candidates) {
+        if (!node || !shown(node) || isShellContainer(node)) continue;
+        const rect = node.getBoundingClientRect();
+        if (rect.width >= Math.max(1, groupRect.width - 2) && rect.height >= Math.max(1, groupRect.height - 2)) {
+            return clampRect(rect.left, rect.top, rect.right, rect.bottom);
+        }
+    }
+    // Fallback when a wrapper collapses because its children are absolutely positioned.
+    let left = groupRect.left, top = groupRect.top, right = groupRect.right, bottom = groupRect.bottom;
+    const scope = (formContent && formContent.parentElement && !isShellContainer(formContent.parentElement))
+        ? formContent.parentElement : target.group.parentElement;
+    if (scope && !isShellContainer(scope)) {
+        for (const part of scope.querySelectorAll(
+            "[id$=headerTopLine], [id$=headerTopLine_title], [id$=navigatorArea], "
+            + "[id$=topCommandBarArea], [id$=messageCell]"
+        )) {
+            if (!shown(part)) continue;
+            const pr = part.getBoundingClientRect();
+            if (pr.width > 0 && pr.height > 0) {
+                left = Math.min(left, pr.left);
+                top = Math.min(top, pr.top);
+                right = Math.max(right, pr.right);
+                bottom = Math.max(bottom, pr.bottom);
+            }
+        }
+    }
+    return clampRect(left, top, right, bottom);
+}
+"""
+
+
 _HIGHLIGHT_OVERLAY_ID = "edt-bridge-highlights-overlay"
 _REMOVE_HIGHLIGHTS = f'() => {{ const el = document.getElementById("{_HIGHLIGHT_OVERLAY_ID}"); if (el) el.remove(); }}'
 _HIGHLIGHT_WEB = r"""
-({specs, title: wanted}) => {
+({specs, title: wanted, clip = null}) => {
 """ + _TARGET_HELPERS_JS + form_highlights.OVERLAY_HELPER_JS + r"""
     const old = document.getElementById("edt-bridge-highlights-overlay");
     if (old) old.remove();
@@ -929,9 +998,16 @@ _HIGHLIGHT_WEB = r"""
         }
         return {box: null, onOtherPage: false};
     };
+    const clipX = clip ? clip.x : 0;
+    const clipY = clip ? clip.y : 0;
+    const clipW = clip ? clip.width : innerWidth;
+    const clipH = clip ? clip.height : innerHeight;
     const container = document.createElement("div");
     container.id = "edt-bridge-highlights-overlay";
-    container.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483647;";
+    container.style.cssText = (
+        `position:fixed;left:${clipX}px;top:${clipY}px;width:${clipW}px;height:${clipH}px;`
+        + "overflow:hidden;pointer-events:none;z-index:2147483647;"
+    );
     document.body.appendChild(container);
     const matched = [], missing = [], otherPage = [];
     for (const spec of specs) {
@@ -943,13 +1019,17 @@ _HIGHLIGHT_WEB = r"""
         }
         const rect = resolved.box.getBoundingClientRect();
         const pad = spec.padding ?? 4;
-        const left = Math.max(0, rect.left - pad);
-        const top = Math.max(0, rect.top - pad);
-        const right = Math.min(innerWidth, rect.right + pad);
-        const bottom = Math.min(innerHeight, rect.bottom + pad);
+        const left = Math.max(clipX, rect.left - pad);
+        const top = Math.max(clipY, rect.top - pad);
+        const right = Math.min(clipX + clipW, rect.right + pad);
+        const bottom = Math.min(clipY + clipH, rect.bottom + pad);
+        if (right <= left || bottom <= top) {
+            missing.push(spec.item);
+            continue;
+        }
         const bounds = {
-            x: Math.round(left),
-            y: Math.round(top),
+            x: Math.round(left - clipX),
+            y: Math.round(top - clipY),
             width: Math.max(1, Math.round(right - left)),
             height: Math.max(1, Math.round(bottom - top)),
         };
@@ -961,14 +1041,42 @@ _HIGHLIGHT_WEB = r"""
 """
 
 
-def capture(page, output, flt, deadline, *, highlights=None, title=""):
-    """Save the Chromium capture: with the field masks applied when the personal data filter is on."""
+def _normalize_clip(raw):
+    if not isinstance(raw, dict):
+        return None
+    try:
+        x = int(raw["x"])
+        y = int(raw["y"])
+        width = int(raw["width"])
+        height = int(raw["height"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if x < 0 or y < 0 or width < 1 or height < 1:
+        return None
+    return {"x": x, "y": y, "width": width, "height": height}
+
+
+def capture(page, output, flt, deadline, *, highlights=None, title="", crop_to_form=False):
+    """Save the Chromium capture: with the field masks applied when the personal data filter is on.
+
+    When ``crop_to_form`` is true, clips the capture to the active form container in the DOM while
+    preserving ``EDT_BRIDGE_PII`` masking and recalculating ``highlights`` frames and reported
+    bounds relative to the cropped frame.
+    """
     from playwright.sync_api import Error
 
     highlight_raw = None
+    clip = None
+    warnings = []
     try:
         _freeze(page)
         options = {"animations": "disabled", "caret": "hide", "timeout": _milliseconds(deadline)}
+        if crop_to_form:
+            clip = _normalize_clip(page.evaluate(_FORM_CROP_BOX, {"title": title or ""}))
+            if clip is not None:
+                options["clip"] = clip
+            else:
+                warnings.append("cropToForm: active form container not found in DOM; saved full screenshot")
         if flt.active:
             rows = page.evaluate(_SNAPSHOT, _TAG)
             if not rows:
@@ -976,7 +1084,10 @@ def capture(page, output, flt, deadline, *, highlights=None, title=""):
             masked = [page.locator(f'[{_TAG}~="{index}"]') for index in mask_indexes(rows, flt)]
             options.update(mask=masked, mask_color="#202020", style=_MASK_STYLE)
         if highlights is not None:
-            highlight_raw = page.evaluate(_HIGHLIGHT_WEB, {"specs": highlights, "title": title or ""})
+            payload = {"specs": highlights, "title": title or ""}
+            if clip is not None:
+                payload["clip"] = clip
+            highlight_raw = page.evaluate(_HIGHLIGHT_WEB, payload)
         try:
             png = page.screenshot(**options)
         finally:
@@ -990,9 +1101,14 @@ def capture(page, output, flt, deadline, *, highlights=None, title=""):
     destination = output / "screenshot.png"
     destination.write_bytes(png)
     result = {"screenshot": str(destination), "screenshotMasked": flt.active}
+    if crop_to_form:
+        result["screenshotCropped"] = clip is not None
+        if clip is not None:
+            result["screenshotCrop"] = clip
     if highlights is not None:
-        summary, warnings = form_highlights.summarize(highlight_raw)
+        summary, highlight_warnings = form_highlights.summarize(highlight_raw)
         result["highlights"] = summary
-        if warnings:
-            result["warnings"] = warnings
+        warnings.extend(highlight_warnings)
+    if warnings:
+        result["warnings"] = warnings
     return result

@@ -105,6 +105,10 @@ MESSAGES = {
         "ru": "вариант интерфейса клиента: taxi (Такси) или v85 (Версия 8.5); без флага используется настройка конфигурации",
         "en": "client interface mode: taxi (Taxi) or v85 (Version 8.5); omit to use the configuration default",
     },
+    "test-form.crop-to-form": {
+        "ru": "обрезать снимок до области активной формы без панелей клиента и пустых полей Xvfb",
+        "en": "crop the screenshot to the active form area without client panels and empty Xvfb margins",
+    },
     "test-form.output-dir": {
         "ru": "новый каталог для отчета JSON и снимка PNG; недостающие родительские каталоги создаются",
         "en": "new directory for the JSON report and PNG screenshot; missing parent directories are created",
