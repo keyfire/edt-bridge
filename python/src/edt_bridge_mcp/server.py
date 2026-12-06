@@ -1300,7 +1300,7 @@ class Backend:
             _, jar = installed
             if problem := _unreadable_jar(jar):
                 return False, problem
-            update.purge_stale_jars(dropins, keep=jar, keep_newer=True)
+            update.purge_stale_jars(dropins, emit=log, keep=jar, keep_newer=True)
             return True, "jar present"
         log("plugin jar is missing in dropins – delivering the latest release jar")
         notes: list[str] = []

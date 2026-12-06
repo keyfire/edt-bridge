@@ -361,12 +361,12 @@ def running_bridge_version() -> str | None:
     return (status or {}).get("version")
 
 
-def has_jar(dropins: Path | None) -> bool:
+def has_jar(dropins: Path | None, emit=log) -> bool:
     """Whether an edt-bridge plugin jar is present. Also collapses dropins to a single newest jar,
     so a stale copy next to the current one never gets loaded by mistake."""
     if not dropins:
         return False
-    purge_stale_jars(dropins)
+    purge_stale_jars(dropins, emit=emit)
     return any(dropins.glob(JAR_PREFIX + "*.jar"))
 
 

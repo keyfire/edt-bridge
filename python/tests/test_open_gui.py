@@ -8,12 +8,14 @@ whose whole job is to end one. And the tool has to be served by the WRAPPER: a t
 EDT cannot report on the EDT it just stopped.
 """
 import argparse
+import json
 import os
 import subprocess
+from pathlib import Path
 
 import pytest
 
-from edt_bridge_mcp import cli, server
+from edt_bridge_mcp import cli, server, update
 
 
 @pytest.fixture(autouse=True)
@@ -445,3 +447,93 @@ def test_a_silent_port_with_no_session_is_nothing_to_do(capsys):
     backend = _Silent([])
     assert cli._shutdown(backend, cli._parse("shutdown", [])) == 0
     assert "nothing to shut down" in capsys.readouterr().out
+
+
+def test_ensure_plugin_jar_purges_stale_jars_to_stderr_not_stdout(tmp_path, capsys):
+    """Purging an older jar during _ensure_plugin_jar must log to stderr, never stdout."""
+    dropins = tmp_path / "dropins"
+    dropins.mkdir()
+    stale = dropins / f"{update.JAR_PREFIX}0.65.0.202612051455.jar"
+    current = dropins / f"{update.JAR_PREFIX}0.65.1.202612062033.jar"
+    stale.write_bytes(b"old")
+    current.write_bytes(b"new")
+
+    ok, message = server.Backend()._ensure_plugin_jar(tmp_path)
+    captured = capsys.readouterr()
+
+    assert (ok, message) == (True, "jar present")
+    assert not stale.exists()
+    assert current.exists()
+    assert captured.out == ""
+    assert "[edt-bridge-mcp]" in captured.err
+    assert "purged 1 stale jar(s)" in captured.err
+
+
+def test_ensure_plugin_jar_routes_locked_stale_jar_warning_to_stderr(tmp_path, monkeypatch, capsys):
+    dropins = tmp_path / "dropins"
+    dropins.mkdir()
+    stale = dropins / f"{update.JAR_PREFIX}0.65.0.202612051455.jar"
+    current = dropins / f"{update.JAR_PREFIX}0.65.1.202612062033.jar"
+    stale.write_bytes(b"old")
+    current.write_bytes(b"new")
+
+    real_unlink = Path.unlink
+
+    def blocked_unlink(self, *args, **kwargs):
+        if self == stale:
+            raise PermissionError("locked")
+        return real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", blocked_unlink)
+
+    ok, message = server.Backend()._ensure_plugin_jar(tmp_path)
+    captured = capsys.readouterr()
+
+    assert (ok, message) == (True, "jar present")
+    assert stale.exists() and current.exists()
+    assert captured.out == ""
+    assert "stale jar is locked" in captured.err
+
+
+def test_mcp_open_gui_with_stale_jar_keeps_stdout_valid_jsonrpc(tmp_path, monkeypatch, capsys):
+    """MCP stdout must carry only JSON-RPC frames even when launch_gui cleans stale jars."""
+    edt_dir = tmp_path / "edt"
+    dropins = edt_dir / "dropins"
+    dropins.mkdir(parents=True)
+    (edt_dir / server.GUI_IMAGE).write_bytes(b"")
+    stale = dropins / f"{update.JAR_PREFIX}0.65.0.202612051455.jar"
+    current = dropins / f"{update.JAR_PREFIX}0.65.1.202612062033.jar"
+    stale.write_bytes(b"old")
+    current.write_bytes(b"new")
+
+    backend = server.Backend()
+    backend.edt_dir = str(edt_dir)
+    launched = []
+
+    monkeypatch.setattr(backend, "gui_pids", lambda: [4242] if launched else [])
+    monkeypatch.setattr(backend, "headless_pids", lambda: [])
+    monkeypatch.setattr(backend, "status", lambda: None)
+    monkeypatch.setattr(backend, "_keepalive_pids", lambda: [])
+    monkeypatch.setattr(backend, "raise_gui_window", lambda wait=0: True)
+    monkeypatch.setattr(update, "with_edt_java", lambda env, _dir: env)
+    monkeypatch.setattr(server.subprocess, "Popen", lambda *a, **k: launched.append(a))
+
+    stdio = server.StdioServer(backend)
+    monkeypatch.setattr(stdio, "_announce_when_ready", lambda: None)
+    stdio.handle({
+        "jsonrpc": "2.0",
+        "id": 11,
+        "method": "tools/call",
+        "params": {"name": "edt_open_gui", "arguments": {"force": True, "timeoutSeconds": 30}},
+    })
+    captured = capsys.readouterr()
+
+    lines = [line for line in captured.out.splitlines() if line]
+    assert lines, "expected JSON-RPC output on stdout"
+    frames = [json.loads(line) for line in lines]
+    response = next(frame for frame in frames if frame.get("id") == 11)
+    assert not response["result"].get("isError")
+    assert "the GUI EDT is up and in front" in response["result"]["content"][0]["text"]
+    assert not stale.exists()
+    assert current.exists()
+    assert "purged 1 stale jar(s)" in captured.err
