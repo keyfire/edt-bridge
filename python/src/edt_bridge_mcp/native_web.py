@@ -94,12 +94,16 @@ _TARGET_HELPERS_JS = r"""
         const style = getComputedStyle(node);
         return style.display !== "none" && style.visibility === "visible" && node.getClientRects().length > 0;
     };
+    const isSystemTitle = text => /^(?:первый запуск|добро пожаловать|блокировка работы|информационная база|начальная страница|first start|welcome)(?:$|[\s:!.,()\-\u2013\u2014])/i.test(clean(text));
     const windowTitle = node => {
-        for (let scope = node; scope; scope = scope.parentElement) {
-            const caption = scope.querySelector("[id$=headerTopLine_title]");
-            if (caption) {
-                return caption.getAttribute("title") || caption.parentElement.dataset.title || caption.innerText;
+        const stopAt = node.closest("[id^=ps][id$=win], [id^=workAreaItem_]:not([id$=formContent]), [id^=workAreaDialog_]:not([id$=_div]):not([id$=formContent])");
+        for (let scope = node; scope && scope !== document.body && scope !== document.documentElement; scope = scope.parentElement) {
+            const caption = scope.querySelector("[id$=headerTopLine_title], [id$=captionText]");
+            if (caption && shown(caption)) {
+                const text = caption.getAttribute("title") || (caption.parentElement && caption.parentElement.dataset ? caption.parentElement.dataset.title : "") || caption.innerText;
+                if (clean(text)) return text;
             }
+            if (scope === stopAt) break;
         }
         return "";
     };
@@ -113,8 +117,27 @@ _TARGET_HELPERS_JS = r"""
         if (!forms.length) return null;
         // The title of a modified object ends with an asterisk that the test manager does not report.
         const normal = text => clean(text).replace(/\s*\*$/, "").toLowerCase();
-        const named = forms.filter(form => wanted && normal(form.title) === normal(wanted));
-        const target = named.length === 1 ? named[0] : [...forms].sort((a, b) => b.z - a.z)[0];
+        const wantedNorm = normal(wanted);
+        let named = wantedNorm ? forms.filter(form => normal(form.title) === wantedNorm) : [];
+        if (named.length === 0 && wantedNorm.length >= 3) {
+            named = forms.filter(form => {
+                const ft = normal(form.title);
+                return ft.length >= 3 && !isSystemTitle(ft) && (wantedNorm.includes(ft) || ft.includes(wantedNorm));
+            });
+        }
+        const rank = form => [
+            isSystemTitle(form.title) ? 0 : 1,
+            form.floating ? 1 : 0,
+            form.z,
+        ];
+        const sorted = [...forms].sort((a, b) => {
+            const ra = rank(a), rb = rank(b);
+            for (let i = 0; i < ra.length; i++) {
+                if (rb[i] !== ra[i]) return rb[i] - ra[i];
+            }
+            return 0;
+        });
+        const target = named.length === 1 ? named[0] : sorted[0];
         return {target, forms, matchedTitle: named.length === 1};
     };
     // The parts of one item: form3_Number is the item, form3_Number_div its frame, form3_Number_i0 its input,
@@ -610,6 +633,34 @@ def _find_start_answer(page):
     return None
 
 
+def _dismiss_bsp_copy_banner(page, deadline, failure):
+    """Dismiss a non-modal BSP 'infobase moved / copy' form on Version 8.5 start workspace if visible."""
+    button = _find_start_answer(page)
+    if button is None:
+        return []
+    first = getattr(button, "first", button)
+    try:
+        vis = getattr(first, "is_visible", None)
+        if callable(vis) and not vis():
+            return []
+        first.click(timeout=min(3_000, _milliseconds(deadline)))
+        wait_for_browser(page, 0.4, failure)
+        for cont in ("Продолжить", "Continue"):
+            cont_loc = page.get_by_title(cont, exact=True)
+            if not cont_loc.count() and callable(getattr(page, "get_by_text", None)):
+                cont_loc = page.get_by_text(cont, exact=True)
+            if cont_loc.count():
+                cont_btn = getattr(cont_loc, "first", cont_loc)
+                cvis = getattr(cont_btn, "is_visible", None)
+                if not callable(cvis) or cvis():
+                    cont_btn.click(timeout=min(3_000, _milliseconds(deadline)))
+                    wait_for_browser(page, 0.4, failure)
+                    break
+        return ["Это копия информационной базы"]
+    except failure:
+        return []
+
+
 def _answer_start_windows(page, deadline, failure):
     """Answer the windows over the main window; the titles of those answered.
 
@@ -635,6 +686,8 @@ def _answer_start_windows(page, deadline, failure):
         else:
             waited += 1
         wait_for_browser(page, 1, failure)
+    if not answered:
+        answered.extend(_dismiss_bsp_copy_banner(page, deadline, failure))
     return answered
 
 
@@ -913,7 +966,8 @@ _FORM_CROP_BOX = r"""
 """ + _TARGET_HELPERS_JS + r"""
     const found = findTarget(wanted);
     if (!found) return null;
-    const {target} = found;
+    const {target, matchedTitle} = found;
+    if (!matchedTitle && isSystemTitle(target.title)) return null;
     const clampRect = (left, top, right, bottom) => {
         const l = Math.max(0, Math.floor(left));
         const t = Math.max(0, Math.floor(top));
@@ -932,6 +986,20 @@ _FORM_CROP_BOX = r"""
     const groupRect = target.group.getBoundingClientRect();
     const formContent = target.group.closest("[id$=formContent]");
     const candidates = [];
+    if (target.floating && target.floating.classList.contains("surfaceBlack")) {
+        // Version 8.5 modal dialog card lives inside the full-screen .surfaceBlack backdrop.
+        const backdropRect = target.floating.getBoundingClientRect();
+        let card = null;
+        for (let cur = target.group; cur && cur !== target.floating; cur = cur.parentElement) {
+            if (!shown(cur) || isShellContainer(cur)) continue;
+            const r = cur.getBoundingClientRect();
+            const smallerThanBackdrop = (r.width < backdropRect.width - 8) || (r.height < backdropRect.height - 8);
+            if (smallerThanBackdrop && r.width >= Math.max(1, groupRect.width - 2) && r.height >= Math.max(1, groupRect.height - 2)) {
+                card = cur;
+            }
+        }
+        if (card) candidates.push(card);
+    }
     const workItem = target.group.closest(
         "[id^=workAreaItem_]:not([id$=formContent]), "
         + "[id^=workAreaDialog_]:not([id$=_div]):not([id$=formContent]), #mainWorkArea"

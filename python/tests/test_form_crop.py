@@ -414,3 +414,67 @@ def test_native_form_capture_passes_crop_flag_and_reads_metadata(tmp_path, monke
     assert "--crop-to-form" in seen_commands[-1]
     assert cropped["screenshotCropped"] is True
     assert cropped["screenshotCrop"] == {"x": 248, "y": 40, "width": 980, "height": 740}
+
+
+def test_web_crop_skips_first_start_and_crops_modal_card_inside_surface_black(tmp_path):
+    playwright_mod = pytest.importorskip("playwright.sync_api")
+    with playwright_mod.sync_playwright() as playwright:
+        browser = _chromium_page(playwright)
+        if browser is None:
+            pytest.skip("no Chromium for Playwright")
+        try:
+            page = browser.new_page(viewport={"width": 1280, "height": 900})
+            # 1. Version 8.5: "Первый запуск" in background + modal dialog "Сапер" inside ps1_win.surfaceBlack.
+            page.set_content("""
+                <style>
+                    body { margin: 0; }
+                    #workAreaItem_0 { position: fixed; left: 160px; top: 60px; width: 1050px; height: 820px; background: #00b400; }
+                    #ps1_win { position: fixed; inset: 0; z-index: 200; background: rgba(0, 0, 0, 0.5); }
+                    #ps1_card { position: fixed; left: 320px; top: 140px; width: 640px; height: 520px; background: #fff; }
+                </style>
+                <div id="workAreaItem_0">
+                    <div id="workAreaItem_0headerTopLine"><span id="workAreaItem_0headerTopLine_title">Первый запуск</span></div>
+                    <div id="workAreaItem_0formContent">
+                        <div id="form1_mainGroup" style="height: 400px;">BSP Moved Dialog</div>
+                    </div>
+                </div>
+                <div id="ps1_win" class="surfaceBlack">
+                    <div id="ps1_card">
+                        <div id="ps1_head"><span id="ps1_captionText">Сапер</span></div>
+                        <div id="ps1_formContent">
+                            <div id="form2_mainGroup" style="height: 360px;">
+                                <div id="form2_Btn" class="field" style="width: 120px; height: 30px;"><input id="form2_Btn_i0" value="10"></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            """)
+            modal_dir = tmp_path / "modal-over-bsp"
+            modal_dir.mkdir()
+            res = native_web.capture(
+                page, modal_dir, pii.Filter(), time.monotonic() + 30,
+                title="Сапер - игра Minesweeper", crop_to_form=True,
+            )
+            assert res["screenshotCropped"] is True
+            assert res["screenshotCrop"] == {"x": 320, "y": 140, "width": 640, "height": 520}
+            png = (modal_dir / "screenshot.png").read_bytes()
+            assert _png_size(png) == (640, 520)
+            assert _count_near_color(png, (0, 180, 0)) == 0
+
+            # 2. Only "Первый запуск" is open while looking for "Сапер": must NOT claim cropped!
+            page.set_content("""
+                <div id="workAreaItem_0" style="position:fixed;left:160px;top:60px;width:1050px;height:820px;background:#fff;">
+                    <div id="workAreaItem_0headerTopLine"><span id="workAreaItem_0headerTopLine_title">Первый запуск</span></div>
+                    <div id="workAreaItem_0formContent"><div id="form1_mainGroup" style="height:400px;">BSP</div></div>
+                </div>
+            """)
+            sys_dir = tmp_path / "only-first-start"
+            sys_dir.mkdir()
+            res2 = native_web.capture(
+                page, sys_dir, pii.Filter(), time.monotonic() + 30,
+                title="Сапер", crop_to_form=True,
+            )
+            assert res2["screenshotCropped"] is False
+            assert any("cropToForm" in w for w in res2.get("warnings", []))
+        finally:
+            browser.close()

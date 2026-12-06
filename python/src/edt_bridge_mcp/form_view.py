@@ -120,6 +120,7 @@ FONT_STACK = "Almarai, Roboto, sans-serif"
 FONT_STACK_MEDIUM = 'Almarai, "Roboto Medium", sans-serif'
 TAXI_FONT_STACK = "Almarai, Arial, sans-serif"
 V85_DIALOG_BOUNDS = 1380, 818
+MAX_RENDER_ROW_HEIGHT = 25
 
 CSS = """
 * { box-sizing: border-box; }
@@ -860,6 +861,10 @@ class FormHtml:
             geometry.extend((f"width:min({max_width}px, calc(100vw - 36px)); min-width:0;",
                              f"height:min({max_height}px, calc(100vh - 36px));"))
             size_class = " bounded-window"
+        elif self.window_width is None and not geometry:
+            # Cap auto-sized forms to viewport width so wide multi-column tables scroll inside .tbox
+            # instead of inflating the PNG to 10 000+ pixels.
+            geometry.append("max-width:min(1600px, calc(100vw - 36px));")
         if geometry:
             css += f'\n.win {{ {" ".join(geometry)} }}'
         sprite = (self.assets.sprite if self.v85 or not self.assets.taxi_sprite else self.assets.taxi_sprite) or ""
@@ -1539,7 +1544,7 @@ class FormHtml:
         value = self.value_of(n)
         tags = self.tags(value) if not n.get("passwordMode") else None
         text = "" if value is None or tags is not None else str(value)
-        lines = max(1, int(n.get("height") or 1))
+        lines = min(max(1, int(n.get("height") or 1)), MAX_RENDER_ROW_HEIGHT)
         classes = ["inp"]
         if n.get("readOnly") or n.get("groupReadOnly"):
             classes.append("ro")
@@ -2103,7 +2108,12 @@ class FormHtml:
                 tags = self.tags(value)
                 cells.append(f'<td class="{cls}{link}">{prefix}{tags if tags is not None else esc(value)}</td>')
             body.append(f'<tr class="{tr_class}">{"".join(cells)}</tr>')
-        minimum = max(int(n.get("height") or 3), 1)
+        raw_min = max(int(n.get("height") or 3), 1)
+        minimum = min(raw_min, MAX_RENDER_ROW_HEIGHT)
+        if raw_min > MAX_RENDER_ROW_HEIGHT:
+            self.warnings.append(
+                f"table {item_name(n)}: height={raw_min} rows capped to {MAX_RENDER_ROW_HEIGHT} rows in render"
+            )
         filler = ""
         if len(rows) < minimum:
             filler = (f'<tr class="fill"><td colspan="{len(columns) + (1 if checks else 0)}" '

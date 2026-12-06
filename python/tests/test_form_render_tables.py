@@ -143,3 +143,17 @@ def test_taxi_table_cell_keeps_issuer_chips():
 
     cells = html.split('<tbody>', 1)[1].split('</tbody>', 1)[0]
     assert '>Example &lt;issuer&gt;</span>' in cells and '+1' in cells
+
+
+def test_huge_table_height_is_capped_with_warning_and_auto_width_bounded():
+    cols = [column(f"C{i}", f"C{i}", width=10) for i in range(1, 21)]
+    grid = {"_c": "HippoLayTable", "name": "Grid", "width": 40, "rowsSelectionMode": "SingleRow",
+            "height": 480, "stretchableMode": "Any", "children": cols}
+    table_group = {"_c": "HippoLayLogicGroup", "role": "TableGroupRole", "children": [grid]}
+    rich = {"_c": "HippoLayFormRichElement", "name": "Grid#richGroup", "children": [table_group]}
+    view = {"lay": {"_c": "HippoLayForm", "children": [rich]}}
+    rendered = form_view.build(view, interface="v85", theme="light")
+    assert "calc(480 * var(--row-h))" not in rendered.html
+    assert f"calc({form_view.MAX_RENDER_ROW_HEIGHT} * var(--row-h))" in rendered.html
+    assert any("capped to" in w for w in rendered.warnings)
+    assert "max-width:min(1600px, calc(100vw - 36px));" in rendered.html
