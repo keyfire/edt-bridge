@@ -460,7 +460,8 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
             if getattr(args, "_web_filter", None):
                 report.update(stage="web_publication", clientType="web")
                 client, page, client_id, answered = native_web.start(
-                    stack, args._web_paths, Path(enterprise[0]).parent, args.navigation_link, external, args.user,
+                    stack, args._web_paths, Path(enterprise[0]).parent, args.navigation_link,
+                    launch_external or external, args.user,
                     args._web_language, deadline, _spawn, _free_port, _owns_listener, interface=interface)
                 if answered:
                     # Windows of the configuration over the main window that the bridge answered before File - Open.
@@ -602,8 +603,9 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
                 try:
                     # The form the test manager found, by its window title; the window in front without it.
                     columns = {item["name"]: item["columns"] for item in web_observations.get("tables", [])}
+                    target_title = web_title or _observed_title(report)
                     web_form = report["webForm"] = native_web.read_form(
-                        page, args._web_filter, web_title or _observed_title(report),
+                        page, args._web_filter, target_title,
                         sheets=web_observations.get("spreadsheets", ()), table_columns=columns,
                         panel_messages=web_observations.get("panelMessages", ()),
                         panel_truncated=web_observations.get("panelTruncated", False))
@@ -611,6 +613,20 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
                         web_form["spreadsheetsTruncated"] = True
                     if layout_error:
                         web_form["spreadsheetsError"] = "The test manager could not read spreadsheets or column names."
+                    if web_form.get("targetMatched") is False or (not target_title and not report.get("ok")):
+                        web_form["targetMatched"] = False
+                        shown_title = web_form.get("title") or ""
+                        if not target_title:
+                            note = (f"webForm: target form {args.form} did not open; "
+                                    f"showing client window {shown_title!r}" if shown_title
+                                    else f"webForm: target form {args.form} did not open; showing front client window")
+                        else:
+                            safe_target = args._web_filter.text(target_title)
+                            note = (f"webForm: target form {safe_target!r} not matched in DOM; "
+                                    f"showing client window {shown_title!r}" if shown_title
+                                    else f"webForm: target form {safe_target!r} not matched in DOM; "
+                                         "showing front client window")
+                        report.setdefault("warnings", []).append(note)
                 except native_web.WebError as error:
                     report["webFormError"] = str(error)
             if client is not None and screenshot_required:
@@ -931,9 +947,18 @@ def _prepare_manager(args, external, ibcmd, client_exe, stack, manager_env, root
         if not format_version:
             raise _CheckError("setup_failed", "The exported manager configuration names no format version.")
         kind = "ExternalReport" if args.erf else "ExternalDataProcessor"
+        web_paths = getattr(args, "_web_paths", None)
+        launcher_target = external
+        request_dir = None
+        if web_paths is not None:
+            # Apache's www-data worker runs OnCreateAtServer of the launcher and cannot read files inside
+            # a root-owned 0700 directory: stage the target and request file inside the web temp root.
+            request_dir, launcher_target = native_web.stage_launcher_files(web_paths[0], external)
         launcher_xml = native_report.write_launcher(
-            launcher, external, "" if standard_report_form else args.form.rsplit(".", 1)[1], format_version,
-            kind=kind)
+            launcher, launcher_target, "" if standard_report_form else args.form.rsplit(".", 1)[1], format_version,
+            kind=kind, request_dir=request_dir)
+        if web_paths is not None:
+            native_web.allow_worker_read(request_dir / "report-request.json")
         args._launcher_form = native_report.launcher_form(
             native_report.REPORT_LAUNCHER if args.erf else native_report.FORM_LAUNCHER)
         launch_external = root / "report-loader.epf"
@@ -1181,9 +1206,6 @@ def run(args):
             # Without EDT_BRIDGE_PII the filter is off: the form text and the screenshot carry the values as is.
             args._web_filter = flt
         args._scenario = native_scenario.load(args.scenario) if args.scenario else None
-        if args._web_filter is not None and args._scenario and "scenarios" in args._scenario:
-            raise _CheckError("invalid_input", "The web client accepts steps or a button. Use the desktop client "
-                                               "for named scenarios.")
         if args._scenario and "scenarios" in args._scenario and not external:
             raise _CheckError("invalid_input", "Named scenarios need an .epf or .erf: the form is opened again "
                                                "between them by a launcher data processor.")

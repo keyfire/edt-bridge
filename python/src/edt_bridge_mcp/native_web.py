@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.parse import quote, urlencode
 
 from . import highlights as form_highlights
+from ._file_copy import fast_copyfile
 
 
 ENV_HTTPD = "EDT_BRIDGE_TEST_WEB_HTTPD"
@@ -422,21 +423,46 @@ def mask_indexes(rows, flt):
     return indexes
 
 
+def _worker_ids():
+    if getattr(os, "geteuid", lambda: -1)() != 0:
+        return None
+    import pwd
+
+    try:
+        worker = pwd.getpwnam("www-data")
+    except KeyError as error:
+        raise WebError("dependency_missing", "Apache needs the www-data worker account.") from error
+    return worker.pw_uid, worker.pw_gid
+
+
+def allow_worker_read(path):
+    """Make a file or directory under the web temp root readable by Apache's www-data worker."""
+    ids = _worker_ids()
+    if ids is not None:
+        os.chown(path, *ids)
+
+
+def stage_launcher_files(web_root, external):
+    """Stage an external object inside the web temp root so Apache's worker can read it."""
+    folder = Path(web_root) / "launcher"
+    folder.mkdir(mode=0o700, exist_ok=True)
+    staged = folder / Path(external).name
+    fast_copyfile(external, staged)
+    for path in (folder, staged):
+        allow_worker_read(path)
+    return folder, staged
+
+
 def copy_infobase(stack, source):
     root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix=COPY_PREFIX)))
     base = root / "base"
     base.mkdir(mode=0o700)
-    shutil.copyfile(source / "1Cv8.1CD", base / "1Cv8.1CD")
-    if os.geteuid() == 0:
-        import pwd
-
-        try:
-            worker = pwd.getpwnam("www-data")
-        except KeyError as error:
-            raise WebError("dependency_missing", "Apache needs the www-data worker account.") from error
+    fast_copyfile(source / "1Cv8.1CD", base / "1Cv8.1CD")
+    ids = _worker_ids()
+    if ids is not None:
         root.chmod(0o711)
         for path in (base, base / "1Cv8.1CD"):
-            os.chown(path, worker.pw_uid, worker.pw_gid)
+            os.chown(path, *ids)
     return root, base
 
 
@@ -537,6 +563,8 @@ def _lock(stack):
 START_ANSWERS = ("Это копия информационной базы", "This is a copy of the infobase")
 #: How long one step of File - Open waits before the bridge looks for a window over the main window again.
 OPEN_STEP_MS = 15_000
+#: Short fallback wait for the Taxi menu selector when Version 8.5 is active and Ctrl+O did not open the dialog yet.
+V85_MENU_STEP_MS = 3_000
 #: How long a modal window without a known answer may stay before the run stops.
 UNKNOWN_WINDOW_SECONDS = 15
 # The titles of the floating windows, the top one first.
@@ -636,10 +664,11 @@ def _open_external(page, external, deadline, failure, *, interface=None):
         step = min(OPEN_STEP_MS, _milliseconds(deadline))
         if interface == "v85" and _open_dialog_by_shortcut(page, step, failure):
             break
+        menu_step = min(V85_MENU_STEP_MS, step) if interface == "v85" else step
         try:
-            page.locator("#captionbarMore").click(timeout=step)
-            page.locator("#FileButton").hover(timeout=step)
-            page.locator("#fileOpen").click(timeout=step)
+            page.locator("#captionbarMore").click(timeout=menu_step)
+            page.locator("#FileButton").hover(timeout=menu_step)
+            page.locator("#fileOpen").click(timeout=menu_step)
             break
         except failure:
             if attempt == 2 and _open_dialog_by_shortcut(page, min(5_000, _milliseconds(deadline)), failure):
@@ -862,7 +891,10 @@ def read_form(page, flt, title, *, sheets=(), table_columns=None, panel_messages
     if not raw:
         raise WebError("form_text_failed", "The web client shows no form.")
     if not raw.get("matchedTitle"):
-        return form_text(raw, flt)
+        result = form_text(raw, flt)
+        if title or raw.get("matchedTitle") is False:
+            result["targetMatched"] = False
+        return result
     if not raw.get("messages"):
         raw = dict(raw, messages=panel_messages, truncated=raw.get("truncated") or panel_truncated)
     clips = None

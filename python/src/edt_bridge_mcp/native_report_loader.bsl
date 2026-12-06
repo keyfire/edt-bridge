@@ -1,4 +1,4 @@
-#If Server Or ThickClientManagedApplication Then
+#If Server Or ThickClientManagedApplication Or WebClient Or ThinClient Then
 
 #Region Variables
 

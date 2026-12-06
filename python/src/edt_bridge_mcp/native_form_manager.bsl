@@ -50,16 +50,15 @@ Procedure RunCheck(Request, Report)
     MessageWindow = TargetWindow(Application, Target, Request);
     If Request.Property("scenarios") Then
         RunScenarios(Application, Target, MessageWindow, Request, Report);
-        Return;
-    EndIf;
-    If Request.Property("steps") Then
+    ElsIf Request.Property("steps") Then
         RunScenario(Application, Target, MessageWindow, Request, Request.steps, Report, Report);
     Else
         CheckButton(Application, Target, MessageWindow, Request, Report);
     EndIf;
-    If Request.Property("webLayout")
-        And (Report.status = "scenario_observed" Or Report.status = "command_observed"
-            Or Report.status = "command_completed" Or Report.status = "message_not_found") Then
+    If Request.Property("webLayout") And Target <> Undefined
+        And (Report.status = "scenario_observed" Or Report.status = "scenarios_observed"
+            Or Report.status = "command_observed" Or Report.status = "command_completed"
+            Or Report.status = "message_not_found") Then
         Try
             Snapshot = New Structure("fields,tables,spreadsheets,truncated", New Array, New Array, New Array, False);
             Snapshot.Insert("spreadsheetsTruncated", False);
@@ -964,7 +963,7 @@ Function ReadFormTable(FormTable, Request, Truncate)
     Rows = New Array;
     Try
         FormTable.GotoFirstRow();
-        Cells = RowCells(FormTable, Columns);
+        Cells = RowCells(FormTable, Columns, True);
     Except
         Failure = ОбработкаОшибок.КраткоеПредставлениеОшибки(ИнформацияОбОшибке());
         If LastRowReadable(FormTable, Columns) Then
@@ -973,6 +972,17 @@ Function ReadFormTable(FormTable, Request, Truncate)
         Return New Structure("columns,rows,truncated", Columns, Rows, State.truncated);
     EndTry;
     While True Do
+        Rows.Add(Cells);
+        Try
+            FormTable.GotoNextRow();
+        Except
+            Failure = ОбработкаОшибок.КраткоеПредставлениеОшибки(ИнформацияОбОшибке());
+            FormTable.GotoLastRow();
+            If Not SameCells(RowCells(FormTable, Columns, False), Cells) Then
+                Raise NStr("en = 'The form table read stopped before its last row: '; ru = 'Чтение таблицы формы прервалось до последней строки: '") + Failure;
+            EndIf;
+            Break;
+        EndTry;
         If Rows.Count() >= Request.maxRows Then
             If Not Truncate Then
                 Raise NStr("en = 'The form table exceeds the scenario observation limit.'; ru = 'Таблица формы превышает предел размера для проверки сценария.'");
@@ -980,18 +990,7 @@ Function ReadFormTable(FormTable, Request, Truncate)
             State.truncated = True;
             Break;
         EndIf;
-        Rows.Add(Cells);
-        Try
-            FormTable.GotoNextRow();
-        Except
-            Failure = ОбработкаОшибок.КраткоеПредставлениеОшибки(ИнформацияОбОшибке());
-            FormTable.GotoLastRow();
-            If Not SameCells(RowCells(FormTable, Columns), Cells) Then
-                Raise NStr("en = 'The form table read stopped before its last row: '; ru = 'Чтение таблицы формы прервалось до последней строки: '") + Failure;
-            EndIf;
-            Break;
-        EndTry;
-        Cells = RowCells(FormTable, Columns);
+        Cells = RowCells(FormTable, Columns, False);
     EndDo;
     Return New Structure("columns,rows,truncated", Columns, Rows, State.truncated);
 EndFunction
@@ -999,18 +998,37 @@ EndFunction
 Function LastRowReadable(FormTable, Columns)
     Try
         FormTable.GotoLastRow();
-        RowCells(FormTable, Columns);
-        Return True;
+        For Each Column In Columns Do
+            Try
+                FormTable.GetCellText(Column.name);
+                Return True;
+            Except
+            EndTry;
+        EndDo;
+        Return Columns.Count() = 0;
     Except
         Return False;
     EndTry;
 EndFunction
 
-Function RowCells(FormTable, Columns)
+Function RowCells(FormTable, Columns, RequireReadable = False)
     Cells = New Array;
+    Readable = 0;
+    FirstError = "";
     For Each Column In Columns Do
-        Cells.Add(FormTable.GetCellText(Column.name));
+        Try
+            Cells.Add(FormTable.GetCellText(Column.name));
+            Readable = Readable + 1;
+        Except
+            Cells.Add("");
+            If IsBlankString(FirstError) Then
+                FirstError = ОбработкаОшибок.КраткоеПредставлениеОшибки(ИнформацияОбОшибке());
+            EndIf;
+        EndTry;
     EndDo;
+    If RequireReadable And Columns.Count() > 0 And Readable = 0 Then
+        Raise FirstError;
+    EndIf;
     Return Cells;
 EndFunction
 
@@ -1040,7 +1058,9 @@ Procedure CollectColumns(Items, Columns, Request, Truncate, State)
                 Columns.Add(New Structure("name,title", Item.Name, Item.TitleText));
             EndIf;
         ElsIf TypeOf(Item) = Type("TestedFormGroup") Then
-            CollectColumns(Item.GetChildObjects(), Columns, Request, Truncate, State);
+            If Item.CurrentVisible() Then
+                CollectColumns(Item.GetChildObjects(), Columns, Request, Truncate, State);
+            EndIf;
         EndIf;
     EndDo;
 EndProcedure

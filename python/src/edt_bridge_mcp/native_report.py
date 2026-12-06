@@ -29,7 +29,7 @@ def launcher_form(name):
     return f"ExternalDataProcessor.{name}.Form.Main"
 
 
-def write_launcher(root, external, form_name, format_version, *, kind="ExternalReport"):
+def write_launcher(root, external, form_name, format_version, *, kind="ExternalReport", request_dir=None):
     """Write the launcher sources into root; returns the root XML file to build it from.
 
     kind is ExternalReport or ExternalDataProcessor. A report is connected in safe mode, as before; a
@@ -39,7 +39,7 @@ def write_launcher(root, external, form_name, format_version, *, kind="ExternalR
     if kind not in ("ExternalReport", "ExternalDataProcessor"):
         raise ValueError(f"Unsupported external object kind: {kind}.")
     name = REPORT_LAUNCHER if kind == "ExternalReport" else FORM_LAUNCHER
-    request = root / "report-request.json"
+    request = (Path(request_dir) if request_dir is not None else root) / "report-request.json"
     request.write_text(json.dumps({"file": str(external), "formName": form_name, "kind": kind}),
                        encoding="utf-8", newline="")
     directory = root / f"{name}/Forms/Main/Ext"

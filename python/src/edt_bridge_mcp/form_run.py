@@ -21,6 +21,7 @@ import time
 from pathlib import Path
 
 from . import form_view, highlights as form_highlights, jobs, native_form, native_reports, native_scenario
+from ._file_copy import fast_copyfile
 
 ENV_INFOBASE = "EDT_BRIDGE_TEST_INFOBASE"
 ENV_PLATFORM = "EDT_BRIDGE_TEST_PLATFORM"
@@ -60,8 +61,8 @@ DESCRIPTOR = {
         "masking and recalculating highlights bounds relative to the cropped image (default false). "
         "highlights draws non-shifting rectangular frames around named "
         "items on the web client screenshot and returns matched bounds and missing items. In that mode use "
-        "path and button or steps for an external file, or navigationLink and steps for a stored document or "
-        "catalog item. Pass interface (taxi or v85) to request Taxi or Version 8.5 instead of the "
+        "path and button, steps or scenarios for an external file, or navigationLink and steps for a stored "
+        "document or catalog item. Pass interface (taxi or v85) to request Taxi or Version 8.5 instead of the "
         "configuration default."
     ),
     "descriptionRu": (
@@ -94,8 +95,8 @@ DESCRIPTOR = {
         "EDT_BRIDGE_PII и пересчитывая координаты highlights относительно обрезанного кадра (по умолчанию false). "
         "Параметр highlights в режиме веб-клиента рисует "
         "прямоугольные рамки вокруг указанных элементов формы на снимке и возвращает координаты и список "
-        "ненайденных элементов. Для внешнего файла укажите path и button или "
-        "steps. Для существующего документа или элемента справочника укажите navigationLink и steps. "
+        "ненайденных элементов. Для внешнего файла укажите path и button, steps или "
+        "scenarios. Для существующего документа или элемента справочника укажите navigationLink и steps. "
         "Параметр interface (taxi или v85) запрашивает интерфейс Такси или Версия 8.5 вместо "
         "настройки конфигурации."
     ),
@@ -106,7 +107,8 @@ DESCRIPTOR = {
                      "description": "Absolute path of the built .epf or .erf"},
             "webClient": {"type": "boolean",
                           "description": "Use the web client: the answer adds webForm, the form as text, and with "
-                                         "EDT_BRIDGE_PII a masked screenshot. Pass button or steps"},
+                                         "EDT_BRIDGE_PII a masked screenshot. Pass button, steps or scenarios "
+                                         "(scenarios requires path)"},
             "interface": {"type": "string", "enum": list(native_form.INTERFACE_FLAGS),
                           "description": "Client interface mode: taxi (\"Taxi\") or v85 (\"Version 8.5\"). "
                                          "Optional: omit to use EDT_BRIDGE_INTERFACE or the configuration default"},
@@ -171,10 +173,7 @@ DESCRIPTOR = {
         "required": ["form"],
         "oneOf": [
             {"required": ["path"],
-             "not": {"anyOf": [
-                 {"required": ["navigationLink"]},
-                 {"required": ["webClient", "scenarios"], "properties": {"webClient": {"const": True}}},
-             ]}},
+             "not": {"required": ["navigationLink"]}},
             {"required": ["navigationLink", "webClient", "steps"], "properties": {"webClient": {"const": True}},
              "not": {"required": ["path"]}},
         ],
@@ -261,9 +260,6 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
             return _refusal("invalid_input", "navigationLink requires webClient and steps.")
     elif suffix not in (".epf", ".erf") or not path.is_file():
         return _refusal("invalid_input", "path must name an existing .epf or .erf file")
-    if web_client and scenarios is not None:
-        return _refusal("invalid_input", "The web client accepts steps or a button. Use the desktop client "
-                        "for named scenarios.")
     if sum(value is not None for value in (button, steps, scenarios)) != 1:
         return _refusal("invalid_input", "pass one of button, steps and scenarios")
     if steps is not None and not isinstance(steps, list):
@@ -306,7 +302,7 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
         copy_started = time.monotonic()
         if not web_client:
             copy.mkdir()
-            shutil.copyfile(source / DATA_FILE, copy / DATA_FILE)
+            fast_copyfile(source / DATA_FILE, copy / DATA_FILE)
         copy_seconds = time.monotonic() - copy_started
         scenario = None
         if content is not None:

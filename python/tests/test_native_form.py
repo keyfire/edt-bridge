@@ -1149,3 +1149,153 @@ def test_web_session_forwards_interface_to_native_web_start(monkeypatch, tmp_pat
         assert "interfaceRequested" not in report
     else:
         assert report["interfaceRequested"] == interface
+
+
+@pytest.mark.parametrize("is_report", [False, True])
+def test_web_named_scenarios_build_and_upload_launcher_and_collect_web_layout(monkeypatch, tmp_path, is_report):
+    from edt_bridge_mcp import native_web, pii
+
+    monkeypatch.setattr(native_form.shutil, "which", lambda name: name)
+    monkeypatch.setattr(native_form, "_display", lambda *args: {})
+    monkeypatch.setattr(native_form.native_cache, "entry", lambda *args: (None, "off for the test"))
+    args = _fixture_args(tmp_path)
+    args.output_dir.mkdir()
+    if is_report:
+        erf = tmp_path / "report.erf"
+        erf.write_bytes(b"erf-bytes")
+        args.epf, args.erf = None, erf
+        args.form = "ExternalReport.Sample.Form.Main"
+        tag = "ExternalReport"
+    else:
+        args.epf.write_bytes(b"epf-bytes")
+        tag = "ExternalDataProcessor"
+    args._web_filter = pii.Filter()
+    args._web_screenshots = set()
+    args.web_screenshot = False
+    args._scenario = {"version": 1, "scenarios": _NAMED}
+
+    web_root = tmp_path / "web-root"
+    web_base = web_root / "base"
+    web_base.mkdir(parents=True)
+    (web_base / "1Cv8.1CD").touch()
+    (args.platform_bin / "conf" / "conf.cfg").write_text(
+        f"DisableUnsafeActionProtection=.*{web_base.name}.*\nSystemLanguage=RU\n", encoding="utf-8")
+    monkeypatch.setattr(native_web, "copy_infobase", lambda stack, source: (web_root, web_base))
+
+    started_externals = []
+
+    def fake_start(_stack, _paths, _platform, _nav, external, *_rest, **_kw):
+        started_externals.append(external)
+        return SimpleNamespace(poll=lambda: None), object(), "EdtClient1", []
+
+    monkeypatch.setattr(native_web, "start", fake_start)
+    monkeypatch.setattr(native_web, "wait_for_browser", lambda page, seconds: None)
+    monkeypatch.setattr(native_web, "read_form", lambda *a, **kw: {"title": "Sample", "items": []})
+
+    built_requests = []
+
+    def spawn(_stack, argv, _env, _log):
+        if Path(argv[0]).name == "ibcmd" and "export" in argv:
+            Path(argv[-1] + ".xml").write_text(
+                f"<MetaDataObject><{tag}><Properties><DefaultForm>{args.form}</DefaultForm>"
+                f"</Properties></{tag}></MetaDataObject>", encoding="utf-8")
+        elif Path(argv[0]).name == "ibcmd":
+            directory = Path(next(x.split("=", 1)[1] for x in argv if x.startswith("--db-path=")))
+            directory.mkdir()
+            (directory / "1Cv8.1CD").touch()
+        elif "/DumpConfigToFiles" in argv:
+            (Path(argv[argv.index("/DumpConfigToFiles") + 1]) / "Configuration.xml").write_text(
+                '<MetaDataObject version="2.21"/>', encoding="utf-8")
+        elif "/LoadExternalDataProcessorOrReportFromFiles" in argv:
+            index = argv.index("/LoadExternalDataProcessorOrReportFromFiles")
+            built_requests.append(json.loads((web_root / "launcher" / "report-request.json").read_text(encoding="utf-8")))
+            Path(argv[index + 2]).touch()
+        elif "/TestManager" in argv:
+            request = json.loads(Path(next(arg[2:] for arg in argv if arg.startswith("/C"))).read_text(encoding="utf-8"))
+            assert request["scenarios"] == _NAMED
+            assert request["launcherForm"] == args._launcher_form
+            Path(request["result"]).write_text(json.dumps({
+                "status": "scenarios_observed", "stage": "scenarios", "webFormTitle": "Sample",
+                "scenarios": [
+                    {"name": "Empty period", "status": "scenario_observed", "finished": True,
+                     "observations": [{"action": "read_form", "actual": _EMPTY}]},
+                    {"name": "Two companies", "status": "scenario_observed", "finished": True,
+                     "observations": [{"action": "assert_field", "actual": "Two"}]},
+                ]}), encoding="utf-8")
+            return SimpleNamespace(poll=lambda: None)
+        return SimpleNamespace(wait=lambda timeout: 0, poll=lambda: None)
+
+    monkeypatch.setattr(native_form, "_spawn", spawn)
+    report = {"ok": False}
+    native_form._native_check(args, args.test_infobase, args.erf or args.epf, args.output_dir, report)
+
+    assert report["ok"] is True, report
+    assert len(started_externals) == 1 and started_externals[0].name == "report-loader.epf"
+    assert len(built_requests) == 1
+    assert Path(built_requests[0]["file"]).parent == web_root / "launcher"
+    assert Path(built_requests[0]["file"]).is_file()
+    assert built_requests[0]["kind"] == tag
+
+
+def test_driver_protects_row_cells_and_supports_web_scenarios_layout():
+    driver = native_form._DRIVER.read_text(encoding="utf-8-sig")
+    loader = (native_form._DRIVER.parent / "native_report_loader.bsl").read_text(encoding="utf-8-sig")
+    # Launcher compiles in WebClient so OnOpen and EdtBridgeReopen run in the browser.
+    assert "WebClient" in loader.splitlines()[0]
+    # Named scenarios collect webLayout after finishing when Target is open.
+    assert 'Or Report.status = "scenarios_observed"' in driver
+    assert 'If Request.Property("webLayout") And Target <> Undefined' in driver
+    # RowCells wraps GetCellText in Try/Except while keeping RequireReadable for empty-table detection.
+    row_cells = driver.split("Function RowCells(")[1].split("EndFunction")[0]
+    assert "Try" in row_cells and "Except" in row_cells
+    assert "FormTable.GetCellText(Column.name)" in row_cells
+    assert "RequireReadable" in row_cells
+    # ReadFormTable checks maxRows before reading the discarded next row.
+    read_table = driver.split("Function ReadFormTable(")[1].split("EndFunction")[0]
+    assert read_table.index("Rows.Count() >= Request.maxRows") < read_table.index("Cells = RowCells(FormTable, Columns, False)")
+    # CollectColumns skips hidden column groups.
+    collect_columns = driver.split("Procedure CollectColumns(")[1].split("EndProcedure")[0]
+    assert "If Item.CurrentVisible() Then" in collect_columns.split('Type("TestedFormGroup")')[1]
+
+
+@pytest.mark.parametrize(("manager_answer", "dom_form", "expect_unmatched", "warning_fragment"), [
+    ({"status": "form_open_error", "stage": "form_lookup", "error": "Exception in OnCreateAtServer"},
+     {"title": "Первый запуск", "items": [], "targetMatched": False}, True, "did not open"),
+    ({"status": "command_error", "stage": "click", "observedTitle": "Сапер", "error": "Boom"},
+     {"title": "Первый запуск", "items": [], "targetMatched": False}, True, "not matched in DOM"),
+    ({"status": "command_error", "stage": "click", "observedTitle": "Сапер", "error": "Boom"},
+     {"title": "Сапер", "items": []}, False, None),
+])
+def test_web_form_marks_unmatched_client_window_on_open_or_runtime_error(
+        monkeypatch, tmp_path, manager_answer, dom_form, expect_unmatched, warning_fragment):
+    from edt_bridge_mcp import native_web, pii
+
+    args = _fixture_args(tmp_path)
+    args.output_dir.mkdir()
+    args._web_filter = pii.Filter()
+    args._web_paths = (tmp_path, args.test_infobase)
+    args._web_language = "ru"
+    args._web_screenshots = set()
+    args.web_screenshot = False
+
+    monkeypatch.setattr(native_web, "start", lambda *a, **kw: (SimpleNamespace(poll=lambda: None), object(), "Id1", []))
+    monkeypatch.setattr(native_web, "wait_for_browser", lambda page, seconds: None)
+    monkeypatch.setattr(native_web, "read_form", lambda *a, **kw: dict(dom_form))
+
+    def spawn(_stack, argv, _env, _log):
+        if "/TestManager" in argv:
+            request = json.loads(Path(next(arg[2:] for arg in argv if arg.startswith("/C"))).read_text(encoding="utf-8"))
+            Path(request["result"]).write_text(json.dumps(manager_answer, ensure_ascii=False), encoding="utf-8")
+        return SimpleNamespace(poll=lambda: None)
+
+    monkeypatch.setattr(native_form, "_spawn", spawn)
+    report = native_form._run_session(args, args.test_infobase, args.epf, args.output_dir,
+                                      tmp_path / "session", tmp_path / "manager", {},
+                                      ["1cv8", "ENTERPRISE"], "Xvfb", time.monotonic() + 30, None)
+
+    if expect_unmatched:
+        assert report["webForm"]["targetMatched"] is False
+        assert any(warning_fragment in w and "Первый запуск" in w for w in report.get("warnings", []))
+    else:
+        assert "targetMatched" not in report["webForm"]
+        assert not report.get("warnings")

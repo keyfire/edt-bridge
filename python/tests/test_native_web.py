@@ -397,7 +397,7 @@ class _StartPage:
         self.v85_modal, self.text_only_answers = v85_modal, text_only_answers
         self.shortcut_opens, self.wait_for_ok_ready = shortcut_opens, wait_for_ok_ready
         self.dialog_open = False
-        self.actions, self.uploaded = [], None
+        self.actions, self.timeouts, self.uploaded = [], [], None
         self.keyboard = self
 
     def press(self, key):
@@ -470,6 +470,7 @@ class _Element:
 
     def click(self, timeout):
         self.page.actions.append(("click", self.selector))
+        self.page.timeouts.append((self.selector, timeout))
         if self.page.windows or (self.selector == "#captionbarMore" and self.page.refuse_menu):
             if self.selector == "#captionbarMore" and self.page.refuse_menu:
                 self.page.refuse_menu -= 1
@@ -685,3 +686,53 @@ def test_read_form_keeps_the_cells_when_the_check_of_the_cut_text_fails():
     text = native_web.read_form(Page(), pii.Filter(), "Order", sheets=sheets)
     assert text["spreadsheets"][0]["name"] == "Report"
     assert "clipped" not in text["spreadsheets"][0]
+
+
+def test_read_form_marks_target_unmatched_when_title_missing_or_not_found():
+    pytest.importorskip("playwright.sync_api")
+    unmatched_named = native_web.read_form(
+        _Page(form=dict(_RAW_FORM, title="Первый запуск", matchedTitle=False)), pii.Filter(), "Сапер")
+    assert unmatched_named["title"] == "Первый запуск"
+    assert unmatched_named["targetMatched"] is False
+
+    unmatched_empty = native_web.read_form(
+        _Page(form=dict(_RAW_FORM, title="Первый запуск", matchedTitle=False)), pii.Filter(), "")
+    assert unmatched_empty["title"] == "Первый запуск"
+    assert unmatched_empty["targetMatched"] is False
+
+    matched = native_web.read_form(
+        _Page(form=dict(_RAW_FORM, title="Сапер", matchedTitle=True)), pii.Filter(), "Сапер")
+    assert "targetMatched" not in matched
+
+
+def test_copy_infobase_uses_fast_copyfile(monkeypatch, tmp_path):
+    import contextlib
+
+    source = tmp_path / "ib"
+    source.mkdir()
+    (source / "1Cv8.1CD").write_bytes(b"db-payload")
+    copied = []
+    real_copy = native_web.fast_copyfile
+
+    def tracked_copy(src, dst):
+        copied.append((src, dst))
+        return real_copy(src, dst)
+
+    monkeypatch.setattr(native_web, "fast_copyfile", tracked_copy)
+    with contextlib.ExitStack() as stack:
+        root, base = native_web.copy_infobase(stack, source)
+        assert (base / "1Cv8.1CD").read_bytes() == b"db-payload"
+        assert copied == [(source / "1Cv8.1CD", base / "1Cv8.1CD")]
+        assert root.is_dir()
+
+
+def test_v85_menu_fallback_uses_short_timeout(tmp_path):
+    v85_page = _StartPage(v85_modal=True, shortcut_opens=False)
+    native_web._open_external(v85_page, tmp_path / "Sample.epf", time.monotonic() + 60, _Refused, interface="v85")
+    menu_timeout_v85 = next(timeout for selector, timeout in v85_page.timeouts if selector == "#captionbarMore")
+    assert menu_timeout_v85 == native_web.V85_MENU_STEP_MS
+
+    taxi_page = _StartPage()
+    native_web._open_external(taxi_page, tmp_path / "Sample.epf", time.monotonic() + 60, _Refused, interface="taxi")
+    menu_timeout_taxi = next(timeout for selector, timeout in taxi_page.timeouts if selector == "#captionbarMore")
+    assert menu_timeout_taxi == native_web.OPEN_STEP_MS

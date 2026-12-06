@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from edt_bridge_mcp import form_run, native_scenario, server
+from edt_bridge_mcp import _file_copy, form_run, native_scenario, server
 
 
 @pytest.fixture
@@ -383,3 +383,92 @@ def test_env_interface_sets_default_and_argument_overrides(setup):
         environ={**environ, form_run.ENV_INTERFACE: "classic"},
     )
     assert bad_env["status"] == "not_configured" and form_run.ENV_INTERFACE in bad_env["error"]
+
+
+def test_fast_copyfile_uses_ficlone_on_linux_and_falls_back_on_oserror(monkeypatch, tmp_path):
+    import errno
+    import shutil
+    from types import SimpleNamespace
+
+    src = tmp_path / "source.1CD"
+    src.write_bytes(b"infobase-bytes")
+    dst_cloned = tmp_path / "cloned.1CD"
+    calls = []
+
+    def ok_ioctl(dst_fd, request, src_fd):
+        calls.append((dst_fd, request, src_fd))
+        assert request == _file_copy._FICLONE
+        return 0
+
+    monkeypatch.setattr(_file_copy.sys, "platform", "linux")
+    monkeypatch.setattr(_file_copy, "fcntl", SimpleNamespace(ioctl=ok_ioctl))
+    real_copyfile = shutil.copyfile
+    copyfile_calls = []
+    monkeypatch.setattr(_file_copy.shutil, "copyfile", lambda s, d: copyfile_calls.append((s, d)))
+
+    _file_copy.fast_copyfile(src, dst_cloned)
+    assert len(calls) == 1
+    assert copyfile_calls == []
+
+    # When FICLONE is not supported (e.g. ext4 or cross-device EXDEV), fall back to shutil.copyfile.
+    def unsupported_ioctl(dst_fd, request, src_fd):
+        raise OSError(errno.EOPNOTSUPP, "not supported")
+
+    monkeypatch.setattr(_file_copy, "fcntl", SimpleNamespace(ioctl=unsupported_ioctl))
+    monkeypatch.setattr(_file_copy.shutil, "copyfile", real_copyfile)
+    dst_fallback = tmp_path / "fallback.1CD"
+    _file_copy.fast_copyfile(src, dst_fallback)
+    assert dst_fallback.read_bytes() == b"infobase-bytes"
+
+    # Same file must raise SameFileError without truncating source.
+    with pytest.raises(shutil.SameFileError):
+        _file_copy.fast_copyfile(src, src)
+    assert src.read_bytes() == b"infobase-bytes"
+
+    # Non-Linux platforms skip ioctl and copy directly.
+    monkeypatch.setattr(_file_copy.sys, "platform", "win32")
+    dst_win = tmp_path / "win.1CD"
+    _file_copy.fast_copyfile(src, dst_win)
+    assert dst_win.read_bytes() == b"infobase-bytes"
+
+
+def test_web_client_accepts_named_scenarios_for_external_object_and_rejects_navigation_link(setup, tmp_path):
+    infobase, epf, environ = setup
+    erf = tmp_path / "Report.erf"
+    erf.write_bytes(b"erf")
+    scenarios = [
+        {"name": "First", "steps": [{"action": "read_form"}]},
+        {"name": "Second", "steps": [{"action": "click", "button": "Run"},
+                                     {"action": "assert_messages", "text": "Done", "count": 1}]},
+    ]
+    for artifact, form_name in ((epf, "ExternalDataProcessor.Check.Form.Form"),
+                                (erf, "ExternalReport.Report.Form")):
+        seen = []
+        report = form_run.run_tool(
+            {"path": str(artifact), "form": form_name, "webClient": True, "scenarios": scenarios},
+            runner=lambda args: (seen.append((args, json.loads(Path(args.scenario).read_text(encoding="utf-8"))))
+                                 or {"ok": True, "status": "scenario_completed", "scenarios": [],
+                                     "summary": {"passed": 2, "failed": []}}),
+            environ=environ,
+        )
+        assert report["ok"] is True
+        args, written = seen[0]
+        assert args.web_client is True
+        assert args.test_infobase == infobase
+        assert written == {"version": 1, "scenarios": scenarios}
+
+    # navigationLink still requires steps, not scenarios.
+    refused = form_run.run_tool(
+        {"navigationLink": "e1cib/data/Catalog.People?ref=" + "a" * 32,
+         "form": "Catalog.People.Form.ItemForm", "webClient": True, "scenarios": scenarios},
+        runner=lambda args: pytest.fail("navigationLink + scenarios must be refused"),
+        environ=environ,
+    )
+    assert refused["status"] == "invalid_input"
+    assert "navigationLink" in refused["error"]
+
+    # Schema reflects webClient + scenarios support for path while keeping navigationLink restricted to steps.
+    path_branch, nav_branch = form_run.DESCRIPTOR["inputSchema"]["oneOf"]
+    assert path_branch == {"required": ["path"], "not": {"required": ["navigationLink"]}}
+    assert "steps" in nav_branch["required"]
+    assert "scenarios" in form_run.DESCRIPTOR["inputSchema"]["properties"]["webClient"]["description"]

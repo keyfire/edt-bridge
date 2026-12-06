@@ -50,8 +50,8 @@ The result describes the form as text in `webForm` and keeps
 a screenshot. `EDT_BRIDGE_PII` is optional: with it set to `redact` or `pseudonym`, the values in
 `webForm` pass the filter and the screenshot is masked.
 
-- For an external `.epf` or `.erf`, supply the file path, the form name and a button or a
-  single scenario. Use the desktop client for a batch of named scenarios.
+- For an external `.epf` or `.erf`, supply the file path, the form name and a button, a
+  single scenario or a batch of named `scenarios`.
 - For a stored document or catalog item, pass `--navigation-link` and `--scenario` to
   `test-form`, with the form name. In `edt_test_form`, pass `navigationLink`, `form` and `steps`.
 
@@ -89,6 +89,7 @@ is missing or ambiguous, it reads the front window. Each item takes one line.
 | Field | Content |
 | --- | --- |
 | `title`, `size` | The window title and the size of the form area in pixels. |
+| `targetMatched` | `false` when the target form did not open or its title was not found in the DOM, so `webForm` describes the front client window instead. |
 | `legend` | The fields of an item line: `name \| kind \| title \| value \| x,y wxh \| flags`. |
 | `items` | The visible items in the order of the form, up to 300. |
 | `tables` | Each form table has `name`, `columns`, up to 30 DOM `rows` and 30 columns, and `currentRow` (numbered from 1) when the selected row is included. `more` marks additional content. With the filter enabled, `withheld` marks a table with cells hidden because their column could not be identified. |
