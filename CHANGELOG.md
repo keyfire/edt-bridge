@@ -13,7 +13,7 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
-## 2026-12-06 – 0.65.1
+## 2026-12-06 – 0.65.1, 0.65.2
 
 ### Added
 
@@ -33,6 +33,9 @@ to the code and the reasoning behind it.
 
 ### Fixed
 
+- Cleaning up older plugin jars in `dropins` during `edt_open_gui` or headless auto-start now
+  writes diagnostics to `stderr` instead of `stdout`. Previously, those lines leaked into the MCP
+  JSON-RPC stream and caused the client to drop the connection.
 - Reading a form table in `edt_test_form` no longer aborts the entire scenario when
   `GetCellText` fails on an individual cell; unreadable cells return empty strings while empty
   tables are still detected accurately.

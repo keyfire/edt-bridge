@@ -13,7 +13,7 @@
 
   <groupId>io.github.keyfire.edtbridge</groupId>
   <artifactId>edt-bridge-parent</artifactId>
-  <version>0.65.1-SNAPSHOT</version>
+  <version>0.65.2-SNAPSHOT</version>
   <packaging>pom</packaging>
 
   <properties>
