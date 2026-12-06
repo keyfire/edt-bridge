@@ -13,6 +13,33 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
+## 2026-12-06 – 0.65.1
+
+### Added
+
+- `edt_test_form` now supports named `scenarios` in web client mode for `.epf` and `.erf` files,
+  running several scenarios in a single browser and Apache start instead of paying full startup
+  overhead on each check. `navigationLink` still requires single-scenario `steps`.
+
+### Changed
+
+- `edt_test_form` copies the test infobase using Linux `FICLONE` copy-on-write cloning when the
+  filesystem supports it and falls back to `shutil.copyfile` otherwise, avoiding repeated full
+  copies of large `1Cv8.1CD` files.
+- In "Version 8.5" web client mode, the fallback click on the Taxi menu bar now waits 3 seconds
+  instead of 15 seconds if `Ctrl+O` misses on the first attempt.
+- Reading form tables skips hidden column groups, stops row probing on the first readable column,
+  and avoids reading an extra discarded row past `maxRows`.
+
+### Fixed
+
+- Reading a form table in `edt_test_form` no longer aborts the entire scenario when
+  `GetCellText` fails on an individual cell; unreadable cells return empty strings while empty
+  tables are still detected accurately.
+- When the target form fails to open or its title does not match in web client mode, `webForm` now
+  marks `targetMatched: false` and adds a warning naming the client window shown instead, rather
+  than silently presenting a background window such as "First start" as the target form.
+
 ## 2026-12-05 – 0.64.1, 0.65.0
 
 ### Added
