@@ -13,6 +13,18 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
+## 2026-12-07 – 0.65.3
+
+### Fixed
+
+- `edt_test_form` with `cropToForm: true` now crops Version 8.5 modal dialogs to the dialog card
+  inside the full-screen `.surfaceBlack` backdrop instead of capturing the whole viewport. It also
+  ranks background system windows such as "First start" below user forms and leaves
+  `screenshotCropped: false` when only a system window is visible.
+- `edt_form_render` caps auto-sized forms to the viewport width and limits extreme table or input
+  row heights to 25 rows with a warning. Very wide or tall forms now scroll inside their container
+  instead of producing oversized PNG images.
+
 ## 2026-12-06 – 0.65.1, 0.65.2
 
 ### Added
