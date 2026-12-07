@@ -47,30 +47,41 @@ public final class AddFormHandlerTool {
         props.add("itemName", ToolJson.strProp("Form item the event belongs to (a field's ПриИзменении). "
                 + "Optional - omitted, the event is the form's own."));
         props.add("handler", ToolJson.strProp("Handler procedure name. Optional - defaults to the "
-                + "event name for a form event and to itemName + event name for an item's."));
+                + "event name for a form event and to itemName + event name for an item's (with "
+                + "extension prefix and callType suffix when callType is specified)."));
+        props.add("callType", ToolJson.strProp("Extension call type for an adopted form or adopted "
+                + "item in a configuration extension: Before, After, Instead (alias Override / Around) "
+                + "or ChangeAndValidate, plus Russian aliases Перед, После, Вместо, ИзменениеИКонтроль. "
+                + "Optional - refused on regular forms and extension-owned items."));
         props.add("createHandler", ToolJson.boolProp("Also write the procedure's stub into the form "
                 + "module, creating the module file when the form has none. Optional, default false. "
                 + "The stub carries the signature the event declares and the directive the event "
                 + "needs: OnGetDataAtServer of a dynamic list gets &AtServerNoContext and no item "
                 + "parameter."));
         props.add("apply", ToolJson.boolProp("false (default) = dry-run: validate (form, item, event, "
-                + "and that the event is not handled already) and return the plan, write nothing. "
-                + "true = register the handler and serialize Form.form."));
+                + "callType, and that no conflicting handler is registered) and return the plan, write "
+                + "nothing. true = register the handler and serialize Form.form."));
         return ToolJson.descriptor(name(),
                 "WRITE (Phase 2): register an event handler on a managed form or on one of its items. "
                 + "The procedure alone is not a handler: without the handlers entry in Form.form the "
-                + "platform never calls it, and validation stays silent about it. The events a target "
-                + "allows are asked of EDT itself, so a misspelled event is refused with the allowed "
-                + "list; createHandler=true also writes the stub with the signature the event declares "
-                + "and the right compilation directive. Dry-run by default. Additive - no force needed "
-                + "- but requires a configured token.",
-                "ЗАПИСЬ (Phase 2): зарегистрировать обработчик события управляемой формы или её "
-                + "элемента. Одной процедуры мало: без записи handlers в Form.form платформа её не "
-                + "вызывает, а валидация об этом молчит. Список допустимых событий берётся у самой "
-                + "EDT, поэтому неверно названное событие отвергается с перечнем допустимых; "
-                + "createHandler=true дополнительно пишет заготовку с сигнатурой, которую объявляет "
-                + "событие, и с нужной директивой компиляции. По умолчанию dry-run. Аддитивно - force "
-                + "не нужен - но требует токен.",
+                + "platform never calls it, and validation stays silent about it. For adopted forms "
+                + "and adopted items in a configuration extension, pass callType (Before, After, "
+                + "Instead/Override or ChangeAndValidate) to add an extending handler without "
+                + "overwriting the base form's handler. The events a target allows are asked of EDT "
+                + "itself, so a misspelled event is refused with the allowed list; createHandler=true "
+                + "also writes the stub with the signature the event declares and the right "
+                + "compilation directive. Dry-run by default. Additive - no force needed - but requires "
+                + "a configured token.",
+                "ЗАПИСЬ (Phase 2): зарегистрировать обработчик события управляемой формы или ее "
+                + "элемента. Одной процедуры мало: без записи handlers в Form.form платформа ее не "
+                + "вызывает, а валидация об этом молчит. Для заимствованных форм и элементов в "
+                + "расширении конфигурации передайте callType (Before, After, Instead/Override или "
+                + "ChangeAndValidate; русские синонимы Перед, После, Вместо, ИзменениеИКонтроль), "
+                + "чтобы добавить расширяющий обработчик поверх базовой формы. Список допустимых "
+                + "событий берется у самой EDT, поэтому неверно названное событие отвергается с "
+                + "перечнем допустимых; createHandler=true дополнительно пишет заготовку с "
+                + "сигнатурой, которую объявляет событие, и с нужной директивой компиляции. По "
+                + "умолчанию dry-run. Аддитивно - force не нужен - но требует токен.",
                 props, "projectName", "formFqn", "event");
     }
 
@@ -84,7 +95,8 @@ public final class AddFormHandlerTool {
         try {
             return McpServer.textResult(ToolJson.render(gateway.addFormHandler(project, formFqn,
                     ToolJson.getStr(args, "itemName"), event, ToolJson.getStr(args, "handler"),
-                    ToolJson.getBool(args, "createHandler"), ToolJson.getBool(args, "apply"))));
+                    ToolJson.getStr(args, "callType"), ToolJson.getBool(args, "createHandler"),
+                    ToolJson.getBool(args, "apply"))));
         } catch (Exception e) {
             return McpServer.toolError("edt_add_form_handler failed: " + e.getMessage());
         }

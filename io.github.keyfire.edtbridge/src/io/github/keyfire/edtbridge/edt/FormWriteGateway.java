@@ -52,6 +52,7 @@ import com._1c.g5.v8.dt.core.naming.ITopObjectFqnGenerator;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IExternalObjectProject;
+import com._1c.g5.v8.dt.core.platform.IExtensionProject;
 import com._1c.g5.v8.dt.core.platform.IConfigurationProject;
 import com._1c.g5.v8.dt.core.platform.IEditingLanguageManager;
 import com._1c.g5.v8.dt.core.platform.IV8Project;
@@ -71,6 +72,7 @@ import com._1c.g5.v8.dt.form.model.Button;
 import com._1c.g5.v8.dt.form.model.DataItem;
 import com._1c.g5.v8.dt.form.model.EventHandler;
 import com._1c.g5.v8.dt.form.model.EventHandlerContainer;
+import com._1c.g5.v8.dt.form.model.ExtendedMethodCallType;
 import com._1c.g5.v8.dt.form.model.DataPath;
 import com._1c.g5.v8.dt.form.model.Decoration;
 import com._1c.g5.v8.dt.form.model.DynamicListExtInfo;
@@ -801,12 +803,15 @@ public final class FormWriteGateway {
         public String event;            // the event as the platform names it in English
         public String eventRu;
         public String handler;          // the procedure that will be called
+        public String callType;         // extension callType (Before / After / Override / ChangeAndValidate)
+        public String baseHandler;      // handler registered on the base form (adopted forms)
         public String signature;        // handler(parameters), as written into the module
         public String directive;        // &НаКлиенте / &НаСервере, decided by the event
         public boolean formFound;
         public boolean ownerFound;
         public Boolean eventKnown;      // the event is one this owner allows
-        public Boolean eventFree;       // no handler is registered for it yet
+        public Boolean eventFree;       // add: no conflicting handler is registered for it yet
+        public Boolean present;         // remove: a matching handler is registered
         public String existingHandler;  // the procedure already handling it
         public String modulePath;       // where the stub landed
         public String plan;
@@ -815,6 +820,7 @@ public final class FormWriteGateway {
         public final List<String> events = new ArrayList<>();      // what this owner allows
         public final List<String> parameters = new ArrayList<>();  // the complete handler signature
         public final List<String> items = new ArrayList<>();       // the form items, when one was missed
+        public final List<FormHandlerEdits.Candidate> candidates = new ArrayList<>(); // remove: ambiguous/registered handlers
     }
 
     public static final class FormMemberResult {
@@ -1483,6 +1489,11 @@ public final class FormWriteGateway {
      */
     public FormHandlerResult addFormHandler(String projectName, String formFqn, String itemName,
             String event, String handlerName, boolean createHandler, boolean apply) {
+        return addFormHandler(projectName, formFqn, itemName, event, handlerName, null, createHandler, apply);
+    }
+
+    public FormHandlerResult addFormHandler(String projectName, String formFqn, String itemName,
+            String event, String handlerName, String callTypeRaw, boolean createHandler, boolean apply) {
         FormHandlerResult r = new FormHandlerResult();
         r.projectName = projectName;
         r.formFqn = formFqn;
@@ -1501,6 +1512,14 @@ public final class FormWriteGateway {
             r.message = "event is required, e.g. OnCreateAtServer or ПриСозданииНаСервере";
             return r;
         }
+        final ExtendedMethodCallType callType;
+        try {
+            callType = FormHandlerEdits.parseCallType(callTypeRaw);
+        } catch (IllegalArgumentException invalid) {
+            r.message = invalid.getMessage();
+            return r;
+        }
+        r.callType = FormHandlerEdits.callTypeName(callType);
         IBmModelManager mm = ServiceAccess.get(IBmModelManager.class);
         IBmModel model = (mm == null) ? null : mm.getModel(p);
         if (model == null) {
@@ -1513,7 +1532,9 @@ public final class FormWriteGateway {
             return r;
         }
         boolean russian = scriptVariantOf(p) == ScriptVariant.RUSSIAN;
-        inspectHandlerTarget(model, r, formFqn, r.owner, event, russian);
+        final String parentBase = parentBaseHandler(p, formFqn, r.owner, event);
+        String[] namePrefix = {null};
+        inspectHandlerTarget(model, r, formFqn, r.owner, event, callType, parentBase, russian, namePrefix);
         if (!r.formFound) {
             r.message = "form not found: " + formFqn;
             return r;
@@ -1533,7 +1554,8 @@ public final class FormWriteGateway {
             return r;
         }
         String handler = (handlerName == null || handlerName.isBlank())
-                ? defaultHandlerName(r.owner, russian ? r.eventRu : r.event)
+                ? FormHandlerEdits.defaultHandlerName(r.owner, russian ? r.eventRu : r.event,
+                        callType, namePrefix[0], russian)
                 : handlerName;
         if (!IDENT.matcher(handler).matches()) {
             r.message = "handler is not a valid 1C identifier: \"" + handler + "\"";
@@ -1542,11 +1564,12 @@ public final class FormWriteGateway {
         r.handler = handler;
         r.signature = handler + "(" + String.join(", ", r.parameters) + ")";
         r.ok = Boolean.TRUE.equals(r.eventFree);
-        r.plan = "Register " + r.eventRu + " on "
+        String callTypeTag = r.callType == null ? "" : " (" + r.callType + ")";
+        r.plan = "Register " + r.eventRu + callTypeTag + " on "
                 + (r.owner == null ? formFqn : formFqn + " item \"" + r.owner + "\"")
                 + " as " + r.signature
                 + (createHandler ? " and write its stub into the form module" : "");
-        if (!r.ok) {
+        if (!r.ok && (r.message == null || r.message.isBlank())) {
             r.message = "the event is already handled by " + r.existingHandler + "()";
         }
         if (!apply) {
@@ -1558,6 +1581,7 @@ public final class FormWriteGateway {
         }
         final String[] failure = {null};
         final String eventName = r.event;
+        final String eventLabel = russian ? r.eventRu : r.event;
         final String owner = r.owner;
         try {
             model.execute(new AbstractBmTask<Object>("edt-bridge.addFormHandler.apply") {
@@ -1578,9 +1602,13 @@ public final class FormWriteGateway {
                         failure[0] = "the event disappeared between validation and apply";
                         return null;
                     }
-                    EventHandler eventHandler = FormFactory.eINSTANCE.createEventHandler();
-                    eventHandler.setEvent(allowed);
-                    eventHandler.setName(handler);
+                    FormHandlerEdits.AddCheck check = FormHandlerEdits.checkAdd(form, entity,
+                            eventName, eventLabel, callType, parentBase);
+                    if (!check.ok()) {
+                        failure[0] = check.message();
+                        return null;
+                    }
+                    EventHandler eventHandler = FormHandlerEdits.createHandler(allowed, handler, callType);
                     ((EventHandlerContainer) entity).getHandlers().add(eventHandler);
                     return null;
                 }
@@ -1606,7 +1634,143 @@ public final class FormWriteGateway {
         boolean exported = dtProject != null && topFqn != null && mm.forceExport(dtProject, topFqn);
         FormValidationSupport.afterFormWrite(p, model, formFqn);
         r.applied = true;
-        r.message = "registered " + r.eventRu + " as " + r.signature + " on " + formFqn
+        r.message = "registered " + r.eventRu + callTypeTag + " as " + r.signature + " on " + formFqn
+                + (exported ? " (serialized to Form.form)"
+                        : " - WARNING: committed in-memory but forceExport did not persist (Form.form "
+                                + "unchanged)");
+        return r;
+    }
+
+    /**
+     * Remove a registered event handler entry from {@code Form.form} without modifying the form
+     * module BSL. When several extending handlers share the same event (e.g. Before and After),
+     * refuses with the list of candidates unless {@code handlerName} or {@code callTypeRaw} selects
+     * a single one.
+     */
+    public FormHandlerResult removeFormHandler(String projectName, String formFqn, String itemName,
+            String event, String handlerName, String callTypeRaw, boolean force, boolean apply) {
+        FormHandlerResult r = new FormHandlerResult();
+        r.projectName = projectName;
+        r.formFqn = formFqn;
+        r.owner = (itemName == null || itemName.isBlank()) ? null : itemName;
+        r.event = event;
+        IProject p = ResourcesPlugin.getWorkspace().getRoot().getProject(projectName);
+        if (!p.exists() || !p.isOpen()) {
+            r.message = "project not found or closed: " + projectName;
+            return r;
+        }
+        if (formFqn == null || formFqn.isBlank()) {
+            r.message = "formFqn is required, e.g. Catalog.Контрагенты.Form.ФормаЭлемента";
+            return r;
+        }
+        if (event == null || event.isBlank()) {
+            r.message = "event is required, e.g. OnCreateAtServer or ПриСозданииНаСервере";
+            return r;
+        }
+        final ExtendedMethodCallType callTypeFilter;
+        try {
+            callTypeFilter = FormHandlerEdits.parseCallType(callTypeRaw);
+        } catch (IllegalArgumentException invalid) {
+            r.message = invalid.getMessage();
+            return r;
+        }
+        IBmModelManager mm = ServiceAccess.get(IBmModelManager.class);
+        IBmModel model = (mm == null) ? null : mm.getModel(p);
+        if (model == null) {
+            r.message = "no BM model for project: " + projectName;
+            return r;
+        }
+        String diskProblem = FormFileSync.settle(p, model, formFqn);
+        if (diskProblem != null) {
+            r.message = diskProblem;
+            return r;
+        }
+        boolean russian = scriptVariantOf(p) == ScriptVariant.RUSSIAN;
+        final String parentBase = parentBaseHandler(p, formFqn, r.owner, event);
+        final ExtendedMethodCallType[] matchedCallType = {null};
+        inspectHandlerRemoval(model, r, formFqn, r.owner, event, handlerName, callTypeFilter,
+                parentBase, russian, matchedCallType);
+        if (!r.formFound) {
+            r.message = "form not found: " + formFqn;
+            return r;
+        }
+        if (!r.ownerFound) {
+            r.message = "the form has no item named \"" + r.owner + "\"";
+            return r;
+        }
+        if (r.eventKnown == null) {
+            return r;
+        }
+        if (!r.eventKnown) {
+            r.message = "the " + (r.owner == null ? "form" : "item \"" + r.owner + "\"")
+                    + " has no event \"" + event + "\"; allowedEvents lists the " + r.events.size()
+                    + " it allows";
+            return r;
+        }
+        if (!apply) {
+            return r;
+        }
+        if (!r.ok) {
+            r.message = r.message + " - apply refused (nothing removed).";
+            return r;
+        }
+        if (!force) {
+            r.message = "removing a form event handler is destructive - apply refused; pass force=true to perform it.";
+            return r;
+        }
+        final String[] failure = {null};
+        final String eventName = r.event;
+        final String owner = r.owner;
+        final String targetHandler = r.handler;
+        final ExtendedMethodCallType targetCallType = matchedCallType[0];
+        try {
+            model.execute(new AbstractBmTask<Object>("edt-bridge.removeFormHandler.apply") {
+                @Override
+                public Object execute(IBmTransaction tx, IProgressMonitor monitor) {
+                    Form form = resolveForm(tx, formFqn);
+                    if (form == null) {
+                        failure[0] = "the form disappeared between validation and apply";
+                        return null;
+                    }
+                    FormVisualEntity entity = handlerOwner(form, owner);
+                    if (!(entity instanceof EventHandlerContainer container)) {
+                        failure[0] = "the item disappeared between validation and apply";
+                        return null;
+                    }
+                    FormHandlerEdits.RemovalMatch match = FormHandlerEdits.selectForRemoval(
+                            container, eventName, targetHandler, targetCallType);
+                    List<EventHandler> exact = new ArrayList<>();
+                    for (EventHandler h : match.matches()) {
+                        String ct = FormHandlerEdits.callTypeOf(h);
+                        String expectedCt = FormHandlerEdits.callTypeName(targetCallType);
+                        if (java.util.Objects.equals(ct, expectedCt)) {
+                            exact.add(h);
+                        }
+                    }
+                    if (exact.size() != 1) {
+                        failure[0] = "the handler binding changed between validation and apply";
+                        return null;
+                    }
+                    container.getHandlers().remove(exact.get(0));
+                    return null;
+                }
+            });
+        } catch (RuntimeException ex) {
+            r.message = "apply failed (nothing committed): " + GatewaySupport.describeCause(ex);
+            return r;
+        }
+        if (failure[0] != null) {
+            r.message = "apply failed (nothing committed): " + failure[0];
+            return r;
+        }
+        String topFqn = formTopFqn(model, formFqn);
+        IDtProject dtProject = mm.getDtProject(model);
+        boolean exported = dtProject != null && topFqn != null && mm.forceExport(dtProject, topFqn);
+        FormValidationSupport.afterFormWrite(p, model, formFqn);
+        r.applied = true;
+        String callTypeTag = r.callType == null ? "" : " (" + r.callType + ")";
+        r.message = "removed handler " + r.handler + "()" + callTypeTag + " from " + r.eventRu
+                + " on " + (r.owner == null ? formFqn : formFqn + " item \"" + r.owner + "\"")
                 + (exported ? " (serialized to Form.form)"
                         : " - WARNING: committed in-memory but forceExport did not persist (Form.form "
                                 + "unchanged)");
@@ -1620,7 +1784,8 @@ public final class FormWriteGateway {
      * only strings do.
      */
     private void inspectHandlerTarget(IBmModel model, FormHandlerResult r, String formFqn,
-            String itemName, String event, boolean russian) {
+            String itemName, String event, ExtendedMethodCallType callType, String parentBaseHandler,
+            boolean russian, String[] namePrefixOut) {
         model.executeReadonlyTask(new AbstractBmTask<Object>("edt-bridge.addFormHandler.inspect") {
             @Override
             public Object execute(IBmTransaction tx, IProgressMonitor monitor) {
@@ -1661,17 +1826,163 @@ public final class FormWriteGateway {
                         ? matched.getName() : matched.getNameRu();
                 r.parameters.addAll(parameterNames(matched, russian, entity instanceof FormItem));
                 r.directive = directiveOf(matched, russian);
-                r.eventFree = Boolean.TRUE;
-                for (EventHandler existing : ((EventHandlerContainer) entity).getHandlers()) {
-                    Event its = existing.getEvent();
-                    if (its != null && !its.eIsProxy() && r.event.equals(its.getName())) {
-                        r.eventFree = Boolean.FALSE;
-                        r.existingHandler = existing.getName();
+                if (callType != null
+                        && tx.getTopObjectByFqn("Configuration") instanceof Configuration configuration) {
+                    String prefix = configuration.getNamePrefix();
+                    if (prefix != null && !prefix.isBlank()) {
+                        namePrefixOut[0] = prefix;
                     }
+                }
+                FormHandlerEdits.AddCheck check = FormHandlerEdits.checkAdd(
+                        form, entity, r.event, russian ? r.eventRu : r.event, callType,
+                        FormHandlerEdits.isAdoptedTarget(form, entity) ? parentBaseHandler : null);
+                r.baseHandler = check.baseHandler();
+                r.existingHandler = check.existingHandler();
+                r.eventFree = Boolean.valueOf(check.ok());
+                if (!check.ok()) {
+                    r.message = check.message();
                 }
                 return null;
             }
         });
+    }
+
+    /** Inspect registered handlers on {@code formFqn} / {@code itemName} for removal planning. */
+    private void inspectHandlerRemoval(IBmModel model, FormHandlerResult r, String formFqn,
+            String itemName, String event, String handlerFilter, ExtendedMethodCallType callTypeFilter,
+            String parentBaseHandler, boolean russian, ExtendedMethodCallType[] matchedCallTypeOut) {
+        model.executeReadonlyTask(new AbstractBmTask<Object>("edt-bridge.removeFormHandler.inspect") {
+            @Override
+            public Object execute(IBmTransaction tx, IProgressMonitor monitor) {
+                Form form = resolveForm(tx, formFqn);
+                if (form == null) {
+                    return null;
+                }
+                r.formFound = true;
+                FormVisualEntity entity = handlerOwner(form, itemName);
+                if (!(entity instanceof EventHandlerContainer container)) {
+                    if (itemName == null) {
+                        r.message = "the form does not accept event handlers";
+                    }
+                    collectItemNames(FormItemEdits.children(form), r.items);
+                    return null;
+                }
+                r.ownerFound = true;
+                FormItemInformationService service = formItemInformationService();
+                if (service == null) {
+                    r.message = "the form item information service is unavailable in this EDT";
+                    return null;
+                }
+                Event matched = null;
+                for (Event candidate : service.getAllowedEvents(entity)) {
+                    String name = candidate.getName();
+                    String nameRu = candidate.getNameRu();
+                    r.events.add(russian && nameRu != null && !nameRu.isBlank() ? nameRu : name);
+                    if (event.equalsIgnoreCase(name) || event.equalsIgnoreCase(nameRu)) {
+                        matched = candidate;
+                    }
+                }
+                r.eventKnown = Boolean.valueOf(matched != null);
+                if (matched == null) {
+                    return null;
+                }
+                r.event = matched.getName();
+                r.eventRu = (matched.getNameRu() == null || matched.getNameRu().isBlank())
+                        ? matched.getName() : matched.getNameRu();
+                String baseInModel = FormHandlerEdits.findBaseHandler(
+                        FormHandlerEdits.baseCounterpart(form, entity), r.event);
+                r.baseHandler = (FormHandlerEdits.isAdoptedTarget(form, entity)
+                        && parentBaseHandler != null && !parentBaseHandler.isBlank())
+                        ? parentBaseHandler : baseInModel;
+                String eventLabel = russian ? r.eventRu : r.event;
+                String target = itemName == null ? "form" : "item \"" + itemName + "\"";
+                FormHandlerEdits.RemovalMatch selection = FormHandlerEdits.selectForRemoval(
+                        container, r.event, handlerFilter, callTypeFilter);
+                if (selection.eventHandlers().isEmpty()) {
+                    r.present = Boolean.FALSE;
+                    r.message = "the " + target + " has no handler registered for event " + eventLabel
+                            + (r.baseHandler == null ? ""
+                                    : "; the base form handles it with " + r.baseHandler
+                                            + "(), which cannot be removed from an extension");
+                    return null;
+                }
+                if (selection.matches().isEmpty()) {
+                    r.present = Boolean.FALSE;
+                    r.candidates.addAll(FormHandlerEdits.toCandidates(selection.eventHandlers()));
+                    r.message = "no handler for event " + eventLabel
+                            + " matches the given filter; registered handlers: "
+                            + describeCandidates(r.candidates);
+                    return null;
+                }
+                if (selection.matches().size() > 1) {
+                    r.present = Boolean.TRUE;
+                    r.candidates.addAll(FormHandlerEdits.toCandidates(selection.matches()));
+                    r.message = "multiple handlers are registered for event " + eventLabel + " ("
+                            + describeCandidates(r.candidates)
+                            + "); pass handler or callType to select one";
+                    return null;
+                }
+                EventHandler single = selection.matches().get(0);
+                r.present = Boolean.TRUE;
+                r.handler = single.getName();
+                r.callType = FormHandlerEdits.callTypeOf(single);
+                if (single instanceof com._1c.g5.v8.dt.form.model.EventHandlerExtension ext) {
+                    matchedCallTypeOut[0] = ext.getCallType();
+                }
+                r.ok = true;
+                String callTypeTag = r.callType == null ? "" : " (" + r.callType + ")";
+                r.plan = "Remove handler " + r.handler + "()" + callTypeTag + " from " + eventLabel
+                        + " on " + (itemName == null ? formFqn : formFqn + " item \"" + itemName + "\"")
+                        + " (form module procedure left untouched)";
+                return null;
+            }
+        });
+    }
+
+    /**
+     * For an extension project whose base configuration project is open in the workspace, read the
+     * handler bound to {@code eventName} on the base configuration's form/item (in EDT, an adopted
+     * form's {@code BaseForm.form} omits event handlers).
+     */
+    private static String parentBaseHandler(IProject project, String formFqn, String itemName,
+            String eventName) {
+        if (project == null || formFqn == null || eventName == null || eventName.isBlank()) {
+            return null;
+        }
+        try {
+            IV8ProjectManager projects = ServiceAccess.get(IV8ProjectManager.class);
+            IV8Project v8 = (projects == null) ? null : projects.getProject(project);
+            if (!(v8 instanceof IExtensionProject extension) || extension.getParentProject() == null) {
+                return null;
+            }
+            IProject baseProject = extension.getParentProject();
+            IBmModelManager mm = ServiceAccess.get(IBmModelManager.class);
+            IBmModel baseModel = (mm == null) ? null : mm.getModel(baseProject);
+            if (baseModel == null) {
+                return null;
+            }
+            return baseModel.executeReadonlyTask(new AbstractBmTask<String>("edt-bridge.formHandler.base") {
+                @Override
+                public String execute(IBmTransaction tx, IProgressMonitor monitor) {
+                    Form baseForm = resolveForm(tx, formFqn);
+                    if (baseForm == null) {
+                        return null;
+                    }
+                    FormVisualEntity owner = handlerOwner(baseForm, itemName);
+                    return FormHandlerEdits.findBaseHandler(owner, eventName);
+                }
+            });
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    private static String describeCandidates(List<FormHandlerEdits.Candidate> candidates) {
+        List<String> labels = new ArrayList<>(candidates.size());
+        for (FormHandlerEdits.Candidate c : candidates) {
+            labels.add(c.describe());
+        }
+        return String.join(", ", labels);
     }
 
     /** The form itself, or the named item inside it. */
@@ -1776,12 +2087,6 @@ public final class FormWriteGateway {
      */
     static boolean withoutContext(Event event) {
         return event.isServerCallWithContextNotAllowed() || "OnGetDataAtServer".equals(event.getName());
-    }
-
-    /** What to call the procedure when the caller did not say: the form editor's own convention. */
-    private static String defaultHandlerName(String itemName, String eventName) {
-        String event = eventName == null ? "" : eventName;
-        return (itemName == null || itemName.isBlank()) ? event : itemName + event;
     }
 
     /** Change an existing form command's title, tooltip, handler name or typed command options. */

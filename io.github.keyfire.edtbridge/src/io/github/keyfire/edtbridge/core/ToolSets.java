@@ -89,6 +89,7 @@ public final class ToolSets {
             "edt_move_form_item",
             "edt_remove_form_attribute",
             "edt_remove_form_command",
+            "edt_remove_form_handler",
             "edt_remove_form_item");
 
     /**
