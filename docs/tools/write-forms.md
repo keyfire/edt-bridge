@@ -16,7 +16,7 @@ Changes need a token and are returned as a plan until `apply=true` is passed; se
 |------------|--------------|
 | `edt_add_form` | Adds a managed form to a metadata object through EDT's own form generator, the engine behind the "New form" wizard. The generator creates the form, its items and its module, and creates and serializes `ListSettings.dcss` for any generated `DynamicList` attribute. For `DataProcessor` and `ExternalDataProcessor`, omitted `formType` selects `OBJECT` (alias `ФормаОбработки`) with the main `Объект` attribute; pass `GENERIC` for a blank form. With `defaultForm=true`, the form kind selects its own default slot, for example `defaultObjectForm` or `defaultFolderForm` for a catalog. Unsupported slots fail during preflight. `defaultForm` confirms an applied assignment; `defaultFormProperty` names its slot. |
 | `edt_copy_form` | Copies a managed form – items, attributes, commands, handlers and module – to another object of the same project, or to the same object under another name. See [Copying a form](#copying-a-form). |
-| `edt_add_form_attribute` · `edt_modify_form_attribute` · `edt_remove_form_attribute` | Adds, changes and removes a form attribute, or a column of a value-table attribute when you pass `columnOf`. Ids come from EDT's form identifier service. Pass `main=true` on `edt_add_form_attribute` to mark the form's main attribute (not combined with `columnOf`). Besides the metadata type grammar these take the platform types a form may hold (`ТаблицаЗначений`, `СписокЗначений`, `DynamicList`/`ДинамическийСписок` and so on) and the object types `ВнешняяОбработкаОбъект.X` and `СправочникОбъект.X`, which can be used for the main attribute. For `DynamicList`, `edt_add_form_attribute` accepts optional `mainTable`, `customQuery`, `queryText` and `autoSaveUserSettings` and creates and serializes `ListSettings.dcss`. Removal lists the items bound to the attribute and needs `force`. |
+| `edt_add_form_attribute` · `edt_modify_form_attribute` · `edt_remove_form_attribute` | Adds, changes and removes a form attribute, or a column of a value-table attribute when you pass `columnOf`. Ids come from EDT's form identifier service. Pass `main=true` on `edt_add_form_attribute` to mark the form's main attribute (not combined with `columnOf`). Besides the metadata type grammar these take the platform types a form may hold (`ТаблицаЗначений`, `СписокЗначений`, `DynamicList`/`ДинамическийСписок` and so on) and the object types `ВнешняяОбработкаОбъект.X` and `СправочникОбъект.X`, which can be used for the main attribute. For `DynamicList`, `edt_add_form_attribute` accepts optional `mainTable`, `customQuery`, `queryText`, `autoSaveUserSettings` and `useAlways` (`notDefaultUseAlwaysAttributes`) and creates and serializes `ListSettings.dcss`; `edt_modify_form_attribute` replaces `useAlways` (an empty array clears it). Removal lists the items bound to the attribute and needs `force`. |
 | `edt_add_form_command` · `edt_modify_form_command` · `edt_remove_form_command` | Adds, changes and removes a form command, including `actionPurpose` (`Usual`, alias `Normal`, `Create` or `Finish`), `associatedTable`, `currentRowUse`, `selectedRowsUse` (`Use`, `DontUse` or `Auto`) and `picture`: `StdPicture.<Name>` of the platform, `CommonPicture.<Name>` of the configuration or `БиблиотекаКартинок.<Name>`, an empty string removes it. Adding can write the handler procedure's stub into the form module as well, creating that module when the form has none. Removal lists the buttons wired to the command and needs `force`. |
 | `edt_add_form_handler` | Registers an event handler on a form or on one of its items. This creates the `handlers` entry in `Form.form`. Without it, the platform does not call the procedure and validation does not report an error. The allowed events come from EDT itself, so a misspelled one is refused with the list attached. It can also write the stub, with the signature the event declares and the directive the event needs. For `OnGetDataAtServer` of a dynamic list (`ПриПолученииДанныхНаСервере`) the stub is `&НаСервереБезКонтекста` with `ИмяЭлемента, Настройки, Строки`, as the platform help asks, without the item parameter. |
 | `edt_add_form_item` · `edt_modify_form_item` · `edt_remove_form_item` | Adds, changes and removes a form's visual items: field, table, button, group, decoration. It goes through EDT's own `IFormItemManagementService`, the service the form editor calls. A table bound to a value-table attribute gets its columns filled in automatically. A `titleRu` given to the table stays on the table, and the generated columns keep EDT's own default. The `newName` parameter renames the item in the form model while preserving handler procedure names. Removal takes everything nested inside and needs `force`. |
@@ -33,7 +33,7 @@ support `groupDirection` (alias `group`), `representation`, `showTitle`, `united
 takes `groupDirection` (`Horizontal`, `Vertical` or `InCell`) and `showTitle`; EDT creates it
 vertical. An input field becomes multi-line with `multiLine` together with a `height` of two lines
 or more, and `wrap` wraps its text. Unknown enums and settings for the wrong item type are
-refused. `fieldType` selects `InputField`, `RadioButtonField` or `CheckBoxField`. `choiceList` replaces the choices of an input or radio field:
+refused. `fieldType` selects `InputField`, `LabelField`, `RadioButtonField`, `CheckBoxField` or `HTMLDocumentField`. `choiceList` replaces the choices of an input or radio field:
 
 ```json
 {
@@ -51,16 +51,18 @@ refused. `fieldType` selects `InputField`, `RadioButtonField` or `CheckBoxField`
 ```
 
 A field bound to a table column can stand outside the table, for example in a panel that shows
-the current row: pass `edt_add_form_item` the column's `dataPath`, such as `Orders.Customer`, and
-a usual group outside the table as `parent`. `edt_move_form_item` does not move a column across the
-border of its table, because that would change its data binding: remove the column and add the
-field again.
+the current row: pass `edt_add_form_item` either the column's `dataPath` (`Orders.Customer`) or a
+table current-row path (`Items.<Table>.CurrentData.<Field>` /
+`Элементы.<Таблица>.ТекущиеДанные.<Поле>`, validated against the table and its data source in
+EDT), and a usual group outside the table as `parent`. `edt_move_form_item` does not move a
+column across the border of its table, because that would change its data binding: remove the
+column and add the field again.
 
 Choice values can be strings, numbers or booleans; references and enum values are not supported.
 An empty list clears the choices. `edt_form_structure` returns item IDs and properties for checking
-the result. A dynamic-list attribute also returns `customQuery`, `mainTable` and `queryText` under
-`dynamicList`. `queryLimit` bounds each returned query (default 20000, maximum 100000 characters);
-`queryTextTruncated` reports omitted text.
+the result. A dynamic-list attribute also returns `customQuery`, `mainTable`, `queryText` and
+`useAlways` under `dynamicList`. `queryLimit` bounds each returned query (default 20000, maximum
+100000 characters); `queryTextTruncated` reports omitted text.
 
 ## Command and decoration pictures
 
@@ -73,9 +75,12 @@ the name up among the standard pictures first and then among the common ones, an
 picture with its FQN. An empty string removes the picture. The answer and
 `edt_property_reference` report the current picture under `picture`.
 
-A decoration of type `Picture` takes its picture by the same names, in `picture` of
-`edt_add_form_item` and `edt_modify_form_item`; other items refuse it. The answer reports the current
-picture among the item's properties.
+A decoration of type `Picture` or an `InputField` (embedded picture) takes its picture by the same
+names, in `picture` of `edt_add_form_item` and `edt_modify_form_item`; other items refuse it.
+Picture decorations and picture fields also accept `pictureColor` (`#RRGGBB`, `rgb(r, g, b)`,
+`Auto`, `StyleColor.<Name>`, `StyleItem.<Name>`, `WebColor.<Name>` or `WindowsColor.<Name>`,
+empty clears) and `backgroundDisplay` (`Auto`, `DontShow`, `ShowAndIncreaseSize` or
+`ShowAndDontIncreaseSize`). The answer reports the current values among the item's properties.
 
 ## Managed-form properties
 
@@ -88,14 +93,14 @@ returns `properties.decorationType`. Apply creates the decoration through EDT wi
 EDT initializes its `HtmlFieldExtInfo` and preserves the data path when changing the field kind.
 `edt_add_form_handler` resolves its `OnClick` event (`ПриНажатии`) and the native handler signature.
 
-- Fields support `width`, `height`, `horizontalStretch` and `verticalStretch` when present on their ext-info.
-- Pages and usual groups accept `groupDirection` for child layout and `scrollOnCompress` for scrolling when compressed.
-- Input fields accept `format` and `editFormat` as Russian format strings. An empty string clears the Russian entry and preserves other languages. Set `autoMaxWidth=false` with `horizontalStretch=true` to stretch a field beyond its automatic maximum width.
-- Input fields also accept `choiceButton`, `clearButton`, `textEdit` and `listChoiceMode`. A `choiceList` alone does not restrict typed values; use `listChoiceMode=true` for a list-only field.
+- Fields support `width`, `height`, `horizontalStretch`, `verticalStretch` and `tableAutoWidth` (`Auto`, `ByData`, `None`, `ByDataAndTitle`) where supported. `LabelField`, `PictureField` and decorations accept `hyperlink`. `CheckBoxField` accepts `checkBoxType` (`Auto`, `CheckBox`, `Tumbler`, `Switcher`).
+- Pages and usual groups accept `groupDirection` (including `AutoScreenTypeSensitive` for Version 8.5 two-column layout) and `scrollOnCompress`. Usual groups and buttons accept `showAsCard`.
+- Input fields and label fields accept `format` (and input fields also accept `editFormat`) as Russian format strings. An empty string clears the Russian entry and preserves other languages. Set `autoMaxWidth=false` with `horizontalStretch=true` to stretch a field beyond its automatic maximum width.
+- Input fields also accept `choiceButton`, `clearButton`, `textEdit`, `listChoiceMode` and an embedded `picture`. A `choiceList` alone does not restrict typed values; use `listChoiceMode=true` for a list-only field.
 - `choiceFoldersAndItems` sets what an input field bound to a hierarchical reference lets the user choose: `Auto`, `Items`, `Folders` or `FoldersAndItems`. Other field kinds refuse it; `edt_form_structure` reports the current value.
-- Tables accept `changeRowSet`, `autoInsertNewRow`, `changeRowOrder`, `readOnly`, `selectionMode` (`SingleRow` or `MultiRow`) and `initialTreeView` (`NoExpand`, `ExpandTopLevel` or `ExpandAllLevels`). Table columns support their field properties, including `width` and `readOnly`.
-- Buttons accept `defaultButton` and `buttonImportance` (`Main`, `Normal` or `Supplementary`), including buttons inside `AutoCommandBar`. When adding a button to a command bar without `buttonImportance` (and without `defaultButton=true`), `edt_add_form_item` warns that the Version 8.5 interface may highlight the first visible button as the main one; on a table command bar it also warns when the command's `currentRowUse` is still `Auto` (set `DontUse` for table-wide commands).
-- Root properties of a managed form (`autoTitle`, `showTitle`, `showCloseButton`, `allowFormCustomize`, `titleRu`, `windowOpeningMode`, `scaleVariant`, `width` and `height`) are changed through `edt_modify_object` with the form FQN. Call `edt_property_reference` to list supported names and current values.
+- Tables accept `changeRowSet`, `autoInsertNewRow`, `changeRowOrder`, `readOnly`, `selectionMode` (`SingleRow` or `MultiRow`), `initialTreeView` (`NoExpand`, `ExpandTopLevel` or `ExpandAllLevels`), `initialRowActivation` (`Auto`, `Activate` or `NoActivate`), `cellHyperlinksRepresentation` (`Auto`, `AutoForSingle`, `ForAll` or `DontShow`), `header` (boolean) and `showCommandBar` (`true`, `false` or `"Auto"`). Table columns support their field properties, including `width`, `tableAutoWidth` and `readOnly`.
+- Buttons accept `defaultButton`, `buttonImportance` (`Main`, `Normal` or `Supplementary`) and `showAsCard`, including buttons inside `AutoCommandBar`. When adding a button to a command bar without `buttonImportance` (and without `defaultButton=true`), `edt_add_form_item` warns that the Version 8.5 interface may highlight the first visible button as the main one; on a table command bar it also warns when the command's `currentRowUse` is still `Auto` (set `DontUse` for table-wide commands).
+- Root properties of a managed form (`autoTitle`, `showTitle`, `showCloseButton`, `allowFormCustomize`, `titleRu`, `windowOpeningMode`, `scaleVariant`, `width`, `height`, `showCommandBar`, `createButtonsGroupTitleRu`, `createButtonsGroupPicture`, `useInInterfaceCompatibilityMode` and `interfaceType`) are changed through `edt_modify_object` with the form FQN. Call `edt_property_reference` to list supported names and current values.
 - `edt_form_structure` includes the native `AutoCommandBar` and its buttons. Use its returned name as `parent` when adding or moving a button. The structural bar itself cannot be moved or deleted.
 
 The `properties` map contains the observed design-time values after apply. Runtime code may override them.

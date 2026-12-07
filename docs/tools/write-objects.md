@@ -20,7 +20,7 @@ Changes need a token and are returned as a plan until `apply=true` is passed; se
 | `edt_add_predefined` · `edt_modify_predefined` | Adds a predefined item or folder to a `Catalog`, `ChartOfCharacteristicTypes`, `ChartOfAccounts` or `ChartOfCalculationTypes`, or changes one in place by its slash `itemPath`. `parent` addresses folders; EDT normalizes the code and checks tree-wide uniqueness, and an omitted code is auto-generated. `type` sets the value type of a `ChartOfCharacteristicTypes` item: required on add, editable on modify, and it must be contained in the owner's characteristic type (an empty owner type accepts any); folders take no type, and modify cannot clear it. Names are checked among siblings only; modify keeps the item id and refuses fields EDT marks non-editable on adopted or support-protected objects. Dry-run returns the plan; `apply=true` writes and serializes the owner's `Predefined.xml`, with a WARNING when serialization is not confirmed. Read the tree with `edt_predefined`. |
 | `edt_rename` | Renames a method, metadata object or member and updates references through EDT's refactoring engine. The preview reports known affected files and the completeness of file and edit counts. Requires `force` because external uses of the old name may break. |
 | `edt_adopt_object` | Adopts an object of the base configuration into an extension project through EDT's own `IModelObjectAdopter`. Nothing in an extension can intercept that object until this happens, and it is the step that completes `edt_create_extension`. |
-| `edt_modify_object` · `edt_update_subsystem` | Sets typed settings of metadata objects (for example `codeType`, `codeLength`, `descriptionLength`, `numberLength`, `posting`, `dataLockControlMode`, `dataLockFields`, Russian presentations, common-module execution flags and result reuse), sets typed root properties of a managed form (`autoTitle`, `titleRu`, `windowOpeningMode`, `scaleVariant`, `width`, `height` and others), or adds/removes existing objects from a subsystem. Both validate the whole request before writing and show a plan. Removing members additionally requires `force=true`. `extendModule=true` enables an adopted common module for extension. |
+| `edt_modify_object` · `edt_update_subsystem` | Sets typed settings of metadata objects (including `Configuration` settings `interfaceCompatibilityMode`, `compatibilityMode` and `briefInformationRu`; default and auxiliary forms `default*Form` / `auxiliary*Form` on objects with forms; `codeType`, `codeLength`, `descriptionLength`, `numberLength`, `posting`, `dataLockControlMode`, `dataLockFields`, Russian presentations, common-module execution flags and result reuse), sets typed root properties of a managed form (`autoTitle`, `titleRu`, `windowOpeningMode`, `scaleVariant`, `width`, `height`, `showCommandBar`, `createButtonsGroupTitleRu`, `createButtonsGroupPicture`, `useInInterfaceCompatibilityMode`, `interfaceType` and others), or adds/removes existing objects from a subsystem. Both validate the whole request before writing and show a plan. Removing members additionally requires `force=true`. `extendModule=true` enables an adopted common module for extension. |
 | `edt_modify_role_rights` | Sets rights of a role on one object the way the rights editor of EDT does: a value equal to the role's default removes the explicit entry. Exports the role and its `Rights.rights`; a role without its own `Rights.rights` gets one. An unknown right is refused with the rights the object has, and a right with a data access restriction is never changed. In an extension the role and the object must be the extension's own or adopted. Dry-run by default; apply needs a token. |
 | `edt_modify_command_interface` | Changes `CommandInterface.cmi` of a subsystem section: the visibility of a command in common and by role, its group within its panel, the order of a group, or a return to the default. Takes the names `edt_command_interface` prints. An adopted subsystem without its own `CommandInterface.cmi` gets one. Dry-run by default; apply needs a token. |
 | `edt_enable_configuration_editing` | Enables edits in a project on full support. Objects of suppliers converted from full support start locked. |
@@ -93,7 +93,11 @@ Attributes and tabular sections of the same catalog or document must have distin
 
 Use `edt_property_reference` to check the current and accepted properties before
 calling `edt_modify_object` or `edt_modify_attribute`. The available properties
-depend on the object's kind. They include constant value types, code and number
+depend on the object's kind. On `Configuration` they include
+`interfaceCompatibilityMode`, `compatibilityMode` and `briefInformationRu`. On
+objects with forms they include `default*Form` and `auxiliary*Form` slots, which
+accept the name (or FQN) of an existing form of that object or an empty string to
+clear the assignment. Other properties include constant value types, code and number
 lengths and types, document posting, data locking, presentations, field indexing,
 input formats and create-on-input behavior.
 
@@ -216,8 +220,11 @@ Creating and adopting objects preserve an already alphabetic Configuration list,
 A list in a custom order keeps that order and receives a new object at the end.
 
 `edt_modify_object` also accepts a managed form FQN with `properties`: `autoTitle`, `showTitle`,
-`showCloseButton` and `allowFormCustomize` (booleans), `titleRu` (string, empty clears),
-`windowOpeningMode` (`Independent`, `LockOwnerWindow`, `LockWholeInterface`), `scaleVariant`
-(`Auto`, `Compact`, `Normal`, `NormalIfPossible`), `width` and `height` (nonnegative integers).
+`showCloseButton` and `allowFormCustomize` (booleans), `titleRu` and `createButtonsGroupTitleRu`
+(strings, empty clears), `createButtonsGroupPicture` (picture reference, empty clears),
+`showCommandBar` (`true`, `false` or `"Auto"`), `useInInterfaceCompatibilityMode` (`Any`, `Taxi`,
+`Version85`), `interfaceType` (`Any`, `Taxi`, `Version8_5`), `windowOpeningMode` (`Independent`,
+`LockOwnerWindow`, `LockWholeInterface`), `scaleVariant` (`Auto`, `Compact`, `Normal`,
+`NormalIfPossible`), `width` and `height` (nonnegative integers).
 Call `edt_property_reference` on the form FQN to inspect available properties and current values.
 `extendModule` applies to adopted common modules only.

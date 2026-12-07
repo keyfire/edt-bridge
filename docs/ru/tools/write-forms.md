@@ -17,7 +17,7 @@ sidebar:
 |-------------------|------------|
 | `edt_add_form` | Добавляет объекту метаданных управляемую форму штатным генератором EDT – тем же, что стоит за мастером "Новая форма". Генератор создает форму, ее элементы и модуль, а для сгенерированного реквизита `DynamicList` также создает и сериализует `ListSettings.dcss`. Для `DataProcessor` и `ExternalDataProcessor` опущенный `formType` выбирает `OBJECT` (синоним `ФормаОбработки`) с основным реквизитом `Объект`; для пустой формы передайте `GENERIC`. При `defaultForm=true` вид формы определяет основное свойство, например `defaultObjectForm` или `defaultFolderForm` справочника. Неподдерживаемое назначение отклоняется до создания. `defaultForm` подтверждает выполненное назначение, `defaultFormProperty` указывает свойство. |
 | `edt_copy_form` | Копирует управляемую форму – элементы, реквизиты, команды, обработчики и модуль – в другой объект того же проекта или в тот же объект под другим именем. Подробнее – в разделе [Копия формы](#копия-формы). |
-| `edt_add_form_attribute` · `edt_modify_form_attribute` · `edt_remove_form_attribute` | Добавляет, меняет и удаляет реквизит формы, а с параметром `columnOf` – колонку реквизита типа ТаблицаЗначений. Идентификаторы выдает служба идентификаторов формы. Параметр `main=true` в `edt_add_form_attribute` отмечает реквизит основным (не сочетается с `columnOf`). Кроме грамматики типов метаданных принимаются платформенные типы, допустимые у формы (`ТаблицаЗначений`, `СписокЗначений`, `DynamicList`/`ДинамическийСписок` и другие), и объектные типы `ВнешняяОбработкаОбъект.X` и `СправочникОбъект.X` – которые используются для основного реквизита. Для `DynamicList` инструмент `edt_add_form_attribute` принимает необязательные `mainTable`, `customQuery`, `queryText` и `autoSaveUserSettings` и создает и сериализует `ListSettings.dcss`. Удаление перечисляет связанные элементы и требует `force`. |
+| `edt_add_form_attribute` · `edt_modify_form_attribute` · `edt_remove_form_attribute` | Добавляет, меняет и удаляет реквизит формы, а с параметром `columnOf` – колонку реквизита типа ТаблицаЗначений. Идентификаторы выдает служба идентификаторов формы. Параметр `main=true` в `edt_add_form_attribute` отмечает реквизит основным (не сочетается с `columnOf`). Кроме грамматики типов метаданных принимаются платформенные типы, допустимые у формы (`ТаблицаЗначений`, `СписокЗначений`, `DynamicList`/`ДинамическийСписок` и другие), и объектные типы `ВнешняяОбработкаОбъект.X` и `СправочникОбъект.X` – которые используются для основного реквизита. Для `DynamicList` инструмент `edt_add_form_attribute` принимает необязательные `mainTable`, `customQuery`, `queryText`, `autoSaveUserSettings` и `useAlways` (`notDefaultUseAlwaysAttributes`) и создает и сериализует `ListSettings.dcss`; `edt_modify_form_attribute` заменяет список `useAlways` (пустой массив очищает его). Удаление перечисляет связанные элементы и требует `force`. |
 | `edt_add_form_command` · `edt_modify_form_command` · `edt_remove_form_command` | Добавляет, меняет и удаляет команду формы, включая `actionPurpose` (`Usual`, синоним `Normal`, `Create` или `Finish`), `associatedTable`, `currentRowUse`, `selectedRowsUse` (`Use`, `DontUse` или `Auto`) и `picture`: `StdPicture.<Имя>` платформы, `CommonPicture.<Имя>` конфигурации или `БиблиотекаКартинок.<Имя>`, пустая строка убирает картинку. При добавлении можно заодно записать в модуль формы заготовку процедуры-обработчика, а если модуля не было – создать его. Удаление перечисляет связанные кнопки и требует `force`. |
 | `edt_add_form_handler` | Регистрирует обработчик события формы или ее элемента. Инструмент создает запись `handlers` в `Form.form`. Без нее платформа не вызывает процедуру, но валидация не сообщает об ошибке. Список допустимых событий берется из EDT; при неверном имени возвращается ошибка с этим списком. По запросу инструмент создает заготовку обработчика с сигнатурой события и нужной событию директивой. Для `ПриПолученииДанныхНаСервере` динамического списка заготовка получает `&НаСервереБезКонтекста` и параметры `ИмяЭлемента, Настройки, Строки`, как требует справка платформы, без параметра `Элемент`. |
 | `edt_add_form_item` · `edt_modify_form_item` · `edt_remove_form_item` | Добавляет, меняет и удаляет визуальные элементы формы: поле, таблицу, кнопку, группу, декорацию. Для работы используется штатный `IFormItemManagementService`, который вызывает редактор форм. Таблица, связанная с реквизитом типа ТаблицаЗначений, получает колонки автоматически. Заданный таблице `titleRu` остается у таблицы, а сгенерированные колонки сохраняют штатный заголовок EDT. Параметр `newName` переименовывает элемент в модели формы, сохраняя имена процедур-обработчиков. Удаление включает все вложенные элементы и требует `force`. |
@@ -35,7 +35,7 @@ sidebar:
 `Vertical` или `InCell`) и `showTitle`; EDT создает ее вертикальной. Поле ввода становится
 многострочным с `multiLine` вместе с высотой `height` от двух строк, а `wrap` переносит его текст
 по словам. Неизвестные значения перечислений и неприменимые свойства отклоняются.
-`fieldType` задает `InputField`, `RadioButtonField` или `CheckBoxField`. `choiceList` заменяет
+`fieldType` задает `InputField`, `LabelField`, `RadioButtonField`, `CheckBoxField` или `HTMLDocumentField`. `choiceList` заменяет
 список выбора поля ввода или переключателя:
 
 ```json
@@ -54,16 +54,19 @@ sidebar:
 ```
 
 Поле, привязанное к колонке таблицы, можно поставить вне таблицы, например на панель с данными
-текущей строки: передайте `edt_add_form_item` путь к данным колонки, например
-`Заявки.Контрагент`, а родителем – обычную группу вне таблицы. `edt_move_form_item` не переносит
-колонку через границу ее таблицы, потому что перенос изменил бы привязку к данным: удалите колонку
-и добавьте поле заново.
+текущей строки: передайте `edt_add_form_item` путь к данным колонки (`Заявки.Контрагент`) либо
+путь к текущим данным таблицы (`Items.<Таблица>.CurrentData.<Поле>` или
+`Элементы.<Таблица>.ТекущиеДанные.<Поле>`, проверяется по таблице и источнику данных в модели
+EDT), а родителем – обычную группу вне таблицы. `edt_move_form_item` не переносит колонку через
+границу ее таблицы, потому что перенос изменил бы привязку к данным: удалите колонку и добавьте
+поле заново.
 
 Значение варианта может быть строкой, числом или булевым значением; ссылки и значения
 перечислений не поддерживаются. Пустой список очищает варианты. `edt_form_structure` возвращает
 id и свойства элементов для сверки результата. Реквизит динамического списка также содержит
-`dynamicList` с `customQuery`, `mainTable` и `queryText`. Параметр `queryLimit` ограничивает каждый
-запрос (по умолчанию 20000, не более 100000 символов); `queryTextTruncated` отмечает усеченный текст.
+`dynamicList` с `customQuery`, `mainTable`, `queryText` и `useAlways`. Параметр `queryLimit`
+ограничивает каждый запрос (по умолчанию 20000, не более 100000 символов); `queryTextTruncated`
+отмечает усеченный текст.
 
 ## Картинка команды и декорации
 
@@ -76,9 +79,13 @@ id и свойства элементов для сверки результат
 FQN. Пустая строка убирает картинку. Ответ и `edt_property_reference` сообщают текущую картинку в
 `picture`.
 
-Декорация вида `Picture` получает картинку по тем же именам через `picture` в `edt_add_form_item` и
-`edt_modify_form_item`; другие элементы этот параметр отклоняют. Ответ сообщает текущую картинку
-среди свойств элемента.
+Декорация вида `Picture` и поле ввода (`InputField`, встроенная картинка) получают картинку по
+тем же именам через `picture` в `edt_add_form_item` и `edt_modify_form_item`; другие элементы этот
+параметр отклоняют. Декорации-картинки и поля картинок также принимают `pictureColor` (`#RRGGBB`,
+`rgb(r, g, b)`, `Auto`, `StyleColor.<Имя>`, `StyleItem.<Имя>`, `WebColor.<Имя>` или
+`WindowsColor.<Имя>`, пустая строка очищает) и `backgroundDisplay` (`Auto`, `DontShow`,
+`ShowAndIncreaseSize` или `ShowAndDontIncreaseSize`). Ответ сообщает текущие значения среди
+свойств элемента.
 
 ## Свойства управляемой формы
 
@@ -92,14 +99,14 @@ EDT создает декорацию с соответствующим `extInfo
 EDT создает `HtmlFieldExtInfo` и сохраняет путь к данным при изменении вида поля.
 Инструмент `edt_add_form_handler` определяет событие `OnClick` (`ПриНажатии`) и штатную сигнатуру обработчика.
 
-- Для полей доступны `width`, `height`, `horizontalStretch` и `verticalStretch`, если свойства есть в их ext-info.
-- Для страниц и обычных групп `groupDirection` задает группировку элементов, а `scrollOnCompress` – прокрутку при сжатии.
-- Поля ввода принимают `format` и `editFormat` как строки формата на русском языке. Пустая строка стирает русское значение и сохраняет остальные языки. Чтобы поле могло растягиваться за пределы автоматической максимальной ширины, задайте `autoMaxWidth=false` и `horizontalStretch=true`.
-- Поля ввода также принимают `choiceButton`, `clearButton`, `textEdit` и `listChoiceMode`. Один `choiceList` не ограничивает ввод значений; для выбора только из списка нужен `listChoiceMode=true`.
+- Для полей доступны `width`, `height`, `horizontalStretch`, `verticalStretch` и `tableAutoWidth` (`Auto`, `ByData`, `None`, `ByDataAndTitle`), если свойства есть в модели элемента. `LabelField`, `PictureField` и декорации принимают `hyperlink`. `CheckBoxField` принимает `checkBoxType` (`Auto`, `CheckBox`, `Tumbler`, `Switcher`).
+- Для страниц и обычных групп `groupDirection` (включая `AutoScreenTypeSensitive` для двухколоночной раскладки 8.5) задает группировку элементов, а `scrollOnCompress` – прокрутку при сжатии. Обычные группы и кнопки принимают `showAsCard`.
+- Поля ввода и поля надписи принимают `format` (поля ввода также `editFormat`) как строки формата на русском языке. Пустая строка стирает русское значение и сохраняет остальные языки. Чтобы поле могло растягиваться за пределы автоматической максимальной ширины, задайте `autoMaxWidth=false` и `horizontalStretch=true`.
+- Поля ввода также принимают `choiceButton`, `clearButton`, `textEdit`, `listChoiceMode` и встроенную картинку `picture`. Один `choiceList` не ограничивает ввод значений; для выбора только из списка нужен `listChoiceMode=true`.
 - `choiceFoldersAndItems` задает, что можно выбрать в поле ввода со ссылкой на иерархический объект: `Auto`, `Items`, `Folders` или `FoldersAndItems`. Другие виды полей отклоняют параметр; текущее значение показывает `edt_form_structure`.
-- Таблицы принимают `changeRowSet`, `autoInsertNewRow`, `changeRowOrder`, `readOnly`, `selectionMode` (`SingleRow` или `MultiRow`) и `initialTreeView` (`NoExpand`, `ExpandTopLevel` или `ExpandAllLevels`). Колонки поддерживают свойства своего поля, включая `width` и `readOnly`.
-- Кнопки принимают `defaultButton` и `buttonImportance` (`Main`, `Normal` или `Supplementary`), в том числе кнопки внутри `AutoCommandBar`. При добавлении кнопки в командную панель без `buttonImportance` (и без `defaultButton=true`) инструмент `edt_add_form_item` предупреждает, что интерфейс "Версия 8.5" может выделить первую видимую кнопку как главную; в командной панели таблицы он также предупреждает, если у команды осталось `currentRowUse=Auto` (для команд над всей таблицей задайте `DontUse`).
-- Свойства корня управляемой формы (`autoTitle`, `showTitle`, `showCloseButton`, `allowFormCustomize`, `titleRu`, `windowOpeningMode`, `scaleVariant`, `width` и `height`) меняет `edt_modify_object` по FQN формы. Доступные имена и текущие значения возвращает `edt_property_reference`.
+- Таблицы принимают `changeRowSet`, `autoInsertNewRow`, `changeRowOrder`, `readOnly`, `selectionMode` (`SingleRow` или `MultiRow`), `initialTreeView` (`NoExpand`, `ExpandTopLevel` или `ExpandAllLevels`), `initialRowActivation` (`Auto`, `Activate` или `NoActivate`), `cellHyperlinksRepresentation` (`Auto`, `AutoForSingle`, `ForAll` или `DontShow`), `header` (булево) и `showCommandBar` (`true`, `false` или `"Auto"`). Колонки поддерживают свойства своего поля, включая `width`, `tableAutoWidth` и `readOnly`.
+- Кнопки принимают `defaultButton`, `buttonImportance` (`Main`, `Normal` или `Supplementary`) и `showAsCard`, в том числе кнопки внутри `AutoCommandBar`. При добавлении кнопки в командную панель без `buttonImportance` (и без `defaultButton=true`) инструмент `edt_add_form_item` предупреждает, что интерфейс "Версия 8.5" может выделить первую видимую кнопку как главную; в командной панели таблицы он также предупреждает, если у команды осталось `currentRowUse=Auto` (для команд над всей таблицей задайте `DontUse`).
+- Свойства корня управляемой формы (`autoTitle`, `showTitle`, `showCloseButton`, `allowFormCustomize`, `titleRu`, `windowOpeningMode`, `scaleVariant`, `width`, `height`, `showCommandBar`, `createButtonsGroupTitleRu`, `createButtonsGroupPicture`, `useInInterfaceCompatibilityMode` и `interfaceType`) меняет `edt_modify_object` по FQN формы. Доступные имена и текущие значения возвращает `edt_property_reference`.
 - `edt_form_structure` включает штатную `AutoCommandBar` и ее кнопки. Возвращенное имя панели можно передать в `parent` при добавлении или переносе кнопки. Саму штатную панель нельзя перемещать и удалять.
 
 Карта `properties` содержит прочитанные проектные значения после записи. Код формы может переопределить их во время работы.
