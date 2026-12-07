@@ -13,10 +13,37 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
-## 2026-12-07 – 0.65.3
+## 2026-12-07 – 0.65.3, 0.66.0
+
+### Added
+
+- Form tools now assemble Version 8.5 master-detail lists without editing `Form.form` by hand.
+  `edt_add_form_item` resolves `Items.<Table>.CurrentData.<Field>` and
+  `Элементы.<Таблица>.ТекущиеДанные.<Поле>` paths against the EDT model and supports `LabelField`
+  with `hyperlink`, `initialRowActivation`, and `cellHyperlinksRepresentation`.
+  `edt_add_form_attribute`, `edt_modify_form_attribute`, and `edt_form_structure` read and write
+  `DynamicList` `useAlways` lists
+  ([#127](https://github.com/keyfire/edt-bridge/pull/127)).
+- `edt_property_reference`, `edt_add_form_item`, `edt_modify_form_item`, and `edt_modify_object`
+  expose Version 8.5 and Taxi form settings: `showAsCard`, `checkBoxType`, `tableAutoWidth`,
+  `header`, tri-state `showCommandBar`, `pictureColor`, `backgroundDisplay`, embedded `InputField`
+  pictures, `AutoScreenTypeSensitive` in `groupDirection`, plus form root `showCommandBar`,
+  `createButtonsGroupTitleRu`, `createButtonsGroupPicture`, `useInInterfaceCompatibilityMode`, and
+  `interfaceType` ([#127](https://github.com/keyfire/edt-bridge/pull/127)).
+- `edt_property_reference` and `edt_modify_object` now read and update `Configuration`
+  `interfaceCompatibilityMode`, `compatibilityMode`, and `briefInformationRu`, and assign or clear
+  `default*Form` and `auxiliary*Form` slots on metadata objects by form name or full FQN
+  ([#127](https://github.com/keyfire/edt-bridge/pull/127)).
+- `edt_form_render` in `engine="client"` accepts a `screen` profile such as `"1920x1080"` and
+  returns layout scroll metrics: `formVerticalScroll`, `formHorizontalScroll`, window and viewport
+  dimensions, and each visible table's `horizontalScroll` and `visibleRows`
+  ([#127](https://github.com/keyfire/edt-bridge/pull/127)).
 
 ### Fixed
 
+- `edt_add_form_attribute` creates `DynamicListExtInfo` through `FormFactory.eINSTANCE` instead of
+  the metadata object factory, fixing apply failures on EDT 2026.2 when adding a `DynamicList`
+  attribute ([#127](https://github.com/keyfire/edt-bridge/pull/127)).
 - `edt_test_form` with `cropToForm: true` now crops Version 8.5 modal dialogs to the dialog card
   inside the full-screen `.surfaceBlack` backdrop instead of capturing the whole viewport. It also
   ranks background system windows such as "First start" below user forms and leaves

@@ -11,10 +11,36 @@
 Записи о выпущенных версиях заканчиваются ссылкой на пул-реквест, в котором внесли изменение –
 `([#12](https://github.com/keyfire/edt-bridge/pull/12))`. В пул-реквесте можно найти код и причину изменения.
 
-## 07.12.2026 – 0.65.3
+## 07.12.2026 – 0.65.3, 0.66.0
+
+### Добавлено
+
+- Инструменты форм теперь собирают списки мастер-деталей "Версии 8.5" без ручной правки
+  `Form.form`. `edt_add_form_item` разбирает пути `Items.<Таблица>.CurrentData.<Поле>` и
+  `Элементы.<Таблица>.ТекущиеДанные.<Поле>` по модели EDT, поддерживает `LabelField` с
+  `hyperlink`, `initialRowActivation` и `cellHyperlinksRepresentation`. `edt_add_form_attribute`,
+  `edt_modify_form_attribute` и `edt_form_structure` управляют списком `useAlways` динамического
+  списка ([#127](https://github.com/keyfire/edt-bridge/pull/127)).
+- `edt_property_reference`, `edt_add_form_item`, `edt_modify_form_item` и `edt_modify_object`
+  поддерживают свойства "Версии 8.5" и "Такси": `showAsCard`, `checkBoxType`, `tableAutoWidth`,
+  `header`, трехзначный `showCommandBar`, `pictureColor`, `backgroundDisplay`, встроенную картинку
+  поля ввода, `AutoScreenTypeSensitive` в `groupDirection`, а на корне формы – `showCommandBar`,
+  `createButtonsGroupTitleRu`, `createButtonsGroupPicture`, `useInInterfaceCompatibilityMode` и
+  `interfaceType` ([#127](https://github.com/keyfire/edt-bridge/pull/127)).
+- `edt_property_reference` и `edt_modify_object` читают и меняют `interfaceCompatibilityMode`,
+  `compatibilityMode` и `briefInformationRu` у `Configuration`, а на прикладных объектах с формами
+  назначают и очищают основные `default*Form` и дополнительные `auxiliary*Form` по имени или FQN
+  ([#127](https://github.com/keyfire/edt-bridge/pull/127)).
+- `edt_form_render` при `engine="client"` принимает профиль экрана `screen` (например
+  `"1920x1080"`) и возвращает метрики раскладки: `formVerticalScroll`, `formHorizontalScroll`,
+  размеры окна и видимой области, а по каждой видимой таблице – `horizontalScroll` и `visibleRows`
+  ([#127](https://github.com/keyfire/edt-bridge/pull/127)).
 
 ### Исправлено
 
+- `edt_add_form_attribute` создает `DynamicListExtInfo` через `FormFactory.eINSTANCE`, а не через
+  фабрику метаданных, что устраняет сбой добавления реквизита `DynamicList` в EDT 2026.2
+  ([#127](https://github.com/keyfire/edt-bridge/pull/127)).
 - `edt_test_form` с `cropToForm: true` теперь обрезает модальные окна "Версии 8.5" по карточке
   диалога внутри затемненной подложки `.surfaceBlack`, а не снимает весь экран. Служебные фоновые
   окна вроде "Первый запуск" уступают пользовательским формам, а если открыто только такое окно,
