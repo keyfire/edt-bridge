@@ -18,6 +18,9 @@ package io.github.keyfire.edtbridge.tools;
 
 import io.github.keyfire.edtbridge.edt.FormWriteGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
+import java.util.ArrayList;
+import java.util.List;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 /**
@@ -58,6 +61,15 @@ public final class AddFormAttributeTool {
                 + "non-empty, enables customQuery=true. Optional; DynamicList only."));
         props.add("autoSaveUserSettings", ToolJson.boolProp("Automatically save user settings of a "
                 + "DynamicList attribute. Optional, default true; DynamicList only."));
+        JsonObject useAlways = new JsonObject();
+        useAlways.addProperty("type", "array");
+        JsonObject useAlwaysItems = new JsonObject();
+        useAlwaysItems.addProperty("type", "string");
+        useAlways.add("items", useAlwaysItems);
+        useAlways.addProperty("description", "DynamicList fields to keep in notDefaultUseAlwaysAttributes "
+                + "(short field names such as Description or full paths such as Список.Description). "
+                + "Optional; DynamicList only.");
+        props.add("useAlways", useAlways);
         props.add("apply", ToolJson.boolProp("false (default) = dry-run: validate (form resolves, name "
                 + "free, type parses) and return the plan, write nothing. true = add the attribute and "
                 + "serialize Form.form."));
@@ -92,12 +104,31 @@ public final class AddFormAttributeTool {
                     ToolJson.getStr(args, "mainTable"),
                     ToolJson.getBoolOrNull(args, "customQuery"),
                     ToolJson.getStr(args, "queryText"),
-                    ToolJson.getBoolOrNull(args, "autoSaveUserSettings"));
+                    ToolJson.getBoolOrNull(args, "autoSaveUserSettings"),
+                    stringList(args, "useAlways"));
             return McpServer.textResult(ToolJson.render(gateway.addFormAttribute(project, formFqn, name,
                     type, ToolJson.getStr(args, "titleRu"), ToolJson.getBool(args, "main"),
                     ToolJson.getStr(args, "columnOf"), dynamicList, ToolJson.getBool(args, "apply"))));
         } catch (Exception e) {
             return McpServer.toolError("edt_add_form_attribute failed: " + e.getMessage());
         }
+    }
+
+    static List<String> stringList(JsonObject args, String key) {
+        if (!args.has(key) || args.get(key).isJsonNull()) {
+            return null;
+        }
+        JsonElement raw = args.get(key);
+        if (!raw.isJsonArray()) {
+            throw new IllegalArgumentException(key + " must be an array of strings");
+        }
+        List<String> out = new ArrayList<>();
+        for (JsonElement item : raw.getAsJsonArray()) {
+            if (!item.isJsonPrimitive() || !item.getAsJsonPrimitive().isString()) {
+                throw new IllegalArgumentException(key + " must contain only strings");
+            }
+            out.add(item.getAsString());
+        }
+        return out;
     }
 }

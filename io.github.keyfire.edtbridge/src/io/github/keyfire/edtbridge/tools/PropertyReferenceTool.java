@@ -30,9 +30,9 @@ public final class PropertyReferenceTool {
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
         props.add("projectName", ToolJson.strProp("EDT project name"));
-        props.add("fqn", ToolJson.strProp("What to describe: a metadata object (Catalog.Products), a field "
-                + "(Catalog.Products.Attribute.Weight), an external object (ExternalReport.Summary), an extension root (Configuration) or a form "
-                + "(Catalog.Products.Form.ItemForm, ExternalDataProcessor.Check.Form.Main)"));
+        props.add("fqn", ToolJson.strProp("What to describe: Configuration, a metadata object (Catalog.Products), "
+                + "a field (Catalog.Products.Attribute.Weight), an external object (ExternalReport.Summary), "
+                + "or a form (Catalog.Products.Form.ItemForm, ExternalDataProcessor.Check.Form.Main)"));
         props.add("item", ToolJson.strProp("Form item name, when fqn is a form. Mutually exclusive with command. "
                 + "Omitted on a form returns the form's own properties plus its item and command names."));
         props.add("command", ToolJson.strProp("Form command name, when fqn is a form. Mutually exclusive with item."));

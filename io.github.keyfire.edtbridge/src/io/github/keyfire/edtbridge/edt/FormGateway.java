@@ -190,6 +190,7 @@ public final class FormGateway {
         public String queryText;
         public int queryTextLength;
         public boolean queryTextTruncated;
+        public List<String> useAlways = new ArrayList<>();
     }
 
     /** A form command. */
@@ -355,6 +356,11 @@ public final class FormGateway {
             int end = text == null ? 0 : Math.min(text.length(), queryLimit);
             if (text != null && end > 0 && end < text.length() && Character.isHighSurrogate(text.charAt(end - 1))) { end--; }
             dynamic.queryText = text == null ? null : text.substring(0, end);
+            for (AbstractDataPath path : attribute.getNotDefaultUseAlwaysAttributes()) {
+                if (path != null && path.getSegments() != null && !path.getSegments().isEmpty()) {
+                    dynamic.useAlways.add(String.join(".", path.getSegments()));
+                }
+            }
             result.dynamicList = dynamic;
         }
         return result;

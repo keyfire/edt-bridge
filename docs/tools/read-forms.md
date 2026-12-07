@@ -56,8 +56,18 @@ wrapper draws it as an HTML page and saves a PNG made by Chromium. Arguments:
   not in the form, so pass `density="compact"` for such a form.
 - `width` sets the window width and `height` sets the window height in "Version 8.5" or minimum
   height in Taxi, in pixels before scaling. The window is sized to its contents by default.
+- `screen` sets a desktop screen profile, for example `"1920x1080"` (or `"desktop"`), subtracting
+  the 1C main-window chrome (left section panel and top shell bar) to size the form window;
+  explicit `width` or `height` override the corresponding axis.
 - `scale` sets the PNG scale in percent, 150 by default. The HTML file is saved next to the PNG
   at `outPath`.
+
+In `engine="client"`, the response includes a `layout` object with measured scroll and table
+metrics from the rendered DOM: `windowWidth`, `windowHeight`, `viewportWidth`, `viewportHeight`,
+`contentWidth`, `contentHeight`, `formVerticalScroll`, `formHorizontalScroll` (plus `screen`,
+`screenWidth`, `screenHeight` when `screen` is passed) and a `tables` array. Each visible table
+reports `name`, `horizontalScroll`, `visibleRows` (count of fully visible data rows),
+`renderedRows`, `clientWidth`, `contentWidth` and `rowHeight`.
 
 Titles are in the language of the configuration, including standard attributes and standard
 commands, with the synonyms the configuration gives them. Command bars show what the platform puts

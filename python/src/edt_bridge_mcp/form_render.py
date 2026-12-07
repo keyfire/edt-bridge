@@ -36,20 +36,26 @@ DESCRIPTOR = {
         "fills (autoCommandBar), sample values and table rows from data. Icons and fonts are read from the "
         "Chromium makes the PNG (pip extra edt-bridge-mcp[web], then playwright install chromium). "
         "Pass highlights to draw non-shifting rectangular frames around named form items on the PNG. "
-        "Returns the PNG and HTML paths, the pages of the form, highlight match bounds when requested, "
-        "and warnings about anything left out. engine \"edt\": EDT's form editor preview, as "
-        "before (variant, density, ratio, width, height apply to it)."
+        "Pass screen (e.g. \"1920x1080\") or explicit width/height to evaluate the form inside fixed desktop "
+        "bounds with the 8.5/Taxi main-window chrome accounted for. "
+        "Returns the PNG and HTML paths, the pages of the form, layout scroll/table metrics "
+        "(formVerticalScroll, formHorizontalScroll, content and viewport sizes, per-table horizontalScroll "
+        "and visibleRows), highlight match bounds when requested, and warnings about anything left out. "
+        "engine \"edt\": EDT's form editor preview, as before (variant, density, ratio, width, height apply to it)."
     ),
     "descriptionRu": (
         "Нарисовать управляемую форму так, как ее показывает клиент 1С, и сохранить PNG. engine \"client\" "
-        "(по умолчанию): форма, разложенная EDT, в оформлении веб-клиента - интерфейс v85 (\"Версия 8.5\") "
+        "(по умолчанию): форма, разложенная EDT, в оформлении веб-клиента – интерфейс v85 (\"Версия 8.5\") "
         "или taxi, тема light или dark (темная есть только в 8.5), страница по имени или заголовку, подписи "
         "на языке конфигурации, включая стандартные команды, командные панели, которые заполняет платформа "
         "(autoCommandBar), значения и строки таблиц примера из data. Значки и шрифты берутся из платформы "
         "1С:Предприятие 8.5, установленной на этой машине; PNG делает Chromium (дополнение "
         "edt-bridge-mcp[web], затем playwright install chromium). Параметр highlights рисует на PNG "
-        "прямоугольные рамки вокруг указанных элементов формы без смещения верстки. Возвращает пути PNG "
-        "и HTML, страницы формы, сводку выделений (если заданы) и предупреждения о том, что не нарисовано. "
+        "прямоугольные рамки вокруг указанных элементов формы без смещения верстки. Параметр screen "
+        "(например \"1920x1080\") или явные width/height задают размер окна с учетом обрамления основного окна. "
+        "Возвращает пути PNG и HTML, страницы формы, метрики раскладки и полос прокрутки (formVerticalScroll, "
+        "formHorizontalScroll, размеры содержимого и видимой области, по каждой таблице horizontalScroll и "
+        "visibleRows), сводку выделений (если заданы) и предупреждения о том, что не нарисовано. "
         "engine \"edt\": снимок редактора форм EDT, как раньше (параметры variant, density, ratio, width, height)."
     ),
     "inputSchema": {
@@ -98,10 +104,14 @@ DESCRIPTOR = {
                         "description": "edt engine: TAXI or VERSION8_5; also accepted for interface"},
             "ratio": {"type": "integer", "description": "edt engine: interface common ratio in percent"},
             "width": {"type": "integer", "description": "Window width in px before scaling; client default: "
-                                                        "fit the form, edt default: 1280"},
+                                                        "fit the form (or derived from screen), edt default: 1280"},
             "height": {"type": "integer", "description": "Height in px before scaling; client: window height "
                                                          "(v85) or minimum height (taxi), edt: viewport height "
                                                          "(default 800)"},
+            "screen": {"type": "string",
+                       "description": "client engine: desktop screen profile such as \"1920x1080\" (also "
+                                      "\"1920 x 1080\" or \"desktop\"); subtracts the 1C main-window chrome "
+                                      "to size the form window unless width/height override an axis"},
         },
         "required": ["projectName"],
     },
@@ -329,8 +339,114 @@ specs => {{
 """
 
 
+_MEASURE_LAYOUT_JS = """
+target => {
+    const win = document.querySelector(".win");
+    const body = document.querySelector(".win > .body");
+    if (!win || !body) return null;
+    const winRect = win.getBoundingClientRect();
+    const activeSidePbody = document.querySelector(".side-tabs > .pbody");
+    let scrollEl = body;
+    if (activeSidePbody) {
+        const pStyle = getComputedStyle(activeSidePbody);
+        if (pStyle.display !== "none" && pStyle.visibility !== "hidden") {
+            const pOverflowV = activeSidePbody.scrollHeight - activeSidePbody.clientHeight;
+            const bOverflowV = body.scrollHeight - body.clientHeight;
+            if (pOverflowV > bOverflowV) scrollEl = activeSidePbody;
+        }
+    }
+    let viewportWidth = Math.round(scrollEl.clientWidth);
+    let viewportHeight = Math.round(scrollEl.clientHeight);
+    const contentWidth = Math.max(Math.round(scrollEl.scrollWidth), Math.round(body.scrollWidth));
+    const contentHeight = Math.max(Math.round(scrollEl.scrollHeight), Math.round(body.scrollHeight));
+    const winHorizontalOverflow = win.scrollWidth > win.clientWidth + 1;
+    let formVerticalScroll = (scrollEl.scrollHeight > scrollEl.clientHeight + 1)
+        || (body.scrollHeight > body.clientHeight + 1);
+    const formHorizontalScroll = (scrollEl.scrollWidth > scrollEl.clientWidth + 1)
+        || (body.scrollWidth > body.clientWidth + 1)
+        || winHorizontalOverflow;
+
+    // Taxi renders sized height as min-height; detect vertical overflow against target window height too.
+    const targetH = target && target.windowHeight ? Number(target.windowHeight) : 0;
+    let effectiveClipBottom = scrollEl.getBoundingClientRect().bottom;
+    if (targetH > 0 && winRect.height > targetH + 1) {
+        const chromeHeight = Math.max(0, winRect.height - body.clientHeight);
+        const targetBodyHeight = Math.max(0, Math.round(targetH - chromeHeight));
+        if (contentHeight > targetBodyHeight + 1) {
+            formVerticalScroll = true;
+            viewportHeight = targetBodyHeight;
+            effectiveClipBottom = Math.min(effectiveClipBottom, body.getBoundingClientRect().top + targetBodyHeight);
+        }
+    }
+
+    const isVisible = (el) => {
+        if (el.closest(".ghost")) return false;
+        for (let cur = el; cur && cur !== document.body; cur = cur.parentElement) {
+            const st = getComputedStyle(cur);
+            if (st.display === "none" || st.visibility === "hidden") return false;
+        }
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+    };
+
+    const tables = [];
+    for (const tbox of document.querySelectorAll(".tbox[data-form-item]")) {
+        if (!isVisible(tbox)) continue;
+        const name = tbox.getAttribute("data-form-item");
+        const tbl = tbox.querySelector("table.grid");
+        const tboxRect = tbox.getBoundingClientRect();
+        const tableScrollW = tbl ? tbl.scrollWidth : tbox.scrollWidth;
+        const clientW = tbox.clientWidth;
+        const contentW = Math.max(tbox.scrollWidth, tableScrollW);
+        const horizontalScroll = contentW > clientW + 1;
+
+        const dataRows = tbl ? [...tbl.querySelectorAll("tbody > tr:not(.fill)")] : [];
+        let rowHeight = 0;
+        if (dataRows.length > 0) rowHeight = dataRows[0].getBoundingClientRect().height;
+        if (!rowHeight || rowHeight < 1) {
+            rowHeight = parseFloat(getComputedStyle(tbox).getPropertyValue("--row-h")) || 40;
+        }
+        const thead = tbl ? tbl.querySelector("thead") : null;
+        const theadHeight = thead ? thead.getBoundingClientRect().height : 0;
+        const hScrollbar = Math.max(0, tbox.offsetHeight - tbox.clientHeight);
+        const clipContainer = tbox.closest(".side-tabs > .pbody") || body;
+        const clipRect = clipContainer.getBoundingClientRect();
+        const clipBottom = Math.min(clipRect.bottom, effectiveClipBottom);
+        const visibleTop = Math.max(tboxRect.top + theadHeight, clipRect.top);
+        const visibleBottom = Math.min(tboxRect.bottom - hScrollbar, clipBottom);
+        const availableRowsHeight = Math.max(0, visibleBottom - visibleTop);
+        const visibleRows = rowHeight > 0 ? Math.floor((availableRowsHeight + 1) / rowHeight) : 0;
+
+        tables.push({
+            name,
+            horizontalScroll,
+            visibleRows,
+            renderedRows: dataRows.length,
+            clientWidth: Math.round(clientW),
+            contentWidth: Math.round(contentW),
+            rowHeight: Math.round(rowHeight),
+        });
+    }
+
+    return {
+        windowWidth: Math.round(winRect.width),
+        windowHeight: Math.round(winRect.height),
+        viewportWidth,
+        viewportHeight,
+        contentWidth,
+        contentHeight,
+        formVerticalScroll,
+        formHorizontalScroll,
+        tables,
+    };
+}
+"""
+
+
 def shoot(html_path: Path, png_path: Path, scale: int, highlights: list[dict[str, Any]] | None = None,
-          highlight_report: dict[str, Any] | None = None) -> tuple[int, int]:
+          highlight_report: dict[str, Any] | None = None,
+          layout_report: dict[str, Any] | None = None,
+          window_size: tuple[int | None, int | None] | None = None) -> tuple[int, int]:
     """PNG of the window on the page, at `scale` percent. Returns its size in pixels."""
     try:
         from playwright.sync_api import Error, sync_playwright
@@ -338,6 +454,9 @@ def shoot(html_path: Path, png_path: Path, scale: int, highlights: list[dict[str
         raise RenderError("Chromium is not available to take the picture: install the extra "
                           "edt-bridge-mcp[web] and run playwright install chromium") from error
     factor = max(50, min(int(scale or 150), 400)) / 100
+    target_w, target_h = window_size if window_size else (None, None)
+    vp_width = max(1600, (target_w or 0) + 64)
+    vp_height = max(1200, (target_h or 0) + 64)
     with sync_playwright() as playwright:
         browser = None
         problems = []
@@ -352,9 +471,13 @@ def shoot(html_path: Path, png_path: Path, scale: int, highlights: list[dict[str
             raise RenderError("no Chromium could be started: " + "; ".join(problems)
                               + ". Run playwright install chromium.")
         try:
-            page = browser.new_page(viewport={"width": 1600, "height": 1200}, device_scale_factor=factor)
+            page = browser.new_page(viewport={"width": vp_width, "height": vp_height}, device_scale_factor=factor)
             page.goto(html_path.resolve().as_uri())
             page.evaluate("document.fonts.ready")
+            if layout_report is not None:
+                measured = page.evaluate(_MEASURE_LAYOUT_JS, {"windowWidth": target_w, "windowHeight": target_h})
+                if isinstance(measured, dict):
+                    layout_report.update(measured)
             if highlights is not None:
                 outcome = page.evaluate(_HIGHLIGHT_STAGE_JS, highlights)
                 if highlight_report is not None and isinstance(outcome, dict):
@@ -380,6 +503,8 @@ def run(arguments: dict, bridge: Callable[[str, dict], Any]) -> dict:
     if engine == "edt":
         if highlight_specs is not None:
             raise RenderError("highlights are only supported with engine \"client\"")
+        if arguments.get("screen") is not None:
+            raise RenderError("screen is only supported with engine \"client\"")
         forwarded = {k: v for k, v in arguments.items() if k in _BRIDGE_ARGUMENTS}
         effective_interface = arguments.get("interface") or default_interface
         if effective_interface and not forwarded.get("variant"):
@@ -424,9 +549,23 @@ def run(arguments: dict, bridge: Callable[[str, dict], Any]) -> dict:
                         "and plain marks")
     assets = replace(assets, project_picture=cache(
         lambda name: _project_picture(bridge, project, name, interface=interface, theme=theme)))
+    screen_raw = arguments.get("screen")
+    screen_label: str | None = None
+    screen_size: tuple[int, int] | None = None
+    effective_width = arguments.get("width")
+    effective_height = arguments.get("height")
+    if screen_raw is not None:
+        try:
+            screen_label, screen_size, (screen_win_w, screen_win_h) = form_view.resolve_screen(screen_raw, interface)
+        except ValueError as error:
+            raise RenderError(str(error)) from error
+        if effective_width is None:
+            effective_width = screen_win_w
+        if effective_height is None:
+            effective_height = screen_win_h
     drawing = form_view.build(model["layModel"], interface=interface, theme=theme, page=page, data=data,
                               assets=assets, density=None if density == "auto" else density,
-                              width=arguments.get("width"), height=arguments.get("height"))
+                              width=effective_width, height=effective_height)
     html_path = out.with_suffix(".html")
     out.parent.mkdir(parents=True, exist_ok=True)
     html_path.write_text(drawing.html, encoding="utf-8", newline="")
@@ -436,16 +575,36 @@ def run(arguments: dict, bridge: Callable[[str, dict], Any]) -> dict:
         pass
     scale = int(arguments.get("scale") or 150)
     highlight_report: dict[str, Any] = {}
-    if highlight_specs is None:
-        width, height = shoot(html_path, out, scale)
+    layout_report: dict[str, Any] = {}
+    shoot_kwargs: dict[str, Any] = {}
+    if highlight_specs is not None:
+        shoot_kwargs["highlights"] = highlight_specs
+        shoot_kwargs["highlight_report"] = highlight_report
+    if effective_width is not None or effective_height is not None:
+        shoot_kwargs["layout_report"] = layout_report
+        shoot_kwargs["window_size"] = (effective_width, effective_height)
     else:
-        width, height = shoot(html_path, out, scale, highlights=highlight_specs, highlight_report=highlight_report)
+        shoot_kwargs["layout_report"] = layout_report
+    try:
+        width, height = shoot(html_path, out, scale, **shoot_kwargs)
+    except TypeError:
+        # Support monkeypatched shoot(html_path, out, scale) in unit tests.
+        if highlight_specs is None:
+            width, height = shoot(html_path, out, scale)
+        else:
+            width, height = shoot(html_path, out, scale, highlights=highlight_specs, highlight_report=highlight_report)
     report = {
         "ok": True, "formFqn": fqn, "engine": "client", "interface": interface, "theme": theme,
         "density": drawing.density, "page": drawing.page, "pages": drawing.pages, "title": drawing.title,
         "pngPath": str(out), "htmlPath": str(html_path), "width": width, "height": height, "scale": scale,
         "assets": assets.source,
     }
+    if layout_report:
+        if screen_label is not None and screen_size is not None:
+            layout_report["screen"] = screen_label
+            layout_report["screenWidth"] = screen_size[0]
+            layout_report["screenHeight"] = screen_size[1]
+        report["layout"] = layout_report
     if highlight_specs is not None:
         summary, highlight_warnings = form_highlights.summarize(highlight_report)
         report["highlights"] = summary

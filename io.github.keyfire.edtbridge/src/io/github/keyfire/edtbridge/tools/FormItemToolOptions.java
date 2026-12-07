@@ -37,7 +37,7 @@ final class FormItemToolOptions {
         if (move) { props.add("parent", ToolJson.strProp("Destination container. Omitted keeps the current parent; an empty string selects the form root. Moves that would change the item kind or table data binding are refused.")); }
     }
     static void settingsProps(JsonObject props) {
-        props.add("groupDirection", ToolJson.strProp("Child layout: Auto, Horizontal, Vertical, HorizontalIfPossible or AlwaysHorizontal for a page or usual group; Horizontal, Vertical or InCell for a column group. Optional."));
+        props.add("groupDirection", ToolJson.strProp("Child layout: Auto, Horizontal, Vertical, HorizontalIfPossible, AlwaysHorizontal or AutoScreenTypeSensitive for a page or usual group; Horizontal, Vertical or InCell for a column group. Optional."));
         props.add("group", ToolJson.strProp("Alias of groupDirection. Do not combine the two names."));
         props.add("scrollOnCompress", ToolJson.boolProp("Allow scrolling in a page or usual group when compressed. Optional."));
         props.add("representation", ToolJson.strProp("Representation enum supported by the current group or button, e.g. None/WeakSeparation/StrongSeparation for a usual group. Optional."));
@@ -48,23 +48,34 @@ final class FormItemToolOptions {
         maxHeight.addProperty("description", "Maximum input-field height; disables autoMaxHeight. Requires InputField. Optional."); props.add("maxHeight", maxHeight);
         props.add("verticalStretch", ToolJson.boolProp("Vertical stretch of a field, group or table, where supported. Optional."));
         JsonObject type = ToolJson.strProp("Field kind. EDT initializes the matching ext-info. Optional.");
-        JsonArray types = new JsonArray(); types.add("InputField"); types.add("RadioButtonField"); types.add("CheckBoxField"); types.add("HTMLDocumentField"); type.add("enum", types); props.add("fieldType", type);
+        JsonArray types = new JsonArray(); types.add("InputField"); types.add("LabelField"); types.add("RadioButtonField"); types.add("CheckBoxField"); types.add("HTMLDocumentField"); type.add("enum", types); props.add("fieldType", type);
         for (String key : List.of("width", "height")) {
             JsonObject size = new JsonObject(); size.addProperty("type", "integer"); size.addProperty("minimum", 0);
             size.addProperty("description", "Design-time " + key + " of a field or table. Optional; must exist on the target item.");
             props.add(key, size);
         }
         props.add("horizontalStretch", ToolJson.boolProp("Horizontal stretch of a field, group or table, where supported. Optional."));
-        props.add("autoMaxWidth", ToolJson.boolProp("Use the input field's automatic maximum width. Set false to allow stretching past that limit. Optional."));
-        props.add("format", ToolJson.strProp("Russian display format for an input field. An empty string clears the Russian value. Optional."));
+        props.add("autoMaxWidth", ToolJson.boolProp("Use the field's automatic maximum width. Set false to allow stretching past that limit. Optional; InputField or LabelField."));
+        props.add("format", ToolJson.strProp("Russian display format for an input field or label field. An empty string clears the Russian value. Optional."));
         props.add("editFormat", ToolJson.strProp("Russian editing format for an input field. An empty string clears the Russian value. Optional."));
+        props.add("hyperlink", ToolJson.boolProp("Display as a hyperlink. Optional; LabelField, PictureField or decoration."));
+        JsonObject checkBoxType = ToolJson.strProp("Check-box control presentation: Auto, CheckBox, Tumbler or Switcher. Optional; CheckBoxField only.");
+        JsonArray checkBoxTypes = new JsonArray(); checkBoxTypes.add("Auto"); checkBoxTypes.add("CheckBox"); checkBoxTypes.add("Tumbler"); checkBoxTypes.add("Switcher");
+        checkBoxType.add("enum", checkBoxTypes); props.add("checkBoxType", checkBoxType);
+        JsonObject tableAutoWidth = ToolJson.strProp("Automatic column width mode in a table (autoWidthInTable): Auto, ByData, None or ByDataAndTitle. Optional; form field only.");
+        JsonArray tableAutoWidths = new JsonArray(); tableAutoWidths.add("Auto"); tableAutoWidths.add("ByData"); tableAutoWidths.add("None"); tableAutoWidths.add("ByDataAndTitle");
+        tableAutoWidth.add("enum", tableAutoWidths); props.add("tableAutoWidth", tableAutoWidth);
         props.add("choiceButton", ToolJson.boolProp("Show the input field's choice button. Optional."));
         props.add("clearButton", ToolJson.boolProp("Show the input field's clear button. Optional."));
         props.add("textEdit", ToolJson.boolProp("Allow typing in an input field. Optional."));
         props.add("listChoiceMode", ToolJson.boolProp("Restrict an input field to its choice list. Optional."));
         props.add("multiLine", ToolJson.boolProp("Multi-line input field; give it a height of 2 or more lines as well. Optional; InputField only."));
         props.add("wrap", ToolJson.boolProp("Wrap the text of an input field to its width. Optional; InputField only."));
-        props.add("picture", ToolJson.strProp("Picture of a picture decoration: StdPicture.<Name> of the platform, CommonPicture.<Name> of the configuration or БиблиотекаКартинок.<Name>; an empty string removes it. Optional; decoration of type Picture only."));
+        props.add("picture", ToolJson.strProp("Picture of a picture decoration or embedded picture of an InputField: StdPicture.<Name> of the platform, CommonPicture.<Name> of the configuration or БиблиотекаКартинок.<Name>; an empty string removes it. Optional."));
+        props.add("pictureColor", ToolJson.strProp("Picture color of a picture decoration or picture field: #RRGGBB, rgb(r, g, b), Auto, StyleColor.<Name>, StyleItem.<Name>, WebColor.<Name> or WindowsColor.<Name>; an empty string clears it. Optional."));
+        JsonObject bgDisplay = ToolJson.strProp("Picture background display mode (backgroundShowMode): Auto, DontShow, ShowAndIncreaseSize or ShowAndDontIncreaseSize. Optional; picture decoration or picture field only.");
+        JsonArray bgModes = new JsonArray(); bgModes.add("Auto"); bgModes.add("DontShow"); bgModes.add("ShowAndIncreaseSize"); bgModes.add("ShowAndDontIncreaseSize");
+        bgDisplay.add("enum", bgModes); props.add("backgroundDisplay", bgDisplay);
         JsonObject folders = ToolJson.strProp("What an input field bound to a hierarchical reference lets the user choose: Auto, Items, Folders or FoldersAndItems. Optional; InputField only.");
         JsonArray folderModes = new JsonArray(); folderModes.add("Auto"); folderModes.add("Items"); folderModes.add("Folders"); folderModes.add("FoldersAndItems");
         folders.add("enum", folderModes); props.add("choiceFoldersAndItems", folders);
@@ -78,6 +89,19 @@ final class FormItemToolOptions {
         JsonObject initialTreeView = ToolJson.strProp("Initial expansion of a tree table: NoExpand, ExpandTopLevel or ExpandAllLevels. Optional; table only.");
         JsonArray treeViews = new JsonArray(); treeViews.add("NoExpand"); treeViews.add("ExpandTopLevel"); treeViews.add("ExpandAllLevels");
         initialTreeView.add("enum", treeViews); props.add("initialTreeView", initialTreeView);
+        JsonObject initialRowActivation = ToolJson.strProp("Initial row activation of a table: Auto, Activate or NoActivate. Optional; table only.");
+        JsonArray rowActivations = new JsonArray(); rowActivations.add("Auto"); rowActivations.add("Activate"); rowActivations.add("NoActivate");
+        initialRowActivation.add("enum", rowActivations); props.add("initialRowActivation", initialRowActivation);
+        JsonObject cellHyperlinks = ToolJson.strProp("Table cell hyperlinks representation: Auto, AutoForSingle, ForAll or DontShow. Optional; table only.");
+        JsonArray cellHyperlinkModes = new JsonArray(); cellHyperlinkModes.add("Auto"); cellHyperlinkModes.add("AutoForSingle"); cellHyperlinkModes.add("ForAll"); cellHyperlinkModes.add("DontShow");
+        cellHyperlinks.add("enum", cellHyperlinkModes); props.add("cellHyperlinksRepresentation", cellHyperlinks);
+        props.add("header", ToolJson.boolProp("Show the table column header row. Optional; table only."));
+        JsonObject showCmdBar = new JsonObject();
+        JsonArray showCmdBarTypes = new JsonArray(); showCmdBarTypes.add("boolean"); showCmdBarTypes.add("string");
+        showCmdBar.add("type", showCmdBarTypes);
+        showCmdBar.addProperty("description", "Table command bar visibility: true, false or \"Auto\". Optional; table only.");
+        props.add("showCommandBar", showCmdBar);
+        props.add("showAsCard", ToolJson.boolProp("Display a usual group or button as a card in the Version 8.5 interface. Optional; usual group or button only."));
         props.add("defaultButton", ToolJson.boolProp("Mark as the form's default button. Optional; button only (including buttons in autoCommandBar)."));
         JsonObject importance = ToolJson.strProp("Button importance: Main, Normal or Supplementary. "
                 + "In the Version 8.5 interface, the first visible button of a command bar without "
@@ -104,8 +128,8 @@ final class FormItemToolOptions {
     static Map<String, Object> settings(JsonObject args) {
         Map<String, Object> result = new LinkedHashMap<>();
         if (args.has("group") && args.has("groupDirection")) { throw new IllegalArgumentException("group and groupDirection are aliases; pass one"); }
-        for (String key : List.of("groupDirection", "group", "scrollOnCompress", "representation", "showTitle", "united", "titleLocation", "maxHeight", "verticalStretch", "fieldType", "choiceList", "width", "height", "horizontalStretch", "autoMaxWidth", "format", "editFormat", "choiceButton",
-                "clearButton", "textEdit", "listChoiceMode", "choiceFoldersAndItems", "readOnly", "changeRowSet", "autoInsertNewRow", "changeRowOrder", "selectionMode", "initialTreeView", "defaultButton", "buttonImportance", "multiLine", "wrap", "picture")) {
+        for (String key : List.of("groupDirection", "group", "scrollOnCompress", "representation", "showTitle", "united", "titleLocation", "maxHeight", "verticalStretch", "fieldType", "choiceList", "width", "height", "horizontalStretch", "autoMaxWidth", "format", "editFormat", "hyperlink", "checkBoxType", "tableAutoWidth", "choiceButton",
+                "clearButton", "textEdit", "listChoiceMode", "choiceFoldersAndItems", "readOnly", "changeRowSet", "autoInsertNewRow", "changeRowOrder", "selectionMode", "initialTreeView", "initialRowActivation", "cellHyperlinksRepresentation", "header", "showCommandBar", "showAsCard", "defaultButton", "buttonImportance", "multiLine", "wrap", "picture", "pictureColor", "backgroundDisplay")) {
             if (args.has(key)) {
                 result.put("group".equals(key) ? "groupDirection" : key, value(args.get(key)));
             }

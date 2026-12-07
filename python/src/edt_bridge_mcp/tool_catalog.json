@@ -936,7 +936,7 @@
           },
           "fqn": {
             "type": "string",
-            "description": "What to describe: a metadata object (Catalog.Products), a field (Catalog.Products.Attribute.Weight), an external object (ExternalReport.Summary), an extension root (Configuration) or a form (Catalog.Products.Form.ItemForm, ExternalDataProcessor.Check.Form.Main)"
+            "description": "What to describe: Configuration, a metadata object (Catalog.Products), a field (Catalog.Products.Attribute.Weight), an external object (ExternalReport.Summary), or a form (Catalog.Products.Form.ItemForm, ExternalDataProcessor.Check.Form.Main)"
           },
           "item": {
             "type": "string",
@@ -1418,7 +1418,7 @@
     },
     {
       "name": "edt_form_structure",
-      "description": "Structure of a managed form from the live EDT model: the visual items tree (fields, groups, tables, buttons, decorations) with their data bindings, plus the form's attributes (with value types and bounded dynamic-list customQuery/mainTable/queryText), commands, parameters and event handlers (form event -> BSL handler). Items also carry their static visible/enabled/readOnly (DESIGN values from .form – runtime BSL e.g. ПриСозданииНаСервере may override them), per-item event handlers (e.g. a table column's Selection/Выбор handler), a cellHyperlink flag, for input fields the password/choice-button design props (passwordMode / choiceButton / choiceButtonPicture – the reveal-eye secret idiom), and for buttons the wired command + representation/placement (command -> button). The form's declarative conditional appearance (УсловноеОформление: fields + filter + appearance) is returned in conditionalAppearance when present. Cleaner than parsing the serialized .form.",
+      "description": "Structure of a managed form from the live EDT model: the visual items tree (fields, groups, tables, buttons, decorations) with their data bindings, plus the form's attributes (with value types and bounded dynamic-list customQuery/mainTable/queryText/useAlways), commands, parameters and event handlers (form event -> BSL handler). Items also carry their static visible/enabled/readOnly (DESIGN values from .form – runtime BSL e.g. ПриСозданииНаСервере may override them), per-item event handlers (e.g. a table column's Selection/Выбор handler), a cellHyperlink flag, for input fields the password/choice-button design props (passwordMode / choiceButton / choiceButtonPicture – the reveal-eye secret idiom), and for buttons the wired command + representation/placement (command -> button). The form's declarative conditional appearance (УсловноеОформление: fields + filter + appearance) is returned in conditionalAppearance when present. Cleaner than parsing the serialized .form.",
       "descriptionRu": "Структура управляемой формы из живой модели EDT: дерево элементов (поля, группы, таблицы, кнопки, декорации) с их привязками к данным, а также реквизиты формы (с типами значений и настройками динамических списков customQuery/mainTable/queryText), команды, параметры и обработчики событий (событие формы -> процедура BSL). У элементов также: обработчики уровня элемента (например, обработчик Выбор у колонки таблицы), флаг cellHyperlink, у полей ввода – design-свойства пароля/кнопки выбора (passwordMode / choiceButton / choiceButtonPicture – идиома \"глазика\" раскрытия секрета) и для кнопок – привязанная команда + представление/размещение (команда -> кнопка). Декларативное условное оформление (УсловноеОформление: поля + отбор + оформление) – в conditionalAppearance, если задано. Чище, чем разбор сериализованного файла .form.",
       "inputSchema": {
         "type": "object",
@@ -2268,6 +2268,13 @@
             "type": "boolean",
             "description": "Automatically save user settings of a DynamicList attribute. Optional, default true; DynamicList only."
           },
+          "useAlways": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "DynamicList fields to keep in notDefaultUseAlwaysAttributes (short field names such as Description or full paths such as Список.Description). Optional; DynamicList only."
+          },
           "apply": {
             "type": "boolean",
             "description": "false (default) = dry-run: validate (form resolves, name free, type parses) and return the plan, write nothing. true = add the attribute and serialize Form.form."
@@ -2306,8 +2313,8 @@
     },
     {
       "name": "edt_modify_form_attribute",
-      "description": "WRITE (Phase 2): change an existing form attribute - value type, title or main flag. Renaming is deliberately not offered: form items address an attribute by name, so a rename is a refactoring, not a property edit. Dry-run by default; pass at least one of type / titleRu / main. Requires a configured token.",
-      "descriptionRu": "ЗАПИСЬ (Phase 2): изменить существующий реквизит формы - тип значения, заголовок или признак основного. Переименование намеренно не предлагается: элементы формы адресуют реквизит по имени, поэтому переименование - это рефакторинг, а не правка свойства. По умолчанию dry-run; задать нужно хотя бы одно из type / titleRu / main. Требует токен.",
+      "description": "WRITE (Phase 2): change an existing form attribute - value type, title, main flag or DynamicList useAlways fields. Renaming is deliberately not offered: form items address an attribute by name, so a rename is a refactoring, not a property edit. Dry-run by default; pass at least one of type / titleRu / main / useAlways. Requires a configured token.",
+      "descriptionRu": "ЗАПИСЬ (Phase 2): изменить существующий реквизит формы – тип значения, заголовок, признак основного или список полей useAlways у DynamicList. Переименование намеренно не предлагается: элементы формы адресуют реквизит по имени, поэтому переименование – это рефакторинг, а не правка свойства. По умолчанию пробный запуск; задать нужно хотя бы одно из type / titleRu / main / useAlways. Требует токен.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2338,6 +2345,13 @@
           "columnOf": {
             "type": "string",
             "description": "Work on a COLUMN of this value-table form attribute instead of a form attribute, e.g. columnOf=Курсы addresses the columns of the Курсы attribute. Optional."
+          },
+          "useAlways": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Replace notDefaultUseAlwaysAttributes of a DynamicList attribute (short field names such as Description or full paths such as Список.Description). An empty array clears the list. Optional; DynamicList only."
           },
           "apply": {
             "type": "boolean",
@@ -2797,7 +2811,7 @@
           },
           "dataPath": {
             "type": "string",
-            "description": "What a field or table binds to: a form attribute, or attribute.column for a table column, e.g. ДатаКурсов or Курсы.Курс. Required for field and table."
+            "description": "What a field or table binds to: a form attribute, attribute.column for a table column (e.g. ДатаКурсов or Курсы.Курс), or Items.<Table>.CurrentData.<Field> / Элементы.<Таблица>.ТекущиеДанные.<Поле> for master-detail fields bound to a table's current row. Required for field and table."
           },
           "command": {
             "type": "string",
@@ -2834,7 +2848,7 @@
           },
           "groupDirection": {
             "type": "string",
-            "description": "Child layout: Auto, Horizontal, Vertical, HorizontalIfPossible or AlwaysHorizontal for a page or usual group; Horizontal, Vertical or InCell for a column group. Optional."
+            "description": "Child layout: Auto, Horizontal, Vertical, HorizontalIfPossible, AlwaysHorizontal or AutoScreenTypeSensitive for a page or usual group; Horizontal, Vertical or InCell for a column group. Optional."
           },
           "group": {
             "type": "string",
@@ -2874,6 +2888,7 @@
             "description": "Field kind. EDT initializes the matching ext-info. Optional.",
             "enum": [
               "InputField",
+              "LabelField",
               "RadioButtonField",
               "CheckBoxField",
               "HTMLDocumentField"
@@ -2895,15 +2910,39 @@
           },
           "autoMaxWidth": {
             "type": "boolean",
-            "description": "Use the input field's automatic maximum width. Set false to allow stretching past that limit. Optional."
+            "description": "Use the field's automatic maximum width. Set false to allow stretching past that limit. Optional; InputField or LabelField."
           },
           "format": {
             "type": "string",
-            "description": "Russian display format for an input field. An empty string clears the Russian value. Optional."
+            "description": "Russian display format for an input field or label field. An empty string clears the Russian value. Optional."
           },
           "editFormat": {
             "type": "string",
             "description": "Russian editing format for an input field. An empty string clears the Russian value. Optional."
+          },
+          "hyperlink": {
+            "type": "boolean",
+            "description": "Display as a hyperlink. Optional; LabelField, PictureField or decoration."
+          },
+          "checkBoxType": {
+            "type": "string",
+            "description": "Check-box control presentation: Auto, CheckBox, Tumbler or Switcher. Optional; CheckBoxField only.",
+            "enum": [
+              "Auto",
+              "CheckBox",
+              "Tumbler",
+              "Switcher"
+            ]
+          },
+          "tableAutoWidth": {
+            "type": "string",
+            "description": "Automatic column width mode in a table (autoWidthInTable): Auto, ByData, None or ByDataAndTitle. Optional; form field only.",
+            "enum": [
+              "Auto",
+              "ByData",
+              "None",
+              "ByDataAndTitle"
+            ]
           },
           "choiceButton": {
             "type": "boolean",
@@ -2931,7 +2970,21 @@
           },
           "picture": {
             "type": "string",
-            "description": "Picture of a picture decoration: StdPicture.<Name> of the platform, CommonPicture.<Name> of the configuration or БиблиотекаКартинок.<Name>; an empty string removes it. Optional; decoration of type Picture only."
+            "description": "Picture of a picture decoration or embedded picture of an InputField: StdPicture.<Name> of the platform, CommonPicture.<Name> of the configuration or БиблиотекаКартинок.<Name>; an empty string removes it. Optional."
+          },
+          "pictureColor": {
+            "type": "string",
+            "description": "Picture color of a picture decoration or picture field: #RRGGBB, rgb(r, g, b), Auto, StyleColor.<Name>, StyleItem.<Name>, WebColor.<Name> or WindowsColor.<Name>; an empty string clears it. Optional."
+          },
+          "backgroundDisplay": {
+            "type": "string",
+            "description": "Picture background display mode (backgroundShowMode): Auto, DontShow, ShowAndIncreaseSize or ShowAndDontIncreaseSize. Optional; picture decoration or picture field only.",
+            "enum": [
+              "Auto",
+              "DontShow",
+              "ShowAndIncreaseSize",
+              "ShowAndDontIncreaseSize"
+            ]
           },
           "choiceFoldersAndItems": {
             "type": "string",
@@ -2975,6 +3028,40 @@
               "ExpandTopLevel",
               "ExpandAllLevels"
             ]
+          },
+          "initialRowActivation": {
+            "type": "string",
+            "description": "Initial row activation of a table: Auto, Activate or NoActivate. Optional; table only.",
+            "enum": [
+              "Auto",
+              "Activate",
+              "NoActivate"
+            ]
+          },
+          "cellHyperlinksRepresentation": {
+            "type": "string",
+            "description": "Table cell hyperlinks representation: Auto, AutoForSingle, ForAll or DontShow. Optional; table only.",
+            "enum": [
+              "Auto",
+              "AutoForSingle",
+              "ForAll",
+              "DontShow"
+            ]
+          },
+          "header": {
+            "type": "boolean",
+            "description": "Show the table column header row. Optional; table only."
+          },
+          "showCommandBar": {
+            "type": [
+              "boolean",
+              "string"
+            ],
+            "description": "Table command bar visibility: true, false or \"Auto\". Optional; table only."
+          },
+          "showAsCard": {
+            "type": "boolean",
+            "description": "Display a usual group or button as a card in the Version 8.5 interface. Optional; usual group or button only."
           },
           "defaultButton": {
             "type": "boolean",
@@ -3085,7 +3172,7 @@
           },
           "groupDirection": {
             "type": "string",
-            "description": "Child layout: Auto, Horizontal, Vertical, HorizontalIfPossible or AlwaysHorizontal for a page or usual group; Horizontal, Vertical or InCell for a column group. Optional."
+            "description": "Child layout: Auto, Horizontal, Vertical, HorizontalIfPossible, AlwaysHorizontal or AutoScreenTypeSensitive for a page or usual group; Horizontal, Vertical or InCell for a column group. Optional."
           },
           "group": {
             "type": "string",
@@ -3125,6 +3212,7 @@
             "description": "Field kind. EDT initializes the matching ext-info. Optional.",
             "enum": [
               "InputField",
+              "LabelField",
               "RadioButtonField",
               "CheckBoxField",
               "HTMLDocumentField"
@@ -3146,15 +3234,39 @@
           },
           "autoMaxWidth": {
             "type": "boolean",
-            "description": "Use the input field's automatic maximum width. Set false to allow stretching past that limit. Optional."
+            "description": "Use the field's automatic maximum width. Set false to allow stretching past that limit. Optional; InputField or LabelField."
           },
           "format": {
             "type": "string",
-            "description": "Russian display format for an input field. An empty string clears the Russian value. Optional."
+            "description": "Russian display format for an input field or label field. An empty string clears the Russian value. Optional."
           },
           "editFormat": {
             "type": "string",
             "description": "Russian editing format for an input field. An empty string clears the Russian value. Optional."
+          },
+          "hyperlink": {
+            "type": "boolean",
+            "description": "Display as a hyperlink. Optional; LabelField, PictureField or decoration."
+          },
+          "checkBoxType": {
+            "type": "string",
+            "description": "Check-box control presentation: Auto, CheckBox, Tumbler or Switcher. Optional; CheckBoxField only.",
+            "enum": [
+              "Auto",
+              "CheckBox",
+              "Tumbler",
+              "Switcher"
+            ]
+          },
+          "tableAutoWidth": {
+            "type": "string",
+            "description": "Automatic column width mode in a table (autoWidthInTable): Auto, ByData, None or ByDataAndTitle. Optional; form field only.",
+            "enum": [
+              "Auto",
+              "ByData",
+              "None",
+              "ByDataAndTitle"
+            ]
           },
           "choiceButton": {
             "type": "boolean",
@@ -3182,7 +3294,21 @@
           },
           "picture": {
             "type": "string",
-            "description": "Picture of a picture decoration: StdPicture.<Name> of the platform, CommonPicture.<Name> of the configuration or БиблиотекаКартинок.<Name>; an empty string removes it. Optional; decoration of type Picture only."
+            "description": "Picture of a picture decoration or embedded picture of an InputField: StdPicture.<Name> of the platform, CommonPicture.<Name> of the configuration or БиблиотекаКартинок.<Name>; an empty string removes it. Optional."
+          },
+          "pictureColor": {
+            "type": "string",
+            "description": "Picture color of a picture decoration or picture field: #RRGGBB, rgb(r, g, b), Auto, StyleColor.<Name>, StyleItem.<Name>, WebColor.<Name> or WindowsColor.<Name>; an empty string clears it. Optional."
+          },
+          "backgroundDisplay": {
+            "type": "string",
+            "description": "Picture background display mode (backgroundShowMode): Auto, DontShow, ShowAndIncreaseSize or ShowAndDontIncreaseSize. Optional; picture decoration or picture field only.",
+            "enum": [
+              "Auto",
+              "DontShow",
+              "ShowAndIncreaseSize",
+              "ShowAndDontIncreaseSize"
+            ]
           },
           "choiceFoldersAndItems": {
             "type": "string",
@@ -3226,6 +3352,40 @@
               "ExpandTopLevel",
               "ExpandAllLevels"
             ]
+          },
+          "initialRowActivation": {
+            "type": "string",
+            "description": "Initial row activation of a table: Auto, Activate or NoActivate. Optional; table only.",
+            "enum": [
+              "Auto",
+              "Activate",
+              "NoActivate"
+            ]
+          },
+          "cellHyperlinksRepresentation": {
+            "type": "string",
+            "description": "Table cell hyperlinks representation: Auto, AutoForSingle, ForAll or DontShow. Optional; table only.",
+            "enum": [
+              "Auto",
+              "AutoForSingle",
+              "ForAll",
+              "DontShow"
+            ]
+          },
+          "header": {
+            "type": "boolean",
+            "description": "Show the table column header row. Optional; table only."
+          },
+          "showCommandBar": {
+            "type": [
+              "boolean",
+              "string"
+            ],
+            "description": "Table command bar visibility: true, false or \"Auto\". Optional; table only."
+          },
+          "showAsCard": {
+            "type": "boolean",
+            "description": "Display a usual group or button as a card in the Version 8.5 interface. Optional; usual group or button only."
           },
           "defaultButton": {
             "type": "boolean",
@@ -3937,11 +4097,11 @@
           },
           "fqn": {
             "type": "string",
-            "description": "Metadata object or managed form FQN, e.g. Constant.DefaultRate, Catalog.Products, CommonModule.Api or Catalog.Products.Form.ItemForm"
+            "description": "Metadata object or managed form FQN, e.g. Configuration, Constant.DefaultRate, Catalog.Products, CommonModule.Api or Catalog.Products.Form.ItemForm"
           },
           "properties": {
             "type": "object",
-            "description": "Typed settings listed by edt_property_reference for the target. Examples: type for a constant, codeType, codeLength and descriptionLength for a catalog, numberType, numberLength and posting for a document, dataLockControlMode, an array of dataLockFields, or Russian presentations such as objectPresentationRu, listPresentationRu and recordPresentationRu."
+            "description": "Typed settings listed by edt_property_reference for the target. Examples: interfaceCompatibilityMode, compatibilityMode and briefInformationRu on Configuration; default*Form and auxiliary*Form on objects with forms; type for a constant; codeType, codeLength and descriptionLength for a catalog; numberType, numberLength and posting for a document; dataLockControlMode and dataLockFields; Russian presentations; or form root settings such as showCommandBar, createButtonsGroupTitleRu, createButtonsGroupPicture and useInInterfaceCompatibilityMode."
           },
           "extendModule": {
             "type": "boolean",

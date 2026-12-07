@@ -120,6 +120,12 @@ FONT_STACK = "Almarai, Roboto, sans-serif"
 FONT_STACK_MEDIUM = 'Almarai, "Roboto Medium", sans-serif'
 TAXI_FONT_STACK = "Almarai, Arial, sans-serif"
 V85_DIALOG_BOUNDS = 1380, 818
+#: Main-window chrome subtracted from a screen profile (width, height) in CSS pixels.
+#: Version 8.5: left section panel + workspace margins (~280px), top shell + open-windows bar (~140px).
+V85_SCREEN_CHROME = 280, 140
+#: Taxi: left section panel + margins (~226px), top system/tabs bar (~130px).
+TAXI_SCREEN_CHROME = 226, 130
+SCREEN_ALIASES = {"desktop": (1920, 1080), "fhd": (1920, 1080), "fullhd": (1920, 1080)}
 MAX_RENDER_ROW_HEIGHT = 25
 
 CSS = """
@@ -462,7 +468,12 @@ V85_CSS = """
 .v85 .head { flex-shrink: 0; }
 .v85 .win:has(.side-tabs) > .body { margin-top: 32px; }
 .v85 .foot { flex-shrink: 0; margin-top: 24px; }
-.v85:is(.sized-window, .bounded-window) .win > .body { flex: 1 1 auto; min-height: 0; overflow: auto; }
+.v85:is(.sized-window, .bounded-window) .win > .body { flex: 1 1 0; min-height: 0; overflow: auto; }
+.v85:is(.sized-window, .bounded-window) .body > .col:has(.vgrow),
+.v85:is(.sized-window, .bounded-window) .col:has(> .vgrow),
+.v85:is(.sized-window, .bounded-window) .row:has(.tblock.vgrow),
+.v85:is(.sized-window, .bounded-window) .vgrow { flex: 1 1 0; min-height: 0; }
+.v85:is(.sized-window, .bounded-window) .tblock.vgrow > .tbox { flex: 1 1 0; min-height: calc(3 * var(--row-h)); overflow: auto; }
 .v85:is(.sized-window, .bounded-window) .body > .col:has(> .side-tabs:only-child) {
     flex: 1 1 auto; min-height: 0;
 }
@@ -2188,6 +2199,29 @@ def build(view: dict, *, interface: str = "v85", theme: str = "light", page: str
             raise ValueError(f"{dimension} must be a positive integer")
     drawing = FormHtml(view, interface, theme, page, data, assets, density, width, height)
     return drawing.render()
+
+
+def resolve_screen(screen: Any, interface: str = "v85") -> tuple[str, tuple[int, int], tuple[int, int]]:
+    """Parse a screen profile such as \"1920x1080\" and subtract the 1C main-window chrome.
+
+    Returns ``(canonical_screen, (screen_width, screen_height), (window_width, window_height))``.
+    """
+    text = str(screen or "").strip().lower()
+    if not text:
+        raise ValueError("screen must be a WxH profile such as \"1920x1080\"")
+    if text in SCREEN_ALIASES:
+        sw, sh = SCREEN_ALIASES[text]
+    else:
+        match = re.fullmatch(r"(\d+)\s*[x×]\s*(\d+)", text)
+        if not match:
+            raise ValueError(f"unknown screen profile {screen!r}: use WxH such as \"1920x1080\"")
+        sw, sh = int(match.group(1)), int(match.group(2))
+    if sw < 640 or sh < 480 or sw > 7680 or sh > 4320:
+        raise ValueError(f"screen profile {sw}x{sh} is out of supported range (640x480..7680x4320)")
+    chrome_w, chrome_h = V85_SCREEN_CHROME if interface == "v85" else TAXI_SCREEN_CHROME
+    win_w = max(360, sw - chrome_w)
+    win_h = max(320, sh - chrome_h)
+    return f"{sw}x{sh}", (sw, sh), (win_w, win_h)
 
 
 def normalize_interface(value: Any) -> str:

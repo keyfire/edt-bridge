@@ -67,3 +67,19 @@ def test_add_form_attribute_documents_dynamic_list_parameters():
     assert props["customQuery"]["type"] == "boolean"
     assert props["queryText"]["type"] == "string"
     assert props["autoSaveUserSettings"]["type"] == "boolean"
+    assert props["useAlways"]["type"] == "array"
+
+
+def test_v85_master_detail_and_form_item_properties_are_in_catalog():
+    tools = _tools()
+    assert tools["edt_modify_form_attribute"]["inputSchema"]["properties"]["useAlways"]["type"] == "array"
+    add_props = tools["edt_add_form_item"]["inputSchema"]["properties"]
+    assert "CurrentData" in add_props["dataPath"]["description"]
+    for name in ("edt_add_form_item", "edt_modify_form_item"):
+        props = tools[name]["inputSchema"]["properties"]
+        assert "AutoScreenTypeSensitive" in props["groupDirection"]["description"], name
+        assert "LabelField" in props["fieldType"]["enum"], name
+        for key in ("hyperlink", "checkBoxType", "tableAutoWidth", "initialRowActivation",
+                    "cellHyperlinksRepresentation", "header", "showCommandBar", "showAsCard",
+                    "pictureColor", "backgroundDisplay"):
+            assert key in props, (name, key)

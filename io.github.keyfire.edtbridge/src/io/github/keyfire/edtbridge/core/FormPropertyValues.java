@@ -17,9 +17,13 @@
 package io.github.keyfire.edtbridge.core;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -55,6 +59,132 @@ public final class FormPropertyValues {
         } catch (ArithmeticException | NumberFormatException ignored) {
         }
         throw new IllegalArgumentException(key + " must be a nonnegative integer");
+    }
+
+    /** Parsed {@code Items.<Table>.CurrentData.<Field>} / {@code Элементы.<Таблица>.ТекущиеДанные.<Поле>} data path. */
+    public record ElementCurrentDataPath(
+            String tableName,
+            List<String> fieldSegments,
+            boolean russian,
+            List<String> allSegments) {
+    }
+
+    /**
+     * Parse an element current-data path such as {@code Items.Список.CurrentData.Description} or
+     * {@code Элементы.Список.ТекущиеДанные.Наименование}. Returns {@code null} when the path does
+     * not start with {@code Items} / {@code Элементы} (normal attribute-based data path). Throws
+     * {@link IllegalArgumentException} for malformed {@code Items.*} / {@code Элементы.*} paths.
+     */
+    public static ElementCurrentDataPath parseElementCurrentDataPath(String raw) {
+        if (raw == null) return null;
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty()) return null;
+        String[] parts = trimmed.split("\\.", -1);
+        String head = parts[0];
+        boolean englishHead = "Items".equalsIgnoreCase(head);
+        boolean russianHead = "Элементы".equalsIgnoreCase(head);
+        if (!englishHead && !russianHead) {
+            return null;
+        }
+        if (parts.length < 4) {
+            throw new IllegalArgumentException(
+                    "invalid element dataPath \"" + raw + "\": expected Items.<Table>.CurrentData.<Field> "
+                            + "or Элементы.<Таблица>.ТекущиеДанные.<Поле>");
+        }
+        for (String segment : parts) {
+            if (segment.isBlank()) {
+                throw new IllegalArgumentException(
+                        "invalid element dataPath \"" + raw + "\": segments cannot be blank");
+            }
+        }
+        String third = parts[2];
+        if (!"CurrentData".equalsIgnoreCase(third) && !"ТекущиеДанные".equalsIgnoreCase(third)) {
+            throw new IllegalArgumentException(
+                    "unsupported element dataPath \"" + raw + "\": expected CurrentData (ТекущиеДанные) "
+                            + "after table \"" + parts[1] + "\"");
+        }
+        List<String> fields = new ArrayList<>();
+        for (int i = 3; i < parts.length; i++) {
+            fields.add(parts[i]);
+        }
+        return new ElementCurrentDataPath(parts[1], List.copyOf(fields), russianHead, List.of(parts));
+    }
+
+    /**
+     * Normalize and deduplicate field paths for a {@code DynamicList} attribute's
+     * {@code notDefaultUseAlwaysAttributes} list. Accepts short field names ({@code Ref},
+     * {@code Owner.Description}) or full paths ({@code Список.Ref}); always returns canonical
+     * {@code <attributeName>.<field...>} dotted strings in input order.
+     */
+    public static List<String> normalizeUseAlwaysPaths(String attributeName, List<String> entries) {
+        if (attributeName == null || attributeName.isBlank()) {
+            throw new IllegalArgumentException("attributeName is required");
+        }
+        if (entries == null) {
+            return List.of();
+        }
+        String attr = attributeName.trim();
+        Map<String, String> unique = new LinkedHashMap<>();
+        for (String raw : entries) {
+            if (raw == null || raw.isBlank()) {
+                throw new IllegalArgumentException("useAlways entries must be nonempty field paths");
+            }
+            String trimmed = raw.trim();
+            String[] parts = trimmed.split("\\.", -1);
+            for (String segment : parts) {
+                if (segment.isBlank()) {
+                    throw new IllegalArgumentException("useAlways entry contains an empty segment: \"" + raw + "\"");
+                }
+            }
+            String canonical;
+            if (parts[0].equalsIgnoreCase(attr)) {
+                if (parts.length < 2) {
+                    throw new IllegalArgumentException(
+                            "useAlways entry must name a field of \"" + attr + "\", got: \"" + raw + "\"");
+                }
+                StringBuilder sb = new StringBuilder(attr);
+                for (int i = 1; i < parts.length; i++) {
+                    sb.append('.').append(parts[i]);
+                }
+                canonical = sb.toString();
+            } else {
+                canonical = attr + "." + trimmed;
+            }
+            unique.putIfAbsent(canonical.toLowerCase(Locale.ROOT), canonical);
+        }
+        return new ArrayList<>(unique.values());
+    }
+
+    /** Tri-state wrapper for nullable boolean properties whose unset state means {@code Auto}. */
+    public record TriStateBoolean(Boolean value) {
+        public boolean isAuto() {
+            return value == null;
+        }
+    }
+
+    /** Parse {@code showCommandBar}: accepts {@code true}, {@code false}, or {@code "Auto"} (unset). */
+    public static TriStateBoolean parseShowCommandBar(Object raw) {
+        if (raw instanceof Boolean bool) {
+            return new TriStateBoolean(bool);
+        }
+        if (raw instanceof String text) {
+            String trimmed = text.trim();
+            if ("auto".equalsIgnoreCase(trimmed) || "авто".equalsIgnoreCase(trimmed)) {
+                return new TriStateBoolean(null);
+            }
+            if ("true".equalsIgnoreCase(trimmed)) {
+                return new TriStateBoolean(Boolean.TRUE);
+            }
+            if ("false".equalsIgnoreCase(trimmed)) {
+                return new TriStateBoolean(Boolean.FALSE);
+            }
+        }
+        throw new IllegalArgumentException("showCommandBar must be true, false or \"Auto\"");
+    }
+
+    /** Format a nullable {@code showCommandBar} value back for JSON output. */
+    public static Object formatShowCommandBar(Boolean value) {
+        return value == null ? "Auto" : value;
     }
 
     /**

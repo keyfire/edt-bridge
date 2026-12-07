@@ -83,4 +83,59 @@ class FormPropertyValuesTest {
         assertTrue(pending.snapshot("P1").isEmpty());
         assertEquals(Set.of("CommonForm.Dialog"), pending.snapshot("P2"));
     }
+
+    @Test
+    void parsesElementCurrentDataPathsInEnglishAndRussian() {
+        assertNull(FormPropertyValues.parseElementCurrentDataPath("Список.Наименование"));
+        assertNull(FormPropertyValues.parseElementCurrentDataPath("Объект.Код"));
+
+        var en = FormPropertyValues.parseElementCurrentDataPath("Items.Список.CurrentData.Description");
+        assertEquals("Список", en.tableName());
+        assertEquals(List.of("Description"), en.fieldSegments());
+        assertEquals(false, en.russian());
+
+        var ru = FormPropertyValues.parseElementCurrentDataPath("Элементы.Список.ТекущиеДанные.Владелец.Наименование");
+        assertEquals("Список", ru.tableName());
+        assertEquals(List.of("Владелец", "Наименование"), ru.fieldSegments());
+        assertTrue(ru.russian());
+
+        assertThrows(IllegalArgumentException.class,
+                () -> FormPropertyValues.parseElementCurrentDataPath("Items.Список"));
+        assertThrows(IllegalArgumentException.class,
+                () -> FormPropertyValues.parseElementCurrentDataPath("Items.Список.CurrentData"));
+        assertThrows(IllegalArgumentException.class,
+                () -> FormPropertyValues.parseElementCurrentDataPath("Items.Список.Other.Field"));
+        assertThrows(IllegalArgumentException.class,
+                () -> FormPropertyValues.parseElementCurrentDataPath("Items.Список.CurrentData."));
+    }
+
+    @Test
+    void normalizesAndDeduplicatesUseAlwaysPaths() {
+        assertEquals(List.of("Список.Ref", "Список.Description", "Список.Owner.Code"),
+                FormPropertyValues.normalizeUseAlwaysPaths("Список",
+                        List.of("Ref", "Список.Description", "список.ref", "Owner.Code")));
+        assertEquals(List.of(), FormPropertyValues.normalizeUseAlwaysPaths("Список", List.of()));
+        assertThrows(IllegalArgumentException.class,
+                () -> FormPropertyValues.normalizeUseAlwaysPaths("Список", List.of("Список")));
+        assertThrows(IllegalArgumentException.class,
+                () -> FormPropertyValues.normalizeUseAlwaysPaths("Список", List.of("   ")));
+        assertThrows(IllegalArgumentException.class,
+                () -> FormPropertyValues.normalizeUseAlwaysPaths("Список", List.of("Список..Ref")));
+    }
+
+    @Test
+    void parsesAndFormatsTriStateShowCommandBar() {
+        assertEquals(Boolean.TRUE, FormPropertyValues.parseShowCommandBar(Boolean.TRUE).value());
+        assertEquals(Boolean.FALSE, FormPropertyValues.parseShowCommandBar(Boolean.FALSE).value());
+        assertEquals(Boolean.TRUE, FormPropertyValues.parseShowCommandBar("true").value());
+        assertEquals(Boolean.FALSE, FormPropertyValues.parseShowCommandBar("False").value());
+        assertTrue(FormPropertyValues.parseShowCommandBar("Auto").isAuto());
+        assertTrue(FormPropertyValues.parseShowCommandBar("авто").isAuto());
+        assertEquals("Auto", FormPropertyValues.formatShowCommandBar(null));
+        assertEquals(Boolean.TRUE, FormPropertyValues.formatShowCommandBar(Boolean.TRUE));
+        assertThrows(IllegalArgumentException.class,
+                () -> FormPropertyValues.parseShowCommandBar("Maybe"));
+        assertThrows(IllegalArgumentException.class,
+                () -> FormPropertyValues.parseShowCommandBar(1));
+    }
 }
