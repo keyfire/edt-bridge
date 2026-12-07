@@ -13,6 +13,7 @@ manager connects or the platform reports an access or license error.
 
 `edt_test_form` answers shorter than the command. A run that reached its verdict, passed or not,
 returns `ok`, `status`, `assertions`, `reads`, the messages, the window over the form, `observedFields`,
+`loadedExtensions` (when extensions were loaded),
 the logged errors of `eventLog` and, for a failed scenario, its `interaction`. The stages, the client
 environment, the platform logs and the echo of the scenario come with `details=true`, or by
 themselves when the run did not reach a verdict: setup, license, timeout and the like. `omitted`
@@ -161,6 +162,8 @@ rectangular frames over matched items on the screenshot and return `highlights` 
 | `reopen_failed`, `not_run`, `interrupted` | Named scenarios only. The form could not be opened again before this scenario; the scenario was not reached; the session stopped while it ran. |
 | `unexpected_dialog` | A click raised a warning or a question window over the form that the step did not expect. `dialog` holds its `kind` (`warning`, `question`), `text` and visible `buttons`; the scenario stops there and a question is left unanswered, so the caller decides whether the window is an acceptable answer. |
 | `dependency_missing`, `license_unavailable`, `access_denied`, `setup_failed` | The environment or permissions do not allow the check to run. |
+| `extension_load_failed` | `ibcmd` could not load or apply a `.cfe` extension into the infobase copy; `error` quotes the `ibcmd` output. |
+| `extension_name_mismatch` | The `.cfe` file holds an extension with a different name than passed in `--extension` / `extensions`. |
 | `web_publication_failed` | Apache or Chromium could not start the temporary publication or open its test channel. When the upload dialog did not open, `blockingWindows` gives the titles of the windows over the main window. |
 | `web_start_window` | A window over the main window of the web client, without a known answer, blocks File – Open; `blockingWindows` gives the titles. |
 | `client_environment` | No `conf.cfg` the client reads sets `DisableUnsafeActionProtection`, so the client would stop at the security warning; see `clientEnvironment` and [Prepare the environment](/native-forms#prepare-the-environment). |
@@ -189,6 +192,7 @@ line it wrote.
 
 `timings` says where the time of the run went. `totalSeconds` is the whole run and `stages` its
 parts in seconds, which add up to it: `preparation` (the input and the client environment),
+`extensions` (when `.cfe` extensions are loaded via `ibcmd`),
 `managerDisplay`, `managerInfobase` (creating the manager infobase and loading the test driver into
 it, the same for every run of a platform build), `targetMetadata` and `reportLauncher` (what the
 target needs), `phases`, `cleanup` (stopping the processes and removing the temporary directory)

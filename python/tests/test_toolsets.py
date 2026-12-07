@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from edt_bridge_mcp import cli, form_run, plugins, server, toolsets
+from edt_bridge_mcp import cli, form_run, plugins, server, toolsets, unit_run
 
 ROOT = Path(__file__).resolve().parents[2]
 JAVA_TABLE = (ROOT / "io.github.keyfire.edtbridge" / "src" / "io" / "github" / "keyfire"
@@ -81,10 +81,10 @@ def test_a_descriptor_without_the_field_is_shown_whatever_is_selected():
 
 
 def test_a_refusal_names_the_set_the_tool_and_where_the_tool_is():
-    refusal = toolsets.parse("extension").refusal(form_run.DESCRIPTOR)
-    assert refusal.startswith("edt_test_form is outside the active tool set 'extension'")
+    refusal = toolsets.parse("report").refusal(unit_run.DESCRIPTOR)
+    assert refusal.startswith("edt_unit_tests is outside the active tool set 'report'")
     assert "EDT_BRIDGE_TOOLSET" in refusal and "nothing was done" in refusal
-    assert "Tool sets that contain it: processor, report." in refusal
+    assert "Tool sets that contain it: extension." in refusal
     several = toolsets.parse("processor,report").refusal({"name": "edt_open_gui", "toolsets": []})
     assert "the active tool sets 'processor', 'report'" in several
     assert "No tool set contains it." in several
@@ -102,7 +102,7 @@ def test_every_wrapper_tool_says_which_sets_carry_it():
 
 def test_the_form_run_belongs_to_the_jobs_that_build_a_file_for_it():
     by_name = {tool["name"]: tool["toolsets"] for tool in server.LOCAL_TOOLS}
-    assert by_name["edt_test_form"] == ["processor", "report"]
+    assert by_name["edt_test_form"] == ["processor", "report", "extension"]
     assert by_name["edt_open_gui"] == []
 
 
@@ -174,7 +174,7 @@ CATALOG = [
             "edt_open_gui", "edt_test_form", "edt_unit_tests", "edt_form_render"]),
     ("processor", ["edt_projects", "edt_add_form", "edt_test_form", "edt_form_render"]),
     ("report", ["edt_projects", "edt_add_form", "edt_test_form", "edt_form_render"]),
-    ("extension", ["edt_projects", "edt_adopt_object", "edt_unit_tests", "edt_form_render"]),
+    ("extension", ["edt_projects", "edt_adopt_object", "edt_test_form", "edt_unit_tests", "edt_form_render"]),
     ("extension,processor", ["edt_projects", "edt_add_form", "edt_adopt_object", "edt_test_form",
                              "edt_unit_tests", "edt_form_render"]),
 ])
@@ -189,7 +189,7 @@ def test_a_catalog_without_the_field_is_listed_whole(serve, monkeypatch):
     so nothing is hidden - the wrapper's own tools still follow the selection."""
     srv, sent = serve("extension")
     offline(srv, monkeypatch, [{"name": "edt_projects"}, {"name": "edt_add_form"}])
-    assert listed(srv, sent) == ["edt_projects", "edt_add_form", "edt_unit_tests", "edt_form_render"]
+    assert listed(srv, sent) == ["edt_projects", "edt_add_form", "edt_test_form", "edt_unit_tests", "edt_form_render"]
 
 
 def test_a_live_list_of_a_bridge_started_without_the_variable_is_narrowed(serve, monkeypatch):
@@ -365,12 +365,18 @@ def test_a_wrapper_tool_outside_the_set_is_refused_before_it_runs(serve, monkeyp
     assert "No tool set contains it." in text
 
 
-def test_the_form_run_is_refused_under_the_extension_set_and_runs_under_report(serve, monkeypatch):
+def test_the_form_run_is_available_under_extension_and_report_while_unit_tests_stays_extension_only(serve, monkeypatch):
     monkeypatch.setattr(form_run, "run_tool", lambda arguments: {"ok": True, "ran": arguments})
+    monkeypatch.setattr(unit_run, "run_tool", lambda arguments: {"ok": True, "ran": arguments})
+    srv, sent = serve("report")
+    answer = call(srv, sent, "edt_unit_tests", {"extensions": [{"name": "tests", "path": "x.cfe"}]})
+    assert answer["isError"]
+    assert "Tool sets that contain it: extension." in answer["content"][0]["text"]
+
     srv, sent = serve("extension")
     answer = call(srv, sent, "edt_test_form", {"path": "x.epf"})
-    assert answer["isError"]
-    assert "Tool sets that contain it: processor, report." in answer["content"][0]["text"]
+    assert not answer.get("isError")
+    assert json.loads(answer["content"][0]["text"]) == {"ok": True, "ran": {"path": "x.epf"}}
 
     srv, sent = serve("report")
     answer = call(srv, sent, "edt_test_form", {"path": "x.erf"})
@@ -444,7 +450,7 @@ def test_a_live_list_without_the_field_is_listed_whole(serve, monkeypatch):
     monkeypatch.setattr(srv.backend, "forward", lambda _payload: {
         "jsonrpc": "2.0", "id": 1, "result": {"tools": [{"name": "edt_projects"},
                                                         {"name": "edt_add_form"}]}})
-    assert listed(srv, sent) == ["edt_projects", "edt_add_form", "edt_unit_tests", "edt_form_render"]
+    assert listed(srv, sent) == ["edt_projects", "edt_add_form", "edt_test_form", "edt_unit_tests", "edt_form_render"]
 
 
 # -- plugin tools -------------------------------------------------------------
@@ -453,8 +459,8 @@ def test_a_live_list_without_the_field_is_listed_whole(serve, monkeypatch):
 def test_a_plugin_tool_that_declares_nothing_is_served_under_any_set(serve, monkeypatch):
     srv, sent = serve("extension", [probe()])
     offline(srv, monkeypatch, CATALOG)
-    assert listed(srv, sent) == ["edt_projects", "edt_adopt_object", "edt_unit_tests", "edt_form_render",
-                                  "edt_probe_echo"]
+    assert listed(srv, sent) == ["edt_projects", "edt_adopt_object", "edt_test_form", "edt_unit_tests",
+                                  "edt_form_render", "edt_probe_echo"]
     sent.clear()
     answer = call(srv, sent, "edt_probe_echo", {"text": "привет"})
     assert json.loads(answer["content"][0]["text"]) == {"echo": {"text": "привет"}}
@@ -557,20 +563,25 @@ def test_help_for_a_wrapper_tool_is_answered_without_a_bridge(serve, monkeypatch
     assert payload["name"] == "edt_test_form"
     assert payload["description"] == form_run.DESCRIPTOR["description"]
     assert payload["inputSchema"] == form_run.DESCRIPTOR["inputSchema"]
-    assert payload["toolsets"] == ["processor", "report"]
+    assert payload["toolsets"] == ["processor", "report", "extension"]
     assert payload["available"] is True and "note" not in payload
 
 
 def test_help_for_a_wrapper_tool_outside_the_set_says_so(serve, monkeypatch):
+    srv, sent = serve("report")
+    monkeypatch.setattr(srv.backend, "ensure", untouched)
+    payload = json.loads(call(srv, sent, "edt_tool_help", {"tool": "edt_unit_tests"})["content"][0]["text"])
+    assert payload["available"] is False
+    assert "outside the active tool set 'report'" in payload["note"]
+    assert "a call of it is refused" in payload["note"]
+    assert "Tool sets that contain it: extension." in payload["note"]
+
     srv, sent = serve("extension")
     monkeypatch.setattr(srv.backend, "ensure", untouched)
-    payload = json.loads(call(srv, sent, "edt_tool_help", {"tool": "edt_test_form"})["content"][0]["text"])
-    assert payload["available"] is False
-    assert "outside the active tool set 'extension'" in payload["note"]
-    assert "a call of it is refused" in payload["note"]
-    assert "Tool sets that contain it: processor, report." in payload["note"]
+    form_payload = json.loads(call(srv, sent, "edt_tool_help", {"tool": "edt_test_form"})["content"][0]["text"])
+    assert form_payload["available"] is True
     # formTitle is optional: without it the form is found by its name.
-    schema = payload["inputSchema"]
+    schema = form_payload["inputSchema"]
     assert schema["required"] == ["form"]
     assert [branch["required"] for branch in schema["oneOf"]] == [
         ["path"], ["navigationLink", "webClient", "steps"]]
@@ -723,13 +734,13 @@ def test_cli_refuses_an_unknown_set_before_reaching_a_bridge(monkeypatch, capsys
 
 
 def test_cli_describes_a_wrapper_tool_without_a_bridge(monkeypatch, capsys):
-    monkeypatch.setenv("EDT_BRIDGE_TOOLSET", "extension")
+    monkeypatch.setenv("EDT_BRIDGE_TOOLSET", "report")
     plug(monkeypatch, probe())
     monkeypatch.setattr(server.Backend, "ensure", untouched)
     monkeypatch.setattr(server.Backend, "forward", untouched)
-    assert cli.run("call", ["edt_tool_help", "--json", '{"tool": "edt_test_form"}']) == 0
+    assert cli.run("call", ["edt_tool_help", "--json", '{"tool": "edt_unit_tests"}']) == 0
     payload = json.loads(capsys.readouterr().out)
-    assert payload["name"] == "edt_test_form" and payload["available"] is False
+    assert payload["name"] == "edt_unit_tests" and payload["available"] is False
     assert cli.run("call", ["edt_tool_help", "--json", '{"tool": "edt_probe_echo"}']) == 0
     assert json.loads(capsys.readouterr().out)["available"] is True
 

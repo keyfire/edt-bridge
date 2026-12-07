@@ -22,7 +22,9 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from . import event_log, i18n, native_cache, native_report, native_reports, native_scenario, native_web, pii
+from . import (event_log, i18n, native_cache, native_extensions, native_report,
+               native_reports, native_scenario, native_web, pii)
+from ._file_copy import fast_copyfile
 
 
 _SCOPES = ("empty", "fixture", "application")
@@ -150,6 +152,8 @@ def add_arguments(parser):
     operation.add_argument("--scenario", type=Path, help=i18n.t("test-form.scenario"))
     parser.add_argument("--expect-message", help=i18n.t("test-form.expect-message"))
     parser.add_argument("--user", help=i18n.t("test-form.user"))
+    parser.add_argument("--extension", action="append", default=[], metavar="NAME=PATH",
+                        help=i18n.t("test-form.extension"))
     parser.add_argument("--web-client", action="store_true", help=i18n.t("test-form.web-client"))
     parser.add_argument("--interface", choices=INTERFACE_FLAGS, help=i18n.t("test-form.interface"))
     parser.add_argument("--crop-to-form", action="store_true", help=i18n.t("test-form.crop-to-form"))
@@ -220,6 +224,8 @@ def _validated_paths(args):
         _validate_navigation_link(args.navigation_link, args.form)
         if not args.scenario:
             raise _CheckError("invalid_input", "A configuration form requires a scenario with result assertions.")
+    args._extensions = native_extensions.parse_extension_specs(
+        getattr(args, "extension", None), error_cls=_CheckError, is_regular_file=_is_regular_file)
     output = args.output_dir.resolve()
     if output.is_relative_to(base) or output.exists():
         raise _CheckError("invalid_input", "Select a new output directory outside the test infobase.")
@@ -1062,13 +1068,20 @@ def _native_check(args, base, external, output, report):
         raise _CheckError("dependency_missing", "The check requires 1cv8, ibcmd, Xvfb and libX11.")
     report["stage"] = "client_environment"
     web_client = getattr(args, "_web_filter", None) is not None
-    if not web_client:
+    extensions = getattr(args, "_extensions", None)
+    if extensions is None:
+        extensions = native_extensions.parse_extension_specs(
+            getattr(args, "extension", None), error_cls=_CheckError, is_regular_file=_is_regular_file)
+    needs_copy = not web_client and bool(extensions) and not getattr(args, "_infobase_is_copy", False)
+    if not web_client and not needs_copy:
         _require_client_environment(args, platform, base, external, report)
 
     deadline = time.monotonic() + args.timeout
     with tempfile.TemporaryDirectory(prefix="edt-bridge-form-") as temporary, contextlib.ExitStack() as stack:
         root = Path(temporary)
         attempt_root = root
+        owns_copy = False
+        started = datetime.datetime.now()
         try:
             if web_client:
                 report["stage"] = "web_publication"
@@ -1076,9 +1089,38 @@ def _native_check(args, base, external, output, report):
                 started = datetime.datetime.now()
                 args._web_paths = native_web.copy_infobase(stack, base)
                 base = args._web_paths[1]
+                owns_copy = True
                 report["stage"] = "client_environment"
                 _require_client_environment(args, platform, base, external, report)
                 args._web_language = report["clientEnvironment"]["systemLanguage"]["value"] or "en"
+            elif needs_copy:
+                timeline.enter("infobaseCopy")
+                started = datetime.datetime.now()
+                copy_root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix=_RUN_COPY_PREFIX)))
+                copy = copy_root / "infobase"
+                copy.mkdir()
+                fast_copyfile(base / "1Cv8.1CD", copy / "1Cv8.1CD")
+                base = copy
+                owns_copy = True
+                report["stage"] = "client_environment"
+                _require_client_environment(args, platform, base, external, report)
+            if extensions:
+                report["stage"] = "extensions"
+                timeline.enter("extensions")
+                ext_root = root / "extensions"
+                ext_root.mkdir()
+                ext_home = ext_root / "home"
+                ext_home.mkdir()
+                infobase = native_extensions.Infobase(
+                    stack, ibcmd, dict(os.environ, HOME=str(ext_home)), ext_root, base, args.user, deadline,
+                    spawn=_spawn, log_reader=_log, failure_status=_platform_failure_status,
+                    remaining=_seconds_left, error_cls=_CheckError,
+                    timeout_message="The native form check reached its time limit.",
+                )
+                report["loadedExtensions"] = native_extensions.load_extensions(
+                    infobase, extensions, error_cls=_CheckError)
+                if web_client:
+                    native_web.allow_worker_tree(base)
             report["stage"] = "manager_setup"
             timeline.enter("managerDisplay")
             display_root = root / "manager-display"
@@ -1153,7 +1195,7 @@ def _native_check(args, base, external, output, report):
         except (_CheckError, native_web.WebError, OSError, ValueError) as error:
             _record_error(report, error, "driver_failed")
         finally:
-            if getattr(args, "_web_paths", None):
+            if owns_copy:
                 report["eventLog"] = _read_event_log(base, started)
             report.update(_setup_logs(attempt_root))
             if not report["ok"]:
@@ -1218,6 +1260,9 @@ def run(args):
         destination.mkdir(mode=0o700)
         output = destination
         report.update(testInfobase=str(base), form=args.form, formTitle=args.form_title)
+        extensions = getattr(args, "_extensions", None) or []
+        if extensions:
+            report["extensions"] = [{"name": name, "file": str(file)} for name, file in extensions]
         if external:
             report["epf" if args.epf else "erf"] = str(external)
         else:

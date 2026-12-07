@@ -95,6 +95,10 @@ MESSAGES = {
         "ru": "имя пользователя тестовой базы, если оно необходимо для входа без пароля",
         "en": "test infobase user name for a login that does not require a password",
     },
+    "test-form.extension": {
+        "ru": "расширение конфигурации (.cfe) для загрузки в копию тестовой базы перед запуском клиента: имя расширения в проекте и путь к .cfe; можно повторять",
+        "en": "configuration extension (.cfe) to load into a copy of the test infobase before starting the client: its name in the project and the path of its .cfe; repeatable",
+    },
     "test-form.web-client": {
         "ru": "открыть форму в веб-клиенте: описать ее текстом в webForm и сохранить снимок, с маской при "
               "EDT_BRIDGE_PII",

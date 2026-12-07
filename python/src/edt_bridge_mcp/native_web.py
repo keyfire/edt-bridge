@@ -481,6 +481,17 @@ def allow_worker_read(path):
         os.chown(path, *ids)
 
 
+def allow_worker_tree(directory):
+    """Make a directory and every file inside it owned by Apache's www-data worker."""
+    ids = _worker_ids()
+    if ids is None:
+        return
+    root = Path(directory)
+    os.chown(root, *ids)
+    for path in root.rglob("*"):
+        os.chown(path, *ids)
+
+
 def stage_launcher_files(web_root, external):
     """Stage an external object inside the web temp root so Apache's worker can read it."""
     folder = Path(web_root) / "launcher"

@@ -16,7 +16,7 @@ import os
 import tempfile
 from pathlib import Path
 
-from . import form_run, jobs, native_unit
+from . import form_run, jobs, native_extensions, native_unit
 
 DESCRIPTOR = {
     "name": "edt_unit_tests",
@@ -52,21 +52,11 @@ DESCRIPTOR = {
     "inputSchema": {
         "type": "object",
         "properties": {
-            "extensions": {
-                "type": "array",
-                "minItems": 1,
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "path": {"type": "string", "description": "Absolute path of the built .cfe"},
-                        "name": {"type": "string",
-                                 "description": "Name of the extension in its project, e.g. tests"},
-                    },
-                    "required": ["path", "name"],
-                },
-                "description": "Extensions to load into the copy, in this order: the one with the test "
-                               "modules and, when separate, the one under test",
-            },
+            "extensions": native_extensions.extension_schema(
+                "Extensions to load into the copy, in this order: the one with the test "
+                "modules and, when separate, the one under test",
+                required_non_empty=True, example="tests",
+            ),
             "modules": {"type": "array", "items": {"type": "string"},
                         "description": "Run only the tests of these modules, e.g. [\"ОМ_Заказы\"]"},
             "tests": {"type": "array", "items": {"type": "string"},
@@ -96,17 +86,11 @@ def run_tool(arguments: dict, *, runner=native_unit.run, environ=os.environ, on_
     if not (Path(infobase) / form_run.DATA_FILE).is_file():
         return _refusal("not_configured", f"{form_run.ENV_INFOBASE} points to {infobase}, which has no "
                         f"{form_run.DATA_FILE}")
-    extensions = arguments.get("extensions")
-    if not isinstance(extensions, list) or not extensions:
-        return _refusal("invalid_input", "extensions must list at least one {path, name} of a built .cfe")
-    specs = []
-    for extension in extensions:
-        if not isinstance(extension, dict) or not all(isinstance(extension.get(key), str) for key in ("path", "name")):
-            return _refusal("invalid_input", "each extension is an object with the string keys path and name")
-        path = Path(extension["path"])
-        if path.suffix.lower() != ".cfe" or not path.is_file():
-            return _refusal("invalid_input", f"path must name an existing .cfe file: {extension['path']}")
-        specs.append(f"{extension['name']}={path}")
+    try:
+        specs = native_extensions.parse_extension_arguments(
+            arguments.get("extensions"), required=True, forbidden=native_unit._YAXUNIT_FORBIDDEN)
+    except ValueError as error:
+        return _refusal("invalid_input", str(error))
     for key in ("modules", "tests"):
         value = arguments.get(key)
         if value is not None and (not isinstance(value, list) or not all(isinstance(item, str) for item in value)):

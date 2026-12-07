@@ -395,9 +395,9 @@ usage: edt-bridge-mcp test-form [-h] --platform-bin PLATFORM_BIN --test-infobase
                                 EPF | --erf ERF | --navigation-link NAVIGATION_LINK)
                                 --form FORM [--form-title FORM_TITLE] (--button BUTTON |
                                 --scenario SCENARIO) [--expect-message EXPECT_MESSAGE]
-                                [--user USER] [--web-client] [--interface {taxi,v85}]
-                                [--crop-to-form] --output-dir OUTPUT_DIR [--timeout
-                                TIMEOUT] [--version]
+                                [--user USER] [--extension NAME=PATH] [--web-client]
+                                [--interface {taxi,v85}] [--crop-to-form] --output-dir
+                                OUTPUT_DIR [--timeout TIMEOUT] [--version]
 ```
 
 **Параметры**
@@ -417,6 +417,7 @@ usage: edt-bridge-mcp test-form [-h] --platform-bin PLATFORM_BIN --test-infobase
 | `--scenario SCENARIO` | файл JSON со сценарием ввода, команд и проверок наблюдаемого результата |
 | `--expect-message EXPECT_MESSAGE` | точное новое сообщение после команды для подтверждения результата |
 | `--user USER` | имя пользователя тестовой базы, если оно необходимо для входа без пароля |
+| `--extension NAME=PATH` | расширение конфигурации (.cfe) для загрузки в копию тестовой базы перед запуском клиента: имя расширения в проекте и путь к .cfe; можно повторять |
 | `--web-client` | открыть форму в веб-клиенте: описать ее текстом в webForm и сохранить снимок, с маской при EDT_BRIDGE_PII |
 | `--interface {taxi,v85}` | вариант интерфейса клиента: taxi (Такси) или v85 (Версия 8.5); без флага используется настройка конфигурации |
 | `--crop-to-form` | обрезать снимок до области активной формы без панелей клиента и пустых полей Xvfb |
@@ -424,7 +425,7 @@ usage: edt-bridge-mcp test-form [-h] --platform-bin PLATFORM_BIN --test-infobase
 | `--timeout TIMEOUT` | предел времени проверки в секундах, по умолчанию 120 |
 | `--version` | показать версию и выйти |
 
-Запускайте проверку в изолированном Linux-окружении с `1cv8`, `ibcmd`, `Xvfb` и `libX11`. Укажите одноразовую файловую базу и одну цель: `--epf`, `--erf` или `--navigation-link`. Для EPF и ERF с назначенной формой укажите ее полное имя. Для ERF с основной СКД и без назначенной формы используйте `ExternalReport.<Имя>.Form`. Для объекта конфигурации обязателен `--scenario`.
+Запускайте проверку в изолированном Linux-окружении с `1cv8`, `ibcmd`, `Xvfb` и `libX11`. Укажите одноразовую файловую базу и одну цель: `--epf`, `--erf` или `--navigation-link`. Для EPF и ERF с назначенной формой укажите ее полное имя. Для ERF с основной СКД и без назначенной формы используйте `ExternalReport.<Имя>.Form`. Для объекта конфигурации обязателен `--scenario`. Повторяемый параметр `--extension NAME=PATH` загружает и применяет собранные расширения `.cfe` в свежую копию базы через `ibcmd` перед запуском клиента, не меняя исходную базу.
 
 JSON-сценарий проверяет фактические поля, ячейки табличного документа и число новых сообщений. Фаза `reopen` открывает ту же цель в новой сессии для чтения сохраненного состояния. Команда записывает `result.json`, снимок каждой фазы, когда доступен экран клиента, и отчеты для CI `junit.xml` и `allure-results/`. Настройка защиты от опасных действий остается за владельцем тестового окружения; CLI ее не меняет.
 

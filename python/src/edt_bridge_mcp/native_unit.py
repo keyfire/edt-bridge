@@ -27,7 +27,7 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from . import i18n, pii
+from . import i18n, native_extensions, pii
 from .native_form import (_START_FLAGS, _CheckError, _capture, _display, _is_regular_file, _log,
                           _platform_failure_status, _read_event_log, _record_error, _spawn)
 
@@ -41,8 +41,11 @@ _MAX_LOG = 1_048_576
 _ENGINE_VERSION = "ВерсияТестовогоДвижка"
 #: One record of the YAXUnit log: "15:27:24.411 [Клиент][ERR]: text", continued on the next lines.
 _LOG_RECORD = re.compile(r"^\d\d:\d\d:\d\d\.\d{3} \[[^\]]*\]\[(?P<level>[A-Z]+)\]: ?(?P<text>.*)$")
-_LISTED_NAME = re.compile(r'^name\s*:\s*"(.*)"\s*$', re.M)
 _RELEASES = "https://github.com/bia-technologies/yaxunit/releases"
+_YAXUNIT_FORBIDDEN = ((
+    YAXUNIT,
+    "YAXUnit is taken from the test infobase; pass only the extensions with the tests and the code under test.",
+),)
 
 
 def add_arguments(parser):
@@ -68,23 +71,8 @@ def _left(deadline):
 
 def _extensions(specs):
     """(name, file) of each --extension NAME=PATH, in the order they are loaded."""
-    extensions, seen = [], set()
-    for spec in specs:
-        name, separator, path = spec.partition("=")
-        if not separator or not name.isidentifier() or not path:
-            raise _CheckError("invalid_input", f"Use NAME=PATH for an extension, with the name the extension has in "
-                                               f"its project: {spec!r}.")
-        if name.casefold() == YAXUNIT.casefold():
-            raise _CheckError("invalid_input", "YAXUnit is taken from the test infobase; pass only the extensions "
-                                               "with the tests and the code under test.")
-        if name.casefold() in seen:
-            raise _CheckError("invalid_input", f"The extension {name} is named twice.")
-        seen.add(name.casefold())
-        file = Path(path).resolve()
-        if file.suffix.lower() != ".cfe" or not _is_regular_file(file):
-            raise _CheckError("invalid_input", f"Select an existing .cfe file for the extension {name}: {path}.")
-        extensions.append((name, file))
-    return extensions
+    return native_extensions.parse_extension_specs(
+        specs, error_cls=_CheckError, forbidden=_YAXUNIT_FORBIDDEN, is_regular_file=_is_regular_file)
 
 
 def _validated(args):
@@ -109,35 +97,13 @@ def _validated(args):
     return base, extensions, output
 
 
-class _Infobase:
-    """ibcmd on the copy of the test infobase: every call has its own log, a refusal carries it."""
-
-    def __init__(self, stack, ibcmd, env, root, copy, user, deadline):
-        self.stack, self.ibcmd, self.env, self.root = stack, ibcmd, env, root
-        self.copy, self.user, self.deadline = copy, user, deadline
-        self.step = 0
-
-    def run(self, mode, command, *options, message, status="extension_load_failed"):
-        self.step += 1
-        log = self.root / f"ibcmd-{self.step}-{mode}-{command}.log"
-        argv = [str(self.ibcmd), mode, "--data=" + str(self.root / "ibcmd-data"), "--db-path=" + str(self.copy),
-                *(["--user=" + self.user] if self.user else []), command, *options]
-        process = _spawn(self.stack, argv, self.env, log)
-        try:
-            code = process.wait(timeout=_left(self.deadline))
-        except subprocess.TimeoutExpired as error:
-            raise _CheckError("timeout", "The unit test run reached its time limit.") from error
-        text = _log(log)
-        if code != 0:
-            detail = " ".join(text.split())[:1500] or "ibcmd wrote nothing about the cause."
-            raise _CheckError(_platform_failure_status("", text) or status,
-                              f"{message} (exit code {code}): {detail}")
-        return text
-
-    def extensions(self):
-        text = self.run("extension", "list", status="setup_failed",
-                        message="Could not list the extensions of the test infobase")
-        return _LISTED_NAME.findall(text)
+def _infobase(stack, ibcmd, env, root, copy, user, deadline):
+    return native_extensions.Infobase(
+        stack, ibcmd, env, root, copy, user, deadline,
+        spawn=_spawn, log_reader=_log, failure_status=_platform_failure_status,
+        remaining=_left, error_cls=_CheckError,
+        timeout_message="The unit test run reached its time limit.",
+    )
 
 
 def _load(infobase, extensions):
@@ -151,29 +117,9 @@ def _load(infobase, extensions):
             f"{', '.join(present) or 'none'}. Load YAXUnit into it once: ibcmd config load "
             f"--db-path=<infobase> --extension={YAXUNIT} YAxUnit-<version>.cfe, then ibcmd config apply "
             f"--db-path=<infobase> --extension={YAXUNIT} --force. Release files: {_RELEASES}.")
-    loaded = []
-    for name, file in extensions:
-        before = present
-        infobase.run("config", "load", "--extension=" + name, str(file),
-                     message=f"Could not load {file.name} as the extension {name}")
-        infobase.run("config", "apply", "--extension=" + name, "--force",
-                     message=f"Could not apply the extension {name} to the test infobase")
-        present = infobase.extensions()
-        # ibcmd loads a file under any name and gives the extension the name inside the file when it
-        # is applied. Names of the platform do not depend on case.
-        found = next((other for other in present if other.casefold() == name.casefold()), None)
-        if found is None:
-            held = [other for other in present if other not in before]
-            raise _CheckError(
-                "extension_name_mismatch",
-                f"{file.name} holds the extension {', '.join(held) or 'of another name'}, not {name}. "
-                "Pass the name the extension has in its project.")
-        loaded.append(found)
-    for name in (engine, *loaded):
-        # YAXUnit reads and writes files; the extensions of a run are its fixtures.
-        infobase.run("extension", "update", "--name=" + name, "--safe-mode=no", "--unsafe-action-protection=no",
-                     message=f"Could not turn off the safe mode of the extension {name}", status="setup_failed")
-    return loaded
+    # YAXUnit reads and writes files; the extensions of a run are its fixtures.
+    return native_extensions.load_extensions(
+        infobase, extensions, error_cls=_CheckError, extra_unrestricted=(engine,), present=present)
 
 
 def _value(text):
@@ -329,7 +275,7 @@ def _unit_run(args, base, extensions, output, report):
                 env = _display(stack, xvfb, root / "display", deadline)
                 enter("extensions")
                 report["filter"]["extensions"] = _load(
-                    _Infobase(stack, ibcmd, env, root, copy, args.user, deadline), extensions)
+                    _infobase(stack, ibcmd, env, root, copy, args.user, deadline), extensions)
 
                 enter("tests")
                 config = root / "yaxunit.json"

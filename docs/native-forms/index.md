@@ -12,17 +12,22 @@ presentations, spreadsheet cells, and user messages. An optional second session 
 the state after reopening the same target.
 
 The command runs independently of EDT. It creates a temporary manager infobase and
-starts separate TestManager and TestClient processes. The desktop client uses the
-selected file infobase, and UI commands can change its data. The optional
-[web client](/native-forms/results#masked-web-client-screenshots) publishes a temporary copy.
+starts separate TestManager and TestClient processes. Without `--extension`, the desktop
+client uses the selected file infobase, and UI commands can change its data. With
+`--extension`, with `edt_test_form`, or with the optional
+[web client](/native-forms/results#masked-web-client-screenshots), the check runs on a
+temporary copy and leaves the source infobase unchanged.
 
 ## Prepare the environment
 
 1. Use an isolated Linux environment with a full platform installation containing `1cv8`
    and `ibcmd`, a platform license, `Xvfb`, and `libX11`.
 2. Prepare a disposable file infobase containing `1Cv8.1CD`, the required configuration,
-   and the test data. For an extension check, install the `.cfe` beforehand. `test-form`
-   does not install extensions or update the target configuration.
+   and the test data. For an extension check, either install the `.cfe` beforehand or pass
+   `--extension NAME=PATH` (`extensions` in `edt_test_form`): before starting the desktop
+   client or Apache publication, the command loads and applies each `.cfe` into a fresh
+   isolated copy via `ibcmd` with safe mode and unsafe action protection disabled in the
+   copy, without changing the source infobase.
 3. Prepare a test user that can start the client without an interactive login dialog.
    `--user` selects a user name; the CLI does not accept a password or answer login dialogs.
 4. Allow the intended external files to run in this test environment. The CLI does not
@@ -143,6 +148,15 @@ Use the real object's link from the disposable infobase. The reference is 32 hex
 characters; the object type and metadata name must match `--form`. Only internal
 `e1cib/data/` links to documents and catalog items are accepted. External links, links
 to commands, and additional query parameters are rejected.
+
+`--extension NAME=PATH` (repeatable; `extensions: [{name, path}]` in `edt_test_form`) loads
+and applies built `.cfe` extensions into the isolated copy of the infobase in the order
+given before the desktop or web client starts. `NAME` must match the extension name in its
+project; otherwise the check stops with `extension_name_mismatch`. To check a borrowed or
+added form of an extension via `edt_test_form`, pass `webClient=true`, `extensions`,
+`navigationLink` (for example `e1cib/data/Catalog.Items?ref=00000000000000000000000000000000`
+or a stored item link), `form`, and `steps`. Extensions can also be combined with `--epf`
+or `--erf` (`path` in `edt_test_form`).
 
 `--scope` records the caller's declared coverage: `empty`, `fixture`, or `application`.
 It does not inspect the database to verify that classification. `--interface` selects the

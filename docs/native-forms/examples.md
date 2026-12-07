@@ -50,7 +50,9 @@ nor observing a completion message substitutes for checking the report contents.
 
 ## Check an installed extension and saved values
 
-Prepare the document, install the extension, and record the fixture's original values.
+Prepare the document and record the fixture's original values. Either install the extension
+beforehand or pass `--extension ShipmentCheck=/srv/artifacts/ShipmentCheck.cfe` so `test-form`
+loads it into a fresh copy without changing the source infobase.
 The example below expects a warning when the planned shipment precedes the order date,
 then checks the saved dates in another session. Save it as `/srv/scenarios/order.json`:
 

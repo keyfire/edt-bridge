@@ -20,7 +20,8 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import form_view, highlights as form_highlights, jobs, native_form, native_reports, native_scenario, pii
+from . import (form_view, highlights as form_highlights, jobs, native_extensions,
+               native_form, native_reports, native_scenario, pii)
 from ._file_copy import fast_copyfile
 
 ENV_INFOBASE = "EDT_BRIDGE_TEST_INFOBASE"
@@ -63,8 +64,13 @@ DESCRIPTOR = {
         "highlights draws non-shifting rectangular frames around named "
         "items on the web client screenshot and returns matched bounds and missing items. In that mode use "
         "path and button, steps or scenarios for an external file, or navigationLink and steps for a stored "
-        "document or catalog item. Pass interface (taxi or v85) to request Taxi or Version 8.5 instead of the "
-        "configuration default."
+        "document or catalog item. Pass extensions ([{name, path}]) to load and apply one or more built .cfe "
+        "extensions into the fresh copy of the test infobase before starting the client (with safe mode and "
+        "unsafe action protection disabled in the copy). To test a borrowed or added form of an extension, "
+        "pass webClient=true, extensions=[{name, path}], navigationLink (e.g. "
+        "e1cib/data/Catalog.Items?ref=00000000000000000000000000000000 or a stored item link), form and steps; "
+        "extensions can also be combined with path (.epf/.erf). Pass interface (taxi or v85) to request Taxi "
+        "or Version 8.5 instead of the configuration default."
     ),
     "descriptionRu": (
         "Запустить основную форму собранного .epf или .erf в свежей копии тестовой базы "
@@ -99,6 +105,12 @@ DESCRIPTOR = {
         "прямоугольные рамки вокруг указанных элементов формы на снимке и возвращает координаты и список "
         "ненайденных элементов. Для внешнего файла укажите path и button, steps или "
         "scenarios. Для существующего документа или элемента справочника укажите navigationLink и steps. "
+        "Параметр extensions ([{name, path}]) загружает и применяет одно или несколько собранных расширений "
+        ".cfe в свежую копию тестовой базы перед запуском клиента (с отключенными в копии безопасным режимом "
+        "и защитой от опасных действий). Чтобы проверить заимствованную или добавленную форму расширения, "
+        "передайте webClient=true, extensions=[{name, path}], navigationLink (например, "
+        "e1cib/data/Catalog.Items?ref=00000000000000000000000000000000 или ссылку на сохраненный объект), "
+        "form и steps; параметр extensions также можно сочетать с path (.epf/.erf). "
         "Параметр interface (taxi или v85) запрашивает интерфейс Такси или Версия 8.5 вместо "
         "настройки конфигурации."
     ),
@@ -107,6 +119,13 @@ DESCRIPTOR = {
         "properties": {
             "path": {"type": "string",
                      "description": "Absolute path of the built .epf or .erf"},
+            "extensions": native_extensions.extension_schema(
+                "Configuration extensions (.cfe from edt_build_extension) to load and apply into the fresh "
+                "copy of the test infobase in this order before starting the client. Combine with "
+                "webClient=true, navigationLink and steps to test a borrowed or added form of an extension, "
+                "or with path (.epf/.erf) to test an external object against the extensions.",
+                example="MyExtension",
+            ),
             "webClient": {"type": "boolean",
                           "description": "Use the web client: the answer adds webForm (the form as text) and a "
                                          "screenshot (blurred when EDT_BRIDGE_PII is enabled). Pass button, steps "
@@ -181,8 +200,8 @@ DESCRIPTOR = {
              "not": {"required": ["path"]}},
         ],
     },
-    # The tool sets that carry it (EDT_BRIDGE_TOOLSET): the jobs that build an .epf or an .erf.
-    "toolsets": ["processor", "report"],
+    # The tool sets that carry it (EDT_BRIDGE_TOOLSET): the jobs that build an .epf, .erf or .cfe.
+    "toolsets": ["processor", "report", "extension"],
 }
 
 
@@ -193,7 +212,7 @@ VERDICTS = frozenset({"scenario_completed", "command_completed"}) | native_repor
 _ANSWER_KEYS = ("ok", "status", "error", "stage", "step", "assertions", "reads", "messages", "dialog",
                 "observedFields", "matchedButtons", "observedButtons", "matchedFields", "observedForms",
                 "observedTitles", "defaultForm", "scenarios", "summary", "piiFilter", "clientType",
-                "interfaceRequested",
+                "interfaceRequested", "loadedExtensions",
                 "webForm", "webFormError", "answeredWindows", "screenshotMasked", "screenshotWithheld",
                 "screenshotCropped", "screenshotCrop",
                 "screenshotData", "highlights", "warnings")
@@ -282,6 +301,11 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
         return _refusal("invalid_input", "timeoutSeconds must be an integer")
     if not 60 <= timeout <= 900:
         return _refusal("invalid_input", "timeoutSeconds must be between 60 and 900")
+    try:
+        extension_specs = native_extensions.parse_extension_arguments(
+            arguments.get("extensions"), required=False, is_regular_file=native_form._is_regular_file)
+    except ValueError as error:
+        return _refusal("invalid_input", str(error))
     raw_crop = arguments.get("cropToForm")
     if raw_crop is not None and not isinstance(raw_crop, bool):
         return _refusal("invalid_input", "cropToForm must be a boolean")
@@ -321,6 +345,7 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
             form_title=None if arguments.get("formTitle") is None else str(arguments["formTitle"]),
             button=button, scenario=scenario,
             expect_message=arguments.get("expectMessage"), user=environ.get(ENV_USER),
+            extension=extension_specs, _infobase_is_copy=not web_client,
             output_dir=root / "output", timeout=timeout, _on_stage=on_stage,
             web_screenshot=arguments.get("screenshot") is not False,
             web_highlights=highlight_specs,

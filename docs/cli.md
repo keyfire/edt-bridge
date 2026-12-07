@@ -395,9 +395,9 @@ usage: edt-bridge-mcp test-form [-h] --platform-bin PLATFORM_BIN --test-infobase
                                 EPF | --erf ERF | --navigation-link NAVIGATION_LINK)
                                 --form FORM [--form-title FORM_TITLE] (--button BUTTON |
                                 --scenario SCENARIO) [--expect-message EXPECT_MESSAGE]
-                                [--user USER] [--web-client] [--interface {taxi,v85}]
-                                [--crop-to-form] --output-dir OUTPUT_DIR [--timeout
-                                TIMEOUT] [--version]
+                                [--user USER] [--extension NAME=PATH] [--web-client]
+                                [--interface {taxi,v85}] [--crop-to-form] --output-dir
+                                OUTPUT_DIR [--timeout TIMEOUT] [--version]
 ```
 
 **Options**
@@ -417,6 +417,7 @@ usage: edt-bridge-mcp test-form [-h] --platform-bin PLATFORM_BIN --test-infobase
 | `--scenario SCENARIO` | JSON scenario containing inputs, commands and assertions of observed results |
 | `--expect-message EXPECT_MESSAGE` | exact new user message required to confirm the command result |
 | `--user USER` | test infobase user name for a login that does not require a password |
+| `--extension NAME=PATH` | configuration extension (.cfe) to load into a copy of the test infobase before starting the client: its name in the project and the path of its .cfe; repeatable |
 | `--web-client` | open the form in the web client: describe it as text in webForm and save a screenshot, masked with EDT_BRIDGE_PII |
 | `--interface {taxi,v85}` | client interface mode: taxi (Taxi) or v85 (Version 8.5); omit to use the configuration default |
 | `--crop-to-form` | crop the screenshot to the active form area without client panels and empty Xvfb margins |
@@ -424,7 +425,7 @@ usage: edt-bridge-mcp test-form [-h] --platform-bin PLATFORM_BIN --test-infobase
 | `--timeout TIMEOUT` | check time limit in seconds, default 120 |
 | `--version` | show the version and exit |
 
-Run the check in an isolated Linux environment with `1cv8`, `ibcmd`, `Xvfb`, and `libX11`. Select a disposable file infobase and one target: `--epf`, `--erf`, or `--navigation-link`. For an EPF or ERF with an assigned form, specify its full name. For an ERF with a main data composition schema and no assigned form, use `ExternalReport.<Name>.Form`. A configuration object requires `--scenario`.
+Run the check in an isolated Linux environment with `1cv8`, `ibcmd`, `Xvfb`, and `libX11`. Select a disposable file infobase and one target: `--epf`, `--erf`, or `--navigation-link`. For an EPF or ERF with an assigned form, specify its full name. For an ERF with a main data composition schema and no assigned form, use `ExternalReport.<Name>.Form`. A configuration object requires `--scenario`. Repeatable `--extension NAME=PATH` loads and applies built `.cfe` extensions into a fresh copy of the infobase via `ibcmd` before starting the client, leaving the source infobase unchanged.
 
 A JSON scenario checks actual fields, spreadsheet cells, and fresh message counts. The `reopen` phase opens the same target in a new session to read its saved state. The command writes `result.json`, a screenshot of each phase when the client display is available, and the CI reports `junit.xml` and `allure-results/`. Unsafe action protection is configured by the test environment owner; the CLI does not change it.
 
