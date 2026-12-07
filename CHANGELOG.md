@@ -13,7 +13,7 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
-## 2026-12-07 – 0.65.3, 0.66.0
+## 2026-12-07 – 0.65.3, 0.66.0, 0.66.1
 
 ### Added
 
@@ -38,6 +38,15 @@ to the code and the reasoning behind it.
   returns layout scroll metrics: `formVerticalScroll`, `formHorizontalScroll`, window and viewport
   dimensions, and each visible table's `horizontalScroll` and `visibleRows`
   ([#127](https://github.com/keyfire/edt-bridge/pull/127)).
+
+### Changed
+
+- `edt_test_form` in web client mode now returns the screenshot as image content even when
+  `EDT_BRIDGE_PII` is off. When the personal data filter is enabled, MCP still withholds any
+  screenshot that is not marked `screenshotMasked: true`.
+- In `EDT_BRIDGE_PII` mode, web client screenshots blur matched personal data fields, text nodes,
+  table bodies, and embedded media with soft CSS blur instead of solid `#202020` rectangles. SVG
+  icons and Version 8.5 radio and checkbox controls stay visible.
 
 ### Fixed
 
