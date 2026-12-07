@@ -8,6 +8,7 @@ import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.emf.ecore.EObject;
+import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.bm.integration.AbstractBmTask;
 import com._1c.g5.v8.bm.integration.IBmModel;
@@ -76,8 +77,10 @@ public final class MetadataSettingsGateway {
             }
             Version version = GatewaySupport.projectVersion(project);
             boolean use851Title = version.isGreaterThanOrEquals(new Version(8, 5, 1));
+            boolean extension = isExtensionProject(project);
             final boolean[] isForm = {false};
             final String[] exportFqn = {fqn};
+            final String[] mdOwnerExportFqn = {null};
             final String[] targetClass = {null};
             model.executeReadonlyTask(new AbstractBmTask<Object>("edt-bridge.metadataSettings.inspect") {
                 @Override public Object execute(IBmTransaction tx, IProgressMonitor monitor) {
@@ -86,6 +89,9 @@ public final class MetadataSettingsGateway {
                         targetClass[0] = "CommonModule";
                         result.changes = CommonModuleSettings.describe(module, properties, extendModule);
                         return null;
+                    }
+                    if (object instanceof Configuration && extension) {
+                        throw new IllegalArgumentException("Use edt_modify_extension for an extension project's Configuration");
                     }
                     if (MetadataObjectProperties.supports(object)) {
                         if (extendModule) throw new IllegalArgumentException("extendModule requires an adopted CommonModule");
@@ -103,7 +109,11 @@ public final class MetadataSettingsGateway {
                         if (form.bmGetFqn() != null) {
                             exportFqn[0] = form.bmGetFqn();
                         }
-                        result.changes = FormSettings.describe(form, properties, use851Title);
+                        if (form.getMdForm() instanceof IBmObject mdObj && mdObj.bmGetTopObject() != null) {
+                            mdOwnerExportFqn[0] = mdObj.bmGetTopObject().bmGetFqn();
+                        }
+                        result.changes = FormSettings.describe(form, properties, use851Title,
+                                raw -> FormPictures.reference(tx, raw, version));
                         return null;
                     }
                     throw new IllegalArgumentException("No supported metadata object or form was found: " + fqn);
@@ -129,7 +139,8 @@ public final class MetadataSettingsGateway {
                     if (isForm[0]) {
                         Form form = FormWriteGateway.resolveForm(tx, fqn);
                         if (form == null) throw new IllegalArgumentException("The form disappeared");
-                        FormSettings.apply(form, properties, use851Title);
+                        FormSettings.apply(form, properties, use851Title,
+                                raw -> FormPictures.reference(tx, raw, version));
                         return null;
                     }
                     EObject object = tx.getTopObjectByFqn(fqn);
@@ -150,6 +161,12 @@ public final class MetadataSettingsGateway {
                 return result;
             }
             export(model, exportFqn[0], result);
+            if (isForm[0] && FormSettings.touchesMdForm(properties)
+                    && mdOwnerExportFqn[0] != null && !mdOwnerExportFqn[0].equals(exportFqn[0])) {
+                boolean formSerialized = result.serialized;
+                export(model, mdOwnerExportFqn[0], result);
+                result.serialized = formSerialized && result.serialized;
+            }
             if (isForm[0]) {
                 FormValidationSupport.afterFormWrite(project, model, fqn);
             }

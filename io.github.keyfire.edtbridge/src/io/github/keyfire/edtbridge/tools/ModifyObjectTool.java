@@ -33,15 +33,16 @@ public final class ModifyObjectTool {
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
         props.add("projectName", ToolJson.strProp("EDT project name"));
-        props.add("fqn", ToolJson.strProp("Metadata object or managed form FQN, e.g. Constant.DefaultRate, "
-                + "Catalog.Products, CommonModule.Api or Catalog.Products.Form.ItemForm"));
+        props.add("fqn", ToolJson.strProp("Metadata object or managed form FQN, e.g. Configuration, "
+                + "Constant.DefaultRate, Catalog.Products, CommonModule.Api or Catalog.Products.Form.ItemForm"));
         JsonObject settings = new JsonObject();
         settings.addProperty("type", "object");
         settings.addProperty("description", "Typed settings listed by edt_property_reference for the target. "
-                + "Examples: type for a constant, codeType, codeLength and descriptionLength for a catalog, "
-                + "numberType, numberLength and posting for a document, dataLockControlMode, an array of "
-                + "dataLockFields, or Russian presentations such as objectPresentationRu, listPresentationRu "
-                + "and recordPresentationRu.");
+                + "Examples: interfaceCompatibilityMode, compatibilityMode and briefInformationRu on Configuration; "
+                + "default*Form and auxiliary*Form on objects with forms; type for a constant; codeType, codeLength "
+                + "and descriptionLength for a catalog; numberType, numberLength and posting for a document; "
+                + "dataLockControlMode and dataLockFields; Russian presentations; or form root settings such as "
+                + "showCommandBar, createButtonsGroupTitleRu, createButtonsGroupPicture and useInInterfaceCompatibilityMode.");
         props.add("properties", settings);
         props.add("extendModule", ToolJson.boolProp("true sets the adopted common module control state to "
                 + "Extended; preserves its module body. Default false. CommonModule only."));

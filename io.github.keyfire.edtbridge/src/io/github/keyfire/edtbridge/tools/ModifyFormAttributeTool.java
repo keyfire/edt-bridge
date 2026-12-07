@@ -46,17 +46,27 @@ public final class ModifyFormAttributeTool {
         props.add("titleRu", ToolJson.strProp("New Russian title; an empty string clears it. Optional."));
         props.add("main", ToolJson.boolProp("Whether this is the form's main attribute. Optional."));
         props.add("columnOf", ToolJson.strProp("Work on a COLUMN of this value-table form attribute instead of a form attribute, e.g. columnOf=Курсы addresses the columns of the Курсы attribute. Optional."));
+        JsonObject useAlways = new JsonObject();
+        useAlways.addProperty("type", "array");
+        JsonObject useAlwaysItems = new JsonObject();
+        useAlwaysItems.addProperty("type", "string");
+        useAlways.add("items", useAlwaysItems);
+        useAlways.addProperty("description", "Replace notDefaultUseAlwaysAttributes of a DynamicList attribute "
+                + "(short field names such as Description or full paths such as Список.Description). "
+                + "An empty array clears the list. Optional; DynamicList only.");
+        props.add("useAlways", useAlways);
         props.add("apply", ToolJson.boolProp("false (default) = dry-run: validate and return the plan, "
                 + "write nothing. true = apply the change and serialize Form.form."));
         return ToolJson.descriptor(name(),
-                "WRITE (Phase 2): change an existing form attribute - value type, title or main flag. "
+                "WRITE (Phase 2): change an existing form attribute - value type, title, main flag or "
+                + "DynamicList useAlways fields. "
                 + "Renaming is deliberately not offered: form items address an attribute by name, so a "
                 + "rename is a refactoring, not a property edit. Dry-run by default; pass at least one "
-                + "of type / titleRu / main. Requires a configured token.",
-                "ЗАПИСЬ (Phase 2): изменить существующий реквизит формы - тип значения, заголовок или "
-                + "признак основного. Переименование намеренно не предлагается: элементы формы "
-                + "адресуют реквизит по имени, поэтому переименование - это рефакторинг, а не правка "
-                + "свойства. По умолчанию dry-run; задать нужно хотя бы одно из type / titleRu / main. "
+                + "of type / titleRu / main / useAlways. Requires a configured token.",
+                "ЗАПИСЬ (Phase 2): изменить существующий реквизит формы – тип значения, заголовок, "
+                + "признак основного или список полей useAlways у DynamicList. Переименование намеренно не предлагается: элементы формы "
+                + "адресуют реквизит по имени, поэтому переименование – это рефакторинг, а не правка "
+                + "свойства. По умолчанию пробный запуск; задать нужно хотя бы одно из type / titleRu / main / useAlways. "
                 + "Требует токен.",
                 props, "projectName", "formFqn", "name");
     }
@@ -72,7 +82,7 @@ public final class ModifyFormAttributeTool {
             return McpServer.textResult(ToolJson.render(gateway.modifyFormAttribute(project, formFqn,
                     name, ToolJson.getStr(args, "type"), ToolJson.getStr(args, "titleRu"),
                     ToolJson.getBoolOrNull(args, "main"), ToolJson.getStr(args, "columnOf"),
-                    ToolJson.getBool(args, "apply"))));
+                    AddFormAttributeTool.stringList(args, "useAlways"), ToolJson.getBool(args, "apply"))));
         } catch (Exception e) {
             return McpServer.toolError("edt_modify_form_attribute failed: " + e.getMessage());
         }

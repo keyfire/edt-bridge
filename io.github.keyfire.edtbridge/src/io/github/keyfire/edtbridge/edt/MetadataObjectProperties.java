@@ -1,21 +1,45 @@
+/*
+ * edt-bridge - a 1C:EDT bridge that exposes the live EDT model over MCP.
+ * Copyright 2026 edt-bridge contributors.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
 package io.github.keyfire.edtbridge.edt;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
 
+import org.eclipse.emf.ecore.EClass;
 import org.eclipse.emf.ecore.EObject;
+import org.eclipse.emf.ecore.EReference;
 import org.eclipse.emf.ecore.EStructuralFeature;
 import org.eclipse.emf.ecore.util.EcoreUtil;
 
 import com._1c.g5.v8.dt.metadata.mdclass.BasicDbObject;
+import com._1c.g5.v8.dt.metadata.mdclass.BasicForm;
+import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.Constant;
+import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
+import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.mcore.Field;
 import com._1c.g5.v8.dt.mcore.TypeDescription;
 
+import io.github.keyfire.edtbridge.core.AllowedValues;
 import io.github.keyfire.edtbridge.edt.MetadataSettingsGateway.Change;
 
 /** The supported metadata object properties and their values in the live EDT model. */
@@ -27,14 +51,17 @@ final class MetadataObjectProperties {
             "codeType", "codeLength", "descriptionLength", "orderLength",
             "numberType", "numberLength", "posting",
             "dataLockControlMode", "createOnInput",
+            "interfaceCompatibilityMode", "compatibilityMode", "briefInformationRu",
             "objectPresentationRu", "extendedObjectPresentationRu", "listPresentationRu",
             "extendedListPresentationRu", "recordPresentationRu", "extendedRecordPresentationRu",
             "extendedPresentationRu");
 
+    private record FormSlot(EReference feature, List<BasicForm> candidates) { }
+
     private MetadataObjectProperties() {}
 
     static boolean supports(EObject object) {
-        return object != null && !SCALARS.available(object.eClass()).isEmpty();
+        return object != null && (!SCALARS.available(object.eClass()).isEmpty() || !formSlots(object).isEmpty());
     }
 
     static List<Map<String, Object>> reference(EObject object) {
@@ -58,11 +85,33 @@ final class MetadataObjectProperties {
             entry.put("current", lockNames(databaseObject.getDataLockFields()));
             properties.add(entry);
         }
+        for (var slotEntry : formSlots(object).entrySet()) {
+            String slotName = slotEntry.getKey();
+            FormSlot slot = slotEntry.getValue();
+            var entry = new LinkedHashMap<String, Object>();
+            entry.put("name", slotName);
+            entry.put("type", "string");
+            entry.put("note", "Name or FQN of an existing form of this object; an empty string clears it.");
+            entry.put("values", slot.candidates().stream()
+                    .map(BasicForm::getName).filter(Objects::nonNull).toList());
+            Object current = object.eGet(slot.feature());
+            if (current instanceof BasicForm form && form.getName() != null) {
+                entry.put("current", form.getName());
+            }
+            properties.add(entry);
+        }
         return properties;
     }
 
     static Map<String, Object> current(EObject object) {
-        return SCALARS.current(object);
+        var result = new LinkedHashMap<>(SCALARS.current(object));
+        for (var slotEntry : formSlots(object).entrySet()) {
+            Object current = object.eGet(slotEntry.getValue().feature());
+            if (current instanceof BasicForm form && form.getName() != null) {
+                result.put(slotEntry.getKey(), form.getName());
+            }
+        }
+        return result;
     }
 
     static Map<String, Change> update(EObject object, Map<String, Object> properties,
@@ -70,7 +119,29 @@ final class MetadataObjectProperties {
         var scalars = new LinkedHashMap<>(properties);
         Object requestedType = scalars.remove(TYPE);
         Object requestedLocks = scalars.remove(DATA_LOCK_FIELDS);
-        var scalarValues = SCALARS.validate(object.eClass(), scalars, "object property");
+        Map<String, FormSlot> slots = formSlots(object);
+        Map<String, BasicForm> formUpdates = new LinkedHashMap<>();
+        for (String slotName : List.copyOf(scalars.keySet())) {
+            FormSlot slot = slots.get(slotName);
+            if (slot == null) continue;
+            Object raw = scalars.remove(slotName);
+            formUpdates.put(slotName, resolveFormSlot(object, slotName, slot, raw));
+        }
+
+        Map<EStructuralFeature, Object> scalarValues;
+        try {
+            scalarValues = SCALARS.validate(object.eClass(), scalars, "object property");
+        } catch (IllegalArgumentException invalid) {
+            if (!slots.isEmpty()) {
+                for (String key : scalars.keySet()) {
+                    if (!SCALARS.available(object.eClass()).contains(key)) {
+                        throw new IllegalArgumentException(AllowedValues.unsupportedName(
+                                "object property", key, allSupportedNames(object, slots)));
+                    }
+                }
+            }
+            throw invalid;
+        }
         Constant constant = object instanceof Constant value ? value : null;
         TypeDescription newType = null;
         if (properties.containsKey(TYPE)) {
@@ -115,7 +186,94 @@ final class MetadataObjectProperties {
                 databaseObject.getDataLockFields().addAll(newLocks);
             }
         }
+        for (var entry : formUpdates.entrySet()) {
+            String slotName = entry.getKey();
+            FormSlot slot = slots.get(slotName);
+            BasicForm target = entry.getValue();
+            Object currentValue = object.eGet(slot.feature());
+            BasicForm currentForm = currentValue instanceof BasicForm form ? form : null;
+            String before = currentForm == null ? null : currentForm.getName();
+            String after = target == null ? null : target.getName();
+            if (!Objects.equals(before, after)) {
+                changes.put(slotName, new Change(before, after));
+                if (apply) {
+                    if (target == null) object.eUnset(slot.feature());
+                    else object.eSet(slot.feature(), target);
+                }
+            }
+        }
         return changes;
+    }
+
+    private static List<String> allSupportedNames(EObject object, Map<String, FormSlot> slots) {
+        var names = new ArrayList<>(SCALARS.available(object.eClass()));
+        if (object instanceof Constant) names.add(TYPE);
+        if (object instanceof BasicDbObject) names.add(DATA_LOCK_FIELDS);
+        names.addAll(slots.keySet());
+        return names;
+    }
+
+    private static Map<String, FormSlot> formSlots(EObject object) {
+        if (object == null) return Map.of();
+        EReference formsFeature = FormWriteGateway.findFormsFeature(object.eClass());
+        if (formsFeature == null) return Map.of();
+        List<BasicForm> ownedForms = FormWriteGateway.formsOf(object, formsFeature);
+        EClass basicForm = MdClassPackage.Literals.BASIC_FORM;
+        List<EReference> refs = new ArrayList<>();
+        for (EReference ref : object.eClass().getEAllReferences()) {
+            if (ref.isMany() || ref.isContainment() || !ref.isChangeable()) continue;
+            EClass refType = ref.getEReferenceType();
+            if (refType == null || !basicForm.isSuperTypeOf(refType)) continue;
+            String name = ref.getName();
+            if ((name.startsWith("default") || name.startsWith("auxiliary")) && name.endsWith("Form")) {
+                refs.add(ref);
+            }
+        }
+        refs.sort(Comparator.comparing((EReference r) -> r.getName().startsWith("auxiliary"))
+                .thenComparing(EReference::getName));
+        Map<String, FormSlot> slots = new LinkedHashMap<>();
+        for (EReference ref : refs) {
+            List<BasicForm> candidates = ownedForms.stream()
+                    .filter(form -> form != null && !form.eIsProxy()
+                            && ref.getEReferenceType().isSuperTypeOf(form.eClass()))
+                    .toList();
+            slots.put(ref.getName(), new FormSlot(ref, candidates));
+        }
+        return slots;
+    }
+
+    private static BasicForm resolveFormSlot(EObject owner, String slotName, FormSlot slot, Object raw) {
+        if (!(raw instanceof String text)) {
+            throw new IllegalArgumentException(slotName + " must be a form name string (empty string clears it)");
+        }
+        String trimmed = text.trim();
+        if (trimmed.isEmpty()) return null;
+        String ownerPrefix = owner instanceof Configuration
+                ? "CommonForm."
+                : (owner instanceof MdObject md && md.getName() != null
+                        ? owner.eClass().getName() + "." + md.getName() + ".Form."
+                        : null);
+        BasicForm matched = null;
+        for (BasicForm candidate : slot.candidates()) {
+            String name = candidate.getName();
+            if (name == null) continue;
+            boolean matches = trimmed.equalsIgnoreCase(name)
+                    || (ownerPrefix != null && trimmed.equalsIgnoreCase(ownerPrefix + name));
+            if (!matches) continue;
+            if (matched != null) {
+                throw new IllegalArgumentException("ambiguous form \"" + trimmed + "\" for " + slotName);
+            }
+            matched = candidate;
+        }
+        if (matched == null) {
+            List<String> available = slot.candidates().stream()
+                    .map(BasicForm::getName).filter(Objects::nonNull).toList();
+            String suffix = available.isEmpty()
+                    ? " (this object has no forms)"
+                    : "; available forms: " + String.join(", ", available);
+            throw new IllegalArgumentException("form \"" + trimmed + "\" not found for " + slotName + suffix);
+        }
+        return matched;
     }
 
     private static List<String> lockNames(List<Field> fields) {

@@ -60,7 +60,7 @@ public final class FormStructureTool {
         t.addProperty("description",
                 "Structure of a managed form from the live EDT model: the visual items tree "
                 + "(fields, groups, tables, buttons, decorations) with their data bindings, plus the "
-                + "form's attributes (with value types and bounded dynamic-list customQuery/mainTable/queryText), commands, parameters and event handlers "
+                + "form's attributes (with value types and bounded dynamic-list customQuery/mainTable/queryText/useAlways), commands, parameters and event handlers "
                 + "(form event -> BSL handler). Items also carry their static visible/enabled/readOnly "
                 + "(DESIGN values from .form – runtime BSL e.g. ПриСозданииНаСервере may override them), "
                 + "per-item event handlers (e.g. a table column's Selection/Выбор handler), a cellHyperlink "

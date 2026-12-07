@@ -31,6 +31,8 @@ import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EStructuralFeature;
 import com._1c.g5.v8.dt.form.model.*;
 import io.github.keyfire.edtbridge.core.AllowedValues;
+import io.github.keyfire.edtbridge.core.ColorNames;
+import io.github.keyfire.edtbridge.core.FormPropertyValues;
 import com._1c.g5.v8.dt.form.service.item.IFormItemMovementService;
 import com._1c.g5.v8.dt.mcore.*;
 
@@ -40,9 +42,11 @@ public final class FormItemEdits {
     private static final Set<String> SETTINGS = Set.of("groupDirection", "scrollOnCompress", "representation", "showTitle",
             "united", "titleLocation", "maxHeight", "verticalStretch", "fieldType", "choiceList", "width", "height", "horizontalStretch",
             "choiceButton", "clearButton", "textEdit", "listChoiceMode", "choiceFoldersAndItems", "readOnly",
-            "format", "editFormat", "autoMaxWidth",
+            "format", "editFormat", "autoMaxWidth", "hyperlink", "checkBoxType", "tableAutoWidth",
             "changeRowSet", "autoInsertNewRow", "changeRowOrder", "selectionMode", "initialTreeView",
-            "defaultButton", "buttonImportance", "multiLine", "wrap", "picture");
+            "initialRowActivation", "cellHyperlinksRepresentation", "header", "showCommandBar",
+            "defaultButton", "buttonImportance", "showAsCard",
+            "multiLine", "wrap", "picture", "pictureColor", "backgroundDisplay");
 
     /** A zero-based destination index in the sibling list after excluding the moved item. */
     public static final class Position {
@@ -265,15 +269,16 @@ public final class FormItemEdits {
     public static ManagedFormFieldType fieldType(Object name) {
         if (!(name instanceof String)) { throw new IllegalArgumentException("fieldType must be a string"); }
         for (ManagedFormFieldType type : ManagedFormFieldType.values()) {
-            if (!Set.of("InputField", "RadioButtonField", "CheckBoxField", "HTMLDocumentField").contains(type.getLiteral())) { continue; }
+            if (!Set.of("InputField", "LabelField", "RadioButtonField", "CheckBoxField", "HTMLDocumentField").contains(type.getLiteral())) { continue; }
             if (type.getLiteral().equalsIgnoreCase((String) name) || type.name().equalsIgnoreCase((String) name)) { return type; }
         }
-        throw new IllegalArgumentException("fieldType must be InputField, RadioButtonField, CheckBoxField or HTMLDocumentField");
+        throw new IllegalArgumentException("fieldType must be InputField, LabelField, RadioButtonField, CheckBoxField or HTMLDocumentField");
     }
     private static FieldExtInfo fieldInfo(ManagedFormFieldType type) {
         if ("HTMLDocumentField".equals(type.getLiteral())) { return FormFactory.eINSTANCE.createHtmlFieldExtInfo(); }
         switch (type) {
             case INPUT_FIELD: return FormFactory.eINSTANCE.createInputFieldExtInfo();
+            case LABEL_FIELD: return FormFactory.eINSTANCE.createLabelFieldExtInfo();
             case RADIO_BUTTON_FIELD: return FormFactory.eINSTANCE.createRadioButtonsFieldExtInfo();
             case CHECK_BOX_FIELD: return FormFactory.eINSTANCE.createCheckBoxFieldExtInfo();
             default: throw new IllegalArgumentException("unsupported field type: " + type);
@@ -316,6 +321,14 @@ public final class FormItemEdits {
                 propertyTarget(item, info, key);
                 result.add(new Assignment(key, picture(value))); continue;
             }
+            if ("pictureColor".equals(key)) {
+                propertyTarget(item, info, key);
+                result.add(new Assignment(key, pictureColor(value))); continue;
+            }
+            if ("showCommandBar".equals(key)) {
+                propertyTarget(item, info, key);
+                result.add(new Assignment(key, FormPropertyValues.parseShowCommandBar(value))); continue;
+            }
             EObject target = propertyTarget(item, info, key);
             if (isInputFormat(key)) {
                 if (!(value instanceof String)) { throw new IllegalArgumentException(key + " must be a string"); }
@@ -335,6 +348,8 @@ public final class FormItemEdits {
     private static String featureName(FormItem item, String key) {
         if ("groupDirection".equals(key)) { return "group"; }
         if ("titleLocation".equals(key) && item instanceof FormGroup) { return "childItemsTitleLocation"; }
+        if ("tableAutoWidth".equals(key)) { return "autoWidthInTable"; }
+        if ("backgroundDisplay".equals(key)) { return "backgroundShowMode"; }
         return key;
     }
     /**
@@ -347,10 +362,59 @@ public final class FormItemEdits {
         if (value instanceof String) { throw new IllegalStateException("a picture is looked up in the project model"); }
         throw new IllegalArgumentException("picture must be a string such as StdPicture.Post");
     }
+    private static Color pictureColor(Object value) {
+        if (value instanceof Color color) { return color; }
+        if (value instanceof String text) {
+            ColorNames.Spec spec = ColorNames.parse(text);
+            if (spec == null) { return null; }
+            if (spec.kind() == ColorNames.Kind.AUTO) { return McoreFactory.eINSTANCE.createAutoColor(); }
+            if (spec.kind() == ColorNames.Kind.RGB) {
+                ColorDef color = McoreFactory.eINSTANCE.createColorDef();
+                color.setRed(spec.red());
+                color.setGreen(spec.green());
+                color.setBlue(spec.blue());
+                return color;
+            }
+            throw new IllegalStateException("a named color is looked up in the project model");
+        }
+        throw new IllegalArgumentException("pictureColor must be a color string such as #RRGGBB, Auto or StyleColor.<Name>");
+    }
     private static EObject propertyTarget(FormItem item, EObject info, String key) {
         if ("picture".equals(key)) {
-            if (!(info instanceof PictureDecorationExtInfo)) { throw new IllegalArgumentException("picture requires a picture decoration"); }
+            if (!(info instanceof PictureDecorationExtInfo) && !(info instanceof InputFieldExtInfo)) {
+                throw new IllegalArgumentException("picture requires a picture decoration or an input field");
+            }
             return info;
+        }
+        if ("pictureColor".equals(key) || "backgroundDisplay".equals(key)) {
+            if (!(info instanceof PictureDecorationExtInfo) && !(info instanceof ImageFieldExtInfo)) {
+                throw new IllegalArgumentException(key + " requires a picture decoration or picture field");
+            }
+            return info;
+        }
+        if ("hyperlink".equals(key)) {
+            if (!(info instanceof LabelFieldExtInfo) && !(info instanceof LabelDecorationExtInfo)
+                    && !(info instanceof PictureDecorationExtInfo) && !(info instanceof ImageFieldExtInfo)) {
+                throw new IllegalArgumentException("hyperlink requires a label field, picture field or decoration");
+            }
+            return info;
+        }
+        if ("checkBoxType".equals(key)) {
+            if (!(info instanceof CheckBoxFieldExtInfo)) {
+                throw new IllegalArgumentException("checkBoxType requires a check box field");
+            }
+            return info;
+        }
+        if ("tableAutoWidth".equals(key)) {
+            if (!(item instanceof FormField)) {
+                throw new IllegalArgumentException("tableAutoWidth requires a form field");
+            }
+            return item;
+        }
+        if ("showAsCard".equals(key)) {
+            if (item instanceof Button) { return item; }
+            if (info instanceof UsualGroupExtInfo) { return info; }
+            throw new IllegalArgumentException("showAsCard requires a usual group or a button");
         }
         if ("groupDirection".equals(key)) {
             if (!(info instanceof UsualGroupExtInfo) && !(info instanceof PageGroupExtInfo)
@@ -377,12 +441,19 @@ public final class FormItemEdits {
             if (!(info instanceof UsualGroupExtInfo)) { throw new IllegalArgumentException(key + " requires a usual group"); }
             return info;
         }
+        if ("autoMaxWidth".equals(key) || "format".equals(key)) {
+            if (!(info instanceof InputFieldExtInfo) && !(info instanceof LabelFieldExtInfo)) {
+                throw new IllegalArgumentException(key + " requires an input field or label field");
+            }
+            return info;
+        }
         if (Set.of("choiceButton", "clearButton", "textEdit", "listChoiceMode", "choiceFoldersAndItems",
-                "autoMaxWidth", "format", "editFormat", "multiLine", "wrap").contains(key)) {
+                "editFormat", "multiLine", "wrap").contains(key)) {
             if (!(info instanceof InputFieldExtInfo)) { throw new IllegalArgumentException(key + " requires an input field"); }
             return info;
         }
-        if (Set.of("changeRowSet", "autoInsertNewRow", "changeRowOrder", "selectionMode", "initialTreeView")
+        if (Set.of("changeRowSet", "autoInsertNewRow", "changeRowOrder", "selectionMode", "initialTreeView",
+                "initialRowActivation", "cellHyperlinksRepresentation", "header", "showCommandBar")
                 .contains(key) && !(item instanceof Table)) {
             throw new IllegalArgumentException(key + " requires a table");
         }
@@ -399,8 +470,10 @@ public final class FormItemEdits {
     private static boolean isInputFormat(String key) {
         return "format".equals(key) || "editFormat".equals(key);
     }
-    private static EMap<String, String> formats(InputFieldExtInfo info, String key) {
-        return "format".equals(key) ? info.getFormat() : info.getEditFormat();
+    @SuppressWarnings("unchecked")
+    private static EMap<String, String> formats(EObject info, String key) {
+        EStructuralFeature feature = info.eClass().getEStructuralFeature(key);
+        return (EMap<String, String>) info.eGet(feature);
     }
     private static Object convert(EStructuralFeature feature, Object value, String key) {
         if (feature.getEType() instanceof EEnum) {
@@ -450,11 +523,18 @@ public final class FormItemEdits {
             if ("fieldType".equals(key)) {
                 if (!(item instanceof FormField)) { continue; }
                 entry.put("type", "enum");
-                entry.put("values", List.of("InputField", "RadioButtonField", "CheckBoxField", "HTMLDocumentField"));
+                entry.put("values", List.of("InputField", "LabelField", "RadioButtonField", "CheckBoxField", "HTMLDocumentField"));
             } else if ("choiceList".equals(key)) {
                 if (!(info instanceof InputFieldExtInfo) && !(info instanceof RadioButtonsFieldExtInfo)) { continue; }
                 entry.put("type", "array");
                 entry.put("note", "entries {value, titleRu}; value is a string, number or boolean; an empty array clears the list");
+            } else if ("showCommandBar".equals(key)) {
+                try {
+                    propertyTarget(item, info, key);
+                } catch (IllegalArgumentException unavailable) { continue; }
+                entry.put("type", "enum");
+                entry.put("values", List.of("Auto", "true", "false"));
+                entry.put("note", "boolean or \"Auto\"");
             } else {
                 EStructuralFeature feature;
                 try {
@@ -476,6 +556,9 @@ public final class FormItemEdits {
                 } else if ("picture".equals(key)) {
                     entry.put("type", "string");
                     entry.put("note", "StdPicture.<Name>, CommonPicture.<Name> or БиблиотекаКартинок.<Name>; an empty string removes it");
+                } else if ("pictureColor".equals(key)) {
+                    entry.put("type", "string");
+                    entry.put("note", "#RRGGBB, rgb(r, g, b), Auto, StyleColor.<Name>, StyleItem.<Name>, WebColor.<Name> or WindowsColor.<Name>; an empty string clears it");
                 } else { continue; }
             }
             if (current.containsKey(key)) { entry.put("current", current.get(key)); }
@@ -529,14 +612,18 @@ public final class FormItemEdits {
                 List<FormChoiceListDesTimeValue> target = (List<FormChoiceListDesTimeValue>) info.eGet(info.eClass().getEStructuralFeature("choiceList"));
                 target.clear(); target.addAll(choices(change.value));
             } else if (isInputFormat(change.key)) {
-                EMap<String, String> values = formats((InputFieldExtInfo) info, change.key);
+                EMap<String, String> values = formats(info, change.key);
                 String value = (String) change.value;
                 if (value.isEmpty()) { values.removeKey("ru"); }
                 else { values.put("ru", value); }
             } else {
                 EObject target = propertyTarget(item, info, change.key);
                 EStructuralFeature feature = target.eClass().getEStructuralFeature(featureName(item, change.key));
-                if ("showTitle".equals(change.key)) {
+                if ("showCommandBar".equals(change.key)) {
+                    FormPropertyValues.TriStateBoolean tri = (FormPropertyValues.TriStateBoolean) change.value;
+                    if (tri.isAuto()) { target.eUnset(feature); }
+                    else { target.eSet(feature, tri.value()); }
+                } else if ("showTitle".equals(change.key)) {
                     EStructuralFeature current = info.eClass().getEStructuralFeature("showTitle851");
                     if (use851Title && current != null && current.getEType() instanceof EEnum) {
                         info.eUnset(feature);
@@ -571,10 +658,19 @@ public final class FormItemEdits {
                 EStructuralFeature feature = target.eClass().getEStructuralFeature(featureName(item, key));
                 if (feature != null) {
                     Object value = isInputFormat(key)
-                            ? formats((InputFieldExtInfo) target, key).get("ru") : target.eGet(feature);
+                            ? formats(target, key).get("ru") : target.eGet(feature);
                     if ("picture".equals(key)) {
                         String name = value instanceof Picture picture ? FormPictures.name(picture) : null;
                         if (name != null) { result.put(key, name); }
+                        continue;
+                    }
+                    if ("pictureColor".equals(key)) {
+                        String name = value instanceof Color color ? FormColors.name(color) : null;
+                        if (name != null) { result.put(key, name); }
+                        continue;
+                    }
+                    if ("showCommandBar".equals(key)) {
+                        result.put(key, FormPropertyValues.formatShowCommandBar((Boolean) value));
                         continue;
                     }
                     if ("showTitle".equals(key)) {

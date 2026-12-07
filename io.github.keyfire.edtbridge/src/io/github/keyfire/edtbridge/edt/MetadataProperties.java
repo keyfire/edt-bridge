@@ -55,8 +55,12 @@ final class MetadataProperties {
     private static Object parse(String name, EStructuralFeature feature, Object value) {
         if (feature.getEType() instanceof EEnum enumeration) {
             if (value instanceof String text) {
+                String trimmed = text.trim();
                 for (var literal : enumeration.getELiterals()) {
-                    if (literal.getLiteral().equalsIgnoreCase(text)) return literal.getInstance();
+                    if (literal.getLiteral().equalsIgnoreCase(trimmed)
+                            || literal.getName().equalsIgnoreCase(trimmed)) {
+                        return literal.getInstance();
+                    }
                 }
             }
             throw new IllegalArgumentException(name + " must be one of " + String.join(", ", values(enumeration)));
