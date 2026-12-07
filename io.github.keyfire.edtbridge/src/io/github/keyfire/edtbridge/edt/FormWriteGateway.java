@@ -1310,6 +1310,7 @@ public final class FormWriteGateway {
             return r;
         }
         if (!force) {
+            r.ok = false;
             r.message = "removing a form attribute is destructive"
                     + (r.boundItems.isEmpty() ? "" : " and " + r.boundItems.size() + " item(s) address it")
                     + " - apply refused; pass force=true to perform it.";
@@ -1715,6 +1716,7 @@ public final class FormWriteGateway {
             return r;
         }
         if (!force) {
+            r.ok = false;
             r.message = "removing a form event handler is destructive - apply refused; pass force=true to perform it.";
             return r;
         }
@@ -2287,6 +2289,7 @@ public final class FormWriteGateway {
             return r;
         }
         if (!force) {
+            r.ok = false;
             r.message = "removing a form command is destructive"
                     + (r.boundItems.isEmpty() ? "" : " and " + r.boundItems.size() + " button(s) use it")
                     + " - apply refused; pass force=true to perform it.";
@@ -3704,6 +3707,7 @@ public final class FormWriteGateway {
             return r;
         }
         if (!force) {
+            r.ok = false;
             r.message = "removing a form item is destructive"
                     + (r.createdColumns.isEmpty() ? ""
                             : " and takes " + r.createdColumns.size() + " nested item(s) with it")

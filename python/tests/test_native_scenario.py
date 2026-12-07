@@ -153,6 +153,15 @@ def test_configuration_link_cannot_change_base_or_metadata_object(link):
 def test_configuration_link_is_normalized_to_the_matching_local_object():
     link = "e1cib/data/Документ.Заказ?ref=" + "a" * 32
     assert native_form._validate_navigation_link(link, "Document.Заказ.Form.Main") == link
+    dashed = "e1cib/data/Справочник.Номенклатура?ref=00000000-0000-0000-0000-000000000000"
+    assert (native_form._validate_navigation_link(dashed, "Catalog.Номенклатура.Form.ItemForm")
+            == "e1cib/data/Справочник.Номенклатура?ref=" + "0" * 32)
+    list_link = "e1cib/list/Справочник.Номенклатура"
+    assert native_form._validate_navigation_link(list_link, "Catalog.Номенклатура.Form.ListForm") == list_link
+    with pytest.raises(native_form._CheckError) as exc:
+        native_form._validate_navigation_link("e1cib/data/Справочник.Номенклатура", "Catalog.Номенклатура.Form.ItemForm")
+    assert "00000000000000000000000000000000" in str(exc.value)
+    assert "e1cib/list/" in str(exc.value)
 
 
 def test_deeply_nested_scenario_is_an_input_error(tmp_path):

@@ -174,6 +174,11 @@ public final class PropertyReferenceGateway {
             result.tool = "edt_modify_extension";
             result.usage = "pass the listed names as arguments next to projectName";
             ExtensionProjectSettings.current(configuration).forEach((name, value) -> {
+                if (ExtensionProjectSettings.KEEP_MAPPING_BY_IDS.equals(name)) {
+                    result.properties.add(entry(name, "boolean", Boolean.valueOf(value),
+                            "true links adopted objects by UUID; false links by name (detachable extension)"));
+                    return;
+                }
                 boolean purpose = "purpose".equals(name);
                 var property = entry(name, purpose ? "enum" : "string", value, null);
                 if (purpose) property.put("values", ExtensionProjectSettings.PURPOSES);

@@ -23,7 +23,9 @@ class ToolArgumentsTest {
         "edt_remove_form_handler, fqn, formFqn",
         "edt_property_reference, formFqn, fqn", "edt_support_status, fqn, objectFqn",
         "edt_module_text, objectFqn, fqn",
-        "edt_module_text, moduleFqn, fqn", "edt_validate_query, query, queryText"
+        "edt_module_text, moduleFqn, fqn", "edt_validate_query, query, queryText",
+        "edt_create_extension, keepMappingByIds, keepMappingToExtendedConfigurationObjectsByIDs",
+        "edt_modify_extension, keepMappingByIds, keepMappingToExtendedConfigurationObjectsByIDs"
     })
     void resolvesDocumentedAliasesAndRefusesTwoNames(String tool, String alias, String canonical) {
         var descriptor = ToolJson.descriptor(tool, "Read.", "Read.", new com.google.gson.JsonObject(), canonical);
