@@ -11,6 +11,35 @@
 Записи о выпущенных версиях заканчиваются ссылкой на пул-реквест, в котором внесли изменение –
 `([#12](https://github.com/keyfire/edt-bridge/pull/12))`. В пул-реквесте можно найти код и причину изменения.
 
+## 08.12.2026 – 0.67.0
+
+### Добавлено
+
+- `edt_test_form` и команда `edt-bridge-mcp test-form` теперь принимают параметр `extensions`
+  (`[{name, path}]` / `--extension NAME=PATH`). Перед запуском тонкого или веб-клиента выбранные
+  расширения `.cfe` загружаются и применяются в изолированной копии тестовой базы, не меняя эталон.
+- `edt_add_form_handler` поддерживает типы вызова обработчиков расширений `Before`, `After`,
+  `Instead` (`Override`) и `ChangeAndValidate` (а также русские имена) и сверяет их с базовой
+  формой. `edt_form_structure` теперь выводит `callType` для обработчиков формы, элементов и команд.
+- Добавлен инструмент `edt_remove_form_handler` для удаления обработчика события формы или
+  элемента с защитой `apply` и `force` и списком кандидатов при неоднозначном совпадении.
+- `edt_create_extension` и `edt_modify_extension` управляют флагом `keepMappingByIds`
+  (`keepMappingToExtendedConfigurationObjectsByIDs`), а `edt_property_reference` и
+  `edt_metadata_details` показывают его значение. Теперь флаг меняется прямо в модели EDT и не
+  откатывается при следующих сохранениях `Configuration.mdo`.
+
+### Изменено
+
+- В набор инструментов `extension` добавлены инструменты правки форм и `edt_test_form`.
+
+### Исправлено
+
+- `edt_remove_form_attribute`, `edt_remove_form_command`, `edt_remove_form_item` и
+  `edt_remove_form_handler` теперь возвращают `ok: false`, если вызваны с `apply=true` без
+  `force=true`.
+- `edt_test_form` нормализует UUID с дефисами в `navigationLink` и поддерживает ссылки вида
+  `e1cib/list/...` в режиме веб-клиента.
+
 ## 07.12.2026 – 0.65.3, 0.66.0, 0.66.1
 
 ### Добавлено

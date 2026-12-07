@@ -13,6 +13,37 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
+## 2026-12-08 – 0.67.0
+
+### Added
+
+- `edt_test_form` and `edt-bridge-mcp test-form` now accept `extensions` (`[{name, path}]` /
+  `--extension NAME=PATH`) to load and apply `.cfe` extensions into the isolated test infobase
+  copy before opening a form in the thin client or web client. Borrowed and extension-owned forms
+  can now be exercised and captured end to end without modifying the reference infobase.
+- `edt_add_form_handler` accepts extension call types `Before`, `After`, `Instead` (`Override`),
+  and `ChangeAndValidate` (along with Russian aliases) and validates them against the base form's
+  handlers. `edt_form_structure` now reports `callType` on form, item, and command handlers.
+- New tool `edt_remove_form_handler` removes a form or item event handler with `apply` and `force`
+  guards, returning matching candidates when more than one handler shares an event.
+- `edt_create_extension` and `edt_modify_extension` now support `keepMappingByIds`
+  (`keepMappingToExtendedConfigurationObjectsByIDs`), and `edt_property_reference` and
+  `edt_metadata_details` expose the setting. Extensions can now switch off ID-based mapping
+  directly in the EDT model so later saves do not revert `Configuration.mdo`.
+
+### Changed
+
+- The `extension` tool set now includes form write tools and `edt_test_form`, matching what
+  extension development needs without widening to the full tool list.
+
+### Fixed
+
+- `edt_remove_form_attribute`, `edt_remove_form_command`, `edt_remove_form_item`, and
+  `edt_remove_form_handler` now return `ok: false` when `apply=true` is called without
+  `force=true`.
+- `edt_test_form` normalizes hyphenated UUIDs in `navigationLink` and supports `e1cib/list/...`
+  navigation links in web client mode.
+
 ## 2026-12-07 – 0.65.3, 0.66.0, 0.66.1
 
 ### Added
