@@ -83,3 +83,16 @@ def test_v85_master_detail_and_form_item_properties_are_in_catalog():
                     "cellHyperlinksRepresentation", "header", "showCommandBar", "showAsCard",
                     "pictureColor", "backgroundDisplay"):
             assert key in props, (name, key)
+
+
+def test_form_handler_call_type_and_remove_tool_are_in_catalog():
+    tools = _tools()
+    add_props = tools["edt_add_form_handler"]["inputSchema"]["properties"]
+    assert add_props["callType"]["type"] == "string"
+    assert "Before" in add_props["callType"]["description"]
+    assert "Instead" in add_props["callType"]["description"]
+    assert "edt_remove_form_handler" in tools
+    rem_props = tools["edt_remove_form_handler"]["inputSchema"]["properties"]
+    for key in ("projectName", "formFqn", "event", "itemName", "handler", "callType", "force", "apply"):
+        assert key in rem_props, key
+    assert "fqn" in rem_props

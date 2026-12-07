@@ -1418,8 +1418,8 @@
     },
     {
       "name": "edt_form_structure",
-      "description": "Structure of a managed form from the live EDT model: the visual items tree (fields, groups, tables, buttons, decorations) with their data bindings, plus the form's attributes (with value types and bounded dynamic-list customQuery/mainTable/queryText/useAlways), commands, parameters and event handlers (form event -> BSL handler). Items also carry their static visible/enabled/readOnly (DESIGN values from .form – runtime BSL e.g. ПриСозданииНаСервере may override them), per-item event handlers (e.g. a table column's Selection/Выбор handler), a cellHyperlink flag, for input fields the password/choice-button design props (passwordMode / choiceButton / choiceButtonPicture – the reveal-eye secret idiom), and for buttons the wired command + representation/placement (command -> button). The form's declarative conditional appearance (УсловноеОформление: fields + filter + appearance) is returned in conditionalAppearance when present. Cleaner than parsing the serialized .form.",
-      "descriptionRu": "Структура управляемой формы из живой модели EDT: дерево элементов (поля, группы, таблицы, кнопки, декорации) с их привязками к данным, а также реквизиты формы (с типами значений и настройками динамических списков customQuery/mainTable/queryText), команды, параметры и обработчики событий (событие формы -> процедура BSL). У элементов также: обработчики уровня элемента (например, обработчик Выбор у колонки таблицы), флаг cellHyperlink, у полей ввода – design-свойства пароля/кнопки выбора (passwordMode / choiceButton / choiceButtonPicture – идиома \"глазика\" раскрытия секрета) и для кнопок – привязанная команда + представление/размещение (команда -> кнопка). Декларативное условное оформление (УсловноеОформление: поля + отбор + оформление) – в conditionalAppearance, если задано. Чище, чем разбор сериализованного файла .form.",
+      "description": "Structure of a managed form from the live EDT model: the visual items tree (fields, groups, tables, buttons, decorations) with their data bindings, plus the form's attributes (with value types and bounded dynamic-list customQuery/mainTable/queryText/useAlways), commands, parameters and event handlers (form event -> BSL handler, with callType on extension handlers). Items also carry their static visible/enabled/readOnly (DESIGN values from .form – runtime BSL e.g. ПриСозданииНаСервере may override them), per-item event handlers (e.g. a table column's Selection/Выбор handler), a cellHyperlink flag, for input fields the password/choice-button design props (passwordMode / choiceButton / choiceButtonPicture – the reveal-eye secret idiom), and for buttons the wired command + representation/placement (command -> button). The form's declarative conditional appearance (УсловноеОформление: fields + filter + appearance) is returned in conditionalAppearance when present. Cleaner than parsing the serialized .form.",
+      "descriptionRu": "Структура управляемой формы из живой модели EDT: дерево элементов (поля, группы, таблицы, кнопки, декорации) с их привязками к данным, а также реквизиты формы (с типами значений и настройками динамических списков customQuery/mainTable/queryText), команды, параметры и обработчики событий (событие формы -> процедура BSL, с полем callType у расширяющих обработчиков). У элементов также: обработчики уровня элемента (например, обработчик Выбор у колонки таблицы), флаг cellHyperlink, у полей ввода – design-свойства пароля/кнопки выбора (passwordMode / choiceButton / choiceButtonPicture – идиома \"глазика\" раскрытия секрета) и для кнопок – привязанная команда + представление/размещение (команда -> кнопка). Декларативное условное оформление (УсловноеОформление: поля + отбор + оформление) – в conditionalAppearance, если задано. Чище, чем разбор сериализованного файла .form.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2558,8 +2558,8 @@
     },
     {
       "name": "edt_add_form_handler",
-      "description": "WRITE (Phase 2): register an event handler on a managed form or on one of its items. The procedure alone is not a handler: without the handlers entry in Form.form the platform never calls it, and validation stays silent about it. The events a target allows are asked of EDT itself, so a misspelled event is refused with the allowed list; createHandler=true also writes the stub with the signature the event declares and the right compilation directive. Dry-run by default. Additive - no force needed - but requires a configured token.",
-      "descriptionRu": "ЗАПИСЬ (Phase 2): зарегистрировать обработчик события управляемой формы или её элемента. Одной процедуры мало: без записи handlers в Form.form платформа её не вызывает, а валидация об этом молчит. Список допустимых событий берётся у самой EDT, поэтому неверно названное событие отвергается с перечнем допустимых; createHandler=true дополнительно пишет заготовку с сигнатурой, которую объявляет событие, и с нужной директивой компиляции. По умолчанию dry-run. Аддитивно - force не нужен - но требует токен.",
+      "description": "WRITE (Phase 2): register an event handler on a managed form or on one of its items. The procedure alone is not a handler: without the handlers entry in Form.form the platform never calls it, and validation stays silent about it. For adopted forms and adopted items in a configuration extension, pass callType (Before, After, Instead/Override or ChangeAndValidate) to add an extending handler without overwriting the base form's handler. The events a target allows are asked of EDT itself, so a misspelled event is refused with the allowed list; createHandler=true also writes the stub with the signature the event declares and the right compilation directive. Dry-run by default. Additive - no force needed - but requires a configured token.",
+      "descriptionRu": "ЗАПИСЬ (Phase 2): зарегистрировать обработчик события управляемой формы или ее элемента. Одной процедуры мало: без записи handlers в Form.form платформа ее не вызывает, а валидация об этом молчит. Для заимствованных форм и элементов в расширении конфигурации передайте callType (Before, After, Instead/Override или ChangeAndValidate; русские синонимы Перед, После, Вместо, ИзменениеИКонтроль), чтобы добавить расширяющий обработчик поверх базовой формы. Список допустимых событий берется у самой EDT, поэтому неверно названное событие отвергается с перечнем допустимых; createHandler=true дополнительно пишет заготовку с сигнатурой, которую объявляет событие, и с нужной директивой компиляции. По умолчанию dry-run. Аддитивно - force не нужен - но требует токен.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2581,7 +2581,11 @@
           },
           "handler": {
             "type": "string",
-            "description": "Handler procedure name. Optional - defaults to the event name for a form event and to itemName + event name for an item's."
+            "description": "Handler procedure name. Optional - defaults to the event name for a form event and to itemName + event name for an item's (with extension prefix and callType suffix when callType is specified)."
+          },
+          "callType": {
+            "type": "string",
+            "description": "Extension call type for an adopted form or adopted item in a configuration extension: Before, After, Instead (alias Override / Around) or ChangeAndValidate, plus Russian aliases Перед, После, Вместо, ИзменениеИКонтроль. Optional - refused on regular forms and extension-owned items."
           },
           "createHandler": {
             "type": "boolean",
@@ -2589,7 +2593,77 @@
           },
           "apply": {
             "type": "boolean",
-            "description": "false (default) = dry-run: validate (form, item, event, and that the event is not handled already) and return the plan, write nothing. true = register the handler and serialize Form.form."
+            "description": "false (default) = dry-run: validate (form, item, event, callType, and that no conflicting handler is registered) and return the plan, write nothing. true = register the handler and serialize Form.form."
+          },
+          "fqn": {
+            "type": "string",
+            "description": "Alias for formFqn. Pass only one name."
+          }
+        },
+        "required": [
+          "projectName",
+          "event"
+        ],
+        "allOf": [
+          {
+            "anyOf": [
+              {
+                "required": [
+                  "formFqn"
+                ]
+              },
+              {
+                "required": [
+                  "fqn"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "toolsets": [
+        "processor",
+        "report"
+      ]
+    },
+    {
+      "name": "edt_remove_form_handler",
+      "description": "WRITE (Phase 2), DESTRUCTIVE: remove an event handler entry from a managed form or one of its items in Form.form. The handler procedure in the form module is left untouched; delete it separately with edt_delete_method if it is no longer needed. When several extending handlers share the same event (for example Before and After in a configuration extension), the call refuses with the candidate list unless handler or callType selects a single one. Dry-run by default; force=true required to apply; requires a configured token.",
+      "descriptionRu": "ЗАПИСЬ (Phase 2), ДЕСТРУКТИВНО: удалить запись обработчика события управляемой формы или ее элемента из Form.form. Процедура-обработчик в модуле формы не трогается; если она больше не нужна, удалите ее отдельно через edt_delete_method. Если на одном событии зарегистрировано несколько расширяющих обработчиков (например, Before и After в расширении), вызов отказывает со списком кандидатов, пока параметр handler или callType не выберет ровно один. По умолчанию dry-run; для применения нужен force=true и токен.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectName": {
+            "type": "string",
+            "description": "EDT project name"
+          },
+          "formFqn": {
+            "type": "string",
+            "description": "Form FQN with English type prefixes, e.g. Catalog.Контрагенты.Form.ФормаЭлемента, DataProcessor.X.Form.Форма, CommonForm.Y"
+          },
+          "event": {
+            "type": "string",
+            "description": "Event whose handler binding to remove, by either name: OnCreateAtServer or ПриСозданииНаСервере."
+          },
+          "itemName": {
+            "type": "string",
+            "description": "Form item the event belongs to (a field's ПриИзменении). Optional - omitted, targets the form itself."
+          },
+          "handler": {
+            "type": "string",
+            "description": "Handler procedure name to disambiguate when several extending handlers share the same event. Optional, case-insensitive."
+          },
+          "callType": {
+            "type": "string",
+            "description": "Extension call type to disambiguate when several extending handlers share the same event: Before, After, Instead (Override) or ChangeAndValidate, plus Russian aliases Перед, После, Вместо, ИзменениеИКонтроль. Optional."
+          },
+          "force": {
+            "type": "boolean",
+            "description": "Required for apply: removing an event handler binding stops the platform from invoking the procedure on that event."
+          },
+          "apply": {
+            "type": "boolean",
+            "description": "false (default) = dry-run: locate the matching handler entry and return the plan, remove nothing. true = remove the entry and serialize Form.form (force must also be true)."
           },
           "fqn": {
             "type": "string",

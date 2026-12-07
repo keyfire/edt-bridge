@@ -193,6 +193,12 @@ final class ToolJson {
         if (res.handler != null) {
             o.addProperty("handler", res.handler);
         }
+        if (res.callType != null) {
+            o.addProperty("callType", res.callType);
+        }
+        if (res.baseHandler != null) {
+            o.addProperty("baseHandler", res.baseHandler);
+        }
         if (res.signature != null) {
             o.addProperty("signature", res.signature);
         }
@@ -210,8 +216,23 @@ final class ToolJson {
         if (res.eventFree != null) {
             o.addProperty("eventFree", res.eventFree.booleanValue());
         }
+        if (res.present != null) {
+            o.addProperty("present", res.present.booleanValue());
+        }
         if (res.existingHandler != null) {
             o.addProperty("existingHandler", res.existingHandler);
+        }
+        if (!res.candidates.isEmpty()) {
+            JsonArray arr = new JsonArray();
+            for (var c : res.candidates) {
+                JsonObject co = new JsonObject();
+                co.addProperty("name", c.name());
+                if (c.callType() != null) {
+                    co.addProperty("callType", c.callType());
+                }
+                arr.add(co);
+            }
+            o.add("candidates", arr);
         }
         // The allowed events help only the caller who named an event the target does not have; a
         // form allows some 35 of them, and repeating the list on every accepted call costs context.

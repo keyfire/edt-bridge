@@ -61,7 +61,7 @@ public final class FormStructureTool {
                 "Structure of a managed form from the live EDT model: the visual items tree "
                 + "(fields, groups, tables, buttons, decorations) with their data bindings, plus the "
                 + "form's attributes (with value types and bounded dynamic-list customQuery/mainTable/queryText/useAlways), commands, parameters and event handlers "
-                + "(form event -> BSL handler). Items also carry their static visible/enabled/readOnly "
+                + "(form event -> BSL handler, with callType on extension handlers). Items also carry their static visible/enabled/readOnly "
                 + "(DESIGN values from .form – runtime BSL e.g. ПриСозданииНаСервере may override them), "
                 + "per-item event handlers (e.g. a table column's Selection/Выбор handler), a cellHyperlink "
                 + "flag, for input fields the password/choice-button design props (passwordMode / choiceButton / "
@@ -73,7 +73,7 @@ public final class FormStructureTool {
                 "Структура управляемой формы из живой модели EDT: дерево элементов "
                 + "(поля, группы, таблицы, кнопки, декорации) с их привязками к данным, а также "
                 + "реквизиты формы (с типами значений и настройками динамических списков customQuery/mainTable/queryText), команды, параметры и обработчики событий "
-                + "(событие формы -> процедура BSL). У элементов также: обработчики уровня элемента "
+                + "(событие формы -> процедура BSL, с полем callType у расширяющих обработчиков). У элементов также: обработчики уровня элемента "
                 + "(например, обработчик Выбор у колонки таблицы), флаг cellHyperlink, у полей ввода – "
                 + "design-свойства пароля/кнопки выбора (passwordMode / choiceButton / choiceButtonPicture – "
                 + "идиома \"глазика\" раскрытия секрета) и для кнопок – привязанная команда + "
@@ -156,6 +156,21 @@ public final class FormStructureTool {
             if (c.handler != null) {
                 o.addProperty("handler", c.handler);
             }
+            if (c.callType != null) {
+                o.addProperty("callType", c.callType);
+            }
+            if (c.handlers != null && c.handlers.size() > 1) {
+                JsonArray handlers = new JsonArray();
+                for (FormGateway.FormCmdHandler ch : c.handlers) {
+                    JsonObject ho = new JsonObject();
+                    ho.addProperty("name", ch.name);
+                    if (ch.callType != null) {
+                        ho.addProperty("callType", ch.callType);
+                    }
+                    handlers.add(ho);
+                }
+                o.add("handlers", handlers);
+            }
             arr.add(o);
         }
         return arr;
@@ -188,6 +203,9 @@ public final class FormStructureTool {
             o.addProperty("name", h.name);
             if (h.event != null) {
                 o.addProperty("event", h.event);
+            }
+            if (h.callType != null) {
+                o.addProperty("callType", h.callType);
             }
             arr.add(o);
         }

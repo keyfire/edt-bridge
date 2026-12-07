@@ -1,0 +1,327 @@
+/*
+ * edt-bridge - a 1C:EDT bridge that exposes the live EDT model over MCP.
+ * Copyright 2026 edt-bridge contributors.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package io.github.keyfire.edtbridge.edt;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import com._1c.g5.v8.dt.form.model.CommandHandler;
+import com._1c.g5.v8.dt.form.model.CommandHandlerExtension;
+import com._1c.g5.v8.dt.form.model.EventHandler;
+import com._1c.g5.v8.dt.form.model.EventHandlerContainer;
+import com._1c.g5.v8.dt.form.model.EventHandlerExtension;
+import com._1c.g5.v8.dt.form.model.ExtendedMethodCallType;
+import com._1c.g5.v8.dt.form.model.ExtensionAdoptedProperty;
+import com._1c.g5.v8.dt.form.model.Form;
+import com._1c.g5.v8.dt.form.model.FormFactory;
+import com._1c.g5.v8.dt.form.model.FormItem;
+import com._1c.g5.v8.dt.form.model.FormVisualEntity;
+import com._1c.g5.v8.dt.mcore.Event;
+
+/**
+ * Shared rules for form event handlers, including extension {@link EventHandlerExtension} entries
+ * and their {@link ExtendedMethodCallType}.
+ */
+public final class FormHandlerEdits {
+
+    /** A registered handler entry reported when disambiguation or inspection is needed. */
+    public record Candidate(String name, String callType) {
+        public String describe() {
+            return callType == null ? name : name + " [" + callType + "]";
+        }
+    }
+
+    /** Result of checking whether a handler can be added to a form or form item. */
+    public record AddCheck(boolean ok, String existingHandler, String baseHandler, String message) { }
+
+    /** Result of matching registered handlers for removal on a single event. */
+    public record RemovalMatch(List<EventHandler> matches, List<EventHandler> eventHandlers) { }
+
+    private FormHandlerEdits() { }
+
+    /**
+     * Parse an optional extension handler call type from English or Russian input. Returns
+     * {@code null} when {@code raw} is null or blank.
+     */
+    public static ExtendedMethodCallType parseCallType(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String key = raw.trim().toLowerCase(Locale.ROOT);
+        return switch (key) {
+            case "before", "перед" -> ExtendedMethodCallType.BEFORE;
+            case "after", "после" -> ExtendedMethodCallType.AFTER;
+            case "override", "instead", "around", "вместо" -> ExtendedMethodCallType.OVERRIDE;
+            case "changeandvalidate", "change_and_validate", "изменениеиконтроль" ->
+                    ExtendedMethodCallType.CHANGE_AND_VALIDATE;
+            default -> throw new IllegalArgumentException(
+                    "unknown callType \"" + raw + "\"; expected Before, After, Instead (Override) "
+                    + "or ChangeAndValidate (Russian: Перед, После, Вместо, ИзменениеИКонтроль)");
+        };
+    }
+
+    /** Canonical EMF literal of a call type, or {@code null}. */
+    public static String callTypeName(ExtendedMethodCallType callType) {
+        return callType == null ? null : callType.getLiteral();
+    }
+
+    /** Call type literal of an event handler when it is an {@link EventHandlerExtension}, else null. */
+    public static String callTypeOf(EventHandler handler) {
+        if (handler instanceof EventHandlerExtension ext) {
+            return callTypeName(ext.getCallType());
+        }
+        return null;
+    }
+
+    /** Call type literal of a command handler when it is a {@link CommandHandlerExtension}, else null. */
+    public static String callTypeOf(CommandHandler handler) {
+        if (handler instanceof CommandHandlerExtension ext) {
+            return callTypeName(ext.getCallType());
+        }
+        return null;
+    }
+
+    /** Default procedure name for a handler; matches EDT's naming convention for extension call types. */
+    public static String defaultHandlerName(String itemName, String eventName,
+            ExtendedMethodCallType callType, String namePrefix, boolean russian) {
+        String event = eventName == null ? "" : eventName;
+        String base = (itemName == null || itemName.isBlank()) ? event : itemName + event;
+        if (callType == null) {
+            return base;
+        }
+        String prefix = (namePrefix == null || namePrefix.isBlank()) ? "" : namePrefix;
+        String suffix = switch (callType) {
+            case BEFORE -> russian ? "Перед" : "Before";
+            case AFTER -> russian ? "После" : "After";
+            case OVERRIDE -> russian ? "Вместо" : "Around";
+            case CHANGE_AND_VALIDATE -> russian ? "ИзменениеИКонтроль" : "ChangeAndValidate";
+        };
+        return prefix + base + suffix;
+    }
+
+    /** True when the form is an adopted form inside a configuration extension. */
+    public static boolean isAdoptedForm(Form form) {
+        if (form == null) {
+            return false;
+        }
+        Form base = form.getBaseForm();
+        if (base != null && !base.eIsProxy()) {
+            return true;
+        }
+        var mdForm = form.getMdForm();
+        return mdForm != null && RoleRightsGateway.adopted(mdForm);
+    }
+
+    /**
+     * The counterpart of {@code entity} in the base form when {@code form} is an adopted extension
+     * form, or {@code null} for regular forms and items added by the extension itself.
+     */
+    public static FormVisualEntity baseCounterpart(Form form, FormVisualEntity entity) {
+        if (!isAdoptedForm(form) || entity == null) {
+            return null;
+        }
+        Form baseForm = form.getBaseForm();
+        if (entity == form) {
+            return baseForm;
+        }
+        if (entity instanceof FormItem item && item.getName() != null && !item.getName().isBlank()) {
+            return FormItemEdits.findUnique(baseForm, item.getName());
+        }
+        return null;
+    }
+
+    /**
+     * True when {@code entity} is an adopted form or an adopted item belonging to the base form
+     * (so extending handlers with {@code callType} apply to it).
+     */
+    public static boolean isAdoptedTarget(Form form, FormVisualEntity entity) {
+        if (!isAdoptedForm(form) || entity == null) {
+            return false;
+        }
+        if (entity == form) {
+            return true;
+        }
+        if (baseCounterpart(form, entity) != null) {
+            return true;
+        }
+        return entity instanceof ExtensionAdoptedProperty adopted && adopted.getAdopted() != null;
+    }
+
+    /** Name of the handler registered for {@code eventName} (English or Russian) on a container, or null. */
+    public static String findBaseHandler(FormVisualEntity baseCounterpart, String eventName) {
+        if (!(baseCounterpart instanceof EventHandlerContainer container) || eventName == null) {
+            return null;
+        }
+        for (EventHandler handler : container.getHandlers()) {
+            Event ev = handler == null ? null : handler.getEvent();
+            if (ev != null && !ev.eIsProxy()
+                    && (eventName.equalsIgnoreCase(ev.getName())
+                            || (ev.getNameRu() != null && eventName.equalsIgnoreCase(ev.getNameRu())))) {
+                return handler.getName();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Check whether registering {@code eventName} with optional {@code callType} on {@code entity}
+     * is valid and conflict-free.
+     */
+    public static AddCheck checkAdd(Form form, FormVisualEntity entity, String eventName,
+            String eventLabel, ExtendedMethodCallType callType) {
+        return checkAdd(form, entity, eventName, eventLabel, callType, null);
+    }
+
+    /**
+     * Check whether registering {@code eventName} with optional {@code callType} on {@code entity}
+     * is valid and conflict-free. {@code externalBaseHandler} supplies the handler from the parent
+     * base configuration project (in EDT, {@code BaseForm.form} omits event handlers).
+     */
+    public static AddCheck checkAdd(Form form, FormVisualEntity entity, String eventName,
+            String eventLabel, ExtendedMethodCallType callType, String externalBaseHandler) {
+        boolean adoptedForm = isAdoptedForm(form);
+        boolean adoptedTarget = isAdoptedTarget(form, entity);
+        String baseHandler = (externalBaseHandler != null && !externalBaseHandler.isBlank())
+                ? externalBaseHandler
+                : findBaseHandler(baseCounterpart(form, entity), eventName);
+
+        if (callType != null && !adoptedTarget) {
+            String detail = !adoptedForm
+                    ? "callType is only valid for adopted forms or adopted items in a configuration extension"
+                    : "callType is only valid for adopted forms or adopted items in a configuration extension; item \""
+                            + ((entity instanceof FormItem item) ? item.getName() : "")
+                            + "\" belongs to the extension itself";
+            return new AddCheck(false, null, baseHandler, detail);
+        }
+
+        List<EventHandler> existing = handlersForEvent((EventHandlerContainer) entity, eventName);
+
+        if (callType == null) {
+            if (adoptedTarget && baseHandler != null) {
+                return new AddCheck(false, null, baseHandler,
+                        "event " + eventLabel + " is already handled in the base form by " + baseHandler
+                        + "(); pass callType (Before, After, Instead/Override or ChangeAndValidate) to extend it");
+            }
+            if (!existing.isEmpty()) {
+                EventHandler first = existing.get(0);
+                String ct = callTypeOf(first);
+                String suffix = ct == null ? "" : " (" + ct + ")";
+                return new AddCheck(false, first.getName(), baseHandler,
+                        "the event is already handled by " + first.getName() + "()" + suffix);
+            }
+            return new AddCheck(true, null, baseHandler, null);
+        }
+
+        // callType != null on an adopted target: EDT allows at most one Before and one After,
+        // or a single Override / ChangeAndValidate (not combined with any other handler).
+        String requested = callTypeName(callType);
+        boolean requestedExclusive = isExclusive(callType);
+        for (EventHandler h : existing) {
+            if (!(h instanceof EventHandlerExtension ext) || ext.getCallType() == null) {
+                return new AddCheck(false, h.getName(), baseHandler,
+                        "the event is already handled by " + h.getName()
+                        + "() without a callType; remove it before adding a " + requested + " handler");
+            }
+            ExtendedMethodCallType existingType = ext.getCallType();
+            if (existingType == callType) {
+                return new AddCheck(false, h.getName(), baseHandler,
+                        "the event already has a " + requested + " handler: " + h.getName() + "()");
+            }
+            if (isExclusive(existingType)) {
+                return new AddCheck(false, h.getName(), baseHandler,
+                        "the event already has a " + callTypeName(existingType) + " handler ("
+                        + h.getName() + "()), which cannot be combined with " + requested);
+            }
+            if (requestedExclusive) {
+                return new AddCheck(false, h.getName(), baseHandler,
+                        "cannot add a " + requested + " handler while " + h.getName() + "() ("
+                        + callTypeName(existingType) + ") is already registered on this event");
+            }
+        }
+        return new AddCheck(true, null, baseHandler, null);
+    }
+
+    /** Create an {@link EventHandler} or {@link EventHandlerExtension} for the given call type. */
+    public static EventHandler createHandler(Event event, String handlerName, ExtendedMethodCallType callType) {
+        if (callType != null) {
+            EventHandlerExtension ext = FormFactory.eINSTANCE.createEventHandlerExtension();
+            ext.setEvent(event);
+            ext.setName(handlerName);
+            ext.setCallType(callType);
+            return ext;
+        }
+        EventHandler handler = FormFactory.eINSTANCE.createEventHandler();
+        handler.setEvent(event);
+        handler.setName(handlerName);
+        return handler;
+    }
+
+    /** Find all handlers for {@code eventName}, filtered by optional procedure name and call type. */
+    public static RemovalMatch selectForRemoval(EventHandlerContainer container, String eventName,
+            String handlerFilter, ExtendedMethodCallType callTypeFilter) {
+        List<EventHandler> onEvent = handlersForEvent(container, eventName);
+        List<EventHandler> matched = new ArrayList<>();
+        for (EventHandler h : onEvent) {
+            if (handlerFilter != null && !handlerFilter.isBlank()
+                    && (h.getName() == null || !handlerFilter.equalsIgnoreCase(h.getName()))) {
+                continue;
+            }
+            if (callTypeFilter != null) {
+                if (!(h instanceof EventHandlerExtension ext) || ext.getCallType() != callTypeFilter) {
+                    continue;
+                }
+            }
+            matched.add(h);
+        }
+        return new RemovalMatch(matched, onEvent);
+    }
+
+    /** Convert EMF handlers to serializable {@link Candidate} records. */
+    public static List<Candidate> toCandidates(List<EventHandler> handlers) {
+        List<Candidate> out = new ArrayList<>(handlers.size());
+        for (EventHandler h : handlers) {
+            out.add(new Candidate(h.getName(), callTypeOf(h)));
+        }
+        return out;
+    }
+
+    private static List<EventHandler> handlersForEvent(EventHandlerContainer container, String eventName) {
+        List<EventHandler> out = new ArrayList<>();
+        if (container == null || eventName == null) {
+            return out;
+        }
+        for (EventHandler h : container.getHandlers()) {
+            if (matchesEvent(h, eventName)) {
+                out.add(h);
+            }
+        }
+        return out;
+    }
+
+    private static boolean matchesEvent(EventHandler handler, String eventName) {
+        if (handler == null) {
+            return false;
+        }
+        Event ev = handler.getEvent();
+        return ev != null && !ev.eIsProxy() && eventName.equals(ev.getName());
+    }
+
+    private static boolean isExclusive(ExtendedMethodCallType callType) {
+        return callType == ExtendedMethodCallType.OVERRIDE
+                || callType == ExtendedMethodCallType.CHANGE_AND_VALIDATE;
+    }
+}

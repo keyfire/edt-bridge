@@ -193,12 +193,20 @@ public final class FormGateway {
         public List<String> useAlways = new ArrayList<>();
     }
 
+    /** One action handler entry on a form command (multiple appear on extension commands). */
+    public static final class FormCmdHandler {
+        public String name;
+        public String callType;   // extension callType (Before / After / Override / ChangeAndValidate)
+    }
+
     /** A form command. */
     public static final class FormCmd {
         public String name;
         public String title;      // ru, the caption of the command
         public String toolTip;    // ru, the tooltip, apart from the title
         public String handler;    // BSL action procedure, best-effort
+        public String callType;   // extension callType on the command handler, when present
+        public List<FormCmdHandler> handlers = new ArrayList<>(); // all extension handlers when >1
         public String actionPurpose;
         public String associatedTable;
         public String currentRowUse;
@@ -215,6 +223,7 @@ public final class FormGateway {
     public static final class FormEvt {
         public String name;       // BSL handler procedure
         public String event;      // platform event name (e.g. ПриОткрытии / OnOpen)
+        public String callType;   // extension callType (Before / After / Override / ChangeAndValidate)
     }
 
     /** Result of {@link #getFormStructure}. */
@@ -550,7 +559,7 @@ public final class FormGateway {
         fc.name = c.getName();
         fc.title = ruOf(c.getTitle());
         fc.toolTip = ruOf(c.getToolTip());
-        fc.handler = handlerOf(c);
+        populateCommandHandlers(c, fc);
         try {
             if (c.getActionPurpose() != null && !"Usual".equals(c.getActionPurpose().getLiteral())) {
                 fc.actionPurpose = c.getActionPurpose().getLiteral();
@@ -568,16 +577,27 @@ public final class FormGateway {
         return fc;
     }
 
-    /** BSL action procedure backing a form command; best-effort (never throws). */
-    private String handlerOf(FormCommand cmd) {
+    /** BSL action procedure(s) backing a form command, including extension callType; best-effort. */
+    private void populateCommandHandlers(FormCommand cmd, FormCmd out) {
         try {
             CommandHandlerContainer action = cmd.getAction();
-            if (action != null) {
-                for (EObject ch : action.eContents()) {
-                    if (ch instanceof CommandHandler) {
-                        String h = ((CommandHandler) ch).getName();
-                        if (h != null && !h.isBlank()) {
-                            return h;
+            if (action == null) {
+                return;
+            }
+            for (EObject ch : action.eContents()) {
+                if (ch instanceof CommandHandler commandHandler) {
+                    String h = commandHandler.getName();
+                    if (h != null && !h.isBlank()) {
+                        String callType = FormHandlerEdits.callTypeOf(commandHandler);
+                        if (out.handler == null) {
+                            out.handler = h;
+                            out.callType = callType;
+                        }
+                        if (callType != null) {
+                            FormCmdHandler entry = new FormCmdHandler();
+                            entry.name = h;
+                            entry.callType = callType;
+                            out.handlers.add(entry);
                         }
                     }
                 }
@@ -585,13 +605,13 @@ public final class FormGateway {
         } catch (RuntimeException ignored) {
             // handler wiring is best-effort
         }
-        return null;
     }
 
-    /** Map a form event handler to {procedure, event}; the event name is best-effort. */
-    private FormEvt eventOf(EventHandler h) {
+    /** Map a form event handler to {procedure, event, callType}; the event name is best-effort. */
+    FormEvt eventOf(EventHandler h) {
         FormEvt e = new FormEvt();
         e.name = h.getName();
+        e.callType = FormHandlerEdits.callTypeOf(h);
         try {
             Event ev = h.getEvent();
             if (ev != null && !ev.eIsProxy()) {
