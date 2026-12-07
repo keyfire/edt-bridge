@@ -128,8 +128,11 @@ DESCRIPTOR = {
                 "{\"item\": name, \"color\"?: \"#E53935\", \"label\"?: text, \"padding\"?: 4}."
             ),
             "navigationLink": {"type": "string",
-                               "description": "Internal e1cib/data link to the stored document or catalog item "
-                                              "in the test infobase. Pass with webClient=true and steps"},
+                               "description": "Internal e1cib/data or e1cib/list link to a document or catalog "
+                                              "in the test infobase (e.g. e1cib/data/Catalog.Products?ref="
+                                              "00000000000000000000000000000000 to open a new item form; "
+                                              "hyphenated UUIDs are normalized automatically). Pass with "
+                                              "webClient=true and steps"},
             "form": {"type": "string",
                      "description": "Its main form: ExternalDataProcessor.Name.Form.FormName, or "
                                     "ExternalReport.Name.Form for a report opened with the standard "

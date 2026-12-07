@@ -13,6 +13,7 @@ import io.github.keyfire.edtbridge.edt.MetadataSettingsGateway.Change;
 /** Editable metadata of an extension project root. */
 final class ExtensionProjectSettings {
     static final List<String> PURPOSES = List.of("Customization", "AddOn", "Patch");
+    static final String KEEP_MAPPING_BY_IDS = "keepMappingToExtendedConfigurationObjectsByIDs";
 
     private ExtensionProjectSettings() { }
 
@@ -28,6 +29,7 @@ final class ExtensionProjectSettings {
         values.put("namePrefix", root.getNamePrefix());
         var purpose = root.getConfigurationExtensionPurpose();
         values.put("purpose", purpose == null ? null : purpose.getName());
+        values.put(KEEP_MAPPING_BY_IDS, String.valueOf(root.isKeepMappingToExtendedConfigurationObjectsByIDs()));
         return values;
     }
 
@@ -36,6 +38,7 @@ final class ExtensionProjectSettings {
         var current = current(root);
         Map<String, Change> changes = new LinkedHashMap<>();
         ConfigurationExtensionPurpose purpose = null;
+        Boolean keepMappingByIds = null;
         for (var entry : values.entrySet()) {
             String key = entry.getKey();
             String value = entry.getValue();
@@ -54,6 +57,17 @@ final class ExtensionProjectSettings {
                     if (purpose == null) throw new IllegalArgumentException("purpose must be Customization, AddOn or Patch");
                     value = purpose.getName();
                     break;
+                case KEEP_MAPPING_BY_IDS:
+                    if ("true".equalsIgnoreCase(value)) {
+                        keepMappingByIds = Boolean.TRUE;
+                        value = "true";
+                    } else if ("false".equalsIgnoreCase(value)) {
+                        keepMappingByIds = Boolean.FALSE;
+                        value = "false";
+                    } else {
+                        throw new IllegalArgumentException(KEEP_MAPPING_BY_IDS + " must be true or false");
+                    }
+                    break;
                 default:
                     break;
             }
@@ -65,6 +79,9 @@ final class ExtensionProjectSettings {
             if (changes.containsKey("version")) root.setVersion(values.get("version"));
             if (changes.containsKey("namePrefix")) root.setNamePrefix(values.get("namePrefix"));
             if (changes.containsKey("purpose")) root.setConfigurationExtensionPurpose(purpose);
+            if (changes.containsKey(KEEP_MAPPING_BY_IDS)) {
+                root.setKeepMappingToExtendedConfigurationObjectsByIDs(keepMappingByIds.booleanValue());
+            }
             var synonym = changes.get("synonym");
             if (synonym != null) {
                 String language = root.getDefaultLanguage().getLanguageCode();

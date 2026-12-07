@@ -2171,7 +2171,8 @@
       },
       "toolsets": [
         "processor",
-        "report"
+        "report",
+        "extension"
       ]
     },
     {
@@ -2214,7 +2215,8 @@
       },
       "toolsets": [
         "processor",
-        "report"
+        "report",
+        "extension"
       ]
     },
     {
@@ -2308,7 +2310,8 @@
       },
       "toolsets": [
         "processor",
-        "report"
+        "report",
+        "extension"
       ]
     },
     {
@@ -2385,7 +2388,8 @@
       },
       "toolsets": [
         "processor",
-        "report"
+        "report",
+        "extension"
       ]
     },
     {
@@ -2447,7 +2451,8 @@
       },
       "toolsets": [
         "processor",
-        "report"
+        "report",
+        "extension"
       ]
     },
     {
@@ -2553,7 +2558,8 @@
       },
       "toolsets": [
         "processor",
-        "report"
+        "report",
+        "extension"
       ]
     },
     {
@@ -2619,7 +2625,8 @@
       },
       "toolsets": [
         "processor",
-        "report"
+        "report",
+        "extension"
       ]
     },
     {
@@ -2721,7 +2728,8 @@
       },
       "toolsets": [
         "processor",
-        "report"
+        "report",
+        "extension"
       ]
     },
     {
@@ -2779,7 +2787,8 @@
       },
       "toolsets": [
         "processor",
-        "report"
+        "report",
+        "extension"
       ]
     },
     {
@@ -3132,7 +3141,8 @@
       },
       "toolsets": [
         "processor",
-        "report"
+        "report",
+        "extension"
       ]
     },
     {
@@ -3456,7 +3466,8 @@
       },
       "toolsets": [
         "processor",
-        "report"
+        "report",
+        "extension"
       ]
     },
     {
@@ -3527,7 +3538,8 @@
       },
       "toolsets": [
         "processor",
-        "report"
+        "report",
+        "extension"
       ]
     },
     {
@@ -3585,7 +3597,8 @@
       },
       "toolsets": [
         "processor",
-        "report"
+        "report",
+        "extension"
       ]
     },
     {
@@ -4175,8 +4188,8 @@
     },
     {
       "name": "edt_modify_extension",
-      "description": "WRITE: edit the synonym, comment, vendor, version, name prefix or purpose of an EDT configuration extension project. Preview by default; apply=true saves the project metadata.",
-      "descriptionRu": "ЗАПИСЬ: изменить синоним, комментарий, поставщика, версию, префикс имен или назначение расширения конфигурации в проекте EDT. По умолчанию предпросмотр, apply=true сохраняет изменения.",
+      "description": "WRITE: edit the synonym, comment, vendor, version, name prefix, purpose or keepMappingToExtendedConfigurationObjectsByIDs flag of an EDT configuration extension project. Preview by default; apply=true saves the project metadata.",
+      "descriptionRu": "ЗАПИСЬ: изменить синоним, комментарий, поставщика, версию, префикс имен, назначение или флаг keepMappingToExtendedConfigurationObjectsByIDs расширения конфигурации в проекте EDT. По умолчанию предпросмотр, apply=true сохраняет изменения.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -4208,9 +4221,17 @@
             "type": "string",
             "description": "Customization, AddOn or Patch."
           },
+          "keepMappingToExtendedConfigurationObjectsByIDs": {
+            "type": "boolean",
+            "description": "true links adopted objects to base objects by UUID; false links by name (required for detachable extensions)."
+          },
           "apply": {
             "type": "boolean",
             "description": "false (default): show old and new values. true: save the changes."
+          },
+          "keepMappingByIds": {
+            "type": "boolean",
+            "description": "Alias for keepMappingToExtendedConfigurationObjectsByIDs. Pass only one name."
           }
         },
         "required": [
@@ -4561,9 +4582,17 @@
             "type": "string",
             "description": "Extension synonym – the human-readable name shown in the infobase, written for the language adopted from the base configuration. Optional."
           },
+          "keepMappingToExtendedConfigurationObjectsByIDs": {
+            "type": "boolean",
+            "description": "true (default, matches the EDT wizard) links adopted objects to base objects by UUID; false links by name (required for detachable extensions). Optional."
+          },
           "apply": {
             "type": "boolean",
             "description": "false (default) = dry-run: validate (name free, base project has a Configuration) and return the plan, create nothing. true = create the project, then read its Configuration back and report what landed."
+          },
+          "keepMappingByIds": {
+            "type": "boolean",
+            "description": "Alias for keepMappingToExtendedConfigurationObjectsByIDs. Pass only one name."
           }
         },
         "required": [

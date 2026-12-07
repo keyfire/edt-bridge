@@ -54,6 +54,9 @@ public final class CreateExtensionTool {
                 + "AddOn/Дополнение, Patch/Исправление. Optional."));
         props.add("synonym", strProp("Extension synonym – the human-readable name shown in the "
                 + "infobase, written for the language adopted from the base configuration. Optional."));
+        props.add("keepMappingToExtendedConfigurationObjectsByIDs", boolProp(
+                "true (default, matches the EDT wizard) links adopted objects to base objects by UUID; "
+                + "false links by name (required for detachable extensions). Optional."));
         props.add("apply", boolProp("false (default) = dry-run: validate (name free, base project has "
                 + "a Configuration) and return the plan, create nothing. true = create the project, "
                 + "then read its Configuration back and report what landed."));
@@ -102,10 +105,20 @@ public final class CreateExtensionTool {
         }
         String purpose = getStr(args, "purpose");
         String synonym = getStr(args, "synonym");
+        Boolean keepMappingByIds = null;
+        if (args.has("keepMappingToExtendedConfigurationObjectsByIDs")
+                && !args.get("keepMappingToExtendedConfigurationObjectsByIDs").isJsonNull()) {
+            var rawKeep = args.get("keepMappingToExtendedConfigurationObjectsByIDs");
+            if (!rawKeep.isJsonPrimitive() || !rawKeep.getAsJsonPrimitive().isBoolean()) {
+                return McpServer.toolError(
+                        "keepMappingToExtendedConfigurationObjectsByIDs must be a boolean");
+            }
+            keepMappingByIds = Boolean.valueOf(rawKeep.getAsBoolean());
+        }
         boolean apply = args.has("apply") && !args.get("apply").isJsonNull() && args.get("apply").getAsBoolean();
         try {
-            MetadataWriteGateway.CreateExtensionResult res =
-                    gateway.createExtension(name, baseProjectName, namePrefix, purpose, synonym, apply);
+            MetadataWriteGateway.CreateExtensionResult res = gateway.createExtension(
+                    name, baseProjectName, namePrefix, purpose, synonym, keepMappingByIds, apply);
             JsonObject o = new JsonObject();
             o.addProperty("ok", res.ok);
             o.addProperty("applied", res.applied);
@@ -115,6 +128,8 @@ public final class CreateExtensionTool {
             if (res.purpose != null) {
                 o.addProperty("purpose", res.purpose);
             }
+            o.addProperty("keepMappingToExtendedConfigurationObjectsByIDs", res.keepMappingByIds);
+            o.addProperty("keepMappingByIds", res.keepMappingByIds);
             o.addProperty("nameValid", res.nameValid);
             if (res.nameAvailable != null) {
                 o.addProperty("nameAvailable", res.nameAvailable.booleanValue());
@@ -135,7 +150,6 @@ public final class CreateExtensionTool {
                 if (res.extensionBlock != null) {
                     o.addProperty("extensionBlock", res.extensionBlock);
                 }
-                o.addProperty("keepMappingByIds", res.keepMappingByIds);
                 if (res.adoptedLanguage != null) {
                     o.addProperty("adoptedLanguage", res.adoptedLanguage);
                     o.addProperty("languageLinked", res.languageLinked);

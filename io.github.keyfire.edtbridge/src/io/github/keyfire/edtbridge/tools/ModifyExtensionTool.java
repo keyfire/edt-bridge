@@ -20,20 +20,34 @@ public final class ModifyExtensionTool {
         props.add("version", ToolJson.strProp("Version stored in the extension metadata."));
         props.add("namePrefix", ToolJson.strProp("Prefix for extension-owned names, a valid 1C identifier."));
         props.add("purpose", ToolJson.strProp("Customization, AddOn or Patch."));
+        props.add("keepMappingToExtendedConfigurationObjectsByIDs", ToolJson.boolProp(
+                "true links adopted objects to base objects by UUID; false links by name (required for "
+                + "detachable extensions)."));
         props.add("apply", ToolJson.boolProp("false (default): show old and new values. true: save the changes."));
         return ToolJson.descriptor(name(),
-                "WRITE: edit the synonym, comment, vendor, version, name prefix or purpose of an EDT "
-                + "configuration extension project. Preview by default; apply=true saves the project metadata.",
-                "ЗАПИСЬ: изменить синоним, комментарий, поставщика, версию, префикс имен или назначение "
-                + "расширения конфигурации в проекте EDT. По умолчанию предпросмотр, apply=true сохраняет изменения.",
+                "WRITE: edit the synonym, comment, vendor, version, name prefix, purpose or "
+                + "keepMappingToExtendedConfigurationObjectsByIDs flag of an EDT configuration extension "
+                + "project. Preview by default; apply=true saves the project metadata.",
+                "ЗАПИСЬ: изменить синоним, комментарий, поставщика, версию, префикс имен, назначение или "
+                + "флаг keepMappingToExtendedConfigurationObjectsByIDs расширения конфигурации в проекте "
+                + "EDT. По умолчанию предпросмотр, apply=true сохраняет изменения.",
                 props, "projectName");
     }
 
     public JsonObject call(JsonObject args) {
         try {
+            var patch = ToolJson.stringPatch(args, "synonym", "comment", "vendor", "version", "namePrefix", "purpose");
+            var keepMapping = args.get("keepMappingToExtendedConfigurationObjectsByIDs");
+            if (keepMapping != null && !keepMapping.isJsonNull()) {
+                if (!keepMapping.isJsonPrimitive() || !keepMapping.getAsJsonPrimitive().isBoolean()) {
+                    throw new IllegalArgumentException(
+                            "keepMappingToExtendedConfigurationObjectsByIDs must be a boolean");
+                }
+                patch.put("keepMappingToExtendedConfigurationObjectsByIDs",
+                        String.valueOf(keepMapping.getAsBoolean()));
+            }
             var result = new MetadataSettingsGateway().modifyExtension(ToolJson.getStr(args, "projectName"),
-                    ToolJson.stringPatch(args, "synonym", "comment", "vendor", "version", "namePrefix", "purpose"),
-                    ToolJson.getBool(args, "apply"));
+                    patch, ToolJson.getBool(args, "apply"));
             return McpServer.textResult(new GsonBuilder().serializeNulls().setPrettyPrinting().create().toJson(result));
         } catch (RuntimeException failure) {
             return McpServer.toolError(name() + ": " + failure.getMessage());

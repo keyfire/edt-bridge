@@ -2085,10 +2085,17 @@ public final class MetadataWriteGateway {
      */
     public CreateExtensionResult createExtension(String name, String baseProjectName, String namePrefix,
             String purposeName, String synonym, boolean apply) {
+        return createExtension(name, baseProjectName, namePrefix, purposeName, synonym, Boolean.TRUE, apply);
+    }
+
+    public CreateExtensionResult createExtension(String name, String baseProjectName, String namePrefix,
+            String purposeName, String synonym, Boolean keepMappingByIds, boolean apply) {
         CreateExtensionResult r = new CreateExtensionResult();
         r.name = name;
         r.baseProject = baseProjectName;
         r.namePrefix = namePrefix;
+        final boolean keepMapping = keepMappingByIds == null || keepMappingByIds.booleanValue();
+        r.keepMappingByIds = keepMapping;
 
         if (name == null || name.isBlank() || !IDENT.matcher(name).matches()) {
             r.message = "name is not a valid identifier: \"" + name
@@ -2128,7 +2135,8 @@ public final class MetadataWriteGateway {
         r.version = String.valueOf(version);
         r.ok = Boolean.TRUE.equals(r.nameAvailable);
         r.plan = "Create extension project \"" + name + "\" (prefix " + namePrefix + ", purpose "
-                + r.purpose + ") extending " + baseProjectName + " [" + r.version + "]";
+                + r.purpose + ", keepMappingByIds=" + keepMapping + ") extending "
+                + baseProjectName + " [" + r.version + "]";
         if (Boolean.FALSE.equals(r.nameAvailable)) {
             r.message = "a project with this name already exists in the workspace: " + name;
         }
@@ -2178,16 +2186,15 @@ public final class MetadataWriteGateway {
                     break;
                 }
             }
-            // Without this flag every object adopted later binds to its base object BY NAME; with it
-            // EDT writes the base object's uuid (the adopter reads the flag off the extension's
-            // Configuration when it builds an adopted copy). The wizard always sets it.
-            adopted.setKeepMappingToExtendedConfigurationObjectsByIDs(true);
+            // With keepMapping=true every object adopted later binds to its base object by UUID
+            // (matching EDT's wizard); with false it binds by name (required for detachable extensions).
+            adopted.setKeepMappingToExtendedConfigurationObjectsByIDs(keepMapping);
 
             IProject created = epm.create(name, version, adopted, base, new NullProgressMonitor());
             r.location = (created != null && created.getLocation() != null)
                     ? created.getLocation().toOSString() : null;
             r.applied = true;
-            ExtensionCheck check = checkExtensionConfiguration(created, namePrefix, purpose);
+            ExtensionCheck check = checkExtensionConfiguration(created, namePrefix, purpose, keepMapping);
             r.modelReady = check.modelReady;
             r.objectBelonging = check.objectBelonging;
             r.extensionBlock = check.extensionBlock;
@@ -2195,7 +2202,8 @@ public final class MetadataWriteGateway {
             r.adoptedLanguage = check.adoptedLanguage;
             r.languageLinked = check.languageLinked;
             r.stamped = check.modelReady && namePrefix.equals(check.namePrefix)
-                    && purpose.getName().equals(check.purpose);
+                    && purpose.getName().equals(check.purpose)
+                    && check.keepMappingByIds == keepMapping;
             r.message = "created extension project " + name + " extending " + baseProjectName
                     + (check.modelReady
                             ? " (root Configuration adopted from the base: belonging="
@@ -2233,7 +2241,7 @@ public final class MetadataWriteGateway {
      * so poll briefly (up to ~30 s) for the model and its Configuration before giving up.
      */
     private ExtensionCheck checkExtensionConfiguration(IProject created, String namePrefix,
-            ConfigurationExtensionPurpose purpose) {
+            ConfigurationExtensionPurpose purpose, boolean keepMappingByIds) {
         ExtensionCheck c = new ExtensionCheck();
         if (created == null) {
             return c;
@@ -2274,6 +2282,12 @@ public final class MetadataWriteGateway {
                                         conf.setConfigurationExtensionPurpose(purpose);
                                         c.repaired = true;
                                     }
+                                    if (conf.isKeepMappingToExtendedConfigurationObjectsByIDs() != keepMappingByIds) {
+                                        conf.setKeepMappingToExtendedConfigurationObjectsByIDs(keepMappingByIds);
+                                        c.repaired = true;
+                                    }
+                                    c.keepMappingByIds =
+                                            conf.isKeepMappingToExtendedConfigurationObjectsByIDs();
                                     c.namePrefix = conf.getNamePrefix();
                                     c.purpose = (conf.getConfigurationExtensionPurpose() == null) ? null
                                             : conf.getConfigurationExtensionPurpose().getName();

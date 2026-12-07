@@ -178,13 +178,28 @@ def _form_key(name):
 
 
 def _validate_navigation_link(link, form):
-    match = re.fullmatch(r"e1cib/data/(Document|Документ|Catalog|Справочник)\.([^.?/#]+)\?ref=([a-fA-F0-9]{32})", link)
     key = _form_key(form)
-    target_key = _form_key(match[1] + "." + match[2] + ".Form.Main") if match else None
-    if (target_key is None or key is None or key[0] not in ("Document", "Catalog")
-            or target_key[:2] != key[:2]):
-        raise _CheckError("invalid_input", "Use an internal e1cib/data object link matching the selected form.")
-    return link
+    data_match = re.fullmatch(
+        r"e1cib/data/(Document|Документ|Catalog|Справочник)\.([^.?/#]+)\?ref="
+        r"([a-fA-F0-9]{32}|[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12})",
+        link,
+    )
+    if data_match:
+        target_key = _form_key(data_match[1] + "." + data_match[2] + ".Form.Main")
+        if target_key is not None and key is not None and key[0] in ("Document", "Catalog") and target_key[:2] == key[:2]:
+            ref = data_match[3].replace("-", "")
+            return f"e1cib/data/{data_match[1]}.{data_match[2]}?ref={ref}"
+    list_match = re.fullmatch(r"e1cib/list/(Document|Документ|Catalog|Справочник)\.([^.?/#]+)", link)
+    if list_match:
+        target_key = _form_key(list_match[1] + "." + list_match[2] + ".Form.Main")
+        if target_key is not None and key is not None and key[0] in ("Document", "Catalog") and target_key[:2] == key[:2]:
+            return link
+    raise _CheckError(
+        "invalid_input",
+        "Use an internal e1cib/data or e1cib/list link matching the selected form, e.g. "
+        "e1cib/data/Catalog.Products?ref=00000000000000000000000000000000 "
+        "(all-zero ref opens a new object form; hyphenated UUIDs are accepted) or e1cib/list/Catalog.Products.",
+    )
 
 
 def _validated_paths(args):
@@ -217,7 +232,7 @@ def _validated_paths(args):
         if not _is_regular_file(external) or external.suffix.lower() != extension or key[0] != kind:
             raise _CheckError("invalid_input", "Select an existing EPF/ERF file and its matching main form.")
     else:
-        _validate_navigation_link(args.navigation_link, args.form)
+        args.navigation_link = _validate_navigation_link(args.navigation_link, args.form)
         if not args.scenario:
             raise _CheckError("invalid_input", "A configuration form requires a scenario with result assertions.")
     output = args.output_dir.resolve()

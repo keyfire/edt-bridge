@@ -119,7 +119,7 @@ class ToolSetsTest {
     @DisplayName("each set is what its kind of job builds with")
     void theSetsDifferWhereTheJobsDo() {
         assertEquals(List.of("processor", "report", "extension"), ToolSets.names());
-        assertEquals(List.of("processor", "report"), ToolSets.containing("edt_add_form"));
+        assertEquals(List.of("processor", "report", "extension"), ToolSets.containing("edt_add_form"));
         assertEquals(List.of("processor", "report"), ToolSets.containing("edt_dump_external_object"));
         assertEquals(List.of("report"), ToolSets.containing("edt_replace_dcs"));
         assertEquals(List.of("extension"), ToolSets.containing("edt_adopt_object"));
@@ -148,7 +148,7 @@ class ToolSetsTest {
         String nowhere = ToolSets.parse("report").refusal("edt_delete_project");
         assertTrue(nowhere.contains("No tool set contains it."), nowhere);
 
-        String note = ToolSets.parse("extension").note("edt_add_form");
+        String note = ToolSets.parse("extension").note("edt_dump_external_object");
         assertTrue(note.contains("outside the active tool set 'extension'"), note);
         assertTrue(note.contains("a call of it is refused"), note);
         assertTrue(note.contains("Tool sets that contain it: processor, report."), note);

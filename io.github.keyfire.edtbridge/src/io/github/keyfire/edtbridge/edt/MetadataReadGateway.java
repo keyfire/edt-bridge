@@ -40,6 +40,7 @@ import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicFeature;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonModule;
+import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.Constant;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonAttribute;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonAttributeContentItem;
@@ -166,6 +167,17 @@ public final class MetadataReadGateway {
      */
     private static void fillTypeSpecifics(MdObject md, MdDetails r) {
         MetadataObjectProperties.current(md).forEach((key, value) -> r.properties.put(key, String.valueOf(value)));
+        if (md instanceof Configuration conf
+                && (conf.getExtension() != null || conf.getConfigurationExtensionPurpose() != null)) {
+            if (conf.getNamePrefix() != null) {
+                r.properties.put("namePrefix", conf.getNamePrefix());
+            }
+            if (conf.getConfigurationExtensionPurpose() != null) {
+                r.properties.put("purpose", conf.getConfigurationExtensionPurpose().getName());
+            }
+            r.properties.put(ExtensionProjectSettings.KEEP_MAPPING_BY_IDS,
+                    String.valueOf(conf.isKeepMappingToExtendedConfigurationObjectsByIDs()));
+        }
         if (md instanceof Constant constant) {
             r.properties.put("valueType", GatewaySupport.renderType(constant.getType()));
         }

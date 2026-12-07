@@ -171,19 +171,27 @@ class BacklogModelRegressionTest {
         root.getSynonym().put("en", "Old title");
         root.getSynonym().put("ru", "Translation");
         root.setNamePrefix("Before_");
+        root.setKeepMappingToExtendedConfigurationObjectsByIDs(true);
 
         var values = Map.of("synonym", "New title", "namePrefix", "After_", "purpose", "AddOn",
-                "version", "1.2.3", "vendor", "Example", "comment", "Developers");
+                "version", "1.2.3", "vendor", "Example", "comment", "Developers",
+                "keepMappingToExtendedConfigurationObjectsByIDs", "false");
         var changes = ExtensionProjectSettings.update(root, values, false);
         assertEquals(new MetadataSettingsGateway.Change("Before_", "After_"), changes.get("namePrefix"));
+        assertEquals(new MetadataSettingsGateway.Change("true", "false"),
+                changes.get("keepMappingToExtendedConfigurationObjectsByIDs"));
         assertEquals("Old title", root.getSynonym().get("en"));
+        assertTrue(root.isKeepMappingToExtendedConfigurationObjectsByIDs());
         for (var invalid : List.of(Map.of("purpose", "Unknown", "synonym", "Bad edit"),
-                Map.of("namePrefix", "bad prefix", "synonym", "Bad edit"))) {
+                Map.of("namePrefix", "bad prefix", "synonym", "Bad edit"),
+                Map.of("keepMappingToExtendedConfigurationObjectsByIDs", "maybe", "synonym", "Bad edit"))) {
             assertThrows(IllegalArgumentException.class, () -> ExtensionProjectSettings.update(root, invalid, true));
             assertEquals("Old title", root.getSynonym().get("en"));
+            assertTrue(root.isKeepMappingToExtendedConfigurationObjectsByIDs());
         }
         assertEquals(changes, ExtensionProjectSettings.update(root, values, true));
         assertEquals(values, ExtensionProjectSettings.current(root));
+        assertFalse(root.isKeepMappingToExtendedConfigurationObjectsByIDs());
         assertEquals("Translation", root.getSynonym().get("ru"));
         assertTrue(ExtensionProjectSettings.update(root, values, true).isEmpty());
     }
