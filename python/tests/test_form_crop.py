@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import struct
 import time
+import zlib
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,82 @@ def _png_size(png_bytes: bytes) -> tuple[int, int]:
     assert png_bytes[:8] == b"\x89PNG\r\n\x1a\n"
     width, height = struct.unpack(">II", png_bytes[16:24])
     return width, height
+
+
+def _decode_png_rgb(png_bytes: bytes) -> tuple[int, int, bytes]:
+    """Decode an 8-bit RGB/RGBA PNG into tightly packed RGB bytes."""
+    assert png_bytes[:8] == b"\x89PNG\r\n\x1a\n"
+    pos = 8
+    width = height = bit_depth = color_type = 0
+    idat = bytearray()
+    while pos < len(png_bytes):
+        length = struct.unpack(">I", png_bytes[pos:pos + 4])[0]
+        chunk_type = png_bytes[pos + 4:pos + 8]
+        data = png_bytes[pos + 8:pos + 8 + length]
+        pos += 12 + length
+        if chunk_type == b"IHDR":
+            width, height, bit_depth, color_type = struct.unpack(">IIBB", data[:10])
+        elif chunk_type == b"IDAT":
+            idat.extend(data)
+        elif chunk_type == b"IEND":
+            break
+    assert bit_depth == 8 and color_type in (2, 6)
+    bpp = 3 if color_type == 2 else 4
+    stride = width * bpp
+    raw = zlib.decompress(bytes(idat))
+    out = bytearray(width * height * 3)
+    prev = bytearray(stride)
+    offset = 0
+    for y in range(height):
+        filt = raw[offset]
+        offset += 1
+        row = bytearray(raw[offset:offset + stride])
+        offset += stride
+        if filt == 1:
+            for i in range(bpp, stride):
+                row[i] = (row[i] + row[i - bpp]) & 0xFF
+        elif filt == 2:
+            for i in range(stride):
+                row[i] = (row[i] + prev[i]) & 0xFF
+        elif filt == 3:
+            for i in range(stride):
+                left = row[i - bpp] if i >= bpp else 0
+                row[i] = (row[i] + ((left + prev[i]) >> 1)) & 0xFF
+        elif filt == 4:
+            for i in range(stride):
+                a = row[i - bpp] if i >= bpp else 0
+                b = prev[i]
+                c = prev[i - bpp] if i >= bpp else 0
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                pr = a if pa <= pb and pa <= pc else (b if pb <= pc else c)
+                row[i] = (row[i] + pr) & 0xFF
+        prev = row
+        dst = y * width * 3
+        if bpp == 3:
+            out[dst:dst + stride] = row
+        else:
+            for x in range(width):
+                out[dst + x * 3:dst + x * 3 + 3] = row[x * 4:x * 4 + 3]
+    return width, height, bytes(out)
+
+
+def _region_diff_count(png_a: bytes, png_b: bytes, box: dict, tol: int = 12) -> int:
+    wa, ha, ra = _decode_png_rgb(png_a)
+    wb, hb, rb = _decode_png_rgb(png_b)
+    assert (wa, ha) == (wb, hb)
+    x0 = max(0, int(box["x"]))
+    y0 = max(0, int(box["y"]))
+    x1 = min(wa, int(box["x"] + box["width"]))
+    y1 = min(ha, int(box["y"] + box["height"]))
+    diff = 0
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            idx = (y * wa + x) * 3
+            if (abs(ra[idx] - rb[idx]) > tol or abs(ra[idx + 1] - rb[idx + 1]) > tol
+                    or abs(ra[idx + 2] - rb[idx + 2]) > tol):
+                diff += 1
+    return diff
 
 
 def _fill_rect(buf: bytearray, width: int, x0: int, y0: int, x1: int, y1: int, rgb: tuple[int, int, int]) -> None:
@@ -108,6 +185,11 @@ def test_web_v85_crop_removes_chrome_keeps_pii_mask_and_recalculates_highlights(
                     #toolbar { position: fixed; left: 1220px; top: 0; width: 60px; height: 900px; background: #c800c8; }
                     #workArea { position: fixed; left: 220px; top: 44px; width: 1000px; height: 856px; background: #fff; }
                     #workAreaItem_0 { width: 1000px; height: 856px; box-sizing: border-box; padding: 16px; background: #fff; }
+                    .v85-radio { display: inline-flex; align-items: center; gap: 8px; margin: 12px 0; }
+                    .v85-radio::before {
+                        content: ""; display: inline-block; width: 18px; height: 18px;
+                        border-radius: 50%; background: #009688;
+                    }
                 </style>
                 <div id="sidebar">
                     <span id="sidebar_user">Sample Person</span>
@@ -136,8 +218,17 @@ def test_web_v85_crop_removes_chrome_keeps_pii_mask_and_recalculates_highlights(
                                     <div id="form1_ФИО_div" style="margin: 12px 0;">
                                         <span id="form1_ФИО#title_text">Owner:</span>
                                         <div id="form1_ФИО" class="field" style="display:inline-block;width:220px;height:28px;">
-                                            <input id="form1_ФИО_i0" value="Sample Person" style="width:210px;height:24px;">
+                                            <input id="form1_ФИО_i0" value="Sample Person" style="width:210px;height:24px;color:#000;">
                                         </div>
+                                    </div>
+                                    <div id="form1_ContactNote_div" style="margin: 12px 0;">
+                                        <span id="form1_ContactNote" style="color:#000;font-size:16px;">sample@example.invalid</span>
+                                    </div>
+                                    <div style="margin: 12px 0; display: flex; align-items: center; gap: 16px;">
+                                        <svg id="form1_CloseIcon" width="24" height="24" viewBox="0 0 24 24">
+                                            <circle cx="12" cy="12" r="10" fill="#FF9800" />
+                                        </svg>
+                                        <div id="form1_ModeRadio" class="v85-radio">Mode A</div>
                                     </div>
                                 </div>
                                 <div id="form1_TabAccess_div" style="display: none;">
@@ -166,12 +257,20 @@ def test_web_v85_crop_removes_chrome_keeps_pii_mask_and_recalculates_highlights(
                 page, crop_dir, pii.Filter("redact"), time.monotonic() + 30,
                 highlights=specs, title="Settings", crop_to_form=True,
             )
+            plain_crop_dir = tmp_path / "plain_crop"
+            plain_crop_dir.mkdir()
+            plain_crop_res = native_web.capture(
+                page, plain_crop_dir, pii.Filter(), time.monotonic() + 30,
+                highlights=specs, title="Settings", crop_to_form=True,
+            )
+            note_box = page.locator("#form1_ContactNote").bounding_box()
             assert page.locator(f"#{native_web._HIGHLIGHT_OVERLAY_ID}").count() == 0
         finally:
             browser.close()
 
     full_png = (full_dir / "screenshot.png").read_bytes()
     crop_png = (crop_dir / "screenshot.png").read_bytes()
+    plain_crop_png = (plain_crop_dir / "screenshot.png").read_bytes()
     assert _png_size(full_png) == (1280, 900)
     assert "screenshotCropped" not in full_res
     assert _count_near_color(full_png, (0, 180, 0)) > 1000
@@ -179,6 +278,7 @@ def test_web_v85_crop_removes_chrome_keeps_pii_mask_and_recalculates_highlights(
     assert _count_near_color(full_png, (200, 0, 200)) > 1000
 
     assert crop_res["screenshotMasked"] is True
+    assert plain_crop_res["screenshotMasked"] is False
     assert crop_res["screenshotCropped"] is True
     crop = crop_res["screenshotCrop"]
     assert crop == {"x": 220, "y": 44, "width": 1000, "height": 856}
@@ -187,14 +287,24 @@ def test_web_v85_crop_removes_chrome_keeps_pii_mask_and_recalculates_highlights(
     assert _count_near_color(crop_png, (0, 180, 0)) == 0
     assert _count_near_color(crop_png, (0, 180, 220)) == 0
     assert _count_near_color(crop_png, (200, 0, 200)) == 0
-    # PII mask (#202020) and both highlight frames (#E53935, #1976D2) are preserved.
-    assert _count_near_color(crop_png, (32, 32, 32)) > 500
+    # Soft CSS blur masks both the PII input and PII text node without solid #202020 boxes.
+    full_by_item = {m["item"]: m["bounds"] for m in full_res["highlights"]["matched"]}
+    crop_by_item = {m["item"]: m["bounds"] for m in crop_res["highlights"]["matched"]}
+    assert _region_diff_count(crop_png, plain_crop_png, crop_by_item["ФИО"]) > 150
+    note_rel = {
+        "x": note_box["x"] - crop["x"], "y": note_box["y"] - crop["y"],
+        "width": note_box["width"], "height": note_box["height"],
+    }
+    assert _region_diff_count(crop_png, plain_crop_png, note_rel) > 150
+    assert _count_near_color(crop_png, (32, 32, 32), tol=4) < 50
+    # SVG icons (#FF9800) and Version 8.5 ::before radio circles (#009688) survive PII blur.
+    assert _count_near_color(crop_png, (255, 152, 0)) > 150
+    assert _count_near_color(crop_png, (0, 150, 136)) > 150
+    # Both highlight frames (#E53935, #1976D2) are preserved.
     assert _count_near_color(crop_png, (229, 57, 53)) > 80
     assert _count_near_color(crop_png, (25, 118, 210)) > 80
 
     # Highlight coordinates are recalculated relative to the cropped frame.
-    full_by_item = {m["item"]: m["bounds"] for m in full_res["highlights"]["matched"]}
-    crop_by_item = {m["item"]: m["bounds"] for m in crop_res["highlights"]["matched"]}
     assert list(crop_by_item) == ["Code", "ФИО"]
     for item in ("Code", "ФИО"):
         assert abs(crop_by_item[item]["x"] - (full_by_item[item]["x"] - crop["x"])) <= 1

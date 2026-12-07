@@ -135,13 +135,15 @@ return either, a successful check returns `form_text_failed`.
 
 ### Screenshot
 
-With `EDT_BRIDGE_PII` set, the web client masks visible DOM content matched by the field and
-value rules. It hides tables, embedded images, canvas and frames before capture. A saved
-screenshot sets `screenshotMasked` and appears in `result.json` and the Allure attachments. The
-MCP tool returns the final masked screenshot as image content. Set `screenshot=false` to skip
-capture. With the filter off, the CLI saves an unmasked screenshot and sets `screenshotMasked`
-to `false`. MCP sends images only with the filter enabled. If capture fails, the report sets
-`screenshotWithheld` and gives the reason in `screenshotError`. Pass `cropToForm=true` in
+With `EDT_BRIDGE_PII` set, the web client blurs visible DOM content matched by the field and
+value rules (using soft CSS blur on matched fields and text nodes, and on table bodies, embedded
+images, canvas, and frames) while keeping SVG icons and Version 8.5 radio and checkbox controls
+visible. A saved screenshot sets `screenshotMasked: true` and appears in `result.json` and the
+Allure attachments. With the filter off, the web client saves an unmasked screenshot and sets
+`screenshotMasked` to `false`. In both modes, the MCP tool returns the final web client screenshot
+as image content unless `screenshot=false` is passed; when `EDT_BRIDGE_PII` is enabled, MCP still
+withholds any screenshot that is not marked `screenshotMasked: true`. If capture fails, the report
+sets `screenshotWithheld` and gives the reason in `screenshotError`. Pass `cropToForm=true` in
 `edt_test_form` (or `--crop-to-form` in `test-form`) to crop the screenshot to the active form
 area without the client panels (and without empty Xvfb margins in the desktop client); the default
 keeps the full capture. In the web client, cropping preserves `EDT_BRIDGE_PII` masking and

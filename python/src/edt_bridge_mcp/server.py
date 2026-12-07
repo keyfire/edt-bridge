@@ -2430,8 +2430,15 @@ class StdioServer:
 
     def _json_result(self, req_id, answer: dict, is_error: bool = False) -> None:
         body = answer.get("result", answer)
-        screenshot = body.get("screenshotData") if isinstance(body, dict) and body.get("screenshotMasked") else None
-        if isinstance(screenshot, str):
+        pii_active = bool(body.get("piiFilter")) if isinstance(body, dict) else False
+        screenshot = (
+            body.get("screenshotData")
+            if isinstance(body, dict)
+            and not body.get("screenshotWithheld")
+            and (not pii_active or body.get("screenshotMasked") is True)
+            else None
+        )
+        if isinstance(body, dict) and "screenshotData" in body:
             clean = {key: value for key, value in body.items() if key != "screenshotData"}
             answer = clean if body is answer else dict(answer, result=clean)
         result = {"content": [{"type": "text", "text": json.dumps(answer, ensure_ascii=False, indent=2)}]}

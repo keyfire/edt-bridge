@@ -20,7 +20,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import form_view, highlights as form_highlights, jobs, native_form, native_reports, native_scenario
+from . import form_view, highlights as form_highlights, jobs, native_form, native_reports, native_scenario, pii
 from ._file_copy import fast_copyfile
 
 ENV_INFOBASE = "EDT_BRIDGE_TEST_INFOBASE"
@@ -55,8 +55,9 @@ DESCRIPTOR = {
         "step as text for a model without vision: one line per visible item (name | kind | title | value | "
         "x,y wxh | flags, e.g. clipped for cut text, cut or offscreen for an item out of the window, "
         "current for the open page), the rows of form tables, the panel messages and the names of hidden "
-        "items. With EDT_BRIDGE_PII its values pass the filter and the answer adds a masked screenshot; "
-        "screenshot=false leaves the image out. cropToForm=true crops the screenshot to the active form area "
+        "items. The answer adds a screenshot as image content (with EDT_BRIDGE_PII set, personal data "
+        "values are filtered and sensitive DOM regions are blurred on the screenshot); screenshot=false "
+        "leaves the image out. cropToForm=true crops the screenshot to the active form area "
         "without client panels (and without empty Xvfb margins in the desktop client), keeping EDT_BRIDGE_PII "
         "masking and recalculating highlights bounds relative to the cropped image (default false). "
         "highlights draws non-shifting rectangular frames around named "
@@ -89,8 +90,9 @@ DESCRIPTOR = {
         "текстом для модели без зрения: строка на каждый видимый элемент (name | kind | title | value | "
         "x,y wxh | flags, например clipped для обрезанного текста, cut или offscreen для элемента за "
         "краем окна, current для открытой страницы), строки таблиц формы, сообщения панели и имена "
-        "скрытых элементов. При EDT_BRIDGE_PII значения проходят фильтр, а ответ добавляет снимок с "
-        "маской; screenshot=false убирает изображение. Параметр cropToForm=true обрезает снимок до области "
+        "скрытых элементов. Ответ добавляет снимок экрана как изображение (при включенной EDT_BRIDGE_PII "
+        "значения проходят фильтр, а поля с персональными данными на снимке размываются); screenshot=false "
+        "убирает изображение. Параметр cropToForm=true обрезает снимок до области "
         "активной формы без панелей клиента (и без пустых полей Xvfb в тонком клиенте), сохраняя маскирование "
         "EDT_BRIDGE_PII и пересчитывая координаты highlights относительно обрезанного кадра (по умолчанию false). "
         "Параметр highlights в режиме веб-клиента рисует "
@@ -106,15 +108,16 @@ DESCRIPTOR = {
             "path": {"type": "string",
                      "description": "Absolute path of the built .epf or .erf"},
             "webClient": {"type": "boolean",
-                          "description": "Use the web client: the answer adds webForm, the form as text, and with "
-                                         "EDT_BRIDGE_PII a masked screenshot. Pass button, steps or scenarios "
-                                         "(scenarios requires path)"},
+                          "description": "Use the web client: the answer adds webForm (the form as text) and a "
+                                         "screenshot (blurred when EDT_BRIDGE_PII is enabled). Pass button, steps "
+                                         "or scenarios (scenarios requires path)"},
             "interface": {"type": "string", "enum": list(native_form.INTERFACE_FLAGS),
                           "description": "Client interface mode: taxi (\"Taxi\") or v85 (\"Version 8.5\"). "
                                          "Optional: omit to use EDT_BRIDGE_INTERFACE or the configuration default"},
             "screenshot": {"type": "boolean",
-                           "description": "With webClient: return the masked screenshot as an image (default "
-                                          "true). Pass false for a model without vision"},
+                           "description": "With webClient: return the screenshot as an image (default true; "
+                                          "blurred when EDT_BRIDGE_PII is enabled). Pass false for a model "
+                                          "without vision"},
             "cropToForm": {"type": "boolean",
                            "description": "Crop the screenshot to the active form area without client chrome "
                                           "and Xvfb margins (default false). Keeps EDT_BRIDGE_PII masking and "
@@ -323,7 +326,11 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
             web_highlights=highlight_specs,
             crop_to_form=crop_to_form)
         report = runner(args)
-        if (web_client and arguments.get("screenshot") is not False and report.get("screenshotMasked") is True
+        pii_active = bool(report.get("piiFilter")) or (
+            str(environ.get(pii.ENV_MODE) or "").strip().lower() not in ("", "off")
+        )
+        if (web_client and arguments.get("screenshot") is not False and not report.get("screenshotWithheld")
+                and (not pii_active or report.get("screenshotMasked") is True)
                 and isinstance(report.get("screenshot"), str)):
             screenshot = Path(report["screenshot"]).resolve()
             if screenshot.is_relative_to(args.output_dir.resolve()):

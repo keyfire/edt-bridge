@@ -244,13 +244,108 @@ def test_capture_without_filter_takes_the_plain_screenshot(tmp_path):
     assert not any(call == ("evaluate", native_web._TAG) for call in page.calls)
 
 
-def test_capture_with_filter_masks_as_before(tmp_path):
+def test_capture_with_filter_blurs_pii_and_keeps_icons(tmp_path):
     pytest.importorskip("playwright.sync_api")
     page = _Page(rows=[["form0_ФИО_i0", "Sample", True], ["form0_Count_i0", "3", True]])
     result = native_web.capture(page, tmp_path, pii.Filter("redact"), time.monotonic() + 30)
     assert result["screenshotMasked"] is True
     options = page.calls[-1][1]
-    assert options["mask"] == ['[data-edt-bridge-mask~="0"]'] and options["style"] == native_web._MASK_STYLE
+    assert "mask" not in options and "mask_color" not in options
+    assert options["style"] == native_web._build_mask_style([0])
+    assert '[data-edt-bridge-mask~="0"]' in options["style"]
+    assert "filter: blur(9px)" in options["style"]
+    assert "color: transparent !important; text-shadow: 0 0 11px rgba(60, 60, 60, 0.85)" in options["style"]
+    assert "filter: blur(10px)" in native_web._MASK_STYLE
+    for forbidden in ("svg", "mask-image: none", "background-image: none", "content: none", "opacity: 0"):
+        assert forbidden not in native_web._MASK_STYLE
+
+
+def test_mcp_web_form_returns_unmasked_png_when_pii_is_off(tmp_path):
+    from edt_bridge_mcp import server
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "1Cv8.1CD").write_bytes(b"fixture")
+    png = b"\x89PNG\r\n\x1a\nclean"
+    report_paths = []
+
+    def run(args):
+        path = args.output_dir / "steps" / "screenshot.png"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(png)
+        report_paths.append(path)
+        return {"ok": True, "status": "scenario_completed",
+                "screenshot": str(path), "screenshotMasked": False}
+
+    answer = form_run.run_tool(
+        {"form": "Catalog.People.Form.ItemForm", "navigationLink": "e1cib/data/Catalog.People?ref=" + "a" * 32,
+         "webClient": True, "steps": [{"action": "read_form"}]},
+        runner=run, environ={form_run.ENV_INFOBASE: str(source), form_run.ENV_PLATFORM: str(tmp_path)})
+    assert base64.b64decode(answer["screenshotData"]) == png
+    assert answer["screenshotMasked"] is False
+    assert not report_paths[0].exists()
+
+    sent = []
+    stdio = server.StdioServer(server.Backend())
+    stdio._result = lambda req_id, payload: sent.append((req_id, payload))
+    stdio._json_result(1, answer)
+    content = sent[0][1]["content"]
+    assert len(content) == 2
+    assert "screenshotData" not in content[0]["text"]
+    assert content[1] == {"type": "image", "mimeType": "image/png", "data": answer["screenshotData"]}
+
+
+def test_mcp_web_form_fails_closed_when_pii_is_on_and_screenshot_unmasked(tmp_path):
+    from edt_bridge_mcp import server
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "1Cv8.1CD").write_bytes(b"fixture")
+    png = b"\x89PNG\r\n\x1a\nunmasked"
+
+    def run_with_marker(args):
+        path = args.output_dir / "steps" / "screenshot.png"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(png)
+        return {"ok": True, "status": "scenario_completed", "piiFilter": {"mode": "redact", "masked": 1},
+                "screenshot": str(path), "screenshotMasked": False}
+
+    answer = form_run.run_tool(
+        {"form": "Catalog.People.Form.ItemForm", "navigationLink": "e1cib/data/Catalog.People?ref=" + "a" * 32,
+         "webClient": True, "steps": [{"action": "read_form"}]},
+        runner=run_with_marker,
+        environ={form_run.ENV_INFOBASE: str(source), form_run.ENV_PLATFORM: str(tmp_path), pii.ENV_MODE: "redact"})
+    assert "screenshotData" not in answer
+
+    def run_withheld(args):
+        path = args.output_dir / "steps" / "screenshot.png"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(png)
+        return {"ok": True, "status": "scenario_completed",
+                "screenshot": str(path), "screenshotWithheld": True, "screenshotMasked": False}
+
+    withheld = form_run.run_tool(
+        {"form": "Catalog.People.Form.ItemForm", "navigationLink": "e1cib/data/Catalog.People?ref=" + "a" * 32,
+         "webClient": True, "steps": [{"action": "read_form"}]},
+        runner=run_withheld, environ={form_run.ENV_INFOBASE: str(source), form_run.ENV_PLATFORM: str(tmp_path)})
+    assert "screenshotData" not in withheld
+
+    sent = []
+    stdio = server.StdioServer(server.Backend())
+    stdio._result = lambda req_id, payload: sent.append((req_id, payload))
+    raw_b64 = base64.b64encode(png).decode("ascii")
+    stdio._json_result(2, {"ok": True, "piiFilter": {"mode": "redact", "masked": 1},
+                           "screenshotMasked": False, "screenshotData": raw_b64})
+    content = sent[0][1]["content"]
+    assert len(content) == 1
+    assert "screenshotData" not in content[0]["text"]
+    assert raw_b64 not in content[0]["text"]
+
+    stdio._json_result(3, {"ok": True, "piiFilter": {"mode": "redact", "masked": 1},
+                           "screenshotMasked": True, "screenshotData": raw_b64})
+    content_masked = sent[1][1]["content"]
+    assert len(content_masked) == 2
+    assert content_masked[1] == {"type": "image", "mimeType": "image/png", "data": raw_b64}
 
 
 def test_read_form_passes_the_title_and_limits_and_formats():

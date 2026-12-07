@@ -38,16 +38,32 @@ MAX_CLIPPED = 30
 LEGEND = "name | kind | title | value | x,y wxh | flags"
 _TAG = "data-edt-bridge-mask"
 _MASK_STYLE = """
-html, html * { background-image: none !important; border-image-source: none !important;
-         list-style-image: none !important; mask-image: none !important; content: normal !important;
-         animation: none !important; transition: none !important; }
-*::before, *::after, *::marker { content: none !important; }
-iframe, frame, img, input[type=image], svg, canvas, video, object, embed, math,
-table, [role=grid], [role=treegrid], [role=table], [role=listbox],
-.frameGrid, .grid, .gridContent, [data-edt-bridge-opaque] {
-    opacity: 0 !important;
+html, html * { animation: none !important; transition: none !important; }
+iframe, frame, img, input[type=image], canvas, video, object, embed, math,
+.gridBody, [role=grid] [role=rowgroup], table tbody, [role=listbox],
+[data-edt-bridge-opaque] {
+    filter: blur(10px) !important;
+    -webkit-filter: blur(10px) !important;
+    user-select: none !important;
 }
 """
+
+
+def _build_mask_style(indexes: list[int]) -> str:
+    """Build CSS rules that softly blur matched PII nodes instead of drawing solid black boxes."""
+    if not indexes:
+        return _MASK_STYLE
+    node_selectors = ", ".join(f'[{_TAG}~="{index}"]' for index in indexes)
+    input_selectors = ", ".join(
+        f'{sel} input, {sel} textarea, {sel} select, input{sel}, textarea{sel}, select{sel}'
+        for sel in (f'[{_TAG}~="{index}"]' for index in indexes)
+    )
+    return (
+        _MASK_STYLE
+        + f"\n{node_selectors} {{ filter: blur(9px) !important; -webkit-filter: blur(9px) !important; user-select: none !important; }}\n"
+        + f"{input_selectors} {{ filter: none !important; -webkit-filter: none !important; "
+          "color: transparent !important; text-shadow: 0 0 11px rgba(60, 60, 60, 0.85) !important; }\n"
+    )
 # A text node can split its value between styled children. Examine both the node's parent and
 # elements with direct text among children. Use the closest 1C element ID as the field name.
 _SNAPSHOT = r"""
@@ -1181,8 +1197,7 @@ def capture(page, output, flt, deadline, *, highlights=None, title="", crop_to_f
             rows = page.evaluate(_SNAPSHOT, _TAG)
             if not rows:
                 raise WebError("screenshot_failed", "No visible DOM content was available for filtering.")
-            masked = [page.locator(f'[{_TAG}~="{index}"]') for index in mask_indexes(rows, flt)]
-            options.update(mask=masked, mask_color="#202020", style=_MASK_STYLE)
+            options["style"] = _build_mask_style(mask_indexes(rows, flt))
         if highlights is not None:
             payload = {"specs": highlights, "title": title or ""}
             if clip is not None:
