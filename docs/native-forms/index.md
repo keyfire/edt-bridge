@@ -105,7 +105,7 @@ Every run requires `--platform-bin`, `--test-infobase`, `--scope`, `--form` and
 | --- | --- |
 | `--epf FILE` | An existing external data processor and its main managed form, such as `ExternalDataProcessor.Check.Form.Main`. |
 | `--erf FILE` | An existing external report with an assigned main form or a main data composition schema. |
-| `--navigation-link LINK` | An existing document or catalog item in the selected infobase. Requires `--scenario`. |
+| `--navigation-link LINK` | An internal `e1cib/` link to a configuration object, list, form, command or navigation point in the selected infobase. Requires `--scenario`. |
 
 For an EPF or ERF with an assigned main form, use its full name, such as
 `ExternalReport.PlannedShipments.Form.Main`. If an ERF has a main data composition
@@ -113,8 +113,11 @@ schema and no assigned form, select the platform-generated form with
 `ExternalReport.PlannedShipments.Form`.
 
 For a configuration object, use its actual form FQN, such as
-`Document.CustomerOrder.Form.Main` or `Catalog.Items.Form.Main`. Russian names such
-as `ВнешнийОтчет.PlannedShipments.Форма` are accepted.
+`Document.CustomerOrder.Form.Main`, `Catalog.Items.Form.ItemForm`,
+`DataProcessor.Loader.Form.Form`, `Report.Sales.Form`, `CommonForm.Settings`, or
+`InformationRegister.Prices.Form.RecordForm`. Russian names such as
+`ВнешнийОтчет.PlannedShipments.Форма` or `ОбщаяФорма.Настройки` are accepted.
+`edt_test_form` validates the `form` FQN before copying the infobase or starting a client.
 
 Without `--form-title` the check waits for the form by its full name and takes it when
 one form of that name is open. `--form-title` is the window title shown by the client.
@@ -138,24 +141,34 @@ An ERF is opened by a fixed temporary EPF in the same test client using
 that launcher. This programmatic route checks report execution and data access;
 permission to use the interactive File/Open command requires a separate check.
 
-A configuration link must have this form:
+Supported internal `e1cib/` navigation link forms (Russian and English metadata kind names are accepted):
 
 ```text
 e1cib/data/Document.CustomerOrder?ref=0123456789abcdef0123456789abcdef
+e1cib/data/InformationRegister.Prices?Period=20260101000000&Item=0123456789abcdef0123456789abcdef
+e1cib/list/Catalog.Items
+e1cib/app/DataProcessor.Loader
+e1cib/app/CommonForm.Settings
+e1cib/command/CommonCommand.FindObjects
+e1cib/navigationpoint/Sales
 ```
 
-Use the real object's link from the disposable infobase. The reference is 32 hexadecimal
-characters; the object type and metadata name must match `--form`. Only internal
-`e1cib/data/` links to documents and catalog items are accepted. External links, links
-to commands, and additional query parameters are rejected.
+- `e1cib/data/` opens a reference object (catalog, document, chart of characteristic types, chart of accounts, chart of calculation types, exchange plan, business process, task) by `?ref=<uuid>` (all-zero ref opens a new object; hyphenated UUIDs are normalized automatically) or a register record (information, accumulation, accounting, calculation register) by `key=value` query pairs.
+- `e1cib/list/` opens a list of a catalog, document, document journal, chart, exchange plan, business process, task or register (optional `?stngs=...`).
+- `e1cib/app/` opens a `DataProcessor`, `Report` (optional `?vrn=...&stngs=...`), `CommonForm` or `Constant`.
+- `e1cib/command/` invokes a `CommonCommand`, an object command (`<Kind>.<Name>.Command.<Name>`), or a standard navigation command (`Create`, `CreateFolder`, `OpenList`, `Open`, or `StandardCommand.<Name>`).
+- `e1cib/navigationpoint/` navigates to a section or `startpage`/`desktop`.
+
+For `e1cib/data/`, `e1cib/list/`, `e1cib/app/` and standard object commands, the object kind and metadata name must match `--form`. External URLs, `e1ccs/` links, temporary storage links and arbitrary extra parameters are rejected.
 
 `--extension NAME=PATH` (repeatable; `extensions: [{name, path}]` in `edt_test_form`) loads
 and applies built `.cfe` extensions into the isolated copy of the infobase in the order
 given before the desktop or web client starts. `NAME` must match the extension name in its
 project; otherwise the check stops with `extension_name_mismatch`. To check a borrowed or
 added form of an extension via `edt_test_form`, pass `webClient=true`, `extensions`,
-`navigationLink` (for example `e1cib/data/Catalog.Items?ref=00000000000000000000000000000000`
-or a stored item link), `form`, and `steps`. Extensions can also be combined with `--epf`
+`navigationLink` (for example `e1cib/data/Catalog.Items?ref=00000000000000000000000000000000`,
+`e1cib/list/Catalog.Items`, `e1cib/app/DataProcessor.MyTool`, or `e1cib/app/CommonForm.Settings`),
+`form` (FQN), and `steps` or `scenarios`. Extensions can also be combined with `--epf`
 or `--erf` (`path` in `edt_test_form`).
 
 `--scope` records the caller's declared coverage: `empty`, `fixture`, or `application`.

@@ -27,13 +27,16 @@ and `panel`. Screenshots are saved as `steps/screenshot.png` and,
 when that phase runs, `reopen/screenshot.png`. A single-button run uses
 `screenshot.png` in the output directory. The JSON records screenshot paths.
 
-A run of [named scenarios](/native-forms/scenario#named-scenarios) has one phase, `scenarios`, and
-one screenshot, `scenarios/screenshot.png`, taken after the last scenario. `scenarios` in the
-result holds the result of each scenario in the order of the file: `name`, `ok`, `status`, and
-`assertions` and `reads` as in a single scenario. A scenario that stopped on a step also carries
-`stage`, `step`, `error` and the observations of the steps before it. `summary` gives the number of
-passed scenarios and the names of the failed ones. `ok` is true when every scenario passed, and
-`status` is that of the first scenario that did not.
+A run of [named scenarios](/native-forms/scenario#named-scenarios) has one phase, `scenarios`.
+For `.epf`/`.erf` it saves one screenshot, `scenarios/screenshot.png`, taken after the last
+scenario; in web-client `navigationLink` mode each scenario captures its own `webForm` and
+`scenarios/scenario-N/screenshot.png` (unless disabled with `screenshot: false`). `scenarios` in
+the result holds the result of each scenario in the order of the file: `name`, `ok`, `status`,
+`assertions`, `reads`, `messages` (when messages were shown), and optional `webForm`/screenshot.
+A scenario that stopped on a step also carries `stage`, `step`, `error` and the observations of
+the steps before it. `summary` gives the number of passed scenarios and the names of the failed
+ones. `ok` is true when every scenario passed, and `status` is that of the first scenario that did
+not.
 
 With `EDT_BRIDGE_PII` enabled, the wrapper filters personal data from the answer, `result.json`
 and the CI reports. `piiFilter` shows the mode and the number of replacements. The verdict uses
@@ -53,8 +56,9 @@ a screenshot. `EDT_BRIDGE_PII` is optional: with it set to `redact` or `pseudony
 
 - For an external `.epf` or `.erf`, supply the file path, the form name and a button, a
   single scenario or a batch of named `scenarios`.
-- For a stored document or catalog item, pass `--navigation-link` and `--scenario` to
-  `test-form`, with the form name. In `edt_test_form`, pass `navigationLink`, `form` and `steps`.
+- For a configuration object, list, form, command or navigation point, pass `--navigation-link`
+  and `--scenario` to `test-form`, with `--form` (FQN). In `edt_test_form`, pass `navigationLink`
+  (top-level and/or inside each scenario), `form` (FQN) and `steps` or `scenarios`.
 
 1. In the isolated Linux runner, provide Apache 2.4 with the event MPM and the platform's
    `wsap24.so` module. `EDT_BRIDGE_TEST_WEB_HTTPD` selects Apache and defaults to

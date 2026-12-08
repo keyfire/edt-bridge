@@ -410,8 +410,8 @@ usage: edt-bridge-mcp test-form [-h] --platform-bin PLATFORM_BIN --test-infobase
 | `--scope {empty,fixture,application}` | declared test scope: empty infobase, fixture configuration, or application environment |
 | `--epf EPF` | external data processor file to check |
 | `--erf ERF` | external report file to check |
-| `--navigation-link NAVIGATION_LINK` | internal e1cib/data link to a document or catalog item in the test infobase |
-| `--form FORM` | fully qualified managed form name, for example ExternalReport.Sales.Form for a standard DCS form |
+| `--navigation-link NAVIGATION_LINK` | internal e1cib/ navigation link (e1cib/data/, e1cib/list/, e1cib/app/, e1cib/command/, e1cib/navigationpoint/) in the test infobase |
+| `--form FORM` | fully qualified managed form name (FQN), e.g. Catalog.Items.Form.ItemForm, DataProcessor.Tool.Form.Form, CommonForm.Settings or ExternalReport.Sales.Form |
 | `--form-title FORM_TITLE` | window title of the form in the client; * and ? are wildcards. The window of an object form adds the object presentation to the title, so pass a pattern such as "Title*". Without it the form is found by its `--form` name |
 | `--button BUTTON` | exact title of the button that invokes the command |
 | `--scenario SCENARIO` | JSON scenario containing inputs, commands and assertions of observed results |

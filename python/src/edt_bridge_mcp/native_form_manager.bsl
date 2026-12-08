@@ -42,6 +42,11 @@ Procedure RunCheck(Request, Report)
     EndIf;
     Application.Connect();
 
+    If Request.Property("scenarios") And Request.Property("checkpointDir") Then
+        RunNavigationScenarios(Application, Request, Report);
+        Return;
+    EndIf;
+
     MarkTime(Report, "formLookup");
     Target = OpenedTarget(Application, Request, Report);
     If Target = Undefined Then
@@ -271,10 +276,128 @@ Function ReopenedTarget(Application, Request, Kept, Part)
     Return OpenedTarget(Application, Request, Part);
 EndFunction
 
+// Named scenarios navigated by URL in a single web client session, without a launcher data processor.
+// Each scenario may override form, formTitle and navigationLink; between scenarios the driver closes
+// windows left by the previous one, asks the host to capture webForm/screenshot and navigate to the
+// next link, and continues even when an individual scenario fails.
+Procedure RunNavigationScenarios(Application, Request, Report)
+    Parts = New Array;
+    Report.Insert("scenarios", Parts);
+    FirstReq = ScenarioTargetRequest(Request, Request.scenarios[0]);
+    Kept = KeptForms(Application, FirstReq);
+    For Index = 0 To Request.scenarios.Count() - 1 Do
+        Scenario = Request.scenarios[Index];
+        ScenarioReq = ScenarioTargetRequest(Request, Scenario);
+        Part = New Structure("name,status,stage", Scenario.name, "scenario_error", "");
+        Parts.Add(Part);
+        Target = Undefined;
+        MessageWindow = Undefined;
+        If Index > 0 Then
+            MarkTime(Report, "reopen", , , Index + 1);
+            Part.status = "reopen_failed";
+            Part.stage = "reopen";
+            SaveReport(Report, Request.progress);
+            Try
+                CloseLeftWindows(Application, Request, Kept, True);
+                NavPayload = New Structure("index,navigationLink,form", Index, Scenario.navigationLink, ScenarioReq.form);
+                RequestHostAction(Request.checkpointDir, "navigate-" + String(Index), NavPayload, Request.waitSeconds);
+            Except
+                Part.Insert("error", ОбработкаОшибок.ПодробноеПредставлениеОшибки(ИнформацияОбОшибке()));
+                Part.Insert("finished", True);
+                Continue;
+            EndTry;
+        EndIf;
+        Try
+            MarkTime(Report, "formLookup", , , Index + 1);
+            Target = OpenedTarget(Application, ScenarioReq, Part);
+            If Target <> Undefined Then
+                MessageWindow = TargetWindow(Application, Target, ScenarioReq);
+            EndIf;
+        Except
+            Part.Insert("error", ОбработкаОшибок.ПодробноеПредставлениеОшибки(ИнформацияОбОшибке()));
+            Target = Undefined;
+        EndTry;
+        If Target <> Undefined Then
+            Try
+                RunScenario(Application, Target, MessageWindow, ScenarioReq, Scenario.steps, Part, Report, Index + 1);
+            Except
+                Part.Insert("error", ОбработкаОшибок.ПодробноеПредставлениеОшибки(ИнформацияОбОшибке()));
+            EndTry;
+        EndIf;
+        CapturePayload = New Structure("index,name,status,form,webFormTitle,webLayoutError",
+            Index, Scenario.name, Part.status, ScenarioReq.form, "", False);
+        If MessageWindow <> Undefined Then
+            Try
+                PanelMsgs = VisibleMessages(MessageWindow, Part, "afterMessagePanel");
+                If PanelMsgs.Count() > 0 Then
+                    Part.Insert("messages", PanelMsgs);
+                EndIf;
+            Except
+            EndTry;
+        EndIf;
+        If Request.Property("webLayout") And Target <> Undefined Then
+            Try
+                Snapshot = New Structure("fields,tables,spreadsheets,truncated", New Array, New Array, New Array, False);
+                Snapshot.Insert("spreadsheetsTruncated", False);
+                CapturePayload.webFormTitle = Target.TitleText;
+                CollectItems(Target.GetChildObjects(), Snapshot, Request.webLayout, True);
+                AppendWebPanelMessages(Snapshot, MessageWindow, Request.webLayout, Part);
+                CapturePayload.Insert("webLayout", Snapshot);
+            Except
+                CapturePayload.webLayoutError = True;
+            EndTry;
+        EndIf;
+        Try
+            RequestHostAction(Request.checkpointDir, "capture-" + String(Index), CapturePayload, Request.waitSeconds);
+        Except
+            Part.Insert("captureError", ОбработкаОшибок.ПодробноеПредставлениеОшибки(ИнформацияОбОшибке()));
+        EndTry;
+        Part.Insert("finished", True);
+    EndDo;
+    Report.stage = "scenarios";
+    Report.status = "scenarios_observed";
+EndProcedure
+
+Function ScenarioTargetRequest(Request, Scenario)
+    TargetForm = Request.form;
+    If Scenario.Property("form") And Not IsBlankString(Scenario.form) Then
+        TargetForm = Scenario.form;
+    EndIf;
+    TargetTitle = Request.formTitle;
+    If Scenario.Property("formTitle") Then
+        TargetTitle = Scenario.formTitle;
+    EndIf;
+    Copy = New Structure;
+    For Each Item In Request Do
+        Copy.Insert(Item.Key, Item.Value);
+    EndDo;
+    Copy.Insert("form", TargetForm);
+    Copy.Insert("formTitle", TargetTitle);
+    Return Copy;
+EndFunction
+
+Procedure RequestHostAction(CheckpointDir, ActionName, Payload, WaitSeconds)
+    ReadyFile = CheckpointDir + "/" + ActionName + ".ready";
+    DoneFile = CheckpointDir + "/" + ActionName + ".done";
+    SaveReport(Payload, ReadyFile);
+    Limit = WaitSeconds;
+    If Limit < 30 Then
+        Limit = 30;
+    EndIf;
+    Deadline = CurrentUniversalDateInMilliseconds() + Limit * 1000;
+    While CurrentUniversalDateInMilliseconds() < Deadline Do
+        DoneCheck = New File(DoneFile);
+        If DoneCheck.Exists() Then
+            Return;
+        EndIf;
+    EndDo;
+    Raise NStr("en = 'Timed out waiting for host web client action: '; ru = 'Истекло время ожидания действия веб-клиента хоста: '") + ActionName;
+EndProcedure
+
 // Closes every window the previous scenario left: the form, a window over it and a form it opened. The
 // main window, the start page and a window with a kept form stay. The active window goes first: a
 // modal window has to close before the form under it can.
-Procedure CloseLeftWindows(Application, Request, Kept)
+Procedure CloseLeftWindows(Application, Request, Kept, DiscardChanges = False)
     For Round = 1 To 20 Do
         Window = LeftWindow(Application, Kept);
         If Window = Undefined Then
@@ -283,7 +406,14 @@ Procedure CloseLeftWindows(Application, Request, Kept)
         Forms = Window.FindObjects(Type("TestedForm"));
         Window.Close();
         For Each OpenForm In Forms Do
-            If Not OpenForm.WaitForClosing(Request.waitSeconds) Then
+            CloseWait = Request.waitSeconds;
+            If DiscardChanges And CloseWait > 3 Then
+                CloseWait = 3;
+            EndIf;
+            If Not OpenForm.WaitForClosing(CloseWait) Then
+                If DiscardChanges And DismissDiscardDialog(Application, OpenForm, Request.waitSeconds) Then
+                    Continue;
+                EndIf;
                 Detail = OpenForm.FormName;
                 Dialog = RaisedDialog(Application, OpenForm);
                 If Dialog <> Undefined Then
@@ -296,6 +426,24 @@ Procedure CloseLeftWindows(Application, Request, Kept)
     EndDo;
     Raise NStr("en = 'The windows the previous scenario left did not close.'; ru = 'Окна, оставшиеся от предыдущего сценария, не закрылись.'");
 EndProcedure
+
+Function DismissDiscardDialog(Application, OpenForm, WaitSeconds)
+    Dialog = RaisedDialog(Application, OpenForm);
+    If Dialog = Undefined Or Not IsMessageBox(Dialog.FormName) Then
+        Return False;
+    EndIf;
+    For Each Button In VisibleButtons(Dialog) Do
+        Caption = Lower(TrimAll(Button.TitleText));
+        If Caption = "нет" Or Caption = "no" Or Caption = "не сохранять" Or Caption = "don't save" Then
+            If Button.CurrentEnable() Then
+                Button.Click();
+                Dialog.WaitForClosing(WaitSeconds);
+                Return OpenForm.WaitForClosing(WaitSeconds);
+            EndIf;
+        EndIf;
+    EndDo;
+    Return False;
+EndFunction
 
 Function LeftWindow(Application, Kept)
     Active = Application.GetActiveWindow();
@@ -1077,18 +1225,62 @@ EndFunction
 
 Function NormalizeFormName(Name)
     Parts = StrSplit(Name, ".");
-    If Parts.Count() = 3 Or Parts.Count() = 4 Then
+    If Parts.Count() = 2 Then
+        If Parts[0] = "ОбщаяФорма" Then
+            Parts[0] = "CommonForm";
+        EndIf;
+    ElsIf Parts.Count() = 3 Or Parts.Count() = 4 Then
         If Parts[0] = "ВнешняяОбработка" Then
             Parts[0] = "ExternalDataProcessor";
         ElsIf Parts[0] = "ВнешнийОтчет" Then
             Parts[0] = "ExternalReport";
+        ElsIf Parts[0] = "Обработка" Then
+            Parts[0] = "DataProcessor";
+        ElsIf Parts[0] = "Отчет" Then
+            Parts[0] = "Report";
+        ElsIf Parts[0] = "Константа" Then
+            Parts[0] = "Constant";
         ElsIf Parts[0] = "Документ" Then
             Parts[0] = "Document";
         ElsIf Parts[0] = "Справочник" Then
             Parts[0] = "Catalog";
+        ElsIf Parts[0] = "ЖурналДокументов" Then
+            Parts[0] = "DocumentJournal";
+        ElsIf Parts[0] = "ПланВидовХарактеристик" Then
+            Parts[0] = "ChartOfCharacteristicTypes";
+        ElsIf Parts[0] = "ПланСчетов" Then
+            Parts[0] = "ChartOfAccounts";
+        ElsIf Parts[0] = "ПланВидовРасчета" Then
+            Parts[0] = "ChartOfCalculationTypes";
+        ElsIf Parts[0] = "ПланОбмена" Then
+            Parts[0] = "ExchangePlan";
+        ElsIf Parts[0] = "БизнесПроцесс" Then
+            Parts[0] = "BusinessProcess";
+        ElsIf Parts[0] = "Задача" Then
+            Parts[0] = "Task";
+        ElsIf Parts[0] = "РегистрСведений" Then
+            Parts[0] = "InformationRegister";
+        ElsIf Parts[0] = "РегистрНакопления" Then
+            Parts[0] = "AccumulationRegister";
+        ElsIf Parts[0] = "РегистрБухгалтерии" Then
+            Parts[0] = "AccountingRegister";
+        ElsIf Parts[0] = "РегистрРасчета" Then
+            Parts[0] = "CalculationRegister";
         EndIf;
         If Parts[2] = "Форма" Then
             Parts[2] = "Form";
+        ElsIf Parts[2] = "ФормаОбъекта" Then
+            Parts[2] = "ObjectForm";
+        ElsIf Parts[2] = "ФормаСписка" Then
+            Parts[2] = "ListForm";
+        ElsIf Parts[2] = "ФормаВыбора" Then
+            Parts[2] = "ChoiceForm";
+        ElsIf Parts[2] = "ФормаГруппы" Then
+            Parts[2] = "FolderForm";
+        ElsIf Parts[2] = "ФормаВыбораГруппы" Then
+            Parts[2] = "FolderChoiceForm";
+        ElsIf Parts[2] = "ФормаЗаписи" Then
+            Parts[2] = "RecordForm";
         EndIf;
     EndIf;
     Return Lower(StrConcat(Parts, "."));

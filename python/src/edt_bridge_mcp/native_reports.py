@@ -113,7 +113,7 @@ def _cases(report):
             name, outcome, result, timing = cases[-1]
             if isinstance(phase_timing.get("screenshot"), (int, float)):
                 timing["screenshot"] = phase_timing["screenshot"]
-            if report.get("screenshot"):
+            if report.get("screenshot") and not result.get("screenshot"):
                 result = dict(result, screenshot=report["screenshot"])
             cases[-1] = (name, outcome, result, timing)
         return cases

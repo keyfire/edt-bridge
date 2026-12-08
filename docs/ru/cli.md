@@ -410,8 +410,8 @@ usage: edt-bridge-mcp test-form [-h] --platform-bin PLATFORM_BIN --test-infobase
 | `--scope {empty,fixture,application}` | область проверки: пустая база (empty), контрольная конфигурация (fixture) или прикладное окружение (application) |
 | `--epf EPF` | файл проверяемой внешней обработки |
 | `--erf ERF` | файл проверяемого внешнего отчета |
-| `--navigation-link NAVIGATION_LINK` | внутренняя ссылка e1cib/data на документ или элемент справочника в тестовой базе |
-| `--form FORM` | полное имя управляемой формы, например ExternalReport.Sales.Form для штатной формы СКД |
+| `--navigation-link NAVIGATION_LINK` | внутренняя навигационная ссылка e1cib/ (e1cib/data/, e1cib/list/, e1cib/app/, e1cib/command/, e1cib/navigationpoint/) в тестовой базе |
+| `--form FORM` | полное имя управляемой формы (FQN), например Catalog.Items.Form.ItemForm, DataProcessor.Tool.Form.Form, CommonForm.Settings или ExternalReport.Sales.Form |
 | `--form-title FORM_TITLE` | заголовок окна формы в клиенте; * и ? – знаки подстановки. Окно формы объекта дописывает к заголовку представление объекта, поэтому передавать шаблон вида "Заголовок*". Без флага форма ищется по имени из `--form` |
 | `--button BUTTON` | точный заголовок кнопки, выполняющей команду |
 | `--scenario SCENARIO` | файл JSON со сценарием ввода, команд и проверок наблюдаемого результата |

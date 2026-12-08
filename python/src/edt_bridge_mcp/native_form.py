@@ -167,42 +167,274 @@ def validate_interface(interface):
     return interface
 
 
+_UUID_RE = re.compile(
+    r"^(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12})$"
+)
+_EXTERNAL_KINDS = {
+    "ExternalDataProcessor": "ExternalDataProcessor",
+    "ВнешняяОбработка": "ExternalDataProcessor",
+    "ExternalReport": "ExternalReport",
+    "ВнешнийОтчет": "ExternalReport",
+}
+_APP_KINDS = {
+    "DataProcessor": "DataProcessor",
+    "Обработка": "DataProcessor",
+    "Report": "Report",
+    "Отчет": "Report",
+    "CommonForm": "CommonForm",
+    "ОбщаяФорма": "CommonForm",
+    "Constant": "Constant",
+    "Константа": "Constant",
+}
+_REF_DATA_KINDS = {
+    "Catalog": "Catalog",
+    "Справочник": "Catalog",
+    "Document": "Document",
+    "Документ": "Document",
+    "ChartOfCharacteristicTypes": "ChartOfCharacteristicTypes",
+    "ПланВидовХарактеристик": "ChartOfCharacteristicTypes",
+    "ChartOfAccounts": "ChartOfAccounts",
+    "ПланСчетов": "ChartOfAccounts",
+    "ChartOfCalculationTypes": "ChartOfCalculationTypes",
+    "ПланВидовРасчета": "ChartOfCalculationTypes",
+    "ExchangePlan": "ExchangePlan",
+    "ПланОбмена": "ExchangePlan",
+    "BusinessProcess": "BusinessProcess",
+    "БизнесПроцесс": "BusinessProcess",
+    "Task": "Task",
+    "Задача": "Task",
+}
+_REGISTER_DATA_KINDS = {
+    "InformationRegister": "InformationRegister",
+    "РегистрСведений": "InformationRegister",
+    "AccumulationRegister": "AccumulationRegister",
+    "РегистрНакопления": "AccumulationRegister",
+    "AccountingRegister": "AccountingRegister",
+    "РегистрБухгалтерии": "AccountingRegister",
+    "CalculationRegister": "CalculationRegister",
+    "РегистрРасчета": "CalculationRegister",
+}
+_LIST_KINDS = {
+    **_REF_DATA_KINDS,
+    **_REGISTER_DATA_KINDS,
+    "DocumentJournal": "DocumentJournal",
+    "ЖурналДокументов": "DocumentJournal",
+}
+_CONFIG_KINDS = {**_APP_KINDS, **_LIST_KINDS}
+_ALL_FORM_KINDS = {**_EXTERNAL_KINDS, **_CONFIG_KINDS}
+_STANDARD_LIST_OBJECT_FORMS = {
+    "ObjectForm": "ObjectForm",
+    "ФормаОбъекта": "ObjectForm",
+    "ListForm": "ListForm",
+    "ФормаСписка": "ListForm",
+    "ChoiceForm": "ChoiceForm",
+    "ФормаВыбора": "ChoiceForm",
+    "FolderForm": "FolderForm",
+    "ФормаГруппы": "FolderForm",
+    "FolderChoiceForm": "FolderChoiceForm",
+    "ФормаВыбораГруппы": "FolderChoiceForm",
+    "RecordForm": "RecordForm",
+    "ФормаЗаписи": "RecordForm",
+}
+_STANDARD_NAV_COMMANDS = frozenset({
+    "Create", "Создать",
+    "CreateFolder", "СоздатьГруппу",
+    "OpenList", "ОткрытьСписок",
+    "Open", "Открыть",
+})
+_EXTERNAL_CANONICAL = frozenset({"ExternalDataProcessor", "ExternalReport"})
+_CONFIG_AUTO_FORM_KINDS = frozenset({"Report", "DataProcessor", "Constant"})
+_LIST_CANONICAL = frozenset(_LIST_KINDS.values())
+
+
 def _form_key(name):
+    if not isinstance(name, str) or not name:
+        return None
     parts = name.split(".")
-    kinds = {"ExternalDataProcessor": "ExternalDataProcessor", "ВнешняяОбработка": "ExternalDataProcessor",
-             "ExternalReport": "ExternalReport", "ВнешнийОтчет": "ExternalReport",
-             "Document": "Document", "Документ": "Document", "Catalog": "Catalog", "Справочник": "Catalog"}
-    if (len(parts) == 3 and kinds.get(parts[0]) == "ExternalReport"
-            and parts[1].isidentifier() and parts[2] in ("Form", "Форма")):
-        return "ExternalReport", parts[1].casefold(), None
-    if (len(parts) == 4 and parts[0] in kinds
-            and parts[2] in ("Form", "Форма") and all(part.isidentifier() for part in parts)):
-        return kinds[parts[0]], parts[1].casefold(), parts[3].casefold()
+    if len(parts) == 2:
+        if _APP_KINDS.get(parts[0]) == "CommonForm" and parts[1].isidentifier():
+            return "CommonForm", parts[1].casefold(), None
+        return None
+    if len(parts) == 3:
+        canonical = _ALL_FORM_KINDS.get(parts[0])
+        if canonical is None or not parts[1].isidentifier():
+            return None
+        if parts[2] in ("Form", "Форма") and (canonical == "ExternalReport" or canonical in _CONFIG_AUTO_FORM_KINDS):
+            return canonical, parts[1].casefold(), None
+        std_form = _STANDARD_LIST_OBJECT_FORMS.get(parts[2])
+        if std_form is not None and canonical in _LIST_CANONICAL:
+            return canonical, parts[1].casefold(), std_form.casefold()
+        return None
+    if len(parts) == 4:
+        canonical = _ALL_FORM_KINDS.get(parts[0])
+        if (canonical is not None and canonical != "CommonForm"
+                and parts[2] in ("Form", "Форма") and all(part.isidentifier() for part in parts)):
+            return canonical, parts[1].casefold(), parts[3].casefold()
     return None
 
 
+def validate_form_fqn(name, *, external_suffix=None):
+    """Validate a managed form FQN and return its normalized key, or raise ValueError with format hints."""
+    if not isinstance(name, str) or not name.strip():
+        if external_suffix in (".epf", ".erf"):
+            hint = ("ExternalDataProcessor.<Name>.Form.<FormName>" if external_suffix == ".epf"
+                    else "ExternalReport.<Name>.Form.<FormName> or ExternalReport.<Name>.Form")
+            raise ValueError(f"form is required: pass the managed form FQN, e.g. {hint}.")
+        raise ValueError(
+            "form is required: pass the managed form FQN, e.g. "
+            "Catalog.<Name>.Form.<FormName>, Document.<Name>.Form.<FormName>, "
+            "DataProcessor.<Name>.Form.<FormName>, CommonForm.<FormName> for navigationLink, "
+            "or ExternalDataProcessor.<Name>.Form.<FormName> / ExternalReport.<Name>.Form for path."
+        )
+    key = _form_key(name.strip())
+    if key is None:
+        if external_suffix in (".epf", ".erf"):
+            hint = ("ExternalDataProcessor.<Name>.Form.<FormName>" if external_suffix == ".epf"
+                    else "ExternalReport.<Name>.Form.<FormName> or ExternalReport.<Name>.Form")
+            raise ValueError(f"Invalid form FQN {name!r}: expected {hint}.")
+        raise ValueError(
+            f"Invalid form FQN {name!r}: use a fully qualified form name such as "
+            "Catalog.<Name>.Form.<FormName>, Document.<Name>.Form.<FormName>, "
+            "DataProcessor.<Name>.Form.<FormName>, Report.<Name>.Form, CommonForm.<FormName> "
+            "(Russian metadata names are accepted), or ExternalDataProcessor.<Name>.Form.<FormName> / "
+            "ExternalReport.<Name>.Form for path."
+        )
+    if external_suffix == ".epf" and key[0] != "ExternalDataProcessor":
+        raise ValueError(
+            f"form {name!r} does not match .epf path: use ExternalDataProcessor.<Name>.Form.<FormName>."
+        )
+    if external_suffix == ".erf" and key[0] != "ExternalReport":
+        raise ValueError(
+            f"form {name!r} does not match .erf path: use ExternalReport.<Name>.Form.<FormName> "
+            "or ExternalReport.<Name>.Form."
+        )
+    if external_suffix is None and key[0] in _EXTERNAL_CANONICAL:
+        raise ValueError(
+            f"form {name!r} names an external object, which cannot be opened with navigationLink; "
+            "use a configuration form FQN such as Catalog.<Name>.Form.<FormName>, "
+            "Document.<Name>.Form.<FormName>, DataProcessor.<Name>.Form.<FormName>, or CommonForm.<FormName>."
+        )
+    return key
+
+
+def _normalize_query_pairs(query, *, allowed_keys=None, normalize_uuids=False):
+    """Parse and validate a non-empty key=value[&key=value...] query string without whitespace or fragments."""
+    if not query or any(ch in query for ch in " \t\r\n#\x00?"):
+        return None
+    normalized = []
+    for pair in query.split("&"):
+        if not pair or "=" not in pair:
+            return None
+        key, value = pair.split("=", 1)
+        if not key or not key.isidentifier() or not value:
+            return None
+        if allowed_keys is not None and key not in allowed_keys:
+            return None
+        if normalize_uuids and _UUID_RE.fullmatch(value):
+            value = value.replace("-", "")
+        normalized.append(f"{key}={value}")
+    return "&".join(normalized)
+
+
 def _validate_navigation_link(link, form):
+    if not isinstance(link, str) or not link or any(ch in link for ch in " \t\r\n#\x00"):
+        raise _CheckError(
+            "invalid_input",
+            "Use an internal e1cib/ navigation link (e1cib/data/, e1cib/list/, e1cib/app/, e1cib/command/, "
+            "or e1cib/navigationpoint/) matching the selected form.",
+        )
     key = _form_key(form)
-    data_match = re.fullmatch(
-        r"e1cib/data/(Document|Документ|Catalog|Справочник)\.([^.?/#]+)\?ref="
-        r"([a-fA-F0-9]{32}|[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12})",
-        link,
-    )
-    if data_match:
-        target_key = _form_key(data_match[1] + "." + data_match[2] + ".Form.Main")
-        if target_key is not None and key is not None and key[0] in ("Document", "Catalog") and target_key[:2] == key[:2]:
-            ref = data_match[3].replace("-", "")
-            return f"e1cib/data/{data_match[1]}.{data_match[2]}?ref={ref}"
-    list_match = re.fullmatch(r"e1cib/list/(Document|Документ|Catalog|Справочник)\.([^.?/#]+)", link)
-    if list_match:
-        target_key = _form_key(list_match[1] + "." + list_match[2] + ".Form.Main")
-        if target_key is not None and key is not None and key[0] in ("Document", "Catalog") and target_key[:2] == key[:2]:
+    is_config_form = key is not None and key[0] not in _EXTERNAL_CANONICAL
+    path_part, sep, query_part = link.partition("?")
+    segments = path_part.split("/")
+
+    if len(segments) == 3 and segments[0] == "e1cib":
+        nav_kind, target = segments[1], segments[2]
+        if nav_kind == "data" and sep == "?":
+            obj_parts = target.split(".")
+            if len(obj_parts) == 2 and obj_parts[1].isidentifier():
+                raw_kind, obj_name = obj_parts
+                ref_canonical = _REF_DATA_KINDS.get(raw_kind)
+                if ref_canonical is not None:
+                    ref_match = re.fullmatch(r"ref=([^&]+)", query_part)
+                    if (ref_match and _UUID_RE.fullmatch(ref_match[1])
+                            and is_config_form and (ref_canonical, obj_name.casefold()) == key[:2]):
+                        ref = ref_match[1].replace("-", "")
+                        return f"e1cib/data/{raw_kind}.{obj_name}?ref={ref}"
+                reg_canonical = _REGISTER_DATA_KINDS.get(raw_kind)
+                if reg_canonical is not None:
+                    norm_query = _normalize_query_pairs(query_part, normalize_uuids=True)
+                    if (norm_query is not None
+                            and is_config_form and (reg_canonical, obj_name.casefold()) == key[:2]):
+                        return f"e1cib/data/{raw_kind}.{obj_name}?{norm_query}"
+        elif nav_kind == "list":
+            obj_parts = target.split(".")
+            if len(obj_parts) == 2 and obj_parts[1].isidentifier():
+                raw_kind, obj_name = obj_parts
+                list_canonical = _LIST_KINDS.get(raw_kind)
+                if list_canonical is not None and is_config_form and (list_canonical, obj_name.casefold()) == key[:2]:
+                    if not sep:
+                        return link
+                    norm_query = _normalize_query_pairs(query_part, allowed_keys={"stngs"})
+                    if norm_query is not None:
+                        return f"e1cib/list/{raw_kind}.{obj_name}?{norm_query}"
+        elif nav_kind == "app":
+            obj_parts = target.split(".")
+            if len(obj_parts) == 2 and obj_parts[1].isidentifier():
+                raw_kind, obj_name = obj_parts
+                app_canonical = _APP_KINDS.get(raw_kind)
+                if app_canonical is not None and is_config_form:
+                    matches = (key == ("CommonForm", obj_name.casefold(), None)
+                               if app_canonical == "CommonForm"
+                               else (app_canonical, obj_name.casefold()) == key[:2])
+                    if matches:
+                        if not sep:
+                            return link
+                        if app_canonical == "Report":
+                            norm_query = _normalize_query_pairs(query_part, allowed_keys={"vrn", "stngs"})
+                            if norm_query is not None:
+                                return f"e1cib/app/{raw_kind}.{obj_name}?{norm_query}"
+        elif nav_kind == "command" and is_config_form:
+            cmd_parts = target.split(".")
+            norm_query = ""
+            query_ok = True
+            if sep:
+                norm_query = _normalize_query_pairs(query_part, allowed_keys={"cmdprm", "extdata"})
+                query_ok = norm_query is not None
+            if query_ok and all(part.isidentifier() for part in cmd_parts):
+                valid_cmd = False
+                if len(cmd_parts) == 2 and cmd_parts[0] in ("CommonCommand", "ОбщаяКоманда"):
+                    valid_cmd = True
+                elif len(cmd_parts) == 4 and cmd_parts[0] in _CONFIG_KINDS:
+                    if cmd_parts[2] in ("Command", "Команда"):
+                        valid_cmd = True
+                    elif (cmd_parts[2] in ("StandardCommand", "СтандартнаяКоманда")
+                          and (_CONFIG_KINDS[cmd_parts[0]], cmd_parts[1].casefold()) == key[:2]):
+                        valid_cmd = True
+                elif (len(cmd_parts) == 3 and cmd_parts[0] in _CONFIG_KINDS
+                      and cmd_parts[2] in _STANDARD_NAV_COMMANDS
+                      and (_CONFIG_KINDS[cmd_parts[0]], cmd_parts[1].casefold()) == key[:2]):
+                    valid_cmd = True
+                if valid_cmd:
+                    return f"e1cib/command/{target}?{norm_query}" if sep else link
+
+    if (not sep and len(segments) in (3, 4) and segments[0] == "e1cib"
+            and segments[1] == "navigationpoint" and is_config_form):
+        section = segments[2]
+        if len(segments) == 3 and section.isidentifier():
             return link
+        if (len(segments) == 4 and section.isidentifier()
+                and all(part.isidentifier() for part in segments[3].split("."))):
+            return link
+
     raise _CheckError(
         "invalid_input",
-        "Use an internal e1cib/data or e1cib/list link matching the selected form, e.g. "
-        "e1cib/data/Catalog.Products?ref=00000000000000000000000000000000 "
-        "(all-zero ref opens a new object form; hyphenated UUIDs are accepted) or e1cib/list/Catalog.Products.",
+        "Use an internal e1cib/ navigation link matching the selected form: "
+        "e1cib/data/<Kind>.<Name>?ref=00000000000000000000000000000000 (all-zero ref opens a new object form; "
+        "hyphenated UUIDs are accepted; register records use key=value query pairs), "
+        "e1cib/list/<Kind>.<Name>, e1cib/app/<DataProcessor|Report|CommonForm|Constant>.<Name>, "
+        "e1cib/command/<CommonCommand.<Name>|<Kind>.<Name>.Command.<Name>>, "
+        "or e1cib/navigationpoint/<Section>.",
     )
 
 
@@ -236,7 +468,18 @@ def _validated_paths(args):
         if not _is_regular_file(external) or external.suffix.lower() != extension or key[0] != kind:
             raise _CheckError("invalid_input", "Select an existing EPF/ERF file and its matching main form.")
     else:
-        args.navigation_link = _validate_navigation_link(args.navigation_link, args.form)
+        if key[0] in _EXTERNAL_CANONICAL:
+            raise _CheckError(
+                "invalid_input",
+                "Select a configuration form FQN (not an external object) when using navigationLink.",
+            )
+        if args.navigation_link is not None:
+            args.navigation_link = _validate_navigation_link(args.navigation_link, args.form)
+        elif not (getattr(args, "web_client", False) and args.scenario):
+            raise _CheckError(
+                "invalid_input",
+                "Use an internal e1cib/ navigation link matching the selected form.",
+            )
         if not args.scenario:
             raise _CheckError("invalid_input", "A configuration form requires a scenario with result assertions.")
     args._extensions = native_extensions.parse_extension_specs(
@@ -453,6 +696,165 @@ def _observed_title(report):
     return ""
 
 
+def _prepare_web_navigation_scenarios(args, scenarios):
+    """Validate and resolve per-scenario form/navigationLink/formTitle for web navigation scenarios."""
+    resolved = []
+    for item in scenarios:
+        name = item["name"]
+        eff_form = item.get("form") or args.form
+        try:
+            validate_form_fqn(eff_form, external_suffix=None)
+        except ValueError as error:
+            raise _CheckError("invalid_input", f"Scenario {name!r}: {error}") from error
+        eff_link = item.get("navigationLink") or args.navigation_link
+        if not eff_link:
+            raise _CheckError(
+                "invalid_input",
+                f"Scenario {name!r} requires navigationLink (either top-level or inside the scenario).",
+            )
+        try:
+            norm_link = _validate_navigation_link(eff_link, eff_form)
+        except _CheckError as error:
+            raise _CheckError("invalid_input", f"Scenario {name!r}: {error}") from error
+        entry = dict(item, form=eff_form, navigationLink=norm_link)
+        if "formTitle" not in entry and args.form_title is not None:
+            entry["formTitle"] = args.form_title
+        resolved.append(entry)
+    return resolved
+
+
+def _capture_web_state(page, args, output, target_title, web_observations, layout_error, target_form,
+                       ok, screenshot_required, deadline, timeline=None):
+    """Read webForm and optionally capture screenshot for the current browser page state."""
+    state = {}
+    if timeline is not None:
+        timeline.enter("formText")
+    try:
+        columns = {item["name"]: item["columns"] for item in web_observations.get("tables", [])}
+        web_form = state["webForm"] = native_web.read_form(
+            page, args._web_filter, target_title,
+            sheets=web_observations.get("spreadsheets", ()), table_columns=columns,
+            panel_messages=web_observations.get("panelMessages", ()),
+            panel_truncated=web_observations.get("panelTruncated", False))
+        if web_observations.get("spreadsheetsTruncated"):
+            web_form["spreadsheetsTruncated"] = True
+        if layout_error:
+            web_form["spreadsheetsError"] = "The test manager could not read spreadsheets or column names."
+        if web_form.get("targetMatched") is False or (not target_title and not ok):
+            web_form["targetMatched"] = False
+            shown_title = web_form.get("title") or ""
+            if not target_title:
+                note = (f"webForm: target form {target_form} did not open; "
+                        f"showing client window {shown_title!r}" if shown_title
+                        else f"webForm: target form {target_form} did not open; showing front client window")
+            else:
+                safe_target = args._web_filter.text(target_title)
+                note = (f"webForm: target form {safe_target!r} not matched in DOM; "
+                        f"showing client window {shown_title!r}" if shown_title
+                        else f"webForm: target form {safe_target!r} not matched in DOM; "
+                             "showing front client window")
+            state.setdefault("warnings", []).append(note)
+    except native_web.WebError as error:
+        state["webFormError"] = str(error)
+    if screenshot_required:
+        if timeline is not None:
+            timeline.enter("screenshot")
+        try:
+            crop_to_form = bool(getattr(args, "crop_to_form", False))
+            web_highlights = getattr(args, "web_highlights", None)
+            if web_highlights is not None or crop_to_form:
+                capture_kwargs = {"title": target_title}
+                if web_highlights is not None:
+                    capture_kwargs["highlights"] = web_highlights
+                if crop_to_form:
+                    capture_kwargs["crop_to_form"] = True
+                capture = native_web.capture(page, output, args._web_filter, deadline, **capture_kwargs)
+            else:
+                capture = native_web.capture(page, output, args._web_filter, deadline)
+            args._web_screenshots.add(capture["screenshot"])
+            capture_warnings = capture.pop("warnings", None)
+            if capture_warnings:
+                state.setdefault("warnings", []).extend(capture_warnings)
+            state.update(capture)
+        except (native_web.WebError, OSError) as error:
+            state["screenshotError"] = str(error)
+            state["screenshotWithheld"] = True
+    return state
+
+
+def _write_done_marker(done_path, payload):
+    tmp = done_path.with_suffix(".done.tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8", newline="")
+    tmp.replace(done_path)
+
+
+def _service_web_checkpoints(checkpoint_dir, page, args, output, scenarios, per_scenario_web,
+                             screenshot_required, deadline):
+    for ready_path in sorted(checkpoint_dir.glob("*.ready")):
+        done_path = ready_path.with_suffix(".done")
+        if done_path.exists():
+            continue
+        payload = json.loads(ready_path.read_text(encoding="utf-8-sig"))
+        stem = ready_path.stem
+        if stem.startswith("capture-"):
+            index = int(stem.split("-", 1)[1])
+            scenario = scenarios[index]
+            want_shot = scenario.get("screenshot", screenshot_required)
+            scenario_out = output / f"scenario-{index + 1}"
+            scenario_out.mkdir(exist_ok=True)
+            web_obs = payload.get("webLayout") if isinstance(payload.get("webLayout"), dict) else {}
+            target_title = payload.get("webFormTitle") or ""
+            target_form = payload.get("form") or scenario.get("form") or args.form
+            ok = payload.get("status") == "scenario_observed"
+            state = _capture_web_state(
+                page, args, scenario_out, target_title, web_obs,
+                bool(payload.get("webLayoutError")), target_form, ok, want_shot, deadline,
+            )
+            per_scenario_web[index] = state
+            try:
+                native_web.unfreeze(page)
+            except Exception as error:  # noqa: BLE001
+                _write_done_marker(done_path, {"ok": False, "error": str(error)})
+                raise native_web.WebError("session_exited", "The browser closed during the form check.") from error
+            _write_done_marker(done_path, {"ok": True})
+        elif stem.startswith("navigate-"):
+            link = payload["navigationLink"]
+            native_web.navigate(page, link, deadline)
+            _write_done_marker(done_path, {"ok": True})
+
+
+def _merge_scenario_web_states(report, per_scenario_web):
+    if not per_scenario_web or not isinstance(report.get("scenarios"), list):
+        return
+    last_web_form = None
+    last_shot_state = None
+    for index, entry in enumerate(report["scenarios"]):
+        state = per_scenario_web.get(index)
+        if not state:
+            continue
+        for key in ("webForm", "webFormError", "screenshot", "screenshotMasked", "screenshotWithheld",
+                    "screenshotError", "screenshotCropped", "screenshotCrop", "highlights"):
+            if key in state:
+                entry[key] = state[key]
+        if state.get("warnings"):
+            entry.setdefault("warnings", []).extend(state["warnings"])
+        if "webForm" in state or "webFormError" in state:
+            last_web_form = state
+        if any(k in state for k in ("screenshot", "screenshotWithheld", "screenshotError")):
+            last_shot_state = state
+    if last_web_form is not None:
+        for key in ("webForm", "webFormError"):
+            if key in last_web_form:
+                report[key] = last_web_form[key]
+        if last_web_form.get("warnings"):
+            report.setdefault("warnings", []).extend(last_web_form["warnings"])
+    if last_shot_state is not None:
+        for key in ("screenshot", "screenshotMasked", "screenshotWithheld", "screenshotError",
+                    "screenshotCropped", "screenshotCrop", "highlights"):
+            if key in last_shot_state:
+                report[key] = last_shot_state[key]
+
+
 def _run_session(args, base, external, output, root, manager_base, manager_env, enterprise,
                  xvfb, deadline, steps, launch_external=None, scenarios=None):
     report = {"ok": False, "stage": "client_startup"}
@@ -472,6 +874,9 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
     web_title = ""
     layout_error = False
     screenshot_required = True
+    web_nav_scenarios = bool(getattr(args, "_web_filter", None) is not None and external is None and scenarios is not None)
+    checkpoint_dir = None
+    per_scenario_web = {}
     pause = time.sleep
     with contextlib.ExitStack() as stack:
         try:
@@ -480,8 +885,9 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
                 report["interfaceRequested"] = interface
             if getattr(args, "_web_filter", None):
                 report.update(stage="web_publication", clientType="web")
+                initial_link = scenarios[0]["navigationLink"] if web_nav_scenarios else args.navigation_link
                 client, page, client_id, answered = native_web.start(
-                    stack, args._web_paths, Path(enterprise[0]).parent, args.navigation_link,
+                    stack, args._web_paths, Path(enterprise[0]).parent, initial_link,
                     launch_external or external, args.user,
                     args._web_language, deadline, _spawn, _free_port, _owns_listener, interface=interface)
                 if answered:
@@ -520,9 +926,14 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
             if steps is not None:
                 payload["steps"] = steps
             if scenarios is not None:
-                # The launcher behind the form opens it again before each next scenario.
-                payload.update(scenarios=scenarios, launcherForm=getattr(args, "_launcher_form", ""),
-                               reopenButton=native_report.REOPEN_BUTTON)
+                if web_nav_scenarios:
+                    checkpoint_dir = root / "checkpoints"
+                    checkpoint_dir.mkdir(exist_ok=True)
+                    payload.update(scenarios=scenarios, checkpointDir=str(checkpoint_dir))
+                else:
+                    # The launcher behind the form opens it again before each next scenario.
+                    payload.update(scenarios=scenarios, launcherForm=getattr(args, "_launcher_form", ""),
+                                   reopenButton=native_report.REOPEN_BUTTON)
             request.write_text(json.dumps(payload), encoding="utf-8", newline="")
             manager_args = [*enterprise, "/F" + str(manager_base), "/TestManager",
                             "/C" + str(request), "/Out", str(manager_log)]
@@ -535,9 +946,15 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
                 manager = _spawn(manager_stack, manager_args, manager_env, manager_process_log)
                 report["connectAttempts"] += 1
                 while not result.is_file():
+                    if checkpoint_dir is not None:
+                        _service_web_checkpoints(checkpoint_dir, page, args, output, scenarios,
+                                                 per_scenario_web, screenshot_required, deadline)
                     if client.poll() is not None or manager.poll() is not None:
                         raise _CheckError("session_exited", "A native session exited before reporting a result.")
                     pause(min(0.15, _seconds_left(deadline)))
+                if checkpoint_dir is not None:
+                    _service_web_checkpoints(checkpoint_dir, page, args, output, scenarios,
+                                             per_scenario_web, screenshot_required, deadline)
                 if result.stat().st_size > 16_777_216:
                     raise _CheckError("driver_failed", "The test manager result exceeds 16 MiB.")
                 data = json.loads(result.read_text(encoding="utf-8-sig"))
@@ -593,6 +1010,7 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
                     # The form was not reached: no scenario ran, and the status of the run says why.
                     report["scenarios"] = native_scenario.scenario_results(
                         scenarios, [], stopped=f"The form was not reached: {data['status']}.")
+                _merge_scenario_web_states(report, per_scenario_web)
             elif steps is not None:
                 if data["status"] == "scenario_observed":
                     report.update(native_scenario.evaluate(steps, data.get("observations")))
@@ -616,71 +1034,33 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
                             with contextlib.suppress(native_scenario.DriverResultError):
                                 report["scenarios"] = native_scenario.scenario_results(
                                     scenarios, last.get("scenarios") or [], stopped=report["error"])
+                                _merge_scenario_web_states(report, per_scenario_web)
                             last = _interaction(last)
                     report["lastInteraction"] = last
         finally:
-            if client is not None and page is not None:
-                timeline.enter("formText")
-                try:
-                    # The form the test manager found, by its window title; the window in front without it.
-                    columns = {item["name"]: item["columns"] for item in web_observations.get("tables", [])}
-                    target_title = web_title or _observed_title(report)
-                    web_form = report["webForm"] = native_web.read_form(
-                        page, args._web_filter, target_title,
-                        sheets=web_observations.get("spreadsheets", ()), table_columns=columns,
-                        panel_messages=web_observations.get("panelMessages", ()),
-                        panel_truncated=web_observations.get("panelTruncated", False))
-                    if web_observations.get("spreadsheetsTruncated"):
-                        web_form["spreadsheetsTruncated"] = True
-                    if layout_error:
-                        web_form["spreadsheetsError"] = "The test manager could not read spreadsheets or column names."
-                    if web_form.get("targetMatched") is False or (not target_title and not report.get("ok")):
-                        web_form["targetMatched"] = False
-                        shown_title = web_form.get("title") or ""
-                        if not target_title:
-                            note = (f"webForm: target form {args.form} did not open; "
-                                    f"showing client window {shown_title!r}" if shown_title
-                                    else f"webForm: target form {args.form} did not open; showing front client window")
-                        else:
-                            safe_target = args._web_filter.text(target_title)
-                            note = (f"webForm: target form {safe_target!r} not matched in DOM; "
-                                    f"showing client window {shown_title!r}" if shown_title
-                                    else f"webForm: target form {safe_target!r} not matched in DOM; "
-                                         "showing front client window")
-                        report.setdefault("warnings", []).append(note)
-                except native_web.WebError as error:
-                    report["webFormError"] = str(error)
-            if client is not None and screenshot_required:
+            captured_all = web_nav_scenarios and len(per_scenario_web) == len(scenarios)
+            if client is not None and page is not None and not captured_all:
+                target_title = web_title or _observed_title(report)
+                state = _capture_web_state(
+                    page, args, output, target_title, web_observations, layout_error,
+                    args.form, report.get("ok"), screenshot_required, deadline, timeline=timeline,
+                )
+                warnings = state.pop("warnings", None)
+                if warnings:
+                    report.setdefault("warnings", []).extend(warnings)
+                report.update(state)
+            elif client is not None and page is None and screenshot_required:
                 timeline.enter("screenshot")
                 try:
                     crop_to_form = bool(getattr(args, "crop_to_form", False))
-                    if page is None:
-                        capture = (_capture(stack, client_env, root, output, True) if crop_to_form
-                                   else _capture(stack, client_env, root, output))
-                        capture_warnings = capture.pop("warnings", None)
-                        if capture_warnings:
-                            report.setdefault("warnings", []).extend(capture_warnings)
-                        report.update(capture)
-                    else:
-                        web_highlights = getattr(args, "web_highlights", None)
-                        if web_highlights is not None or crop_to_form:
-                            capture_kwargs = {"title": web_title or _observed_title(report)}
-                            if web_highlights is not None:
-                                capture_kwargs["highlights"] = web_highlights
-                            if crop_to_form:
-                                capture_kwargs["crop_to_form"] = True
-                            capture = native_web.capture(page, output, args._web_filter, deadline, **capture_kwargs)
-                        else:
-                            capture = native_web.capture(page, output, args._web_filter, deadline)
-                        args._web_screenshots.add(capture["screenshot"])
-                        capture_warnings = capture.pop("warnings", None)
-                        if capture_warnings:
-                            report.setdefault("warnings", []).extend(capture_warnings)
-                        report.update(capture)
-                except (native_web.WebError, OSError) as error:
+                    capture = (_capture(stack, client_env, root, output, True) if crop_to_form
+                               else _capture(stack, client_env, root, output))
+                    capture_warnings = capture.pop("warnings", None)
+                    if capture_warnings:
+                        report.setdefault("warnings", []).extend(capture_warnings)
+                    report.update(capture)
+                except OSError as error:
                     report["screenshotError"] = str(error)
-                    if page is not None:
-                        report["screenshotWithheld"] = True
             timeline.enter("cleanup")
             for key, process in (("clientExitCode", client), ("managerExitCode", manager)):
                 if process is not None and process.poll() is not None:
@@ -698,7 +1078,11 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
                 cause = _startup_cause(root / "client-display/xvfb.log", client_process_log)
                 if cause:
                     report["error"] = f"{report.get('error', '').rstrip('.')}: {cause}"
-            if report["ok"] and screenshot_required and "screenshot" not in report:
+            need_any_screenshot = (
+                any(s.get("screenshot", screenshot_required) for s in scenarios)
+                if web_nav_scenarios else screenshot_required
+            )
+            if report["ok"] and need_any_screenshot and "screenshot" not in report:
                 report.update(ok=False, status="screenshot_failed")
     total, stages = timeline.close()
     timings = {"seconds": total, **stages}
@@ -1263,9 +1647,29 @@ def run(args):
             # Without EDT_BRIDGE_PII the filter is off: the form text and the screenshot carry the values as is.
             args._web_filter = flt
         args._scenario = native_scenario.load(args.scenario) if args.scenario else None
-        if args._scenario and "scenarios" in args._scenario and not external:
-            raise _CheckError("invalid_input", "Named scenarios need an .epf or .erf: the form is opened again "
-                                               "between them by a launcher data processor.")
+        if args._scenario and "scenarios" in args._scenario:
+            if external:
+                for item in args._scenario["scenarios"]:
+                    for forbidden in ("navigationLink", "form", "formTitle"):
+                        if forbidden in item:
+                            raise _CheckError(
+                                "invalid_input",
+                                f"Scenario {item['name']!r}: {forbidden} is only supported with webClient and navigationLink.",
+                            )
+            elif not getattr(args, "web_client", False):
+                raise _CheckError(
+                    "invalid_input",
+                    "Named scenarios without an .epf or .erf require --web-client (webClient=true) with navigationLink.",
+                )
+            else:
+                args._scenario = dict(
+                    args._scenario,
+                    scenarios=_prepare_web_navigation_scenarios(args, args._scenario["scenarios"]),
+                )
+                if args.navigation_link is None:
+                    args.navigation_link = args._scenario["scenarios"][0]["navigationLink"]
+        elif not external and args.navigation_link is None:
+            raise _CheckError("invalid_input", "Use an internal e1cib/ navigation link matching the selected form.")
         try:
             # A run often names a directory per check inside a folder nobody has made yet.
             destination.parent.mkdir(parents=True, exist_ok=True)

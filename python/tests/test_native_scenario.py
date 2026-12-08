@@ -138,30 +138,124 @@ def test_cli_accepts_erf_scenario_and_keeps_legacy_epf():
     assert native_form._form_key(args.form) == ("ExternalReport", "report", "main")
 
 
-@pytest.mark.parametrize("link", [
-    "e1c://server/production#e1cib/data/Document.Order?ref=" + "a" * 32,
-    "e1cib/data/Document.Other?ref=" + "a" * 32,
-    "e1cib/data/Document.Bad-Name?ref=" + "a" * 32,
-    "e1cib/data/Document.Order?ref=" + "a" * 32 + "&other=1",
-    "e1cib/command/Document.Order.Write",
+@pytest.mark.parametrize("link, form", [
+    ("e1c://server/production#e1cib/data/Document.Order?ref=" + "a" * 32, "Document.Order.Form.Main"),
+    ("http://127.0.0.1/e1cib/list/Catalog.Items", "Catalog.Items.Form.ListForm"),
+    ("e1ccs/data/conv?id=123", "CommonForm.Settings"),
+    ("e1cib/tempstorage/abc123", "CommonForm.Settings"),
+    ("e1cib/data/Document.Other?ref=" + "a" * 32, "Document.Order.Form.Main"),
+    ("e1cib/data/Document.Bad-Name?ref=" + "a" * 32, "Document.Order.Form.Main"),
+    ("e1cib/data/Document.Order?ref=" + "a" * 32 + "&other=1", "Document.Order.Form.Main"),
+    ("e1cib/data/InformationRegister.Prices", "InformationRegister.Prices.Form.RecordForm"),
+    ("e1cib/data/InformationRegister.Prices?bad-key=1", "InformationRegister.Prices.Form.RecordForm"),
+    ("e1cib/data/InformationRegister.Other?Period=20260101", "InformationRegister.Prices.Form.RecordForm"),
+    ("e1cib/list/Catalog.Other", "Catalog.Items.Form.ListForm"),
+    ("e1cib/list/Catalog.Items?other=1", "Catalog.Items.Form.ListForm"),
+    ("e1cib/app/DataProcessor.Other", "DataProcessor.Tool.Form.Main"),
+    ("e1cib/app/CommonForm.Other", "CommonForm.Settings"),
+    ("e1cib/app/DataProcessor.Tool?vrn=Default", "DataProcessor.Tool.Form.Main"),
+    ("e1cib/app/Catalog.Items", "Catalog.Items.Form.ItemForm"),
+    ("e1cib/command/Document.Order.Write", "Document.Order.Form.Main"),
+    ("e1cib/command/Catalog.Other.Create", "Catalog.Items.Form.ItemForm"),
+    ("e1cib/command/Catalog.Other.StandardCommand.Create", "Catalog.Items.Form.ItemForm"),
+    ("e1cib/command/CommonCommand.Find?other=1", "CommonForm.Settings"),
+    ("e1cib/command/CommonCommand.Find", "ExternalDataProcessor.Check.Form.Main"),
+    ("e1cib/navigationpoint/../admin", "CommonForm.Settings"),
+    ("e1cib/navigationpoint/Sales?x=1", "CommonForm.Settings"),
+    ("e1cib/navigationpoint/Sales", "ExternalReport.Sales.Form"),
 ])
-def test_configuration_link_cannot_change_base_or_metadata_object(link):
+def test_configuration_link_cannot_change_base_or_metadata_object(link, form):
     with pytest.raises(native_form._CheckError):
-        native_form._validate_navigation_link(link, "Document.Order.Form.Main")
+        native_form._validate_navigation_link(link, form)
 
 
-def test_configuration_link_is_normalized_to_the_matching_local_object():
-    link = "e1cib/data/Документ.Заказ?ref=" + "a" * 32
-    assert native_form._validate_navigation_link(link, "Document.Заказ.Form.Main") == link
-    dashed = "e1cib/data/Справочник.Номенклатура?ref=00000000-0000-0000-0000-000000000000"
-    assert (native_form._validate_navigation_link(dashed, "Catalog.Номенклатура.Form.ItemForm")
-            == "e1cib/data/Справочник.Номенклатура?ref=" + "0" * 32)
-    list_link = "e1cib/list/Справочник.Номенклатура"
-    assert native_form._validate_navigation_link(list_link, "Catalog.Номенклатура.Form.ListForm") == list_link
+@pytest.mark.parametrize("link, form, expected", [
+    # e1cib/data: reference objects (RU/EN + hyphenated UUID normalization)
+    ("e1cib/data/Документ.Заказ?ref=" + "a" * 32, "Document.Заказ.Form.Main", "e1cib/data/Документ.Заказ?ref=" + "a" * 32),
+    ("e1cib/data/Справочник.Номенклатура?ref=00000000-0000-0000-0000-000000000000",
+     "Catalog.Номенклатура.Form.ItemForm", "e1cib/data/Справочник.Номенклатура?ref=" + "0" * 32),
+    ("e1cib/data/ChartOfCharacteristicTypes.Properties?ref=" + "b" * 32,
+     "ПланВидовХарактеристик.Properties.Форма.ФормаЭлемента",
+     "e1cib/data/ChartOfCharacteristicTypes.Properties?ref=" + "b" * 32),
+    ("e1cib/data/ПланСчетов.Хозрасчетный?ref=11111111-2222-3333-4444-555555555555",
+     "ChartOfAccounts.Хозрасчетный.ObjectForm",
+     "e1cib/data/ПланСчетов.Хозрасчетный?ref=11111111222233334444555555555555"),
+    ("e1cib/data/ChartOfCalculationTypes.Accruals?ref=" + "c" * 32,
+     "ПланВидовРасчета.Accruals.Форма.ФормаЭлемента",
+     "e1cib/data/ChartOfCalculationTypes.Accruals?ref=" + "c" * 32),
+    ("e1cib/data/ПланОбмена.Обмен?ref=" + "d" * 32, "ExchangePlan.Обмен.Form.NodeForm",
+     "e1cib/data/ПланОбмена.Обмен?ref=" + "d" * 32),
+    ("e1cib/data/БизнесПроцесс.Согласование?ref=" + "e" * 32, "BusinessProcess.Согласование.Form.Main",
+     "e1cib/data/БизнесПроцесс.Согласование?ref=" + "e" * 32),
+    ("e1cib/data/Задача.ЗадачаИсполнителя?ref=" + "f" * 32, "Task.ЗадачаИсполнителя.Form.Main",
+     "e1cib/data/Задача.ЗадачаИсполнителя?ref=" + "f" * 32),
+    # e1cib/data: register records with key=value query pairs
+    ("e1cib/data/InformationRegister.Prices?Period=20260101000000&Item=11111111-2222-3333-4444-555555555555",
+     "РегистрСведений.Prices.ФормаЗаписи",
+     "e1cib/data/InformationRegister.Prices?Period=20260101000000&Item=11111111222233334444555555555555"),
+    ("e1cib/data/РегистрНакопления.Остатки?Recorder=abc", "AccumulationRegister.Остатки.Form.RecordForm",
+     "e1cib/data/РегистрНакопления.Остатки?Recorder=abc"),
+    ("e1cib/data/РегистрБухгалтерии.Хозрасчетный?Recorder=abc", "AccountingRegister.Хозрасчетный.Form.RecordForm",
+     "e1cib/data/РегистрБухгалтерии.Хозрасчетный?Recorder=abc"),
+    ("e1cib/data/РегистрРасчета.Начисления?Recorder=abc", "CalculationRegister.Начисления.Form.RecordForm",
+     "e1cib/data/РегистрРасчета.Начисления?Recorder=abc"),
+    # e1cib/list: all supported metadata kinds (RU/EN)
+    ("e1cib/list/Справочник.Номенклатура", "Catalog.Номенклатура.Form.ListForm", "e1cib/list/Справочник.Номенклатура"),
+    ("e1cib/list/Document.Order?stngs=key1", "Документ.Order.ФормаСписка", "e1cib/list/Document.Order?stngs=key1"),
+    ("e1cib/list/ЖурналДокументов.ВсеДокументы", "DocumentJournal.ВсеДокументы.ListForm",
+     "e1cib/list/ЖурналДокументов.ВсеДокументы"),
+    ("e1cib/list/ПланВидовХарактеристик.Свойства", "ChartOfCharacteristicTypes.Свойства.Form.ListForm",
+     "e1cib/list/ПланВидовХарактеристик.Свойства"),
+    ("e1cib/list/ПланСчетов.Основной", "ChartOfAccounts.Основной.Form.ListForm", "e1cib/list/ПланСчетов.Основной"),
+    ("e1cib/list/ПланВидовРасчета.Виды", "ChartOfCalculationTypes.Виды.Form.ListForm",
+     "e1cib/list/ПланВидовРасчета.Виды"),
+    ("e1cib/list/ПланОбмена.Узлы", "ExchangePlan.Узлы.Form.ListForm", "e1cib/list/ПланОбмена.Узлы"),
+    ("e1cib/list/БизнесПроцесс.Поток", "BusinessProcess.Поток.Form.ListForm", "e1cib/list/БизнесПроцесс.Поток"),
+    ("e1cib/list/Задача.Задачи", "Task.Задачи.Form.ListForm", "e1cib/list/Задача.Задачи"),
+    ("e1cib/list/РегистрСведений.Цены", "InformationRegister.Цены.Form.ListForm", "e1cib/list/РегистрСведений.Цены"),
+    ("e1cib/list/РегистрНакопления.Остатки", "AccumulationRegister.Остатки.Form.ListForm",
+     "e1cib/list/РегистрНакопления.Остатки"),
+    ("e1cib/list/РегистрБухгалтерии.Движения", "AccountingRegister.Движения.Form.ListForm",
+     "e1cib/list/РегистрБухгалтерии.Движения"),
+    ("e1cib/list/РегистрРасчета.Начисления", "CalculationRegister.Начисления.Form.ListForm",
+     "e1cib/list/РегистрРасчета.Начисления"),
+    # e1cib/app: DataProcessor, Report, CommonForm, Constant (RU/EN)
+    ("e1cib/app/Обработка.Загрузка", "DataProcessor.Загрузка.Form.Форма", "e1cib/app/Обработка.Загрузка"),
+    ("e1cib/app/DataProcessor.Loader", "Обработка.Loader.Форма", "e1cib/app/DataProcessor.Loader"),
+    ("e1cib/app/Отчет.Продажи", "Report.Продажи.Form", "e1cib/app/Отчет.Продажи"),
+    ("e1cib/app/Report.Sales?vrn=Default&stngs=s1", "Отчет.Sales.Форма.ФормаОтчета",
+     "e1cib/app/Report.Sales?vrn=Default&stngs=s1"),
+    ("e1cib/app/ОбщаяФорма.Настройки", "CommonForm.Настройки", "e1cib/app/ОбщаяФорма.Настройки"),
+    ("e1cib/app/CommonForm.Settings", "ОбщаяФорма.Settings", "e1cib/app/CommonForm.Settings"),
+    ("e1cib/app/Константа.Организация", "Constant.Организация.Form", "e1cib/app/Константа.Организация"),
+    ("e1cib/app/Constant.MainOrg", "Константа.MainOrg.Форма.ФормаКонстанты", "e1cib/app/Constant.MainOrg"),
+    # e1cib/command and e1cib/navigationpoint
+    ("e1cib/command/CommonCommand.FindObjects", "CommonForm.Search", "e1cib/command/CommonCommand.FindObjects"),
+    ("e1cib/command/ОбщаяКоманда.Печать?cmdprm=a,b", "DataProcessor.Printer.Form.Main",
+     "e1cib/command/ОбщаяКоманда.Печать?cmdprm=a,b"),
+    ("e1cib/command/Справочник.Товары.Команда.Печать", "DataProcessor.Labels.Form.Main",
+     "e1cib/command/Справочник.Товары.Команда.Печать"),
+    ("e1cib/command/Catalog.Goods.Command.Print", "Catalog.Goods.Form.ItemForm",
+     "e1cib/command/Catalog.Goods.Command.Print"),
+    ("e1cib/command/Справочник.Товары.Создать", "Catalog.Товары.Form.ItemForm",
+     "e1cib/command/Справочник.Товары.Создать"),
+    ("e1cib/command/Catalog.Goods.StandardCommand.OpenList", "Catalog.Goods.Form.ListForm",
+     "e1cib/command/Catalog.Goods.StandardCommand.OpenList"),
+    ("e1cib/navigationpoint/Sales", "Catalog.Orders.Form.ListForm", "e1cib/navigationpoint/Sales"),
+    ("e1cib/navigationpoint/startpage", "CommonForm.Home", "e1cib/navigationpoint/startpage"),
+    ("e1cib/navigationpoint/Продажи/Справочник.Товары.ОткрытьСписок", "Catalog.Товары.Form.ListForm",
+     "e1cib/navigationpoint/Продажи/Справочник.Товары.ОткрытьСписок"),
+])
+def test_configuration_link_is_normalized_to_the_matching_local_object(link, form, expected):
+    assert native_form._validate_navigation_link(link, form) == expected
+
+
+def test_configuration_link_refusal_includes_all_zero_and_list_hints():
     with pytest.raises(native_form._CheckError) as exc:
         native_form._validate_navigation_link("e1cib/data/Справочник.Номенклатура", "Catalog.Номенклатура.Form.ItemForm")
     assert "00000000000000000000000000000000" in str(exc.value)
     assert "e1cib/list/" in str(exc.value)
+    assert "e1cib/app/" in str(exc.value)
 
 
 def test_deeply_nested_scenario_is_an_input_error(tmp_path):
@@ -416,7 +510,9 @@ def test_named_scenarios_are_validated_one_by_one():
     (_named("A", "A"), "unique: 'A' repeats"),
     (_named(" "), "needs a name"),
     ({"version": 1, "scenarios": []}, "between 1 and 20"),
-    ({"version": 1, "scenarios": [{"name": "A", "steps": [_READ_FORM], "extra": 1}]}, "exactly name and steps"),
+    ({"version": 1, "scenarios": [{"name": "A", "steps": [_READ_FORM], "extra": 1}]}, "unexpected extra"),
+    ({"version": 1, "scenarios": [{"name": "A", "steps": [_READ_FORM], "screenshot": "yes"}]}, "screenshot must be a boolean"),
+    ({"version": 1, "scenarios": [{"name": "A", "steps": [_READ_FORM], "navigationLink": ""}]}, "navigationLink must be"),
     ({"version": 1, "scenarios": [{"name": "A", "steps": [_READ_FORM]}], "steps": [_READ_FORM]}, "not both"),
     ({"version": 1, "scenarios": [{"name": "A", "steps": [_READ_FORM]}], "reopen": [_READ_FORM]}, "not both"),
     (_named(*[f"S{index}" for index in range(21)]), "between 1 and 20"),
@@ -424,6 +520,19 @@ def test_named_scenarios_are_validated_one_by_one():
 def test_bad_named_scenarios_are_refused_with_the_reason(value, words):
     with pytest.raises(native_scenario.ScenarioError, match=words):
         native_scenario.validate(value)
+
+
+def test_named_scenarios_accept_optional_navigation_overrides_and_preserve_messages():
+    value = {"version": 1, "scenarios": [
+        {"name": "First", "navigationLink": "e1cib/app/CommonForm.Settings",
+         "form": "CommonForm.Settings", "formTitle": "Settings*", "screenshot": False,
+         "steps": [dict(_READ_FORM)]},
+    ]}
+    assert native_scenario.validate(value) is value
+    parts = [{"name": "First", "status": "scenario_observed", "finished": True,
+              "messages": ["Saved"], "observations": [{"action": "read_form", "actual": _EMPTY_FORM}]}]
+    results = native_scenario.scenario_results(value["scenarios"], parts)
+    assert results[0]["messages"] == ["Saved"]
 
 
 def test_each_named_scenario_gets_its_own_result_and_a_failure_hides_none():

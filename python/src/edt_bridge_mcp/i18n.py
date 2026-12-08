@@ -64,16 +64,16 @@ MESSAGES = {
         "en": "external report file to check",
     },
     "test-form.navigation-link": {
-        "ru": "внутренняя ссылка e1cib/data на документ или элемент справочника в тестовой базе",
-        "en": "internal e1cib/data link to a document or catalog item in the test infobase",
+        "ru": "внутренняя навигационная ссылка e1cib/ (e1cib/data/, e1cib/list/, e1cib/app/, e1cib/command/, e1cib/navigationpoint/) в тестовой базе",
+        "en": "internal e1cib/ navigation link (e1cib/data/, e1cib/list/, e1cib/app/, e1cib/command/, e1cib/navigationpoint/) in the test infobase",
     },
     "test-form.scenario": {
         "ru": "файл JSON со сценарием ввода, команд и проверок наблюдаемого результата",
         "en": "JSON scenario containing inputs, commands and assertions of observed results",
     },
     "test-form.form": {
-        "ru": "полное имя управляемой формы, например ExternalReport.Sales.Form для штатной формы СКД",
-        "en": "fully qualified managed form name, for example ExternalReport.Sales.Form for a standard DCS form",
+        "ru": "полное имя управляемой формы (FQN), например Catalog.Items.Form.ItemForm, DataProcessor.Tool.Form.Form, CommonForm.Settings или ExternalReport.Sales.Form",
+        "en": "fully qualified managed form name (FQN), e.g. Catalog.Items.Form.ItemForm, DataProcessor.Tool.Form.Form, CommonForm.Settings or ExternalReport.Sales.Form",
     },
     "test-form.form-title": {
         "ru": "заголовок окна формы в клиенте; * и ? – знаки подстановки. Окно формы объекта дописывает к "

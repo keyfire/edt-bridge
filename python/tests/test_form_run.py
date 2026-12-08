@@ -432,7 +432,7 @@ def test_fast_copyfile_uses_ficlone_on_linux_and_falls_back_on_oserror(monkeypat
     assert dst_win.read_bytes() == b"infobase-bytes"
 
 
-def test_web_client_accepts_named_scenarios_for_external_object_and_rejects_navigation_link(setup, tmp_path):
+def test_web_client_accepts_named_scenarios_for_external_and_navigation_link(setup, tmp_path):
     infobase, epf, environ = setup
     erf = tmp_path / "Report.erf"
     erf.write_bytes(b"erf")
@@ -457,18 +457,181 @@ def test_web_client_accepts_named_scenarios_for_external_object_and_rejects_navi
         assert args.test_infobase == infobase
         assert written == {"version": 1, "scenarios": scenarios}
 
-    # navigationLink still requires steps, not scenarios.
+    # navigationLink + webClient + scenarios works in a single run (shared and/or per-scenario overrides).
+    nav_seen = []
+    dashed_ref = "00000000-0000-0000-0000-000000000000"
+    nav_scenarios = [
+        {"name": "Default card", "steps": [{"action": "read_form"}]},
+        {"name": "Other form", "navigationLink": "e1cib/app/DataProcessor.Helper",
+         "form": "DataProcessor.Helper.Form.Main", "screenshot": False,
+         "steps": [{"action": "read_form"}]},
+    ]
+    nav_report = form_run.run_tool(
+        {"navigationLink": f"e1cib/data/Catalog.People?ref={dashed_ref}",
+         "form": "Catalog.People.Form.ItemForm", "webClient": True, "scenarios": nav_scenarios},
+        runner=lambda args: (nav_seen.append((args, json.loads(Path(args.scenario).read_text(encoding="utf-8"))))
+                             or {"ok": True, "status": "scenario_completed", "scenarios": [],
+                                 "summary": {"passed": 2, "failed": []}}),
+        environ=environ,
+    )
+    assert nav_report["ok"] is True
+    nav_args, nav_written = nav_seen[0]
+    assert nav_args.scope == "application"
+    assert nav_args.navigation_link == "e1cib/data/Catalog.People?ref=" + "0" * 32
+    assert nav_written["scenarios"][0]["navigationLink"] == "e1cib/data/Catalog.People?ref=" + "0" * 32
+    assert nav_written["scenarios"][0]["form"] == "Catalog.People.Form.ItemForm"
+    assert nav_written["scenarios"][1]["navigationLink"] == "e1cib/app/DataProcessor.Helper"
+    assert nav_written["scenarios"][1]["form"] == "DataProcessor.Helper.Form.Main"
+    assert nav_written["scenarios"][1]["screenshot"] is False
+
+    # Per-scenario navigationLink without top-level navigationLink is also accepted.
+    per_only_seen = []
+    per_only = form_run.run_tool(
+        {"form": "CommonForm.Settings", "webClient": True, "scenarios": [
+            {"name": "Settings", "navigationLink": "e1cib/app/CommonForm.Settings",
+             "steps": [{"action": "read_form"}]},
+            {"name": "List", "navigationLink": "e1cib/list/Catalog.Items",
+             "form": "Catalog.Items.Form.ListForm", "steps": [{"action": "read_form"}]},
+        ]},
+        runner=lambda args: (per_only_seen.append(args) or {"ok": True, "status": "scenario_completed",
+                                                            "scenarios": [], "summary": {"passed": 2, "failed": []}}),
+        environ=environ,
+    )
+    assert per_only["ok"] is True
+    assert per_only_seen[0].navigation_link == "e1cib/app/CommonForm.Settings"
+
+    # navigationLink + scenarios without webClient=true is refused before copying.
     refused = form_run.run_tool(
         {"navigationLink": "e1cib/data/Catalog.People?ref=" + "a" * 32,
-         "form": "Catalog.People.Form.ItemForm", "webClient": True, "scenarios": scenarios},
-        runner=lambda args: pytest.fail("navigationLink + scenarios must be refused"),
+         "form": "Catalog.People.Form.ItemForm", "scenarios": scenarios},
+        runner=lambda args: pytest.fail("navigationLink + scenarios without webClient must be refused"),
         environ=environ,
     )
     assert refused["status"] == "invalid_input"
-    assert "navigationLink" in refused["error"]
+    assert "webClient" in refused["error"] and "form" in refused["error"]
 
-    # Schema reflects webClient + scenarios support for path while keeping navigationLink restricted to steps.
-    path_branch, nav_branch = form_run.DESCRIPTOR["inputSchema"]["oneOf"]
+    # Schema reflects webClient + scenarios for both path and navigationLink.
+    path_branch, nav_steps_branch, nav_scenarios_branch = form_run.DESCRIPTOR["inputSchema"]["oneOf"]
     assert path_branch == {"required": ["path"], "not": {"required": ["navigationLink"]}}
-    assert "steps" in nav_branch["required"]
+    assert "steps" in nav_steps_branch["required"]
+    assert nav_scenarios_branch["required"] == ["webClient", "scenarios"]
     assert "scenarios" in form_run.DESCRIPTOR["inputSchema"]["properties"]["webClient"]["description"]
+
+
+@pytest.mark.parametrize("bad_form, use_path, expected_hint", [
+    (None, False, "Catalog.<Name>.Form.<FormName>"),
+    ("", False, "Catalog.<Name>.Form.<FormName>"),
+    ("   ", False, "Catalog.<Name>.Form.<FormName>"),
+    (123, False, "Catalog.<Name>.Form.<FormName>"),
+    ("Catalog.Items", False, "Catalog.<Name>.Form.<FormName>"),
+    ("ExternalDataProcessor.Check.Form.Form", False, "cannot be opened with navigationLink"),
+    (None, True, "ExternalDataProcessor.<Name>.Form.<FormName>"),
+    ("", True, "ExternalDataProcessor.<Name>.Form.<FormName>"),
+    ("BadForm", True, "ExternalDataProcessor.<Name>.Form.<FormName>"),
+    ("ExternalReport.Check.Form", True, "does not match .epf"),
+])
+def test_form_fqn_is_validated_before_infobase_copy(setup, monkeypatch, bad_form, use_path, expected_hint):
+    _, artifact, environ = setup
+    copies = []
+    monkeypatch.setattr(form_run, "fast_copyfile", lambda *args: copies.append(args))
+    arguments = (
+        {"path": str(artifact), "button": "Run"}
+        if use_path
+        else {"webClient": True, "navigationLink": "e1cib/list/Catalog.Items",
+              "steps": [{"action": "read_form"}]}
+    )
+    if bad_form is not None:
+        arguments["form"] = bad_form
+    report = form_run.run_tool(
+        arguments,
+        runner=lambda args: pytest.fail("runner must not start for invalid form FQN"),
+        environ=environ,
+    )
+    assert report["ok"] is False
+    assert report["status"] == "invalid_input"
+    assert expected_hint in report["error"]
+    assert copies == []
+
+
+def test_descriptor_mentions_form_fqn_for_extensions_and_navigation_link():
+    props = form_run.DESCRIPTOR["inputSchema"]["properties"]
+    assert "form" in props["extensions"]["description"]
+    assert "Catalog.<Name>.Form.<FormName>" in props["extensions"]["description"]
+    assert "form" in props["navigationLink"]["description"]
+    assert "Catalog.<Name>.Form.<FormName>" in props["navigationLink"]["description"]
+    assert "e1cib/app/" in props["navigationLink"]["description"]
+    assert "e1cib/command/" in props["navigationLink"]["description"]
+    assert "ExternalDataProcessor.<Name>.Form.<FormName>" in props["form"]["description"]
+    assert "CommonForm.<FormName>" in props["form"]["description"]
+    assert set(props["scenarios"]["items"]["properties"]) >= {
+        "name", "steps", "navigationLink", "form", "formTitle", "screenshot",
+    }
+
+
+def test_mcp_navigation_scenarios_attach_per_scenario_screenshots_and_enforce_pii(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "1Cv8.1CD").write_bytes(b"fixture")
+    png_one = b"\x89PNG\r\n\x1a\nfirst"
+    png_two = b"\x89PNG\r\n\x1a\nsecond"
+
+    def run(args):
+        p1 = args.output_dir / "scenarios" / "scenario-1" / "screenshot.png"
+        p2 = args.output_dir / "scenarios" / "scenario-2" / "screenshot.png"
+        p1.parent.mkdir(parents=True)
+        p2.parent.mkdir(parents=True)
+        p1.write_bytes(png_one)
+        p2.write_bytes(png_two)
+        return {
+            "ok": False, "status": "assertion_failed",
+            "screenshot": str(p2), "screenshotMasked": False,
+            "scenarios": [
+                {"name": "One", "ok": True, "status": "scenario_completed", "reads": [], "messages": ["Ok"],
+                 "webForm": {"title": "First", "items": []}, "screenshot": str(p1), "screenshotMasked": False},
+                {"name": "Two", "ok": False, "status": "assertion_failed", "reads": [],
+                 "webForm": {"title": "Second", "items": []}, "screenshot": str(p2), "screenshotMasked": False},
+            ],
+            "summary": {"passed": 1, "failed": ["Two"]},
+        }
+
+    answer = form_run.run_tool(
+        {"webClient": True, "navigationLink": "e1cib/app/CommonForm.Settings",
+         "form": "CommonForm.Settings",
+         "scenarios": [
+             {"name": "One", "steps": [{"action": "read_form"}]},
+             {"name": "Two", "steps": [{"action": "read_form"}]},
+         ]},
+        runner=run, environ={form_run.ENV_INFOBASE: str(source), form_run.ENV_PLATFORM: str(tmp_path)},
+    )
+    assert "screenshot" not in answer["scenarios"][0]
+    assert "screenshot" not in answer["scenarios"][1]
+    assert answer["scenarios"][0]["messages"] == ["Ok"]
+    assert answer["scenarios"][0]["webForm"]["title"] == "First"
+    assert answer["scenarios"][1]["webForm"]["title"] == "Second"
+    assert "screenshotData" in answer["scenarios"][0] and "screenshotData" in answer["scenarios"][1]
+
+    sent = []
+    stdio = server.StdioServer(server.Backend())
+    stdio._result = lambda req_id, payload: sent.append((req_id, payload))
+    stdio._json_result(1, answer)
+    content = sent[0][1]["content"]
+    assert len(content) == 3  # JSON text + 2 per-scenario images (no duplicate top image)
+    assert "screenshotData" not in content[0]["text"]
+    import base64
+    assert base64.b64decode(content[1]["data"]) == png_one
+    assert base64.b64decode(content[2]["data"]) == png_two
+
+    # Fail-closed when PII is active and per-scenario screenshot is unmasked.
+    pii_answer = form_run.run_tool(
+        {"webClient": True, "navigationLink": "e1cib/app/CommonForm.Settings",
+         "form": "CommonForm.Settings",
+         "scenarios": [
+             {"name": "One", "steps": [{"action": "read_form"}]},
+             {"name": "Two", "steps": [{"action": "read_form"}]},
+         ]},
+        runner=run,
+        environ={form_run.ENV_INFOBASE: str(source), form_run.ENV_PLATFORM: str(tmp_path),
+                 "EDT_BRIDGE_PII": "redact"},
+    )
+    assert "screenshotData" not in pii_answer
+    assert all("screenshotData" not in item for item in pii_answer["scenarios"])

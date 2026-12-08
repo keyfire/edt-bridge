@@ -32,6 +32,13 @@ def test_web_address_preserves_internal_link_as_fragment():
     assert unquote(parsed.fragment) == link
 
 
+def test_web_address_keeps_ampersand_in_navigation_link_query():
+    link = "e1cib/data/InformationRegister.Prices?Period=20260101000000&Item=" + "a" * 32
+    url = native_web.client_url(8080, "EdtClient23", link, "ru", None)
+    assert url.endswith("#" + link)
+    assert "%26" not in url.split("#", 1)[1]
+
+
 def test_masks_sensitive_names_and_values_and_unknown_input():
     rows = [
         ["form0_ФИО_i0", "Тестовый Пример", True],

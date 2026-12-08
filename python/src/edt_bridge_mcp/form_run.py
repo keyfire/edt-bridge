@@ -63,12 +63,18 @@ DESCRIPTOR = {
         "masking and recalculating highlights bounds relative to the cropped image (default false). "
         "highlights draws non-shifting rectangular frames around named "
         "items on the web client screenshot and returns matched bounds and missing items. In that mode use "
-        "path and button, steps or scenarios for an external file, or navigationLink and steps for a stored "
-        "document or catalog item. Pass extensions ([{name, path}]) to load and apply one or more built .cfe "
-        "extensions into the fresh copy of the test infobase before starting the client (with safe mode and "
-        "unsafe action protection disabled in the copy). To test a borrowed or added form of an extension, "
-        "pass webClient=true, extensions=[{name, path}], navigationLink (e.g. "
-        "e1cib/data/Catalog.Items?ref=00000000000000000000000000000000 or a stored item link), form and steps; "
+        "path and button, steps or scenarios for an external file, or navigationLink (e1cib/data/, "
+        "e1cib/list/, e1cib/app/, e1cib/command/, e1cib/navigationpoint/) with form (FQN) and steps or "
+        "scenarios for configuration objects and forms. With webClient=true and scenarios, all named "
+        "scenarios run in one Apache and browser start without a launcher wrapper (individual scenarios "
+        "may override navigationLink, form, formTitle and screenshot and return their own status, reads, "
+        "messages, webForm and screenshot). Pass extensions ([{name, path}]) to load and apply one or more "
+        "built .cfe extensions into the fresh copy of the test infobase before starting the client (with "
+        "safe mode and unsafe action protection disabled in the copy). To test a borrowed or added form of "
+        "an extension, pass webClient=true, extensions=[{name, path}], navigationLink (e.g. "
+        "e1cib/data/Catalog.Items?ref=00000000000000000000000000000000, e1cib/list/Catalog.Items, "
+        "e1cib/app/DataProcessor.MyTool, or e1cib/app/CommonForm.Settings), form (e.g. "
+        "Catalog.Items.Form.ItemForm or CommonForm.Settings) and steps or scenarios; "
         "extensions can also be combined with path (.epf/.erf). Pass interface (taxi or v85) to request Taxi "
         "or Version 8.5 instead of the configuration default."
     ),
@@ -103,14 +109,20 @@ DESCRIPTOR = {
         "EDT_BRIDGE_PII и пересчитывая координаты highlights относительно обрезанного кадра (по умолчанию false). "
         "Параметр highlights в режиме веб-клиента рисует "
         "прямоугольные рамки вокруг указанных элементов формы на снимке и возвращает координаты и список "
-        "ненайденных элементов. Для внешнего файла укажите path и button, steps или "
-        "scenarios. Для существующего документа или элемента справочника укажите navigationLink и steps. "
+        "ненайденных элементов. Для внешнего файла укажите path, form (FQN) и button, steps или "
+        "scenarios. Для объектов и форм конфигурации укажите webClient=true, navigationLink (e1cib/data/, "
+        "e1cib/list/, e1cib/app/, e1cib/command/, e1cib/navigationpoint/), form (FQN) и steps или scenarios. "
+        "При webClient=true и scenarios все именованные сценарии выполняются за один старт Apache и "
+        "веб-клиента без обертки загрузчика (отдельный сценарий может переопределить navigationLink, form, "
+        "formTitle и screenshot и вернуть собственные status, reads, messages, webForm и снимок). "
         "Параметр extensions ([{name, path}]) загружает и применяет одно или несколько собранных расширений "
         ".cfe в свежую копию тестовой базы перед запуском клиента (с отключенными в копии безопасным режимом "
         "и защитой от опасных действий). Чтобы проверить заимствованную или добавленную форму расширения, "
         "передайте webClient=true, extensions=[{name, path}], navigationLink (например, "
-        "e1cib/data/Catalog.Items?ref=00000000000000000000000000000000 или ссылку на сохраненный объект), "
-        "form и steps; параметр extensions также можно сочетать с path (.epf/.erf). "
+        "e1cib/data/Catalog.Items?ref=00000000000000000000000000000000, e1cib/list/Catalog.Items, "
+        "e1cib/app/DataProcessor.MyTool или e1cib/app/CommonForm.Settings), form (например, "
+        "Catalog.Items.Form.ItemForm или CommonForm.Settings) и steps или scenarios; параметр extensions "
+        "также можно сочетать с path (.epf/.erf). "
         "Параметр interface (taxi или v85) запрашивает интерфейс Такси или Версия 8.5 вместо "
         "настройки конфигурации."
     ),
@@ -122,14 +134,16 @@ DESCRIPTOR = {
             "extensions": native_extensions.extension_schema(
                 "Configuration extensions (.cfe from edt_build_extension) to load and apply into the fresh "
                 "copy of the test infobase in this order before starting the client. Combine with "
-                "webClient=true, navigationLink and steps to test a borrowed or added form of an extension, "
-                "or with path (.epf/.erf) to test an external object against the extensions.",
+                "webClient=true, navigationLink, form (FQN, e.g. Catalog.<Name>.Form.<FormName> or "
+                "DataProcessor.<Name>.Form.<FormName>) and steps or scenarios to test a borrowed or added "
+                "form of an extension, or with path (.epf/.erf) and form to test an external object against "
+                "the extensions.",
                 example="MyExtension",
             ),
             "webClient": {"type": "boolean",
                           "description": "Use the web client: the answer adds webForm (the form as text) and a "
                                          "screenshot (blurred when EDT_BRIDGE_PII is enabled). Pass button, steps "
-                                         "or scenarios (scenarios requires path)"},
+                                         "or scenarios (with path or navigationLink)"},
             "interface": {"type": "string", "enum": list(native_form.INTERFACE_FLAGS),
                           "description": "Client interface mode: taxi (\"Taxi\") or v85 (\"Version 8.5\"). "
                                          "Optional: omit to use EDT_BRIDGE_INTERFACE or the configuration default"},
@@ -147,16 +161,23 @@ DESCRIPTOR = {
                 "{\"item\": name, \"color\"?: \"#E53935\", \"label\"?: text, \"padding\"?: 4}."
             ),
             "navigationLink": {"type": "string",
-                               "description": "Internal e1cib/data or e1cib/list link to a document or catalog "
-                                              "in the test infobase (e.g. e1cib/data/Catalog.Products?ref="
-                                              "00000000000000000000000000000000 to open a new item form; "
-                                              "hyphenated UUIDs are normalized automatically). Pass with "
-                                              "webClient=true and steps"},
+                               "description": "Internal e1cib/ navigation link in the test infobase: "
+                                              "e1cib/data/<Kind>.<Name>?ref=<uuid> (all-zero ref opens a new "
+                                              "item; hyphenated UUIDs are normalized; register records use "
+                                              "key=value query pairs), e1cib/list/<Kind>.<Name>, "
+                                              "e1cib/app/<DataProcessor|Report|CommonForm|Constant>.<Name>, "
+                                              "e1cib/command/<CommonCommand.<Name>|<Kind>.<Name>.Command.<Name>>, "
+                                              "or e1cib/navigationpoint/<Section> (RU/EN metadata kinds accepted). "
+                                              "Pass with webClient=true, form (FQN, e.g. "
+                                              "Catalog.<Name>.Form.<FormName>) and steps or scenarios"},
             "form": {"type": "string",
-                     "description": "Its main form: ExternalDataProcessor.Name.Form.FormName, or "
-                                    "ExternalReport.Name.Form for a report opened with the standard "
-                                    "report form. With webClient, use Document.Name.Form.FormName or "
-                                    "Catalog.Name.Form.FormName"},
+                     "description": "Required fully qualified managed form name (FQN; RU/EN kinds accepted): "
+                                    "for path use ExternalDataProcessor.<Name>.Form.<FormName>, "
+                                    "ExternalReport.<Name>.Form.<FormName> or ExternalReport.<Name>.Form; "
+                                    "for navigationLink use Catalog.<Name>.Form.<FormName>, "
+                                    "Document.<Name>.Form.<FormName>, DataProcessor.<Name>.Form.<FormName>, "
+                                    "Report.<Name>.Form, CommonForm.<FormName>, Constant.<Name>.Form, or "
+                                    "register/chart/plan/journal/business-process/task form FQN"},
             "formTitle": {"type": "string",
                           "description": "Window title of the opened form. Optional: without it the form is "
                                          "found by its name when one form of that name is open. The window of "
@@ -179,14 +200,30 @@ DESCRIPTOR = {
                                                             "description": "Unique name of the scenario"},
                                                    "steps": {"type": "array", "items": {"type": "object"},
                                                              "description": "Its steps, of the same kinds "
-                                                                            "as in steps"}},
+                                                                            "as in steps"},
+                                                   "navigationLink": {"type": "string",
+                                                                      "description": "Optional e1cib/ link override "
+                                                                                     "for this scenario (webClient "
+                                                                                     "without path)"},
+                                                   "form": {"type": "string",
+                                                            "description": "Optional form FQN override for this "
+                                                                           "scenario (webClient without path)"},
+                                                   "formTitle": {"type": "string",
+                                                                 "description": "Optional window title override for "
+                                                                                "this scenario (webClient without path)"},
+                                                   "screenshot": {"type": "boolean",
+                                                                  "description": "Optional per-scenario screenshot "
+                                                                                 "toggle (webClient without path)"}},
                                     "required": ["name", "steps"], "additionalProperties": False},
                           "description": "Named scenarios played one after another in one start of the "
                                          "client, the form opened again before each next one, e.g. "
                                          '[{"name": "Empty period", "steps": [...]}, '
-                                         '{"name": "Two companies", "steps": [...]}]. They share one copy '
-                                         "of the infobase. The answer has scenarios[] with the result of "
-                                         "each and summary"},
+                                         '{"name": "Two companies", "steps": [...]}]. Works with path '
+                                         "(.epf/.erf) or with webClient=true and navigationLink (shared "
+                                         "and/or per-scenario navigationLink and form, with optional "
+                                         "extensions). They share one copy of the infobase. The answer has "
+                                         "scenarios[] with the result of each (status, reads, messages, and "
+                                         "webForm/screenshot in webClient navigation mode) and summary"},
             "timeoutSeconds": {"type": "integer",
                                "description": "Whole run limit, 60-900 seconds (default 300)"},
             "details": {"type": "boolean",
@@ -200,6 +237,8 @@ DESCRIPTOR = {
             {"required": ["path"],
              "not": {"required": ["navigationLink"]}},
             {"required": ["navigationLink", "webClient", "steps"], "properties": {"webClient": {"const": True}},
+             "not": {"required": ["path"]}},
+            {"required": ["webClient", "scenarios"], "properties": {"webClient": {"const": True}},
              "not": {"required": ["path"]}},
         ],
     },
@@ -261,7 +300,9 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
     source = Path(infobase)
     if not (source / DATA_FILE).is_file():
         return _refusal("not_configured", f"{ENV_INFOBASE} points to {source}, which has no {DATA_FILE}")
-    path = Path(str(arguments.get("path") or ""))
+    raw_path = arguments.get("path")
+    has_path = raw_path is not None
+    path = Path(str(raw_path or ""))
     web_client = arguments.get("webClient") is True
     interface = arguments.get("interface")
     if interface is None:
@@ -277,16 +318,33 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
         except ValueError as error:
             return _refusal("invalid_input", str(error))
     navigation_link = arguments.get("navigationLink")
-    suffix = path.suffix.lower()
+    suffix = path.suffix.lower() if has_path else ""
     button, steps, scenarios = arguments.get("button"), arguments.get("steps"), arguments.get("scenarios")
+    navigation_mode = navigation_link is not None or (not has_path and web_client and scenarios is not None)
     if navigation_link is not None:
-        if (not web_client or arguments.get("path") is not None
-                or not isinstance(navigation_link, str) or steps is None):
-            return _refusal("invalid_input", "navigationLink requires webClient and steps.")
-    elif suffix not in (".epf", ".erf") or not path.is_file():
-        return _refusal("invalid_input", "path must name an existing .epf or .erf file")
+        if (not web_client or has_path or not isinstance(navigation_link, str)
+                or (steps is None and scenarios is None)):
+            return _refusal(
+                "invalid_input",
+                "navigationLink requires webClient=true, form (e.g. Catalog.<Name>.Form.<FormName>), "
+                "and steps or scenarios (without path).",
+            )
+    elif not navigation_mode:
+        if suffix not in (".epf", ".erf") or not path.is_file():
+            return _refusal("invalid_input", "path must name an existing .epf or .erf file")
     if sum(value is not None for value in (button, steps, scenarios)) != 1:
         return _refusal("invalid_input", "pass one of button, steps and scenarios")
+    raw_form = arguments.get("form")
+    try:
+        native_form.validate_form_fqn(raw_form, external_suffix=suffix if has_path else None)
+    except ValueError as error:
+        return _refusal("invalid_input", str(error))
+    form_fqn = raw_form.strip()
+    if navigation_link is not None:
+        try:
+            navigation_link = native_form._validate_navigation_link(navigation_link, form_fqn)
+        except native_form._CheckError as error:
+            return _refusal("invalid_input", str(error))
     if steps is not None and not isinstance(steps, list):
         return _refusal("invalid_input", "steps must be a list of step objects")
     content = None
@@ -298,6 +356,29 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
             native_scenario.validate(content)
         except native_scenario.ScenarioError as error:
             return _refusal("invalid_input", str(error))
+    if scenarios is not None:
+        if has_path:
+            for item in scenarios:
+                for forbidden in ("navigationLink", "form", "formTitle"):
+                    if forbidden in item:
+                        return _refusal(
+                            "invalid_input",
+                            f"Scenario {item['name']!r}: {forbidden} is only supported with webClient=true "
+                            "and navigationLink (without path).",
+                        )
+        else:
+            check_ns = argparse.Namespace(
+                form=form_fqn,
+                navigation_link=navigation_link,
+                form_title=None if arguments.get("formTitle") is None else str(arguments["formTitle"]),
+            )
+            try:
+                resolved_scenarios = native_form._prepare_web_navigation_scenarios(check_ns, scenarios)
+            except native_form._CheckError as error:
+                return _refusal("invalid_input", str(error))
+            content = {"version": 1, "scenarios": resolved_scenarios}
+            if navigation_link is None:
+                navigation_link = resolved_scenarios[0]["navigationLink"]
     try:
         timeout = int(arguments.get("timeoutSeconds") or 300)
     except (TypeError, ValueError):
@@ -341,10 +422,10 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
             scenario.write_text(json.dumps(content, ensure_ascii=False), encoding="utf-8", newline="")
         args = argparse.Namespace(
             platform_bin=Path(platform), test_infobase=source if web_client else copy,
-            scope="application" if navigation_link is not None else "fixture",
+            scope="application" if not has_path else "fixture",
             epf=path if suffix == ".epf" else None, erf=path if suffix == ".erf" else None,
             web_client=web_client, interface=interface, navigation_link=navigation_link,
-            form=str(arguments.get("form") or ""),
+            form=form_fqn,
             form_title=None if arguments.get("formTitle") is None else str(arguments["formTitle"]),
             button=button, scenario=scenario,
             expect_message=arguments.get("expectMessage"), user=environ.get(ENV_USER),
@@ -357,15 +438,31 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
         pii_active = bool(report.get("piiFilter")) or (
             str(environ.get(pii.ENV_MODE) or "").strip().lower() not in ("", "off")
         )
-        if (web_client and arguments.get("screenshot") is not False and not report.get("screenshotWithheld")
-                and (not pii_active or report.get("screenshotMasked") is True)
-                and isinstance(report.get("screenshot"), str)):
-            screenshot = Path(report["screenshot"]).resolve()
-            if screenshot.is_relative_to(args.output_dir.resolve()):
-                try:
-                    report["screenshotData"] = base64.b64encode(screenshot.read_bytes()).decode("ascii")
-                except OSError:
-                    report["screenshotWithheld"] = True
+        output_root = args.output_dir.resolve()
+
+        def _attach_screenshot_data(target_dict, allow_shot):
+            if (web_client and allow_shot and not target_dict.get("screenshotWithheld")
+                    and (not pii_active or target_dict.get("screenshotMasked") is True)
+                    and isinstance(target_dict.get("screenshot"), str)):
+                screenshot = Path(target_dict["screenshot"]).resolve()
+                if screenshot.is_relative_to(output_root):
+                    try:
+                        target_dict["screenshotData"] = base64.b64encode(screenshot.read_bytes()).decode("ascii")
+                    except OSError:
+                        target_dict["screenshotWithheld"] = True
+
+        _attach_screenshot_data(report, arguments.get("screenshot") is not False)
+        if web_client and isinstance(report.get("scenarios"), list):
+            input_by_name = {
+                item["name"]: item for item in (content or {}).get("scenarios", [])
+                if isinstance(item, dict) and isinstance(item.get("name"), str)
+            }
+            for entry in report["scenarios"]:
+                if isinstance(entry, dict):
+                    src_item = input_by_name.get(entry.get("name"), {})
+                    allow_item_shot = src_item.get("screenshot", arguments.get("screenshot") is not False)
+                    _attach_screenshot_data(entry, allow_item_shot)
+                    entry.pop("screenshot", None)
         if web_client:
             for phase in report.get("phases", []):
                 phase.pop("screenshot", None)

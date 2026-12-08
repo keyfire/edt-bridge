@@ -448,7 +448,7 @@ def client_url(port, client_id, navigation_link, language, user, interface=None)
             raise ValueError("interface must be taxi or v85.")
         flags.append(INTERFACE_FLAGS[interface])
     query = "&".join([*flags, urlencode({"TestClientID": client_id, **({"N": user} if user else {})})])
-    fragment = "#" + quote(navigation_link, safe="/.:?=") if navigation_link else ""
+    fragment = "#" + quote(navigation_link, safe="/.:?=&") if navigation_link else ""
     return f"http://127.0.0.1:{port}/test/{locale}/?{query}{fragment}"
 
 
@@ -826,10 +826,43 @@ def start(stack, paths, platform, navigation_link, external, user, language, dea
     return process, page, client_id, answered
 
 
+def _set_script_execution(page, disabled):
+    page.context.new_cdp_session(page).send("Emulation.setScriptExecutionDisabled", {"value": disabled})
+
+
 def _freeze(page):
     # Chromium leaves DevTools evaluation enabled while application scripts are suspended.
     # An application callback cannot change the form between reading it and the capture.
-    page.context.new_cdp_session(page).send("Emulation.setScriptExecutionDisabled", {"value": True})
+    _set_script_execution(page, True)
+
+
+def unfreeze(page):
+    """Resume application scripts in the browser page after reading or capturing a form."""
+    _set_script_execution(page, False)
+
+
+_NAVIGATE_HASH_JS = r"""
+fragment => {
+    const target = "#" + fragment;
+    if (window.location.hash === target) {
+        history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
+    window.location.hash = target;
+}
+"""
+
+
+def navigate(page, navigation_link, deadline):
+    """Navigate to an internal e1cib/... link in the running web client session via URL hash."""
+    from playwright.sync_api import Error
+
+    fragment = quote(navigation_link, safe="/.:?=&")
+    try:
+        unfreeze(page)
+        page.evaluate(_NAVIGATE_HASH_JS, fragment)
+        wait_for_browser(page, min(0.3, max(0.05, deadline - time.monotonic())), Error)
+    except Error as error:
+        raise WebError("navigation_failed", f"Chromium could not navigate to {navigation_link}.") from error
 
 
 def form_text(raw, flt, *, sheets=(), table_columns=None, clips=None):

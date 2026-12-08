@@ -937,7 +937,7 @@ def test_a_session_that_died_keeps_the_scenarios_that_finished(monkeypatch, tmp_
     assert "observations" not in report["lastInteraction"]["scenarios"][0]
 
 
-def test_named_scenarios_need_an_external_object(monkeypatch, tmp_path):
+def test_named_scenarios_without_external_require_web_client(monkeypatch, tmp_path):
     monkeypatch.setattr(native_form.sys, "platform", "linux")
     monkeypatch.setattr(native_form, "_native_check", lambda *args: pytest.fail("the check must not start"))
     args = _fixture_args(tmp_path)
@@ -950,7 +950,7 @@ def test_named_scenarios_need_an_external_object(monkeypatch, tmp_path):
     report = native_form.run(args)
 
     assert report["status"] == "invalid_input"
-    assert "need an .epf or .erf" in report["error"]
+    assert "--web-client" in report["error"]
 
 
 @pytest.mark.parametrize("named", [True, False])
@@ -1256,6 +1256,174 @@ def test_driver_protects_row_cells_and_supports_web_scenarios_layout():
     # CollectColumns skips hidden column groups.
     collect_columns = driver.split("Procedure CollectColumns(")[1].split("EndProcedure")[0]
     assert "If Item.CurrentVisible() Then" in collect_columns.split('Type("TestedFormGroup")')[1]
+    # Navigation scenarios run without a launcher and normalize all RU/EN metadata kinds.
+    assert "Procedure RunNavigationScenarios(" in driver
+    assert "Function DismissDiscardDialog(" in driver
+    assert 'Parts[0] = "CommonForm"' in driver
+    assert 'Parts[0] = "InformationRegister"' in driver
+
+
+def test_web_navigation_scenarios_run_in_one_client_without_launcher(monkeypatch, tmp_path):
+    """EDT-TEST-27: multiple navigation scenarios in one Apache + browser start without EdtBridgeFormLauncher."""
+    import threading
+    from edt_bridge_mcp import native_web, pii
+
+    monkeypatch.setattr(native_form.shutil, "which", lambda name: name)
+    monkeypatch.setattr(native_form, "_display", lambda *args: {})
+    monkeypatch.setattr(native_form.native_cache, "entry", lambda *args: (None, "off for the test"))
+
+    args = _fixture_args(tmp_path)
+    args.output_dir.mkdir()
+    args.epf = args.erf = None
+    args.form = "Catalog.Products.Form.ItemForm"
+    args.navigation_link = "e1cib/data/Catalog.Products?ref=" + "0" * 32
+    args.web_client = True
+    args._web_filter = pii.Filter()
+    args._web_screenshots = set()
+    args.web_screenshot = True
+    scenarios = native_form._prepare_web_navigation_scenarios(args, [
+        {"name": "Empty card", "steps": [{"action": "read_form"}]},
+        {"name": "Failing card", "steps": [{"action": "assert_field", "field": "Code", "equals": "EXPECTED"}]},
+        {"name": "Settings form", "navigationLink": "e1cib/app/CommonForm.Settings",
+         "form": "CommonForm.Settings", "screenshot": False,
+         "steps": [{"action": "read_form"}]},
+    ])
+    args._scenario = {"version": 1, "scenarios": scenarios}
+
+    web_root = tmp_path / "web-root"
+    web_base = web_root / "base"
+    web_base.mkdir(parents=True)
+    (web_base / "1Cv8.1CD").touch()
+    (args.platform_bin / "conf" / "conf.cfg").write_text("SystemLanguage=RU\n", encoding="utf-8")
+    monkeypatch.setattr(native_web, "copy_infobase", lambda stack, source: (web_root, web_base))
+
+    start_calls = []
+    navigate_calls = []
+    unfreeze_calls = []
+    captured_dirs = []
+    fake_page = object()
+
+    def fake_start(_stack, _paths, _platform, nav_link, external, *_rest, **_kw):
+        start_calls.append((nav_link, external))
+        return SimpleNamespace(poll=lambda: None), fake_page, "EdtClientNav", []
+
+    def fake_read_form(_page, _flt, title, **_kw):
+        return {"title": title or "Window", "items": [f"Title | text |  | {title} | 0,0 10x10"]}
+
+    def fake_capture(_page, output_dir, _flt, _deadline, **_kw):
+        shot = Path(output_dir) / "screenshot.png"
+        shot.write_bytes(b"\x89PNG\r\n\x1a\n" + Path(output_dir).name.encode("ascii"))
+        captured_dirs.append(Path(output_dir).name)
+        return {"screenshot": str(shot), "screenshotMasked": False}
+
+    monkeypatch.setattr(native_web, "start", fake_start)
+    monkeypatch.setattr(native_web, "wait_for_browser", lambda page, seconds: time.sleep(0.01))
+    monkeypatch.setattr(native_web, "read_form", fake_read_form)
+    monkeypatch.setattr(native_web, "capture", fake_capture)
+    monkeypatch.setattr(native_web, "unfreeze", lambda page: unfreeze_calls.append(page))
+    monkeypatch.setattr(native_web, "navigate", lambda page, link, deadline: navigate_calls.append(link))
+
+    launcher_builds = []
+    manager_requests = []
+    threads = []
+
+    def simulate_manager(request):
+        cdir = Path(request["checkpointDir"])
+
+        def wait_done(name):
+            done = cdir / f"{name}.done"
+            deadline = time.monotonic() + 5
+            while not done.is_file() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert done.is_file(), f"host did not complete {name}"
+
+        # Scenario 0 capture
+        (cdir / "capture-0.ready").write_text(json.dumps({
+            "index": 0, "name": "Empty card", "status": "scenario_observed",
+            "form": "Catalog.Products.Form.ItemForm", "webFormTitle": "Product (create)",
+        }), encoding="utf-8")
+        wait_done("capture-0")
+
+        # Navigate to scenario 1 (same link) and capture
+        (cdir / "navigate-1.ready").write_text(json.dumps({
+            "index": 1, "navigationLink": scenarios[1]["navigationLink"], "form": scenarios[1]["form"],
+        }), encoding="utf-8")
+        wait_done("navigate-1")
+        (cdir / "capture-1.ready").write_text(json.dumps({
+            "index": 1, "name": "Failing card", "status": "scenario_observed",
+            "form": "Catalog.Products.Form.ItemForm", "webFormTitle": "Product (create)",
+        }), encoding="utf-8")
+        wait_done("capture-1")
+
+        # Navigate to scenario 2 (different form and link) and capture
+        (cdir / "navigate-2.ready").write_text(json.dumps({
+            "index": 2, "navigationLink": "e1cib/app/CommonForm.Settings", "form": "CommonForm.Settings",
+        }), encoding="utf-8")
+        wait_done("navigate-2")
+        (cdir / "capture-2.ready").write_text(json.dumps({
+            "index": 2, "name": "Settings form", "status": "scenario_observed",
+            "form": "CommonForm.Settings", "webFormTitle": "Settings",
+        }), encoding="utf-8")
+        wait_done("capture-2")
+
+        Path(request["result"]).write_text(json.dumps({
+            "status": "scenarios_observed", "stage": "scenarios",
+            "scenarios": [
+                {"name": "Empty card", "status": "scenario_observed", "finished": True,
+                 "messages": ["Opened"], "observations": [{"action": "read_form", "actual": _EMPTY}]},
+                {"name": "Failing card", "status": "scenario_observed", "finished": True,
+                 "messages": ["Wrong value"], "observations": [{"action": "assert_field", "actual": "ACTUAL"}]},
+                {"name": "Settings form", "status": "scenario_observed", "finished": True,
+                 "observations": [{"action": "read_form", "actual": _EMPTY}]},
+            ],
+        }), encoding="utf-8")
+
+    def spawn(_stack, argv, _env, _log):
+        if Path(argv[0]).name == "ibcmd":
+            directory = Path(next(x.split("=", 1)[1] for x in argv if x.startswith("--db-path=")))
+            directory.mkdir()
+            (directory / "1Cv8.1CD").touch()
+        elif "/DumpConfigToFiles" in argv:
+            (Path(argv[argv.index("/DumpConfigToFiles") + 1]) / "Configuration.xml").write_text(
+                '<MetaDataObject version="2.21"/>', encoding="utf-8")
+        elif "/LoadExternalDataProcessorOrReportFromFiles" in argv:
+            launcher_builds.append(argv)
+        elif "/TestManager" in argv:
+            request = json.loads(Path(next(arg[2:] for arg in argv if arg.startswith("/C"))).read_text(encoding="utf-8"))
+            manager_requests.append(request)
+            worker = threading.Thread(target=simulate_manager, args=(request,), daemon=True)
+            worker.start()
+            threads.append(worker)
+            return SimpleNamespace(poll=lambda: None)
+        return SimpleNamespace(wait=lambda timeout: 0, poll=lambda: None)
+
+    monkeypatch.setattr(native_form, "_spawn", spawn)
+    report = {"ok": False}
+    native_form._native_check(args, args.test_infobase, None, args.output_dir, report)
+    for worker in threads:
+        worker.join(timeout=5)
+
+    # Single Apache + browser start, no launcher .epf built.
+    assert start_calls == [("e1cib/data/Catalog.Products?ref=" + "0" * 32, None)]
+    assert launcher_builds == []
+    assert len(manager_requests) == 1
+    assert "launcherForm" not in manager_requests[0]
+    assert "checkpointDir" in manager_requests[0]
+    assert navigate_calls == ["e1cib/data/Catalog.Products?ref=" + "0" * 32, "e1cib/app/CommonForm.Settings"]
+    assert len(unfreeze_calls) == 3
+    assert captured_dirs == ["scenario-1", "scenario-2"]  # scenario-3 had screenshot=False
+
+    # Failing scenario 2 does not hide scenario 1 or scenario 3.
+    assert report["ok"] is False
+    assert report["status"] == "assertion_failed"
+    assert report["summary"] == {"passed": 2, "failed": ["Failing card"]}
+    s1, s2, s3 = report["scenarios"]
+    assert (s1["ok"], s1["status"], s1["messages"]) == (True, "scenario_completed", ["Opened"])
+    assert s1["webForm"]["title"] == "Product (create)" and s1["screenshot"].endswith("scenario-1\\screenshot.png") or s1["screenshot"].endswith("scenario-1/screenshot.png")
+    assert (s2["ok"], s2["status"], s2["messages"]) == (False, "assertion_failed", ["Wrong value"])
+    assert s2["assertions"][0]["actual"] == "ACTUAL"
+    assert (s3["ok"], s3["status"]) == (True, "scenario_completed")
+    assert s3["webForm"]["title"] == "Settings" and "screenshot" not in s3
 
 
 @pytest.mark.parametrize(("manager_answer", "dom_form", "expect_unmatched", "warning_fragment"), [

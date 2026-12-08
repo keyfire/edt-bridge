@@ -108,16 +108,21 @@ again before each scenario after the first, so each one starts on a new form.
 ]}
 ```
 
-- The .epf or .erf is opened by a launcher data processor that stays behind the form. Before
-  the next scenario the windows the previous one left are closed: the form, a window over it and
-  a form it opened. The launcher then opens the form again. An .epf is connected in unsafe mode,
-  as the client runs an .epf it opens itself. A form opened by `--navigation-link` has no
-  launcher, so named scenarios need an .epf or .erf.
+- For `.epf` or `.erf`, a launcher data processor stays behind the form: before the next
+  scenario, the windows left by the previous one are closed and the launcher opens the form again.
+  An `.epf` is connected in unsafe mode, as the client runs an `.epf` it opens itself.
+- With `--web-client` (`webClient=true` in `edt_test_form`), named `scenarios` also work with
+  `navigationLink` (and optional `extensions`) in one Apache and browser start without a launcher
+  wrapper. Between scenarios the driver closes the previous form (discarding unsaved edits) and
+  the browser navigates to the next `#e1cib/...` link. Each scenario entry may optionally override
+  `navigationLink`, `form`, `formTitle` and `screenshot`, and returns its own `status`, `reads`,
+  `messages`, `webForm` and screenshot. Without `--web-client`, named scenarios still need an
+  `.epf` or `.erf`.
 - All scenarios of one run work in one copy of the infobase: what one scenario writes, the next
   one sees. A scenario that needs clean data goes to a run of its own.
 - Each scenario has its own result in `scenarios`, in the order of the file. A scenario that fails
-  does not stop the next one. A form that cannot be opened again stops the run: that scenario
-  is `reopen_failed` and the ones after it are `not_run`.
+  does not stop the next one. In launcher mode, a form that cannot be opened again stops the run:
+  that scenario is `reopen_failed` and the ones after it are `not_run`.
 - `reopen` is not combined with `scenarios`.
 
 ## Order of evaluation

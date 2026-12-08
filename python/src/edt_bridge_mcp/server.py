@@ -2431,19 +2431,38 @@ class StdioServer:
     def _json_result(self, req_id, answer: dict, is_error: bool = False) -> None:
         body = answer.get("result", answer)
         pii_active = bool(body.get("piiFilter")) if isinstance(body, dict) else False
-        screenshot = (
-            body.get("screenshotData")
-            if isinstance(body, dict)
-            and not body.get("screenshotWithheld")
-            and (not pii_active or body.get("screenshotMasked") is True)
-            else None
-        )
-        if isinstance(body, dict) and "screenshotData" in body:
+        images: list[str] = []
+        if isinstance(body, dict):
+            top_shot = (
+                body.get("screenshotData")
+                if not body.get("screenshotWithheld")
+                and (not pii_active or body.get("screenshotMasked") is True)
+                else None
+            )
             clean = {key: value for key, value in body.items() if key != "screenshotData"}
+            scenarios = body.get("scenarios")
+            if isinstance(scenarios, list):
+                clean_scenarios = []
+                for item in scenarios:
+                    if isinstance(item, dict) and "screenshotData" in item:
+                        shot = (
+                            item.get("screenshotData")
+                            if not item.get("screenshotWithheld")
+                            and (not pii_active or item.get("screenshotMasked") is True)
+                            else None
+                        )
+                        if isinstance(shot, str):
+                            images.append(shot)
+                        clean_scenarios.append({k: v for k, v in item.items() if k != "screenshotData"})
+                    else:
+                        clean_scenarios.append(item)
+                clean["scenarios"] = clean_scenarios
+            if not images and isinstance(top_shot, str):
+                images.append(top_shot)
             answer = clean if body is answer else dict(answer, result=clean)
         result = {"content": [{"type": "text", "text": json.dumps(answer, ensure_ascii=False, indent=2)}]}
-        if isinstance(screenshot, str):
-            result["content"].append({"type": "image", "mimeType": "image/png", "data": screenshot})
+        for image in images:
+            result["content"].append({"type": "image", "mimeType": "image/png", "data": image})
         if is_error:
             result["isError"] = True
         self._result(req_id, result)

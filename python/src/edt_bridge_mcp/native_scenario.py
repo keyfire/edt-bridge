@@ -254,20 +254,49 @@ def _validate_steps(steps, phase, where):
         raise ScenarioError(f"{where} must confirm the result after its last action with an assertion or a read.")
 
 
+_SCENARIO_REQUIRED_KEYS = frozenset({"name", "steps"})
+_SCENARIO_OPTIONAL_KEYS = frozenset({"navigationLink", "form", "formTitle", "screenshot"})
+_SCENARIO_ALLOWED_KEYS = _SCENARIO_REQUIRED_KEYS | _SCENARIO_OPTIONAL_KEYS
+
+
 def _validate_scenarios(scenarios):
     if not isinstance(scenarios, list) or not 1 <= len(scenarios) <= MAX_SCENARIOS:
         raise ScenarioError(f"scenarios must contain between 1 and {MAX_SCENARIOS} named scenarios.")
     names = set()
     for index, scenario in enumerate(scenarios):
-        if not isinstance(scenario, dict) or set(scenario) != {"name", "steps"}:
-            raise ScenarioError(f"Scenario {index + 1} must be an object with exactly name and steps, e.g. "
+        if not isinstance(scenario, dict):
+            raise ScenarioError(f"Scenario {index + 1} must be an object with name and steps, e.g. "
                                 f'{{"name": "Empty period", "steps": {EXAMPLE}}}.')
+        keys = set(scenario)
+        missing = sorted(_SCENARIO_REQUIRED_KEYS - keys)
+        extra = sorted(keys - _SCENARIO_ALLOWED_KEYS)
+        if missing or extra:
+            parts = []
+            if extra:
+                parts.append("unexpected " + ", ".join(extra))
+            if missing:
+                parts.append("missing " + ", ".join(missing))
+            raise ScenarioError(
+                f"Scenario {index + 1} has invalid keys ({'; '.join(parts)}): required name and steps, "
+                "optional navigationLink, form, formTitle, screenshot."
+            )
         name = scenario["name"]
         if not _text(name) or not name.strip() or len(name) > MAX_NAME:
             raise ScenarioError(f"Scenario {index + 1} needs a name of 1 to {MAX_NAME} characters.")
         if name in names:
             raise ScenarioError(f"Scenario names must be unique: {name!r} repeats.")
         names.add(name)
+        for opt_key in ("navigationLink", "form"):
+            if opt_key in scenario:
+                val = scenario[opt_key]
+                if not _text(val) or not val.strip():
+                    raise ScenarioError(f"Scenario {name!r}: {opt_key} must be a nonempty string.")
+        if "formTitle" in scenario:
+            val = scenario["formTitle"]
+            if not _text(val) or not val.strip("*? \t"):
+                raise ScenarioError(f"Scenario {name!r}: formTitle must be a string with text in it; * and ? are wildcards.")
+        if "screenshot" in scenario and not isinstance(scenario["screenshot"], bool):
+            raise ScenarioError(f"Scenario {name!r}: screenshot must be a boolean.")
         _validate_steps(scenario["steps"], "steps", f"scenario {name!r}")
 
 
@@ -467,6 +496,8 @@ def scenario_results(scenarios, parts, *, stopped=None):
             if part.get("observations"):
                 # The steps before the one that failed: what the form showed up to there.
                 result["observations"] = part["observations"]
+        if _message_list(part.get("messages")):
+            result["messages"] = list(part["messages"])
         results.append({"name": name, **result})
     return results
 
