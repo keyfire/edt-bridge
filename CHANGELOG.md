@@ -13,10 +13,20 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
-## 2026-12-08 – 0.67.0
+## 2026-12-08 – 0.67.0, 0.68.0
 
 ### Added
 
+- `edt_test_form` and `edt-bridge-mcp test-form` now run named `scenarios` with `webClient=true`,
+  `navigationLink`, and `extensions` in one Apache and browser session without a launcher wrapper.
+  Each scenario can override `navigationLink`, `form`, `formTitle`, and `screenshot` and returns its
+  own `status`, `reads`, `messages`, `webForm`, and screenshot; a failed scenario does not hide the
+  rest.
+- `edt_test_form` now validates RU/EN `navigationLink` targets across `e1cib/app/` (`DataProcessor`,
+  `Report`, `CommonForm`, `Constant`), `e1cib/list/` (catalogs, documents, journals, charts,
+  exchange plans, business processes, tasks, registers), `e1cib/data/` (reference objects and
+  register records with query keys), `e1cib/command/`, and `e1cib/navigationpoint/`, while keeping
+  `&` intact in web client URL fragments.
 - `edt_test_form` and `edt-bridge-mcp test-form` now accept `extensions` (`[{name, path}]` /
   `--extension NAME=PATH`) to load and apply `.cfe` extensions into the isolated test infobase
   copy before opening a form in the thin client or web client. Borrowed and extension-owned forms
@@ -38,6 +48,9 @@ to the code and the reasoning behind it.
 
 ### Fixed
 
+- `edt_test_form` now validates `form` FQN before copying the test infobase or starting a client
+  and immediately returns `invalid_input` with format hints for `navigationLink` and `path` targets;
+  tool descriptions and refusals now state the required `form` FQN explicitly.
 - `edt_remove_form_attribute`, `edt_remove_form_command`, `edt_remove_form_item`, and
   `edt_remove_form_handler` now return `ok: false` when `apply=true` is called without
   `force=true`.
