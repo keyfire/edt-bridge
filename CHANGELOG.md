@@ -13,7 +13,7 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
-## 2026-12-08 – 0.67.0, 0.68.0
+## 2026-12-08 – 0.67.0, 0.68.0, 0.68.1
 
 ### Added
 
@@ -48,6 +48,10 @@ to the code and the reasoning behind it.
 
 ### Fixed
 
+- `edt-bridge-mcp validate` now passes `--file` instead of `--output-file` to `1cedtcli validate`,
+  fixing exit code `204` on EDT 2026.2.
+- `scripts/test-sdk.ps1` now finds cached `junit-platform-console-standalone` jars across git
+  worktrees and downloads the jar automatically when missing.
 - `edt_test_form` now validates `form` FQN before copying the test infobase or starting a client
   and immediately returns `invalid_input` with format hints for `navigationLink` and `path` targets;
   tool descriptions and refusals now state the required `form` FQN explicitly.
