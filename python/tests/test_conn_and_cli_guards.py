@@ -467,9 +467,22 @@ def test_run_cli_command_closes_stdin_passes_command_and_uses_selected_java(monk
     assert "-command" in seen["argv"]
     cmd_idx = seen["argv"].index("-command")
     assert seen["argv"][cmd_idx + 1:cmd_idx + 6] == [
-        "validate", "--output-file", str(tmp_path / "out" / "report.tsv"), "--project-name-list", "Demo",
+        "validate", "--file", str(tmp_path / "out" / "report.tsv"), "--project-name-list", "Demo",
     ]
     assert seen["argv"][-2:] == ["-vmargs", "-Xmx2g"]
+
+
+def test_build_validate_command_uses_file_flag_and_project_selectors(tmp_path):
+    report = tmp_path / "report.tsv"
+    by_name = headless.build_validate_command(report, projects=["Alpha", "Beta"])
+    assert by_name == ["validate", "--file", str(report), "--project-name-list", "Alpha", "Beta"]
+    assert "--output-file" not in by_name
+
+    by_path = headless.build_validate_command(report, project_paths=[str(tmp_path / "proj")])
+    assert by_path == ["validate", "--file", str(report), "--project-list", str(tmp_path / "proj")]
+
+    with pytest.raises(ValueError, match="--project"):
+        headless.build_validate_command(report)
 
 
 def test_run_cli_command_refuses_before_spawn_when_java_is_incompatible(monkeypatch, tmp_path):

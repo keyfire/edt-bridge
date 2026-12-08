@@ -300,7 +300,7 @@ def build_validate_command(
     paths = [path for path in (project_paths or []) if path]
     if not names and not paths:
         raise ValueError("validate requires at least one --project or --project-path")
-    tokens = ["validate", "--output-file", str(output_file)]
+    tokens = ["validate", "--file", str(output_file)]
     if names:
         tokens += ["--project-name-list", *names]
     if paths:

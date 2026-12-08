@@ -333,8 +333,8 @@ MESSAGES = {
               "selection and a hard timeout that terminates the process tree.",
     },
     "validate.output": {
-        "ru": "файл отчета проверки, передаваемый в --output-file команды validate",
-        "en": "validation report file passed to validate --output-file",
+        "ru": "файл отчета проверки, передаваемый в --file команды validate",
+        "en": "validation report file passed to validate --file",
     },
     "validate.project": {
         "ru": "имя проекта в рабочей области для проверки (--project-name-list); можно повторять",
