@@ -36,6 +36,7 @@ import java.util.regex.Pattern;
 import io.github.keyfire.edtbridge.core.ModuleFragment;
 import io.github.keyfire.edtbridge.core.ExactTextReplacement;
 import io.github.keyfire.edtbridge.core.SourceLines;
+import io.github.keyfire.edtbridge.core.ModuleLineEnding;
 import io.github.keyfire.edtbridge.core.ModuleOwnerFiles;
 import io.github.keyfire.edtbridge.core.MetadataPaths;
 import io.github.keyfire.edtbridge.core.BslPlacement;
@@ -633,7 +634,9 @@ public final class BslGateway {
         try {
             if (missingModule) requireEmptyModuleOwner(p, fqn, moduleType, r.modulePath);
             String fullText = missingModule ? "" : readText(file);
-            String eol = fullText.contains("\r\n") ? "\r\n" : "\n";
+            // A module without lines yet takes the line break of its owner's metadata files.
+            String eol = ModuleLineEnding.choose(fullText, relPath, path -> fileHead(p, path),
+                    () -> preferredLineSeparator(p));
 
             // 1) parse the original module; refuse to edit a module that does not already parse cleanly.
             BslContext ctx0 = loadBslText(projectName, relPath, fullText);
@@ -1513,6 +1516,33 @@ public final class BslGateway {
 
     static String insertionBlock(String text, int position, String method, String eol) {
         return io.github.keyfire.edtbridge.core.BslPlacement.block(text, position, method, eol);
+    }
+
+    /** The first bytes of a project file, read from disk, or {@code null} when it is absent or unreadable. */
+    static byte[] fileHead(IProject project, String relativePath) {
+        org.eclipse.core.runtime.IPath location = project.getFile(relativePath).getLocation();
+        java.nio.file.Path path = location == null ? null : location.toFile().toPath();
+        if (path == null || !java.nio.file.Files.isRegularFile(path)) {
+            return null;
+        }
+        try (InputStream input = java.nio.file.Files.newInputStream(path)) {
+            return input.readNBytes(4096);
+        } catch (java.io.IOException unreadable) {
+            return null;
+        }
+    }
+
+    /**
+     * The line delimiter EDT's preferences give a new file of the project: the project's setting, then the
+     * workspace's, then the system's line separator.
+     */
+    static String preferredLineSeparator(IProject project) {
+        var service = Platform.getPreferencesService();
+        String value = service == null ? null : service.getString(Platform.PI_RUNTIME, Platform.PREF_LINE_SEPARATOR,
+                null, new org.eclipse.core.runtime.preferences.IScopeContext[] {
+                    new org.eclipse.core.resources.ProjectScope(project),
+                    org.eclipse.core.runtime.preferences.InstanceScope.INSTANCE});
+        return value != null ? value : System.lineSeparator();
     }
 
     private static String normalizeEol(String s, String eol) {
