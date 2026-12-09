@@ -57,9 +57,24 @@ public final class PlatformBuildProbe {
     }
 
     public static List<String> createInfobaseArgs(Path base, Path log) {
+        return createInfobaseArgs(base, log, null);
+    }
+
+    /**
+     * The arguments of {@code CREATEINFOBASE} for a file infobase; a {@code template} (a {@code .cf} or
+     * a {@code .dt}) becomes its initial content through {@code /UseTemplate}.
+     */
+    public static List<String> createInfobaseArgs(Path base, Path log, Path template) {
         String connection = "File=" + (base.toString().indexOf(' ') >= 0 ? "\"" + base + "\"" : base);
-        return List.of("CREATEINFOBASE", connection, "/DisableStartupDialogs",
-                "/DisableStartupMessages", "/Out", log.toString());
+        List<String> args = new java.util.ArrayList<>(List.of("CREATEINFOBASE", connection,
+                "/DisableStartupDialogs", "/DisableStartupMessages"));
+        if (template != null) {
+            args.add("/UseTemplate");
+            args.add(template.toString());
+        }
+        args.add("/Out");
+        args.add(log.toString());
+        return List.copyOf(args);
     }
 
     public static Result check(Path executable, Duration timeout) {

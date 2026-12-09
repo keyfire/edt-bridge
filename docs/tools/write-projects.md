@@ -20,7 +20,7 @@ Changes need a token and are returned as a plan until `apply=true` is passed; se
 | `edt_modify_external_object` | Edits the Russian synonym, comment or main form of an existing external data processor or report. Reports also have settings and variant forms and a main data composition schema. |
 | `edt_modify_extension` | Edits the synonym in the default language, comment, vendor, version, name prefix, purpose or `keepMappingToExtendedConfigurationObjectsByIDs` (`keepMappingByIds`) of an existing EDT extension project. |
 | `edt_clean_project` · `edt_delete_project` | Clear build results or remove a project. The clean operation invokes EDT's "Clean" function, reports problem counts before and after, and waits for the count to stabilize so validation can run again. For one module changed on disk, use `edt_project_errors` with `refresh=true`. Project removal uses the Eclipse workspace to update its resource tree and requires `force` because it cannot be undone. |
-| `edt_build_extension` · `edt_dump_external_object` | Builds the binaries: a `.cfe` from an extension project, an `.epf` or `.erf` from an external data processor or report. Both can go around EDT's platform resolver when it serves no thick client. They export designer XML in-process, then assemble the file with a full on-disk 1C install in a temporary infobase that is deleted afterwards, or in a copy of the infobase `EDT_BRIDGE_DUMP_INFOBASE` names; an extension with a borrowed form that excludes Post or Write needs that copy, since only the base configuration resolves those commands. `logPath` keeps the platform's build log next to the artefact. An empty spreadsheet template is exported as the empty document DESIGNER writes for it; `method` names such templates. The dump falls back to the on-disk route when EDT's own dumper refuses, `route` pins it to `edt` or `disk`, and the auto-dump generation is put back if the refusal switched it off. A build that succeeded names its route in `method` and leaves out what EDT's own dumper said; a failed build keeps it in `nativeError`. |
+| `edt_build_extension` · `edt_dump_external_object` | Builds the binaries: a `.cfe` from an extension project, an `.epf` or `.erf` from an external data processor or report. Both can go around EDT's platform resolver when it serves no thick client. They export designer XML in-process, then assemble the file with a full on-disk 1C install in a temporary infobase that is deleted afterwards, or in a copy of a file infobase that carries the base configuration: the one `infobase` names, otherwise the one `EDT_BRIDGE_DUMP_INFOBASE` names. Types of the base configuration, and a borrowed form that excludes Post or Write, resolve only there; see [Build with the base configuration](#build-with-the-base-configuration). `logPath` keeps the platform's build log next to the artefact. An empty spreadsheet template is exported as the empty document DESIGNER writes for it; `method` names such templates. The dump falls back to the on-disk route when EDT's own dumper refuses, `route` pins it to `edt` or `disk`, `infobase` takes it to the disk, and the auto-dump generation is put back if the refusal switched it off. A build that succeeded names its route in `method` and leaves out what EDT's own dumper said; a failed build keeps it in `nativeError`. |
 | `edt_import_external_object` | Imports an existing `.epf` or `.erf` into a new EDT project, optionally with `baseProjectName`. Uses EDT or a full platform installation to unpack XML, then the native EDT importer. The source is preserved and the tool removes its own partial project after a failed import. |
 
 ## Import a configuration
@@ -61,3 +61,25 @@ Repeated calls reuse the application and do not update the database.
 For full clean, inspect `stage`, `completedStages`, elapsed time and cancellation/status details.
 `ok=false` with `applied=true` reports a later failure after clean changed build state. Job state
 alone does not establish the cause of cancellation.
+
+## Build with the base configuration
+
+The platform resolves every type an external object or an extension names against the
+configuration of the infobase the build runs in. An empty temporary infobase knows only platform
+types. A form attribute of a catalog or enumeration type of the base configuration then fails the
+build of an `.epf` or `.erf` with an XDTO exception, and ibcmd refuses an extension whose borrowed
+form excludes Post or Write.
+
+Pass `infobase` to build in a copy of a file infobase that carries the base configuration: its
+name or uuid in `edt_infobases`, or its absolute path (the directory, its `1Cv8.1CD`, or
+`File="...";`). The build copies the data file to a temporary directory; the infobase itself is
+neither opened nor changed. A server infobase cannot be copied this way and is refused. Without
+`infobase` the build takes the infobase `EDT_BRIDGE_DUMP_INFOBASE` names, otherwise an empty one.
+`infobase` and `infobaseSource` in the answer name the infobase used and where it came from.
+
+For `edt_dump_external_object`, `infobase` takes the build to the platform found on disk: EDT's own
+dumper builds only in an application of the base project and takes no infobase from the call. With
+`route=auto` the build goes straight to the disk; `route=edt` with `infobase` is refused.
+
+An infobase with the base configuration can be made from its `.cf`: `edt_create_infobase` loads the
+file given in `cf` as the initial configuration.

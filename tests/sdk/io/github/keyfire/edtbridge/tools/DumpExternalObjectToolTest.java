@@ -58,4 +58,15 @@ class DumpExternalObjectToolTest {
         var answer = DumpExternalObjectTool.answer(disk(false));
         assertEquals(REFUSAL, answer.get("nativeError").getAsString());
     }
+
+    @Test
+    void theInfobaseOfTheBuildIsNamedWithWhereItCameFrom() {
+        assertFalse(DumpExternalObjectTool.answer(disk(true)).has("infobase"));
+        var result = disk(true);
+        result.infobase = "C:/bases/sm";
+        result.infobaseSource = "registered infobase SM-files";
+        var answer = DumpExternalObjectTool.answer(result);
+        assertEquals("C:/bases/sm", answer.get("infobase").getAsString());
+        assertEquals("registered infobase SM-files", answer.get("infobaseSource").getAsString());
+    }
 }

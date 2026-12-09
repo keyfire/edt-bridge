@@ -2794,6 +2794,8 @@ public final class MetadataWriteGateway {
         public String nativeError;    // what EDT's own dumper said before the disk route took over
         public boolean autoDumpRestored;  // EDT switched auto-dump off on the failure; we switched it back
         public String logPath;        // where the platform build log was written (disk route only)
+        public String infobase;       // the file infobase the disk route builds in a copy of, if any
+        public String infobaseSource; // where that infobase came from: the infobase argument or the environment
         public String plan;
         public String message;
     }
@@ -2806,18 +2808,31 @@ public final class MetadataWriteGateway {
      */
     public DumpExternalObjectResult dumpExternalObject(String projectName, String objectName,
             String kind, String targetPath, String logPath, boolean apply) {
-        return dumpExternalObject(projectName, objectName, kind, targetPath, logPath, null, apply);
+        return dumpExternalObject(projectName, objectName, kind, targetPath, logPath, null, null, apply);
     }
 
-    /** The same dump, with the route pinned: {@code auto} (default), {@code edt} or {@code disk}. */
+    /**
+     * The same dump, with the route pinned: {@code auto} (default), {@code edt} or {@code disk}; and built
+     * in a copy of {@code infobase} - a file infobase registered in EDT, by name or uuid, or given by path
+     * - so that the types the object takes from its base configuration resolve. Only the disk route
+     * builds in an infobase of the caller's choosing, so {@code infobase} takes the build there:
+     * {@code auto} goes straight to the disk, {@code edt} is refused.
+     */
     public DumpExternalObjectResult dumpExternalObject(String projectName, String objectName,
-            String kind, String targetPath, String logPath, String route, boolean apply) {
+            String kind, String targetPath, String logPath, String route, String infobase, boolean apply) {
         DumpExternalObjectResult r = new DumpExternalObjectResult();
         r.project = projectName;
         r.targetPath = targetPath;
         r.route = (route == null || route.isBlank()) ? "auto" : route.trim().toLowerCase(java.util.Locale.ROOT);
         if (!r.route.equals("auto") && !r.route.equals("edt") && !r.route.equals("disk")) {
             r.message = "route must be auto, edt or disk: \"" + route + "\"";
+            return r;
+        }
+        boolean infobaseGiven = infobase != null && !infobase.isBlank();
+        if (infobaseGiven && r.route.equals("edt")) {
+            r.message = "infobase names the infobase of the on-disk build, and route=edt forbids that route:"
+                    + " EDT's dumper builds in an infobase of its own choosing. Omit route (or pass disk)"
+                    + " to build in a copy of the infobase, or omit infobase to keep EDT's dumper";
             return r;
         }
         // Default the build log to a sibling of the artefact, so it is always somewhere findable.
@@ -2859,7 +2874,19 @@ public final class MetadataWriteGateway {
         // taken, instead of promising a dump that cannot happen.
         final Version version = GatewaySupport.projectVersion(p);
         PlatformGateway platforms = new PlatformGateway();
-        boolean nativeAvailable = !r.route.equals("disk") && platforms.edtResolvesThickClient();
+        // The infobase the disk route builds in: the call's own, or the environment's, or none.
+        PlatformGateway.BuildInfobase base = r.route.equals("edt") ? PlatformGateway.BuildInfobase.NONE
+                : platforms.buildInfobase(infobase);
+        boolean nativeAvailable = !r.route.equals("disk") && !base.fromCall() && platforms.edtResolvesThickClient();
+        if (base.problem() != null && !nativeAvailable) {
+            // The disk route is the one that builds, and it cannot build in that infobase.
+            r.message = base.problem();
+            return r;
+        }
+        boolean inBase = base.directory() != null && base.problem() == null;
+        r.infobase = inBase ? base.directory().toString() : null;
+        r.infobaseSource = inBase ? base.source() : null;
+        String inCopy = inBase ? " in a copy of the infobase " + base.directory() : "";
         // The disk platform is looked up even when EDT has a thick client: the native route can still
         // refuse (an object bound to a base configuration wants a developed application of an
         // infobase, which a plain project does not have), and the answer should say beforehand what
@@ -2867,16 +2894,28 @@ public final class MetadataWriteGateway {
         String diskPlatform = r.route.equals("edt") ? null : platforms.diskPlatformFor(String.valueOf(version));
         r.method = nativeAvailable ? "edt" : (diskPlatform != null ? "disk:" + diskPlatform : null);
         r.ok = nativeAvailable || diskPlatform != null;
+        // Where the infobase came from and why the disk route builds, in one parenthesis.
+        List<String> notes = new ArrayList<>();
+        if (inBase) {
+            notes.add(base.source());
+        }
+        notes.add(r.route.equals("disk") ? "route pinned"
+                : base.fromCall() ? "infobase takes the build to the disk route"
+                : "EDT resolves no thick client for " + version);
         r.plan = "Dump " + fqn + " to " + targetPath
                 + (nativeAvailable
                         ? " via EDT's dumper"
                             + (diskPlatform != null
-                                    ? ", falling back to the on-disk platform " + diskPlatform
-                                            + " if it refuses" : "")
-                        : diskPlatform != null ? " via the on-disk platform " + diskPlatform
-                                + (r.route.equals("disk") ? " (route pinned)"
-                                        : " (EDT resolves no thick client for " + version + ")") : "");
-        if (!r.ok) {
+                                    ? ", falling back to the on-disk platform " + diskPlatform + inCopy
+                                            + (inBase ? " (" + base.source() + ")" : "") + " if it refuses" : "")
+                        : diskPlatform != null ? " via the on-disk platform " + diskPlatform + inCopy
+                                + " (" + String.join("; ", notes) + ")" : "")
+                + (nativeAvailable && diskPlatform != null && base.problem() != null
+                        ? "; that fallback would fail: " + base.problem() : "");
+        if (!r.ok && base.fromCall()) {
+            r.message = "infobase takes the build to the on-disk platform, and no full (thick-client)"
+                    + " 1C:Enterprise install for " + version + " was found on disk";
+        } else if (!r.ok) {
             r.message = r.route.equals("edt")
                     ? "EDT resolves no thick client for " + version + " and route=edt forbids the disk"
                             + " route" + (r.validation == null || r.validation.isEmpty() ? ""
@@ -2898,7 +2937,7 @@ public final class MetadataWriteGateway {
         if (!nativeAvailable) {
             // EDT cannot resolve a thick client for this line, so go straight to the disk platform
             // rather than provoking the MatchingRuntimeNotFound we already know is coming.
-            return viaDisk(r, platforms, found[0], target, version, fqn, null);
+            return viaDisk(r, platforms, found[0], target, version, fqn, null, base);
         }
         boolean autoDumpWasOn = support != null && support.isEnabled(p);
         IExternalObjectDumper dumper = ServiceAccess.get(IExternalObjectDumper.class);
@@ -2914,6 +2953,11 @@ public final class MetadataWriteGateway {
             r.applied = java.nio.file.Files.exists(target);
             r.message = r.applied ? ("dumped " + fqn + " to " + target)
                     : "dumper finished but the target file is missing: " + target;
+            if (r.applied) {
+                // EDT's dumper built it: the infobase of the disk route took no part.
+                r.infobase = null;
+                r.infobaseSource = null;
+            }
         } catch (CoreException | java.io.IOException | RuntimeException ex) {
             r.applied = false;
             r.message = "dump failed: " + GatewaySupport.describeCause(ex);
@@ -2933,11 +2977,17 @@ public final class MetadataWriteGateway {
             }
         }
         if (!r.applied) {
+            r.ok = false;
             // A refused dump also switches EDT's auto-dump generation off for the whole project, and
             // the project then builds no .epf at all until somebody notices. Put it back.
             restoreAutoDump(r, support, p, autoDumpWasOn);
             if (diskPlatform != null) {
-                return viaDisk(r, platforms, found[0], target, version, fqn, r.message);
+                return viaDisk(r, platforms, found[0], target, version, fqn, r.message, base);
+            }
+            if (r.route.equals("edt")) {
+                r.message += " - route=edt keeps the build in EDT's dumper; route=disk builds the file"
+                        + " with the platform found on disk instead, and infobase gives that build a file"
+                        + " infobase that carries the base configuration when the object uses its types";
             }
         }
         return r;
@@ -2945,16 +2995,18 @@ public final class MetadataWriteGateway {
 
     /** Build the artefact with the platform found on disk; {@code nativeError} names why EDT refused. */
     private DumpExternalObjectResult viaDisk(DumpExternalObjectResult r, PlatformGateway platforms,
-            EObject root, java.nio.file.Path target, Version version, String fqn, String nativeError) {
+            EObject root, java.nio.file.Path target, Version version, String fqn, String nativeError,
+            PlatformGateway.BuildInfobase base) {
         StringBuilder method = new StringBuilder();
         java.nio.file.Path log = java.nio.file.Path.of(r.logPath);
-        String problem = platforms.dumpExternalObjectViaDisk(root, target, version, log, method);
+        String problem = platforms.dumpExternalObjectViaDisk(root, target, version, log, method, base);
         r.applied = problem == null && java.nio.file.Files.exists(target);
         r.ok = r.applied;
         r.nativeError = nativeError;
         r.method = r.applied ? method.toString() : r.method;
         String because = nativeError != null ? "; EDT's own dumper refused first"
                 : "disk".equals(r.route) ? "; the route was pinned to the disk"
+                        : base.fromCall() ? "; infobase took the build to the disk route"
                         : "; EDT resolves no thick client for " + version;
         r.message = r.applied
                 ? "dumped " + fqn + " to " + target + " using the on-disk platform (" + method

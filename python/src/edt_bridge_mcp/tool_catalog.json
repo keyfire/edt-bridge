@@ -4775,8 +4775,8 @@
     },
     {
       "name": "edt_dump_external_object",
-      "description": "WRITE (Phase 2): compile an external data processor/report into a binary .epf/.erf file via EDT's own IExternalObjectDumper (needs a locally installed 1C platform matching the project version). When EDT's dumper refuses, the build falls back to the platform found on disk (route pins it); a refusal also switches EDT's auto-dump generation off for the project, and the tool switches it back. Dry-run by default: resolves the object and validates dump availability; apply=true writes the file. Token-gated.",
-      "descriptionRu": "ЗАПИСЬ (Phase 2): скомпилировать внешнюю обработку/отчёт в бинарный файл .epf/.erf через штатный IExternalObjectDumper (нужна установленная платформа 1С, совместимая с версией проекта). Когда штатный маршрут отказывает, сборка уходит на платформу, найденную на диске (route задаёт маршрут явно); отказ вдобавок выключает у проекта автогенерацию выгрузок, и инструмент включает её обратно. По умолчанию dry-run: находит объект и проверяет доступность выгрузки; apply=true пишет файл. Требует токен.",
+      "description": "WRITE (Phase 2): compile an external data processor/report into a binary .epf/.erf file via EDT's own IExternalObjectDumper (needs a locally installed 1C platform matching the project version). When EDT's dumper refuses, the build falls back to the platform found on disk (route pins it); a refusal also switches EDT's auto-dump generation off for the project, and the tool switches it back. An object with types of its base configuration builds on the disk in a copy of a file infobase that carries that configuration (infobase). Dry-run by default: resolves the object and validates dump availability; apply=true writes the file. Token-gated.",
+      "descriptionRu": "ЗАПИСЬ (Phase 2): скомпилировать внешнюю обработку/отчёт в бинарный файл .epf/.erf через штатный IExternalObjectDumper (нужна установленная платформа 1С, совместимая с версией проекта). Когда штатный маршрут отказывает, сборка уходит на платформу, найденную на диске (route задаёт маршрут явно); отказ вдобавок выключает у проекта автогенерацию выгрузок, и инструмент включает её обратно. Объект с типами базовой конфигурации собирается на диске в копии файловой базы с этой конфигурацией (infobase). По умолчанию dry-run: находит объект и проверяет доступность выгрузки; apply=true пишет файл. Требует токен.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -4802,7 +4802,11 @@
           },
           "route": {
             "type": "string",
-            "description": "Which builder to use: auto (default) = EDT's own dumper, falling back to the platform found on disk when EDT refuses; edt = EDT's dumper only; disk = the on-disk platform only. The fallback matters for an object bound to a base configuration: EDT's route then wants a developed application of an infobase, which the project does not have, while the disk route builds the file anyway. The disk route builds in a copy of the file infobase named by EDT_BRIDGE_DUMP_INFOBASE, otherwise in an empty one, where types of the base configuration (catalog or enumeration references) fail the import with an XDTO exception."
+            "description": "Which builder to use: auto (default) = EDT's own dumper, falling back to the platform found on disk when EDT refuses; edt = EDT's dumper only; disk = the on-disk platform only. The fallback matters for an object bound to a base configuration: EDT's route then wants a developed application of an infobase, which the project does not have, while the disk route builds the file anyway. The disk route builds in a copy of the file infobase named by infobase or EDT_BRIDGE_DUMP_INFOBASE, otherwise in an empty one, where types of the base configuration (catalog or enumeration references) fail the import with an XDTO exception."
+          },
+          "infobase": {
+            "type": "string",
+            "description": "File infobase that carries the base configuration, for the build to run in a copy of: its name or uuid in edt_infobases, or its absolute path (the directory, its 1Cv8.1CD, or File=\"<directory>\";). Types of the base configuration then resolve; the infobase itself is neither opened nor changed. It takes the build to the on-disk platform: with route auto the build goes straight there, route edt is refused. Optional - defaults to EDT_BRIDGE_DUMP_INFOBASE, otherwise an empty infobase."
           },
           "apply": {
             "type": "boolean",
@@ -5033,8 +5037,8 @@
     },
     {
       "name": "edt_build_extension",
-      "description": "WRITE (Phase 2): build a configuration extension (.cfe) from an EDT extension project, bypassing EDT's platform resolver. Exports the model to designer XML in-process (no thick client), then builds the .cfe with a full on-disk 1C install via ibcmd (infobase create -> config import --extension -> config save --extension) in a throwaway temp base that is deleted afterwards. ibcmd checks the extension against the configuration of that base: a borrowed form whose excluded commands (Post, Write) belong to its main attribute, or a type of the base configuration, needs the base configuration there. With EDT_BRIDGE_DUMP_INFOBASE naming a file infobase that carries it, the build runs in a copy of that infobase. Pick platform to match the target base version. Dry-run by default; token-gated.",
-      "descriptionRu": "ЗАПИСЬ (Phase 2): собрать расширение конфигурации (.cfe) из проекта расширения EDT в обход резолвера платформы EDT. Модель выгружается в XML конструктора в процессе (толстый клиент не нужен), затем .cfe собирается полной установкой 1С с диска через ibcmd (infobase create -> config import --extension -> config save --extension) во временной базе, которая удаляется после. ibcmd проверяет расширение по конфигурации этой базы: заимствованной форме, исключившей команды основного реквизита (Post, Write), и типам базовой конфигурации нужна базовая конфигурация в базе. Если EDT_BRIDGE_DUMP_INFOBASE указывает на файловую базу с ней, сборка идет в копии этой базы. platform – под версию целевой базы. По умолчанию dry-run; требует токен.",
+      "description": "WRITE (Phase 2): build a configuration extension (.cfe) from an EDT extension project, bypassing EDT's platform resolver. Exports the model to designer XML in-process (no thick client), then builds the .cfe with a full on-disk 1C install via ibcmd (infobase create -> config import --extension -> config save --extension) in a throwaway temp base that is deleted afterwards. ibcmd checks the extension against the configuration of that base: a borrowed form whose excluded commands (Post, Write) belong to its main attribute, or a type of the base configuration, needs the base configuration there. With infobase (or EDT_BRIDGE_DUMP_INFOBASE) naming a file infobase that carries it, the build runs in a copy of that infobase. Pick platform to match the target base version. Dry-run by default; token-gated.",
+      "descriptionRu": "ЗАПИСЬ (Phase 2): собрать расширение конфигурации (.cfe) из проекта расширения EDT в обход резолвера платформы EDT. Модель выгружается в XML конструктора в процессе (толстый клиент не нужен), затем .cfe собирается полной установкой 1С с диска через ibcmd (infobase create -> config import --extension -> config save --extension) во временной базе, которая удаляется после. ibcmd проверяет расширение по конфигурации этой базы: заимствованной форме, исключившей команды основного реквизита (Post, Write), и типам базовой конфигурации нужна базовая конфигурация в базе. Если infobase (или EDT_BRIDGE_DUMP_INFOBASE) указывает на файловую базу с ней, сборка идет в копии этой базы. platform – под версию целевой базы. По умолчанию dry-run; требует токен.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -5053,6 +5057,10 @@
           "platform": {
             "type": "string",
             "description": "Optional platform version to match the target base, e.g. 8.5.1 (picks an on-disk full install of that line that carries ibcmd); defaults to the project's version"
+          },
+          "infobase": {
+            "type": "string",
+            "description": "File infobase that carries the base configuration, for the build to run in a copy of: its name or uuid in edt_infobases, or its absolute path (the directory, its 1Cv8.1CD, or File=\"<directory>\";). The infobase itself is neither opened nor changed. Optional - defaults to EDT_BRIDGE_DUMP_INFOBASE, otherwise a throwaway empty base."
           },
           "apply": {
             "type": "boolean",
