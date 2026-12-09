@@ -296,7 +296,7 @@ def test_the_command_is_reachable_from_the_shell(tmp_path):
     done = subprocess.run([sys.executable, "-c", "import sys; from edt_bridge_mcp.server import main; "
                            "sys.argv[0] = 'edt-bridge-mcp'; sys.exit(main())",
                            "wait-ready", "--no-autostart", "--port", "1", "--timeout", "1"],
-                          capture_output=True, text=True, encoding="utf-8", timeout=120,
+                          capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=120,
                           cwd=tmp_path, env={**__import__("os").environ,
                                              "PYTHONPATH": str(Path(cli.__file__).parents[1]),
                                              "EDT_BRIDGE_PORT_SCAN": "0"})

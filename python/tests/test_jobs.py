@@ -132,7 +132,10 @@ def test_a_unit_job_exposes_its_stage_while_native_tools_are_running(monkeypatch
 
 
 def _dead_pid():
-    process = subprocess.Popen([sys.executable, "-c", "pass"])
+    process = subprocess.Popen(
+        [sys.executable, "-c", "pass"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
     process.wait()
     return process.pid
 
@@ -151,7 +154,9 @@ def test_a_cancel_stops_the_process_of_the_job():
     def spawn(folder):
         options = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
                    else {"start_new_session": True})
-        holder["process"] = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], **options)
+        holder["process"] = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(60)"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **options)
         return holder["process"]
 
     job_id = jobs.start("edt_test_form", {}, spawn=spawn)
@@ -256,7 +261,9 @@ def test_a_pid_that_now_names_another_process_is_neither_running_nor_stopped():
 def test_a_cancelled_job_that_does_not_stop_in_time_is_killed_with_its_leftovers(monkeypatch):
     options = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
                else {"start_new_session": True})
-    process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], **options)
+    process = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **options)
     scratch = jobs.root().parent / "scratch-of-the-job"
     (scratch / "infobase").mkdir(parents=True)
     folder = _job_folder(scratch=str(scratch))

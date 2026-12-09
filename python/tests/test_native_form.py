@@ -1326,57 +1326,66 @@ def test_web_navigation_scenarios_run_in_one_client_without_launcher(monkeypatch
     launcher_builds = []
     manager_requests = []
     threads = []
+    worker_errors = []
+
+    def write_json_atomic(path, payload):
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp.write_text(json.dumps(payload), encoding="utf-8")
+        tmp.replace(path)
 
     def simulate_manager(request):
-        cdir = Path(request["checkpointDir"])
+        try:
+            cdir = Path(request["checkpointDir"])
 
-        def wait_done(name):
-            done = cdir / f"{name}.done"
-            deadline = time.monotonic() + 5
-            while not done.is_file() and time.monotonic() < deadline:
-                time.sleep(0.01)
-            assert done.is_file(), f"host did not complete {name}"
+            def wait_done(name):
+                done = cdir / f"{name}.done"
+                deadline = time.monotonic() + 30
+                while not done.is_file() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                assert done.is_file(), f"host did not complete {name}"
 
-        # Scenario 0 capture
-        (cdir / "capture-0.ready").write_text(json.dumps({
-            "index": 0, "name": "Empty card", "status": "scenario_observed",
-            "form": "Catalog.Products.Form.ItemForm", "webFormTitle": "Product (create)",
-        }), encoding="utf-8")
-        wait_done("capture-0")
+            # Scenario 0 capture
+            write_json_atomic(cdir / "capture-0.ready", {
+                "index": 0, "name": "Empty card", "status": "scenario_observed",
+                "form": "Catalog.Products.Form.ItemForm", "webFormTitle": "Product (create)",
+            })
+            wait_done("capture-0")
 
-        # Navigate to scenario 1 (same link) and capture
-        (cdir / "navigate-1.ready").write_text(json.dumps({
-            "index": 1, "navigationLink": scenarios[1]["navigationLink"], "form": scenarios[1]["form"],
-        }), encoding="utf-8")
-        wait_done("navigate-1")
-        (cdir / "capture-1.ready").write_text(json.dumps({
-            "index": 1, "name": "Failing card", "status": "scenario_observed",
-            "form": "Catalog.Products.Form.ItemForm", "webFormTitle": "Product (create)",
-        }), encoding="utf-8")
-        wait_done("capture-1")
+            # Navigate to scenario 1 (same link) and capture
+            write_json_atomic(cdir / "navigate-1.ready", {
+                "index": 1, "navigationLink": scenarios[1]["navigationLink"], "form": scenarios[1]["form"],
+            })
+            wait_done("navigate-1")
+            write_json_atomic(cdir / "capture-1.ready", {
+                "index": 1, "name": "Failing card", "status": "scenario_observed",
+                "form": "Catalog.Products.Form.ItemForm", "webFormTitle": "Product (create)",
+            })
+            wait_done("capture-1")
 
-        # Navigate to scenario 2 (different form and link) and capture
-        (cdir / "navigate-2.ready").write_text(json.dumps({
-            "index": 2, "navigationLink": "e1cib/app/CommonForm.Settings", "form": "CommonForm.Settings",
-        }), encoding="utf-8")
-        wait_done("navigate-2")
-        (cdir / "capture-2.ready").write_text(json.dumps({
-            "index": 2, "name": "Settings form", "status": "scenario_observed",
-            "form": "CommonForm.Settings", "webFormTitle": "Settings",
-        }), encoding="utf-8")
-        wait_done("capture-2")
+            # Navigate to scenario 2 (different form and link) and capture
+            write_json_atomic(cdir / "navigate-2.ready", {
+                "index": 2, "navigationLink": "e1cib/app/CommonForm.Settings", "form": "CommonForm.Settings",
+            })
+            wait_done("navigate-2")
+            write_json_atomic(cdir / "capture-2.ready", {
+                "index": 2, "name": "Settings form", "status": "scenario_observed",
+                "form": "CommonForm.Settings", "webFormTitle": "Settings",
+            })
+            wait_done("capture-2")
 
-        Path(request["result"]).write_text(json.dumps({
-            "status": "scenarios_observed", "stage": "scenarios",
-            "scenarios": [
-                {"name": "Empty card", "status": "scenario_observed", "finished": True,
-                 "messages": ["Opened"], "observations": [{"action": "read_form", "actual": _EMPTY}]},
-                {"name": "Failing card", "status": "scenario_observed", "finished": True,
-                 "messages": ["Wrong value"], "observations": [{"action": "assert_field", "actual": "ACTUAL"}]},
-                {"name": "Settings form", "status": "scenario_observed", "finished": True,
-                 "observations": [{"action": "read_form", "actual": _EMPTY}]},
-            ],
-        }), encoding="utf-8")
+            write_json_atomic(Path(request["result"]), {
+                "status": "scenarios_observed", "stage": "scenarios",
+                "scenarios": [
+                    {"name": "Empty card", "status": "scenario_observed", "finished": True,
+                     "messages": ["Opened"], "observations": [{"action": "read_form", "actual": _EMPTY}]},
+                    {"name": "Failing card", "status": "scenario_observed", "finished": True,
+                     "messages": ["Wrong value"], "observations": [{"action": "assert_field", "actual": "ACTUAL"}]},
+                    {"name": "Settings form", "status": "scenario_observed", "finished": True,
+                     "observations": [{"action": "read_form", "actual": _EMPTY}]},
+                ],
+            })
+        except BaseException as exc:  # noqa: BLE001
+            worker_errors.append(exc)
 
     def spawn(_stack, argv, _env, _log):
         if Path(argv[0]).name == "ibcmd":
@@ -1401,7 +1410,8 @@ def test_web_navigation_scenarios_run_in_one_client_without_launcher(monkeypatch
     report = {"ok": False}
     native_form._native_check(args, args.test_infobase, None, args.output_dir, report)
     for worker in threads:
-        worker.join(timeout=5)
+        worker.join(timeout=30)
+    assert not worker_errors, worker_errors
 
     # Single Apache + browser start, no launcher .epf built.
     assert start_calls == [("e1cib/data/Catalog.Products?ref=" + "0" * 32, None)]

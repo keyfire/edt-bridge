@@ -156,7 +156,8 @@ def rebuild_pages(root: Path, run=None) -> tuple[bool, str]:
     try:
         done = (run or subprocess.run)(
             list(REBUILD), cwd=str(root), capture_output=True, text=True,
-            encoding="utf-8", errors="replace", env={**os.environ, **ENV},
+            encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
+            env={**os.environ, **ENV},
         )
     except OSError as error:
         return False, f"{spelled}: {error}"

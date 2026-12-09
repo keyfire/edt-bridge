@@ -76,6 +76,17 @@ def test_argument_sources_are_mutually_exclusive():
         _call(["edt_projects", "--json", "{}", "--stdin"])
 
 
+def test_call_unknown_flags_hint_json_and_json_file(capsys):
+    with pytest.raises(SystemExit) as exited:
+        _call(["edt_fresh_search", "--query", "account/info", "--limit", "2"])
+    assert exited.value.code == 2
+    err = capsys.readouterr().err
+    assert "unrecognized arguments: --query account/info --limit 2" in err
+    assert """--json '{"key": "value"}'""" in err
+    assert "--json-file <path>" in err
+    assert "edt-bridge-mcp call edt_fresh_search" in err
+
+
 def test_bridge_commands_parse_the_connection_flags():
     for command in cli.BRIDGE_COMMANDS:
         argv = ["edt_projects"] if command == "call" else []

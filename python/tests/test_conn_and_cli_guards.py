@@ -501,10 +501,11 @@ def test_run_cli_command_refuses_before_spawn_when_java_is_incompatible(monkeypa
 
 def _pid_alive(pid: int) -> bool:
     if os.name == "nt":
-        raw = subprocess.run(
+        completed = subprocess.run(
             ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
             capture_output=True, timeout=5, check=False, stdin=subprocess.DEVNULL,
-        ).stdout.decode("utf-8", errors="replace")
+        )
+        raw = completed.stdout.decode("utf-8", errors="replace")
         return f'"{pid}"' in raw
     try:
         os.kill(pid, 0)

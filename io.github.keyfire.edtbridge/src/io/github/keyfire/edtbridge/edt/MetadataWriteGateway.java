@@ -1726,7 +1726,7 @@ public final class MetadataWriteGateway {
     // ---- Metadata write, Phase 2: create a top metadata object --------------------------
 
     /**
-     * Normalize the class prefix of a top-object FQN — delegates to
+     * Normalize the class prefix of a top-object FQN - delegates to
      * {@link GatewaySupport#normalizeOwnerFqn}.
      */
     private static String normalizeOwnerFqn(String fqn) {
@@ -3171,7 +3171,7 @@ public final class MetadataWriteGateway {
         List<ParsedType> composite;   // non-null for a composite type: its individual parts (other fields unused)
     }
 
-    /** Legal 1C identifier — the shared pattern, see {@link GatewaySupport#IDENT}. */
+    /** Legal 1C identifier - the shared pattern, see {@link GatewaySupport#IDENT}. */
     private static final Pattern IDENT = GatewaySupport.IDENT;
     private static final Pattern STRING_Q = Pattern.compile("(?i)^Строка\\s*\\(\\s*(\\d+)\\s*\\)$");
     private static final Pattern NUMBER_Q = Pattern.compile("(?i)^Число\\s*\\(\\s*(\\d+)\\s*(?:,\\s*(\\d+)\\s*)?\\)$");

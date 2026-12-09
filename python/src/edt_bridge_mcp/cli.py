@@ -65,9 +65,26 @@ def add_connection_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--vmargs", metavar="OPTIONS", help=i18n.t("conn.vmargs"))
 
 
+class _CallArgumentParser(i18n.ArgumentParser):
+    """Remind callers that tool parameters go through --json or --json-file, not CLI flags."""
+
+    def parse_args(self, args=None, namespace=None):
+        parsed, extra = self.parse_known_args(args, namespace)
+        if extra:
+            tool = getattr(parsed, "tool", "<tool>") or "<tool>"
+            self.error(
+                f"unrecognized arguments: {' '.join(extra)}\n"
+                "Tool arguments are passed as a JSON object, not as CLI flags: "
+                "use --json '{\"key\": \"value\"}' or --json-file <path> "
+                f"(for example: edt-bridge-mcp call {tool} --json '{{\"key\": \"value\"}}')."
+            )
+        return parsed
+
+
 def build_parser(command: str) -> argparse.ArgumentParser:
     """The parser of one shell command; separate from parsing so tests can walk it."""
-    parser = i18n.ArgumentParser(
+    parser_cls = _CallArgumentParser if command == "call" else i18n.ArgumentParser
+    parser = parser_cls(
         prog=f"edt-bridge-mcp {command}",
         description=i18n.t(f"{command}.description"),
     )

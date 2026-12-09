@@ -332,8 +332,8 @@ def run(args: list[str], lang: str) -> str:
     try:
         out = subprocess.run(
             [sys.executable, "-m", "edt_bridge_mcp.server", *args, "--help"],
-            capture_output=True, text=True, encoding="utf-8", env=env, cwd=ROOT,
-            timeout=30,
+            capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL,
+            env=env, cwd=ROOT, timeout=30,
         )
     except subprocess.TimeoutExpired:
         return ""          # no help - the command's section simply does not appear

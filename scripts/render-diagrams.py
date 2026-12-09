@@ -92,7 +92,7 @@ def render(browser: str, svg_path: Path, theme: str) -> Path:
                 f"--screenshot={out}",
                 staged.as_uri(),
             ],
-            check=True, capture_output=True, timeout=120,
+            check=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=120,
         )
     return out
 

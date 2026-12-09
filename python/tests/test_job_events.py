@@ -12,7 +12,7 @@ EXTENSION = "io.modelcontextprotocol/events"
 SUBSCRIPTION_ID = "io.modelcontextprotocol/subscriptionId"
 JOB_ID = "job-test-run-1"
 TOOL = "edt_dump_external_object"
-BRIDGE_JOB_TOOLS = [tool["name"] for tool in catalog.bridge_tools()
+BRIDGE_JOB_TOOLS = [tool["name"] for tool in catalog.bridge_tools(allow_dev_mismatch=True)
                     if "async" in tool["inputSchema"].get("properties", {})]
 
 

@@ -72,7 +72,7 @@ def test_a_missing_version_answers_none_and_exit_1(tmp_path):
     changelog.write_text(SAMPLE, encoding="utf-8")
     run = subprocess.run(
         [sys.executable, str(SCRIPT), "9.9.9", str(changelog)],
-        capture_output=True, text=True, encoding="utf-8", timeout=30,
+        capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=30,
     )
     assert run.returncode == 1
     assert "9.9.9" in run.stderr
@@ -84,7 +84,7 @@ def test_out_writes_the_section_as_utf8(tmp_path):
     out = tmp_path / "notes.md"
     run = subprocess.run(
         [sys.executable, str(SCRIPT), "0.17.0", str(changelog), "--out", str(out)],
-        capture_output=True, text=True, encoding="utf-8", timeout=30,
+        capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=30,
     )
     assert run.returncode == 0
     assert "plugins" in out.read_text(encoding="utf-8")

@@ -247,7 +247,8 @@ def test_the_supervisor_holds_the_workspace_lock_while_it_lives(tmp_path):
     lock, child = tmp_path / "workspace.lock", tmp_path / "child.py"
     child.write_text("import sys\nsys.stdin.read()\n", encoding="utf-8")
     command, _ = _supervisor(tmp_path, lock, child)
-    supervisor = subprocess.Popen(command, stdin=subprocess.DEVNULL)
+    supervisor = subprocess.Popen(
+        command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         assert _until(lambda: headless.lock_held(lock))
     finally:
@@ -263,12 +264,15 @@ def test_a_second_supervisor_for_the_workspace_never_starts_its_cli(tmp_path):
     child.write_text(f"import sys\nfrom pathlib import Path\nPath({str(started)!r}).touch()\n"
                      "sys.stdin.read()\n", encoding="utf-8")
     first_command, _ = _supervisor(tmp_path, lock, child)
-    first = subprocess.Popen(first_command, stdin=subprocess.DEVNULL)
+    first = subprocess.Popen(
+        first_command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         assert _until(lambda: headless.lock_held(lock) and started.exists())
         started.unlink()
         second_command, state = _supervisor(tmp_path, lock, child, "second")
-        result = subprocess.run(second_command, stdin=subprocess.DEVNULL, timeout=30)
+        result = subprocess.run(
+            second_command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, timeout=30)
         assert result.returncode == 1
         assert "already running" in json.loads(state.read_text(encoding="utf-8"))["error"]
         assert not started.exists()

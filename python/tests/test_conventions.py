@@ -79,10 +79,11 @@ FOLDERS = ("python", "scripts")
 #: test in its own right. What belongs here is the code whose writes OUTLIVE the run.
 WRITING_FOLDERS = ("python/src", "scripts")
 
-#: The folders of the stdin convention: the SHIPPED wrapper alone. Speaking over stdin is what
-#: makes an inherited handle fatal, and that is the wrapper - a generator or a test runs from a
-#: console, where stdin is a console and a child may have it.
-SERVER_FOLDERS = ("python/src",)
+#: The folders of the stdin convention: the shipped wrapper, its tests, and the scripts they invoke.
+#: Speaking over stdin makes an inherited handle fatal in the wrapper, and on Windows a non-console
+#: parent (such as an agent harness) leaves pytest with a stdin handle that fails DuplicateHandle
+#: (WinError 6) when a child inherits it.
+SERVER_FOLDERS = ("python/src", "python/tests", "scripts")
 
 #: The folders of the test-name convention: the one pytest collects tests from. The Java suite
 #: under `tests/` has its own compiler to answer to and no Python in it at all.

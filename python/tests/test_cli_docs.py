@@ -118,7 +118,7 @@ def test_help_answers_within_timeout(command):
     # a command that does not parse --help starts the MCP server and waits on stdin
     out = subprocess.run(
         [sys.executable, "-m", "edt_bridge_mcp.server", *command, "--help"],
-        capture_output=True, text=True, encoding="utf-8", timeout=30,
+        capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=30,
         cwd=ROOT, env=dict(os.environ, PYTHONPATH=str(SRC)),
     )
     assert out.returncode == 0 and (out.stdout or "").strip()
