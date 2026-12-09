@@ -44,16 +44,18 @@ final class FormSettings {
 
     private static final Set<String> BOOLS = Set.of("autoTitle", "showTitle", "showCloseButton",
             "allowFormCustomize");
-    private static final Set<String> ENUMS = Set.of("windowOpeningMode", "scaleVariant", "interfaceType");
+    private static final Set<String> ENUMS = Set.of("windowOpeningMode", "scaleVariant", "interfaceType",
+            "autoSaveDataInSettings", "saveDataInSettings");
     private static final Set<String> INTS = Set.of("width", "height");
     private static final Set<String> LOCALIZED = Set.of("titleRu", "createButtonsGroupTitleRu");
     private static final String SHOW_COMMAND_BAR = "showCommandBar";
     private static final String CREATE_BUTTONS_PICTURE = "createButtonsGroupPicture";
     private static final String USE_IN_INTERFACE_COMPAT = "useInInterfaceCompatibilityMode";
     private static final List<String> NAMES = List.of(
-            "allowFormCustomize", "autoTitle", "createButtonsGroupPicture", "createButtonsGroupTitleRu",
-            "height", "interfaceType", "scaleVariant", "showCloseButton", "showCommandBar", "showTitle",
-            "titleRu", "useInInterfaceCompatibilityMode", "width", "windowOpeningMode");
+            "allowFormCustomize", "autoSaveDataInSettings", "autoTitle", "createButtonsGroupPicture",
+            "createButtonsGroupTitleRu", "height", "interfaceType", "saveDataInSettings", "scaleVariant",
+            "showCloseButton", "showCommandBar", "showTitle", "titleRu", "useInInterfaceCompatibilityMode",
+            "width", "windowOpeningMode");
 
     private record Assignment(String name, EObject target, EStructuralFeature feature, Object value, Object display) { }
 

@@ -149,6 +149,14 @@ public final class FormStructureTool {
             if (a.main) {
                 o.addProperty("main", true);
             }
+            if (a.fillChecking != null) {
+                o.addProperty("fillChecking", a.fillChecking);
+            }
+            if (a.settingsSavedData != null) {
+                JsonArray saved = new JsonArray();
+                a.settingsSavedData.forEach(saved::add);
+                o.add("settingsSavedData", saved);
+            }
             arr.add(o);
         }
         return arr;

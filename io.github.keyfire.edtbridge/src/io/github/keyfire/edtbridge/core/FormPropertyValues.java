@@ -155,6 +155,42 @@ public final class FormPropertyValues {
         return new ArrayList<>(unique.values());
     }
 
+    /**
+     * Normalizes the paths a form attribute keeps in the form's saved settings. An entry is the attribute
+     * itself ({@code Период}), a full path to a field of it ({@code Объект.Организация}) or a short field
+     * name ({@code Организация}), which is read as a field of the attribute. Returns canonical dotted paths
+     * that start with the attribute name, in input order and without repeats; an empty list clears them.
+     */
+    public static List<String> normalizeSettingsSavedPaths(String attributeName, List<String> entries) {
+        if (attributeName == null || attributeName.isBlank()) {
+            throw new IllegalArgumentException("attributeName is required");
+        }
+        if (entries == null) {
+            return List.of();
+        }
+        String attr = attributeName.trim();
+        Map<String, String> unique = new LinkedHashMap<>();
+        for (String raw : entries) {
+            if (raw == null || raw.isBlank()) {
+                throw new IllegalArgumentException("settingsSavedData entries must be nonempty paths");
+            }
+            String trimmed = raw.trim();
+            String[] parts = trimmed.split("\\.", -1);
+            for (String segment : parts) {
+                if (segment.isBlank()) {
+                    throw new IllegalArgumentException(
+                            "settingsSavedData entry contains an empty segment: \"" + raw + "\"");
+                }
+            }
+            StringBuilder canonical = new StringBuilder(attr);
+            for (int i = parts[0].trim().equalsIgnoreCase(attr) ? 1 : 0; i < parts.length; i++) {
+                canonical.append('.').append(parts[i].trim());
+            }
+            unique.putIfAbsent(canonical.toString().toLowerCase(Locale.ROOT), canonical.toString());
+        }
+        return new ArrayList<>(unique.values());
+    }
+
     /** Tri-state wrapper for nullable boolean properties whose unset state means {@code Auto}. */
     public record TriStateBoolean(Boolean value) {
         public boolean isAuto() {

@@ -67,6 +67,7 @@ import com._1c.g5.v8.dt.dcs.model.settings.DataCompositionSettings;
 import com._1c.g5.v8.dt.dcs.util.DcsUtil;
 import com._1c.g5.v8.dt.form.model.AbstractDataPath;
 import com._1c.g5.v8.dt.form.model.AbstractFormAttribute;
+import com._1c.g5.v8.dt.form.model.AutoSaveFormDataInSettings;
 import com._1c.g5.v8.dt.form.model.CommandHandler;
 import com._1c.g5.v8.dt.form.model.Button;
 import com._1c.g5.v8.dt.form.model.DataItem;
@@ -92,6 +93,7 @@ import com._1c.g5.v8.dt.form.model.FormPackage;
 import com._1c.g5.v8.dt.form.model.FormVisualEntity;
 import com._1c.g5.v8.dt.form.model.ManagedFormGroupType;
 import com._1c.g5.v8.dt.form.model.PropertyInfo;
+import com._1c.g5.v8.dt.form.model.SaveFormDataInSettings;
 import com._1c.g5.v8.dt.form.model.Table;
 import com._1c.g5.v8.dt.form.model.Titled;
 import com._1c.g5.v8.dt.form.model.Visible;
@@ -108,6 +110,7 @@ import com._1c.g5.v8.dt.mcore.ParamSet;
 import com._1c.g5.v8.dt.mcore.Parameter;
 import com._1c.g5.v8.dt.mcore.TypeDescription;
 import com._1c.g5.v8.dt.mcore.util.Environments;
+import com._1c.g5.v8.dt.metadata.common.FillChecking;
 import com._1c.g5.v8.dt.metadata.dbview.DbViewDef;
 import com._1c.g5.v8.dt.metadata.dbview.util.DbViewUtil;
 import com._1c.g5.v8.dt.metadata.mdclass.AbstractForm;
@@ -124,6 +127,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.ScriptVariant;
 import com._1c.g5.v8.dt.platform.version.Version;
 import com._1c.g5.wiring.ServiceAccess;
 import com.google.inject.Injector;
+import io.github.keyfire.edtbridge.core.AllowedValues;
 import io.github.keyfire.edtbridge.core.FormPropertyValues;
 
 /**
@@ -870,6 +874,47 @@ public final class FormWriteGateway {
     }
 
     /**
+     * Fill checking and saved-in-settings paths of a form attribute. A {@code null} member leaves the
+     * property as it is; an empty {@code settingsSavedData} clears the paths.
+     */
+    public record AttributeOptions(String fillChecking, List<String> settingsSavedData) {
+
+        public static final AttributeOptions EMPTY = new AttributeOptions(null, null);
+
+        public boolean hasAny() {
+            return fillChecking != null || settingsSavedData != null;
+        }
+    }
+
+    /** The fill checking value named by its literal or name ({@code ShowError}, {@code DontCheck}). */
+    static FillChecking fillCheckingOf(String raw) {
+        String text = raw == null ? "" : raw.trim();
+        List<String> literals = new ArrayList<>();
+        for (FillChecking value : FillChecking.VALUES) {
+            if (value.getLiteral().equalsIgnoreCase(text) || value.getName().equalsIgnoreCase(text)
+                    || value.name().equalsIgnoreCase(text)) {
+                return value;
+            }
+            literals.add(value.getLiteral());
+        }
+        throw new IllegalArgumentException(AllowedValues.unknownValue("fillChecking", raw, literals));
+    }
+
+    /**
+     * Why paths saved in settings stay unused on this form, or {@code null}: the platform keeps them only
+     * while the form saves its data in settings, automatically or through the list of settings.
+     */
+    static String settingsSavingProblem(Form form) {
+        if (form == null || form.getAutoSaveDataInSettings() == AutoSaveFormDataInSettings.USE
+                || form.getSaveDataInSettings() == SaveFormDataInSettings.USE_LIST) {
+            return null;
+        }
+        return "the form saves no data in settings (autoSaveDataInSettings and saveDataInSettings are "
+                + "DontUse), so the platform keeps nothing for these paths until edt_modify_object sets "
+                + "autoSaveDataInSettings=Use or saveDataInSettings=UseList on the form";
+    }
+
+    /**
      * Add an attribute to a managed form.
      *
      * @param formFqn  form FQN, e.g. {@code Catalog.Контрагенты.Form.ФормаЭлемента}
@@ -891,15 +936,32 @@ public final class FormWriteGateway {
     public FormMemberResult addFormAttribute(String projectName, String formFqn, String name,
             String typeSpec, String titleRu, boolean main, String columnOf,
             DynamicListOptions dynamicList, boolean apply) {
+        return addFormAttribute(projectName, formFqn, name, typeSpec, titleRu, main, columnOf, dynamicList,
+                AttributeOptions.EMPTY, apply);
+    }
+
+    public FormMemberResult addFormAttribute(String projectName, String formFqn, String name,
+            String typeSpec, String titleRu, boolean main, String columnOf,
+            DynamicListOptions dynamicList, AttributeOptions attributeOptions, boolean apply) {
         FormMemberResult r = newResult(projectName, formFqn, name, "attribute");
         r.columnOf = columnOf;
         DynamicListOptions dl = dynamicList == null ? DynamicListOptions.EMPTY : dynamicList;
+        AttributeOptions options = attributeOptions == null ? AttributeOptions.EMPTY : attributeOptions;
         IProject p = validateBasics(r, projectName, name);
         if (p == null) {
             return r;
         }
         if (typeSpec == null || typeSpec.isBlank()) {
             r.message = "type is required, e.g. Строка(150) or СправочникСсылка.Контрагенты";
+            return r;
+        }
+        final FillChecking fillChecking;
+        final List<String> settingsSavedData;
+        try {
+            fillChecking = options.fillChecking() == null ? null : fillCheckingOf(options.fillChecking());
+            settingsSavedData = settingsSavedPaths(name, columnOf, options.settingsSavedData());
+        } catch (IllegalArgumentException invalid) {
+            r.message = invalid.getMessage();
             return r;
         }
         IBmModelManager mm = ServiceAccess.get(IBmModelManager.class);
@@ -986,7 +1048,10 @@ public final class FormWriteGateway {
                                 + (effectiveCustomQuery ? ", customQuery=true" : "") + ", with ListSettings.dcss)"
                                 : (effectiveCustomQuery ? " (customQuery=true, with ListSettings.dcss)"
                                         : " (with ListSettings.dcss)"))
-                        : "");
+                        : "")
+                + (fillChecking != null ? ", fillChecking=" + fillChecking.getLiteral() : "")
+                + (settingsSavedData != null ? ", settingsSavedData=" + settingsSavedData : "");
+        noteAttributeOptions(r, model, formFqn, fillChecking, settingsSavedData);
         if (!Boolean.TRUE.equals(r.nameAvailable)) {
             r.message = (asColumn ? "the attribute \"" + columnOf + "\" already has a column named \""
                     : "the form already has an attribute named \"") + name + "\"";
@@ -1059,6 +1124,7 @@ public final class FormWriteGateway {
                     if (titleRu != null && !titleRu.isBlank()) {
                         attribute.getTitle().put("ru", titleRu);
                     }
+                    applyAttributeOptions(attribute, fillChecking, settingsSavedData);
                     if (isDynamicList && !asColumn && attribute instanceof FormAttribute formAttribute) {
                         DynamicListExtInfo extInfo = FormFactory.eINSTANCE.createDynamicListExtInfo();
                         populateDynamicListExtInfo(extInfo, resolvedMainTable, effectiveCustomQuery,
@@ -1097,8 +1163,16 @@ public final class FormWriteGateway {
 
     public FormMemberResult modifyFormAttribute(String projectName, String formFqn, String name,
             String typeSpec, String titleRu, Boolean main, String columnOf, List<String> useAlways, boolean apply) {
+        return modifyFormAttribute(projectName, formFqn, name, typeSpec, titleRu, main, columnOf, useAlways,
+                AttributeOptions.EMPTY, apply);
+    }
+
+    public FormMemberResult modifyFormAttribute(String projectName, String formFqn, String name,
+            String typeSpec, String titleRu, Boolean main, String columnOf, List<String> useAlways,
+            AttributeOptions attributeOptions, boolean apply) {
         FormMemberResult r = newResult(projectName, formFqn, name, "attribute");
         r.columnOf = columnOf;
+        AttributeOptions options = attributeOptions == null ? AttributeOptions.EMPTY : attributeOptions;
         IProject p = validateBasics(r, projectName, name);
         if (p == null) {
             return r;
@@ -1106,8 +1180,18 @@ public final class FormWriteGateway {
         boolean wantsType = typeSpec != null && !typeSpec.isBlank();
         boolean wantsTitle = titleRu != null;
         boolean wantsUseAlways = useAlways != null;
-        if (!wantsType && !wantsTitle && main == null && !wantsUseAlways) {
-            r.message = "nothing to change - pass at least one of type, titleRu, main, useAlways";
+        if (!wantsType && !wantsTitle && main == null && !wantsUseAlways && !options.hasAny()) {
+            r.message = "nothing to change - pass at least one of type, titleRu, main, useAlways, fillChecking, "
+                    + "settingsSavedData";
+            return r;
+        }
+        final FillChecking fillChecking;
+        final List<String> settingsSavedData;
+        try {
+            fillChecking = options.fillChecking() == null ? null : fillCheckingOf(options.fillChecking());
+            settingsSavedData = settingsSavedPaths(name, columnOf, options.settingsSavedData());
+        } catch (IllegalArgumentException invalid) {
+            r.message = invalid.getMessage();
             return r;
         }
         boolean asColumn = columnOf != null && !columnOf.isBlank();
@@ -1189,7 +1273,16 @@ public final class FormWriteGateway {
         if (wantsUseAlways) {
             what.append(" useAlways -> ").append(normalizedUseAlways);
         }
+        if (fillChecking != null) {
+            what.append(" fillChecking -> ").append(fillChecking.getLiteral());
+        }
+        if (settingsSavedData != null) {
+            what.append(" settingsSavedData -> ").append(settingsSavedData);
+        }
         r.plan = "Change attribute \"" + name + "\" of " + formFqn + ":" + what;
+        if (Boolean.TRUE.equals(r.present)) {
+            noteAttributeOptions(r, model, formFqn, fillChecking, settingsSavedData);
+        }
         if (!Boolean.TRUE.equals(r.present)) {
             r.message = "the form has no attribute named \"" + name + "\"";
         } else if (typeIssue != null) {
@@ -1243,6 +1336,7 @@ public final class FormWriteGateway {
                         }
                         replaceUseAlways(formAttribute, normalizedUseAlways);
                     }
+                    applyAttributeOptions(attribute, fillChecking, settingsSavedData);
                     r.id = Integer.valueOf(attribute.getId());
                     return null;
                 }
@@ -2513,6 +2607,58 @@ public final class FormWriteGateway {
         attribute.getNotDefaultUseAlwaysAttributes().clear();
         for (String path : canonicalPaths) {
             attribute.getNotDefaultUseAlwaysAttributes().add(dataPathOf(path));
+        }
+    }
+
+    /** Canonical saved-in-settings paths of a form attribute, or {@code null} when the request names none. */
+    static List<String> settingsSavedPaths(String name, String columnOf, List<String> entries) {
+        if (entries == null) {
+            return null;
+        }
+        if (columnOf != null && !columnOf.isBlank()) {
+            throw new IllegalArgumentException("settingsSavedData applies to a form attribute, not to a column");
+        }
+        return FormPropertyValues.normalizeSettingsSavedPaths(name, entries);
+    }
+
+    /** Sets the requested fill checking and replaces the saved-in-settings paths; null leaves each as is. */
+    static void applyAttributeOptions(AbstractFormAttribute attribute, FillChecking fillChecking,
+            List<String> settingsSavedData) {
+        if (fillChecking != null) {
+            attribute.setFillChecking(fillChecking);
+        }
+        if (settingsSavedData != null && attribute instanceof FormAttribute formAttribute) {
+            formAttribute.getSettingsSavedData().clear();
+            for (String path : settingsSavedData) {
+                formAttribute.getSettingsSavedData().add(dataPathOf(path));
+            }
+        }
+    }
+
+    /**
+     * Reports the requested fill checking and saved paths in the result, and warns when the form saves no
+     * data in settings, so the paths would stay unused.
+     */
+    private void noteAttributeOptions(FormMemberResult r, IBmModel model, String formFqn,
+            FillChecking fillChecking, List<String> settingsSavedData) {
+        if (fillChecking != null) {
+            r.properties.put("fillChecking", fillChecking.getLiteral());
+        }
+        if (settingsSavedData == null) {
+            return;
+        }
+        r.properties.put("settingsSavedData", settingsSavedData);
+        if (settingsSavedData.isEmpty() || !r.formFound) {
+            return;
+        }
+        String problem = model.executeReadonlyTask(new AbstractBmTask<String>("edt-bridge.formAttribute.savedSettings") {
+            @Override
+            public String execute(IBmTransaction tx, IProgressMonitor monitor) {
+                return settingsSavingProblem(resolveForm(tx, formFqn));
+            }
+        });
+        if (problem != null) {
+            r.warning = problem;
         }
     }
 

@@ -105,6 +105,7 @@ import com._1c.g5.v8.dt.form.mapping.core.MappingController;
 import com._1c.g5.v8.dt.form.mapping.model.CommandInterfaceMapping;
 import com._1c.g5.v8.dt.form.presentation.theme.IThemeProjection;
 import com._1c.g5.v8.dt.mcore.Event;
+import com._1c.g5.v8.dt.metadata.common.FillChecking;
 import com._1c.g5.v8.dt.metadata.mdclass.AbstractForm;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicForm;
 import com._1c.g5.v8.dt.metadata.mdclass.CompatibilityMode;
@@ -181,6 +182,8 @@ public final class FormGateway {
         public String name;
         public String valueType;  // rendered TypeDescription
         public boolean main;      // the form's main attribute (Объект / Список / ...)
+        public String fillChecking;            // ShowError when the form checks the attribute, else absent
+        public List<String> settingsSavedData; // paths kept in the form's saved settings, absent when none
         public DynamicListInfo dynamicList;
     }
 
@@ -373,6 +376,17 @@ public final class FormGateway {
         result.name = attribute.getName();
         result.valueType = GatewaySupport.renderType(attribute.getValueType());
         result.main = attribute.isMain();
+        if (attribute.getFillChecking() == FillChecking.SHOW_ERROR) {
+            result.fillChecking = FillChecking.SHOW_ERROR.getLiteral();
+        }
+        for (AbstractDataPath path : attribute.getSettingsSavedData()) {
+            if (path != null && path.getSegments() != null && !path.getSegments().isEmpty()) {
+                if (result.settingsSavedData == null) {
+                    result.settingsSavedData = new ArrayList<>();
+                }
+                result.settingsSavedData.add(String.join(".", path.getSegments()));
+            }
+        }
         if (attribute.getExtInfo() instanceof DynamicListExtInfo) {
             DynamicListExtInfo info = (DynamicListExtInfo) attribute.getExtInfo();
             DynamicListInfo dynamic = new DynamicListInfo();

@@ -13,6 +13,18 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
+## Unreleased
+
+### Added
+
+- `edt_add_form_attribute` and `edt_modify_form_attribute` now take `fillChecking` (`ShowError` or
+  `DontCheck`), on a column too, and `settingsSavedData`: the paths of the attribute that the form
+  keeps in its saved settings. While the form saves no data in settings the result warns about it,
+  and `edt_modify_object` now sets the form's `autoSaveDataInSettings` and `saveDataInSettings`.
+  `edt_form_structure` shows both properties of an attribute.
+- `edt_add_attribute` and `edt_modify_attribute` now take `fillChecking` for attributes, resources
+  and dimensions of metadata objects.
+
 ## 2026-12-09 – 0.69.0, 0.69.1, 0.70.0
 
 ### Added
