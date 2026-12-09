@@ -24,8 +24,9 @@ import com.google.gson.JsonObject;
 
 /**
  * MCP tool: edt_create_external_object - WRITE (Phase 2). Creates an external data processor or
- * report project through EDT's IExternalObjectProjectManager. Optionally linked to a base
- * configuration project. Dry-run by default; token-gated.
+ * report project through EDT's IExternalObjectProjectManager, optionally linked to a base
+ * configuration project, or adds the object to an existing external objects project
+ * ({@code projectName}). Dry-run by default; token-gated.
  */
 public final class CreateExternalObjectTool {
 
@@ -41,8 +42,13 @@ public final class CreateExternalObjectTool {
 
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("name", strProp("New external object project (and object) name – a valid "
-                + "identifier, Cyrillic allowed"));
+        props.add("name", strProp("External object name – a valid identifier, Cyrillic allowed. Without "
+                + "projectName it also names the new project."));
+        props.add("projectName", strProp("Existing external objects project to add the object to. The "
+                + "object gets the project's base configuration, platform version and script variant; "
+                + "the name must be free among the project's processors and reports. Optional – omit to "
+                + "create a new project."));
+        props.add("synonymRu", strProp("Russian synonym of the object. Optional."));
         JsonObject kind = strProp("External object kind: processor (default) or report.");
         JsonArray kinds = new JsonArray();
         kinds.add("processor");
@@ -51,12 +57,14 @@ public final class CreateExternalObjectTool {
         kind.addProperty("default", "processor");
         props.add("kind", kind);
         props.add("baseProjectName", strProp("Configuration project the external object is developed for "
-                + "(links its runtime version and types context). Optional – omit for standalone."));
+                + "(links its runtime version and types context). Optional – omit for standalone. With "
+                + "projectName the project already fixes it: omit it or repeat the project's own."));
         props.add("scriptVariant", strProp("Built-in language variant: Russian or English. Optional, but "
                 + "EDT defaults a standalone project to English – which names generated members Object "
-                + "instead of Объект – so pass Russian for a Russian project."));
+                + "instead of Объект – so pass Russian for a Russian project. With projectName the "
+                + "project already fixes it: omit it or repeat the project's own."));
         props.add("apply", boolProp("false (default) = dry-run: validate and return the plan. "
-                + "true = create the project."));
+                + "true = create the project, or add the object to projectName."));
 
         JsonArray req = new JsonArray();
         req.add("name");
@@ -71,17 +79,23 @@ public final class CreateExternalObjectTool {
         t.addProperty("description",
                 "WRITE (Phase 2): create an external data processor (kind=processor, default) or "
                 + "report (kind=report) project through EDT's IExternalObjectProjectManager, optionally "
-                + "linked to a base configuration project. Dry-run returns the object type, name, "
-                + "base project and FQN without creating files. apply=true creates the project; its "
-                + "model loads in the background – poll edt_projects. Token-gated. Add a managed form "
-                + "with edt_add_form, then compile an .epf or .erf with edt_dump_external_object.");
+                + "linked to a base configuration project. With projectName the object goes into that "
+                + "existing external objects project instead, with the project's base configuration and "
+                + "script variant. Dry-run returns the object type, name, project, base project and FQN "
+                + "without creating files. apply=true creates the project – its model loads in the "
+                + "background, poll edt_projects – or adds the object to projectName. Token-gated. Add a "
+                + "managed form with edt_add_form, then compile an .epf or .erf with "
+                + "edt_dump_external_object.");
         t.addProperty("descriptionRu",
                 "ЗАПИСЬ (Phase 2): создать проект внешней обработки (kind=processor, по умолчанию) "
                 + "или отчета (kind=report) через штатный IExternalObjectProjectManager, при необходимости "
-                + "с привязкой к базовому проекту конфигурации. Dry-run возвращает тип, имя, базовый "
-                + "проект и FQN без создания файлов. apply=true создает проект; модель загружается "
-                + "в фоне – опрашивать edt_projects. Требует токен. Добавить управляемую форму через "
-                + "edt_add_form, затем собрать .epf или .erf через edt_dump_external_object.");
+                + "с привязкой к базовому проекту конфигурации. С projectName объект добавляется в этот "
+                + "существующий проект внешних объектов, с его базовой конфигурацией и вариантом "
+                + "встроенного языка. Dry-run возвращает тип, имя, проект, базовый проект и FQN без "
+                + "создания файлов. apply=true создает проект – модель загружается в фоне, опрашивать "
+                + "edt_projects, – или добавляет объект в projectName. Требует токен. Добавить "
+                + "управляемую форму через edt_add_form, затем собрать .epf или .erf через "
+                + "edt_dump_external_object.");
         t.add("inputSchema", schema);
         return t;
     }
@@ -97,7 +111,8 @@ public final class CreateExternalObjectTool {
         boolean apply = args.has("apply") && !args.get("apply").isJsonNull() && args.get("apply").getAsBoolean();
         try {
             MetadataWriteGateway.CreateExternalObjectResult res =
-                    gateway.createExternalObject(name, baseProjectName, scriptVariant, kind, apply);
+                    gateway.createExternalObject(name, baseProjectName, scriptVariant, kind,
+                            getStr(args, "projectName"), getStr(args, "synonymRu"), apply);
             JsonObject o = new JsonObject();
             o.addProperty("ok", res.ok);
             o.addProperty("applied", res.applied);
@@ -108,6 +123,13 @@ public final class CreateExternalObjectTool {
             }
             if (res.fqn != null) {
                 o.addProperty("fqn", res.fqn);
+            }
+            if (res.project != null) {
+                o.addProperty("project", res.project);
+                o.addProperty("newProject", res.newProject);
+            }
+            if (res.synonymRu != null) {
+                o.addProperty("synonymRu", res.synonymRu);
             }
             if (res.baseProject != null) {
                 o.addProperty("baseProject", res.baseProject);
