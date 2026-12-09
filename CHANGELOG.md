@@ -13,10 +13,14 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
-## 2026-12-09 – 0.69.0, 0.69.1
+## 2026-12-09 – 0.69.0, 0.69.1, 0.70.0
 
 ### Added
 
+- `edt_test_form` and `edt-bridge-mcp test-form` now accept `screen`, `width`, and `height` to size
+  the web-client viewport or Xvfb display and report the effective resolution in `display`. Standard
+  desktop profiles such as `desktop`, `laptop`, `sxga`, `qhd`, and `4k` are shared with
+  `edt_form_render`, while arbitrary pixel sizes cover mobile phones and tablets.
 - `edt_form_structure` now accepts `flat=true`, `maxDepth`, and `rootItem` to inspect deeply nested
   managed forms without overflowing shallow JSON parsers. Flat output returns items in preorder with
   `parent` and `depth` fields; `maxDepth` marks trimmed containers with `hasChildren: true`.
