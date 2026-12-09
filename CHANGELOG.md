@@ -13,6 +13,17 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
+## Unreleased
+
+### Fixed
+
+- `edt_add_form_item` now adds a field bound to a property of an attribute's value, such as
+  `Период.ДатаНачала` of a `СтандартныйПериод` attribute. EDT's item service took the property for
+  a table column and failed with a bare `IllegalStateException`. The field is now created unbound
+  and bound to `Период.StartDate`, and EDT still picks its kind and name. The dry run resolves the
+  whole data path in EDT and names an unknown property or a collection column that no table of the
+  form shows; before, such a field passed the dry run and failed on apply.
+
 ## 2026-12-09 – 0.69.0, 0.69.1, 0.70.0
 
 ### Added
