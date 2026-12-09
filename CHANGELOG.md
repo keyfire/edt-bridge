@@ -13,7 +13,7 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
-## 2026-12-09 – 0.69.0, 0.69.1, 0.70.0
+## 2026-12-09 – 0.69.0, 0.69.1, 0.70.0, 0.70.1
 
 ### Added
 
@@ -27,6 +27,13 @@ to the code and the reasoning behind it.
 
 ### Fixed
 
+- `edt-bridge-mcp call <tool>` now suggests passing tool arguments with `--json '{"key": "value"}'`
+  or `--json-file <path>` whenever unknown CLI flags follow the tool name.
+- Offline tool catalog loading now falls back cleanly in a source checkout without `*.egg-info`,
+  while keeping the strict version mismatch check for installed packages.
+- Hardened the Python test suite on Windows and busy CI runners: subprocess calls in `python/tests/`
+  and `scripts/` explicitly close `stdin`, and web navigation scenario tests write checkpoint files
+  atomically with a wider wait timeout.
 - `edt_test_form` now also closes the browser-extension install prompt when it opens after the target
   form loads, both inside the test driver on `Activate()` and via a single web-client retry. It now
   matches the prompt anywhere in the window stack and handles the button that skips add-in setup.
