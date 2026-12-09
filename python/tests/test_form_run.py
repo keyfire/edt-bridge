@@ -635,3 +635,69 @@ def test_mcp_navigation_scenarios_attach_per_scenario_screenshots_and_enforce_pi
     )
     assert "screenshotData" not in pii_answer
     assert all("screenshotData" not in item for item in pii_answer["scenarios"])
+
+
+@pytest.mark.parametrize(("options", "expected_size", "expected_screen"), [
+    ({}, (1280, 900), None),
+    ({"screen": "desktop"}, (1920, 1080), "1920x1080"),
+    ({"screen": "laptop"}, (1366, 768), "1366x768"),
+    ({"screen": "sxga"}, (1280, 1024), "1280x1024"),
+    ({"screen": "qhd"}, (2560, 1440), "2560x1440"),
+    ({"screen": "4k"}, (3840, 2160), "3840x2160"),
+    ({"screen": "390 x 844"}, (390, 844), "390x844"),
+    ({"screen": "desktop", "width": 1440}, (1440, 1080), "1920x1080"),
+    ({"width": 393, "height": 852}, (393, 852), None),
+    ({"width": 768, "height": 1024}, (768, 1024), None),
+    ({"width": 360}, (360, 900), None),
+    ({"height": 800}, (1280, 800), None),
+])
+def test_display_size_presets_and_custom_mobile_viewports(setup, options, expected_size, expected_screen):
+    _, artifact, environ = setup
+    seen = []
+
+    def runner(args):
+        seen.append(args)
+        display = {"width": args._display_size[0], "height": args._display_size[1]}
+        if args._display_screen is not None:
+            display["screen"] = args._display_screen
+        return {"ok": True, "status": "scenario_completed", "display": display}
+
+    answer = form_run.run_tool(
+        {"path": str(artifact), "form": "ExternalDataProcessor.Check.Form.Form",
+         "webClient": True, "steps": [{"action": "read_form"}], **options},
+        runner=runner, environ=environ,
+    )
+    assert answer["ok"] is True
+    args = seen[0]
+    assert args._display_size == expected_size
+    assert args._display_screen == expected_screen
+    assert answer["display"]["width"] == expected_size[0]
+    assert answer["display"]["height"] == expected_size[1]
+    assert answer["display"].get("screen") == expected_screen
+
+
+@pytest.mark.parametrize("bad_options", [
+    {"width": True},
+    {"height": False},
+    {"width": 120},
+    {"width": 9000},
+    {"height": 200},
+    {"height": 5000},
+    {"width": "390"},
+    {"screen": ""},
+    {"screen": 1920},
+    {"screen": "iphone16"},
+    {"screen": "100x500"},
+    {"screen": "1920x9999"},
+])
+def test_invalid_display_size_options_refused_before_copy(setup, bad_options):
+    _, artifact, environ = setup
+    answer = form_run.run_tool(
+        {"path": str(artifact), "form": "ExternalDataProcessor.Check.Form.Form",
+         "button": "Run", **bad_options},
+        runner=lambda _args: pytest.fail("invalid display size must stop before running the check"),
+        environ=environ,
+    )
+    assert answer["ok"] is False
+    assert answer["status"] == "invalid_input"
+

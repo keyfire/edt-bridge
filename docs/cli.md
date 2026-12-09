@@ -396,7 +396,8 @@ usage: edt-bridge-mcp test-form [-h] --platform-bin PLATFORM_BIN --test-infobase
                                 --form FORM [--form-title FORM_TITLE] (--button BUTTON |
                                 --scenario SCENARIO) [--expect-message EXPECT_MESSAGE]
                                 [--user USER] [--extension NAME=PATH] [--web-client]
-                                [--interface {taxi,v85}] [--crop-to-form] --output-dir
+                                [--interface {taxi,v85}] [--screen SCREEN] [--width
+                                WIDTH] [--height HEIGHT] [--crop-to-form] --output-dir
                                 OUTPUT_DIR [--timeout TIMEOUT] [--version]
 ```
 
@@ -420,6 +421,9 @@ usage: edt-bridge-mcp test-form [-h] --platform-bin PLATFORM_BIN --test-infobase
 | `--extension NAME=PATH` | configuration extension (.cfe) to load into a copy of the test infobase before starting the client: its name in the project and the path of its .cfe; repeatable |
 | `--web-client` | open the form in the web client: describe it as text in webForm and save a screenshot, masked with EDT_BRIDGE_PII |
 | `--interface {taxi,v85}` | client interface mode: taxi (Taxi) or v85 (Version 8.5); omit to use the configuration default |
+| `--screen SCREEN` | display resolution or desktop preset (desktop/fhd 1920x1080, laptop/hd 1366x768, wxga 1280x800, sxga 1280x1024, wxga+ 1440x900, hd+ 1600x900, wuxga 1920x1200, qhd/2k 2560x1440, uhd/4k 3840x2160, or WxH such as 390x844) |
+| `--width WIDTH` | web client viewport or Xvfb display width in pixels, 240 to 7680 (default 1280; overrides `--screen` width) |
+| `--height HEIGHT` | web client viewport or Xvfb display height in pixels, 240 to 4320 (default 900; overrides `--screen` height) |
 | `--crop-to-form` | crop the screenshot to the active form area without client panels and empty Xvfb margins |
 | `--output-dir OUTPUT_DIR` | new directory for the JSON report and PNG screenshot; missing parent directories are created |
 | `--timeout TIMEOUT` | check time limit in seconds, default 120 |

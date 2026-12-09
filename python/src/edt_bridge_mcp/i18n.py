@@ -109,6 +109,18 @@ MESSAGES = {
         "ru": "вариант интерфейса клиента: taxi (Такси) или v85 (Версия 8.5); без флага используется настройка конфигурации",
         "en": "client interface mode: taxi (Taxi) or v85 (Version 8.5); omit to use the configuration default",
     },
+    "test-form.screen": {
+        "ru": "разрешение экрана или профиль настольного экрана (desktop/fhd 1920x1080, laptop/hd 1366x768, wxga 1280x800, sxga 1280x1024, wxga+ 1440x900, hd+ 1600x900, wuxga 1920x1200, qhd/2k 2560x1440, uhd/4k 3840x2160 либо ШxВ, например 390x844)",
+        "en": "display resolution or desktop preset (desktop/fhd 1920x1080, laptop/hd 1366x768, wxga 1280x800, sxga 1280x1024, wxga+ 1440x900, hd+ 1600x900, wuxga 1920x1200, qhd/2k 2560x1440, uhd/4k 3840x2160, or WxH such as 390x844)",
+    },
+    "test-form.width": {
+        "ru": "ширина области просмотра веб-клиента или экрана Xvfb в пикселях, от 240 до 7680 (по умолчанию 1280; переопределяет ширину из --screen)",
+        "en": "web client viewport or Xvfb display width in pixels, 240 to 7680 (default 1280; overrides --screen width)",
+    },
+    "test-form.height": {
+        "ru": "высота области просмотра веб-клиента или экрана Xvfb в пикселях, от 240 до 4320 (по умолчанию 900; переопределяет высоту из --screen)",
+        "en": "web client viewport or Xvfb display height in pixels, 240 to 4320 (default 900; overrides --screen height)",
+    },
     "test-form.crop-to-form": {
         "ru": "обрезать снимок до области активной формы без панелей клиента и пустых полей Xvfb",
         "en": "crop the screenshot to the active form area without client panels and empty Xvfb margins",

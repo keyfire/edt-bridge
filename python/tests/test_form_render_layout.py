@@ -44,6 +44,9 @@ def test_resolve_screen_parses_profiles_and_subtracts_chrome():
     assert win == (1920 - form_view.V85_SCREEN_CHROME[0], 1080 - form_view.V85_SCREEN_CHROME[1])
 
     assert form_view.resolve_screen("desktop", "v85")[0] == "1920x1080"
+    assert form_view.resolve_screen("laptop", "v85")[1] == (1366, 768)
+    assert form_view.resolve_screen("qhd", "v85")[1] == (2560, 1440)
+    assert form_view.resolve_screen("4k", "v85")[1] == (3840, 2160)
     assert form_view.resolve_screen("1920×1080", "taxi")[2] == (
         1920 - form_view.TAXI_SCREEN_CHROME[0], 1080 - form_view.TAXI_SCREEN_CHROME[1]
     )

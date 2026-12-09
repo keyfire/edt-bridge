@@ -194,6 +194,7 @@ _TECHNICAL = frozenset({
     "context", "name", "field", "button", "button_name", "file", "path", "key", "source", "event", "application",
     "severity", "time", "type", "framework", "piiFilter", "expression", "signature", "session", "infobase", "appId",
     "startedAt", "baseDir", "connectionString", "clusterSessionId", "infobaseUuid", "uuid", "historyId", "testCaseId",
+    "display",
 })
 #: Keys whose values belong to the field a sibling `field`, `name` or `expression` names.
 _VALUE_KEYS = frozenset({"value", "presentation", "text", "actual", "expected", "equals"})

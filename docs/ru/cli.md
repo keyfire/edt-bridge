@@ -396,7 +396,8 @@ usage: edt-bridge-mcp test-form [-h] --platform-bin PLATFORM_BIN --test-infobase
                                 --form FORM [--form-title FORM_TITLE] (--button BUTTON |
                                 --scenario SCENARIO) [--expect-message EXPECT_MESSAGE]
                                 [--user USER] [--extension NAME=PATH] [--web-client]
-                                [--interface {taxi,v85}] [--crop-to-form] --output-dir
+                                [--interface {taxi,v85}] [--screen SCREEN] [--width
+                                WIDTH] [--height HEIGHT] [--crop-to-form] --output-dir
                                 OUTPUT_DIR [--timeout TIMEOUT] [--version]
 ```
 
@@ -420,6 +421,9 @@ usage: edt-bridge-mcp test-form [-h] --platform-bin PLATFORM_BIN --test-infobase
 | `--extension NAME=PATH` | расширение конфигурации (.cfe) для загрузки в копию тестовой базы перед запуском клиента: имя расширения в проекте и путь к .cfe; можно повторять |
 | `--web-client` | открыть форму в веб-клиенте: описать ее текстом в webForm и сохранить снимок, с маской при EDT_BRIDGE_PII |
 | `--interface {taxi,v85}` | вариант интерфейса клиента: taxi (Такси) или v85 (Версия 8.5); без флага используется настройка конфигурации |
+| `--screen SCREEN` | разрешение экрана или профиль настольного экрана (desktop/fhd 1920x1080, laptop/hd 1366x768, wxga 1280x800, sxga 1280x1024, wxga+ 1440x900, hd+ 1600x900, wuxga 1920x1200, qhd/2k 2560x1440, uhd/4k 3840x2160 либо ШxВ, например 390x844) |
+| `--width WIDTH` | ширина области просмотра веб-клиента или экрана Xvfb в пикселях, от 240 до 7680 (по умолчанию 1280; переопределяет ширину из `--screen`) |
+| `--height HEIGHT` | высота области просмотра веб-клиента или экрана Xvfb в пикселях, от 240 до 4320 (по умолчанию 900; переопределяет высоту из `--screen`) |
 | `--crop-to-form` | обрезать снимок до области активной формы без панелей клиента и пустых полей Xvfb |
 | `--output-dir OUTPUT_DIR` | новый каталог для отчета JSON и снимка PNG; недостающие родительские каталоги создаются |
 | `--timeout TIMEOUT` | предел времени проверки в секундах, по умолчанию 120 |

@@ -174,7 +174,13 @@ or `--erf` (`path` in `edt_test_form`).
 `--scope` records the caller's declared coverage: `empty`, `fixture`, or `application`.
 It does not inspect the database to verify that classification. `--interface` selects the
 client interface mode (`taxi` or `v85`; `/iTaxi` or `/i85` for the desktop client, `iTaxi`
-or `i85` in the web client URL); omitting it keeps the configuration default. `--output-dir` must be
+or `i85` in the web client URL); omitting it keeps the configuration default. `--screen`
+selects a standard desktop resolution preset (`desktop` / `fhd` `1920x1080`, `laptop` / `hd`
+`1366x768`, `wxga` `1280x800`, `sxga` `1280x1024`, `wxga+` `1440x900`, `hd+` `1600x900`,
+`wuxga` `1920x1200`, `qhd` / `2k` `2560x1440`, `uhd` / `4k` `3840x2160`) or any `WxH` string,
+while `--width` (`240..7680`) and `--height` (`240..4320`) set arbitrary pixel dimensions for
+the web client viewport or Xvfb display (default `1280x900`, overriding `--screen` on the given
+axis; pass custom `width` and `height` for mobile phones and tablets). `--output-dir` must be
 a new directory outside the infobase; missing parent directories are created. `--timeout`
 is 1–900 seconds, with a default of 120; it covers setup and all scenario phases. Process
 cleanup has a separate short deadline. See the [CLI reference](/cli#edt-bridge-mcp-test-form) for all options.

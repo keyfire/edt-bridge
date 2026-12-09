@@ -22,13 +22,16 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from . import (event_log, i18n, native_cache, native_extensions, native_report,
+from . import (event_log, form_view, i18n, native_cache, native_extensions, native_report,
                native_reports, native_scenario, native_web, pii)
 from ._file_copy import fast_copyfile
 
 
 _SCOPES = ("empty", "fixture", "application")
 INTERFACE_FLAGS = {key: "/" + flag for key, flag in native_web.INTERFACE_FLAGS.items()}
+DISPLAY_WIDTH, DISPLAY_HEIGHT = native_web.DEFAULT_VIEWPORT
+MIN_DISPLAY_SIZE = 240
+MAX_DISPLAY_WIDTH, MAX_DISPLAY_HEIGHT = 7680, 4320
 _START_FLAGS = ("/DisableStartupDialogs", "/DisableStartupMessages", "/DisableSplash")
 _ACCESS_DENIED = (
     "access denied", "insufficient rights", "insufficient access rights",
@@ -156,6 +159,9 @@ def add_arguments(parser):
                         help=i18n.t("test-form.extension"))
     parser.add_argument("--web-client", action="store_true", help=i18n.t("test-form.web-client"))
     parser.add_argument("--interface", choices=INTERFACE_FLAGS, help=i18n.t("test-form.interface"))
+    parser.add_argument("--screen", help=i18n.t("test-form.screen"))
+    parser.add_argument("--width", type=int, help=i18n.t("test-form.width"))
+    parser.add_argument("--height", type=int, help=i18n.t("test-form.height"))
     parser.add_argument("--crop-to-form", action="store_true", help=i18n.t("test-form.crop-to-form"))
     parser.add_argument("--output-dir", required=True, type=Path, help=i18n.t("test-form.output-dir"))
     parser.add_argument("--timeout", type=int, default=120, help=i18n.t("test-form.timeout"))
@@ -165,6 +171,26 @@ def validate_interface(interface):
     if interface is not None and (not isinstance(interface, str) or interface not in INTERFACE_FLAGS):
         raise ValueError("interface must be taxi or v85.")
     return interface
+
+
+def resolve_display_size(width=None, height=None, screen=None) -> tuple[int, int, str | None]:
+    """Validate and resolve the display/viewport size from a desktop preset, WxH string and/or explicit axes."""
+    sw, sh = DISPLAY_WIDTH, DISPLAY_HEIGHT
+    canonical_screen = None
+    if screen is not None:
+        if not isinstance(screen, str):
+            raise ValueError("screen must be a WxH string or a desktop preset.")
+        sw, sh = form_view.parse_screen_dimensions(screen)
+        if not (MIN_DISPLAY_SIZE <= sw <= MAX_DISPLAY_WIDTH and MIN_DISPLAY_SIZE <= sh <= MAX_DISPLAY_HEIGHT):
+            raise ValueError(
+                f"screen {sw}x{sh} must be within "
+                f"{MIN_DISPLAY_SIZE}x{MIN_DISPLAY_SIZE}..{MAX_DISPLAY_WIDTH}x{MAX_DISPLAY_HEIGHT}."
+            )
+        canonical_screen = f"{sw}x{sh}"
+    for axis, value, upper in (("width", width, MAX_DISPLAY_WIDTH), ("height", height, MAX_DISPLAY_HEIGHT)):
+        if value is not None and (type(value) is not int or not MIN_DISPLAY_SIZE <= value <= upper):
+            raise ValueError(f"{axis} must be an integer from {MIN_DISPLAY_SIZE} to {upper}.")
+    return (width if width is not None else sw), (height if height is not None else sh), canonical_screen
 
 
 _UUID_RE = re.compile(
@@ -445,8 +471,12 @@ def _validated_paths(args):
         raise _CheckError("invalid_input", "Timeout must be between 1 and 900 seconds.")
     try:
         validate_interface(getattr(args, "interface", None))
+        disp_w, disp_h, disp_screen = resolve_display_size(
+            getattr(args, "width", None), getattr(args, "height", None), getattr(args, "screen", None))
     except ValueError as error:
         raise _CheckError("invalid_input", str(error)) from error
+    args._display_size = (disp_w, disp_h)
+    args._display_screen = disp_screen
     key = _form_key(args.form)
     if key is None:
         raise _CheckError("invalid_input", "Use the fully qualified managed form name of the selected target.")
@@ -520,7 +550,7 @@ def _spawn(stack, argv, env, log, *, pass_fds=()):
     return process
 
 
-def _display(stack, xvfb, root, deadline):
+def _display(stack, xvfb, root, deadline, width=DISPLAY_WIDTH, height=DISPLAY_HEIGHT):
     root.mkdir()
     auth = root / "Xauthority"
     protocol = b"MIT-MAGIC-COOKIE-1"
@@ -539,7 +569,7 @@ def _display(stack, xvfb, root, deadline):
     read_fd, write_fd = os.pipe()
     try:
         try:
-            _spawn(stack, [xvfb, "-displayfd", str(write_fd), "-screen", "0", "1280x900x24",
+            _spawn(stack, [xvfb, "-displayfd", str(write_fd), "-screen", "0", f"{width}x{height}x24",
                            "-nolisten", "tcp", "-auth", str(auth)], env, root / "xvfb.log",
                    pass_fds=(write_fd,))
         finally:
@@ -880,6 +910,17 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
     pause = time.sleep
     with contextlib.ExitStack() as stack:
         try:
+            raw_size = getattr(args, "_display_size", None)
+            if raw_size is None:
+                disp_w, disp_h, disp_screen = resolve_display_size(
+                    getattr(args, "width", None), getattr(args, "height", None), getattr(args, "screen", None))
+            else:
+                disp_w, disp_h = raw_size
+                disp_screen = getattr(args, "_display_screen", None)
+            display_info = {"width": disp_w, "height": disp_h}
+            if disp_screen is not None:
+                display_info["screen"] = disp_screen
+            report["display"] = display_info
             interface = getattr(args, "interface", None)
             if interface is not None:
                 report["interfaceRequested"] = interface
@@ -889,7 +930,8 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
                 client, page, client_id, answered = native_web.start(
                     stack, args._web_paths, Path(enterprise[0]).parent, initial_link,
                     launch_external or external, args.user,
-                    args._web_language, deadline, _spawn, _free_port, _owns_listener, interface=interface)
+                    args._web_language, deadline, _spawn, _free_port, _owns_listener,
+                    interface=interface, viewport=(disp_w, disp_h))
                 if answered:
                     # Windows of the configuration over the main window that the bridge answered before File - Open.
                     report["answeredWindows"] = answered
@@ -897,7 +939,9 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
                 port = native_web.TEST_PORT
                 pause = lambda seconds: native_web.wait_for_browser(page, seconds)
             else:
-                client_env = _display(stack, xvfb, root / "client-display", deadline)
+                client_env = (_display(stack, xvfb, root / "client-display", deadline)
+                              if (disp_w, disp_h) == (DISPLAY_WIDTH, DISPLAY_HEIGHT)
+                              else _display(stack, xvfb, root / "client-display", deadline, disp_w, disp_h))
                 port = _free_port()
                 auth = ["/N" + args.user] if args.user else []
                 interface_args = [INTERFACE_FLAGS[interface]] if interface is not None else []

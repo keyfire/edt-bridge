@@ -19,6 +19,7 @@ from ._file_copy import fast_copyfile
 ENV_HTTPD = "EDT_BRIDGE_TEST_WEB_HTTPD"
 TEST_PORT = 1538
 COPY_PREFIX = "edt-bridge-web-"
+DEFAULT_VIEWPORT = (1280, 900)
 INTERFACE_FLAGS = {"taxi": "iTaxi", "v85": "i85"}
 _FIELD = re.compile(r"form[0-9]+_(.+?)(?:_[a-z][0-9]+)?$")
 #: What one text of the web form holds at most: items, rows and columns of a table, characters of a value.
@@ -871,7 +872,7 @@ def _open_external(page, external, deadline, failure, *, interface=None):
 
 
 def start(stack, paths, platform, navigation_link, external, user, language, deadline, spawn, free_port,
-          owns_listener, *, interface=None):
+          owns_listener, *, interface=None, viewport=None):
     httpd = Path(os.environ.get(ENV_HTTPD, "/usr/local/apache2/bin/httpd")).resolve()
     modules = httpd.parent.parent / "modules"
     if not modules.is_dir() and httpd.name == "apache2":
@@ -894,11 +895,12 @@ def start(stack, paths, platform, navigation_link, external, user, language, dea
     config.write_text(_apache_config(folder, base, port, modules, wsap), encoding="utf-8", newline="")
     process = spawn(stack, [str(httpd), "-f", str(config), "-DFOREGROUND"], os.environ, folder / "httpd-process.log")
     _wait_port(process, port, deadline, owns_listener)
+    vp_width, vp_height = viewport if viewport is not None else DEFAULT_VIEWPORT
     try:
         playwright = stack.enter_context(sync_playwright())
         browser = playwright.chromium.launch(args=["--no-proxy-server"], timeout=_milliseconds(deadline))
         stack.callback(browser.close)
-        page = browser.new_page(viewport={"width": 1280, "height": 900},
+        page = browser.new_page(viewport={"width": vp_width, "height": vp_height},
                                 accept_downloads=False, service_workers="block")
         prefix = f"http://127.0.0.1:{port}/"
         page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(prefix) else route.abort())

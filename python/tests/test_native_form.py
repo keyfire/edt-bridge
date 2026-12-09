@@ -1467,3 +1467,80 @@ def test_web_form_marks_unmatched_client_window_on_open_or_runtime_error(
     else:
         assert "targetMatched" not in report["webForm"]
         assert not report.get("warnings")
+
+
+def test_web_and_xvfb_sessions_forward_custom_and_preset_display_sizes(monkeypatch, tmp_path):
+    from edt_bridge_mcp import native_web, pii
+
+    def spawn(_stack, argv, _env, _log):
+        if "/TestManager" in argv:
+            request = json.loads(Path(next(arg[2:] for arg in argv if arg.startswith("/C"))).read_text(encoding="utf-8"))
+            Path(request["result"]).write_text(
+                json.dumps({"status": "command_completed", "clickReturned": True, "messages": ["Done"]}),
+                encoding="utf-8",
+            )
+        return SimpleNamespace(poll=lambda: None)
+
+    monkeypatch.setattr(native_form, "_spawn", spawn)
+    monkeypatch.setattr(native_form, "_owns_listener", lambda *a: True)
+    monkeypatch.setattr(native_form, "_capture", lambda *a: {"screenshot": "shot.png"})
+
+    # 1. Desktop Xvfb session with a standard laptop preset (1366x768).
+    desktop_dir = tmp_path / "desktop"
+    desktop_dir.mkdir()
+    desktop_args = _fixture_args(desktop_dir)
+    desktop_args.expect_message = "Done"
+    desktop_args.screen = "laptop"
+    desktop_args.width = None
+    desktop_args.height = None
+    desktop_args.output_dir.mkdir(parents=True)
+    xvfb_sizes = []
+
+    def fake_display(_stack, _xvfb, _root, _deadline, width=1280, height=900):
+        xvfb_sizes.append((width, height))
+        return {}
+
+    monkeypatch.setattr(native_form, "_display", fake_display)
+    desktop_report = native_form._run_session(
+        desktop_args, desktop_args.test_infobase, desktop_args.epf, desktop_args.output_dir,
+        tmp_path / "desktop-session", tmp_path / "desktop-manager", {},
+        ["1cv8", "ENTERPRISE"], "Xvfb", time.monotonic() + 30, None,
+    )
+    assert desktop_report["ok"] is True
+    assert xvfb_sizes == [(1366, 768)]
+    assert desktop_report["display"] == {"width": 1366, "height": 768, "screen": "1366x768"}
+
+    # 2. Web client session with a custom mobile portrait viewport (390x844) under PII filtering.
+    mobile_dir = tmp_path / "mobile"
+    mobile_dir.mkdir()
+    web_args = _fixture_args(mobile_dir)
+    web_args.expect_message = "Done"
+    web_args.screen = None
+    web_args.width = 390
+    web_args.height = 844
+    web_args.output_dir.mkdir(parents=True)
+    web_args._web_filter = pii.Filter("redact")
+    web_args._web_paths = (tmp_path / "mobile", web_args.test_infobase)
+    web_args._web_language = "ru"
+    web_args._web_screenshots = set()
+    web_args.web_screenshot = False
+    seen_viewports = []
+
+    def fake_web_start(*_pos, **kw):
+        seen_viewports.append(kw.get("viewport"))
+        return SimpleNamespace(poll=lambda: None), object(), "EdtMobile1", []
+
+    monkeypatch.setattr(native_web, "start", fake_web_start)
+    monkeypatch.setattr(native_web, "wait_for_browser", lambda page, seconds: None)
+    monkeypatch.setattr(native_web, "read_form", lambda *a, **kw: {"title": "Mobile", "items": []})
+
+    web_report = native_form._run_session(
+        web_args, web_args.test_infobase, web_args.epf, web_args.output_dir,
+        tmp_path / "mobile-session", tmp_path / "mobile-manager", {},
+        ["1cv8", "ENTERPRISE"], "Xvfb", time.monotonic() + 30, None,
+    )
+    assert web_report["ok"] is True
+    assert seen_viewports == [(390, 844)]
+    assert web_report["display"] == {"width": 390, "height": 844}
+    assert pii.mask(web_report, pii.Filter("redact"))["display"] == {"width": 390, "height": 844}
+

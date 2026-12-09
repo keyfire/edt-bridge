@@ -110,7 +110,8 @@ DESCRIPTOR = {
                                                          "(default 800)"},
             "screen": {"type": "string",
                        "description": "client engine: desktop screen profile such as \"1920x1080\" (also "
-                                      "\"1920 x 1080\" or \"desktop\"); subtracts the 1C main-window chrome "
+                                      "\"1920 x 1080\" or presets desktop/fhd, laptop/hd, wxga, sxga, wxga+, "
+                                      "hd+, wuxga, qhd/2k, uhd/4k); subtracts the 1C main-window chrome "
                                       "to size the form window unless width/height override an axis"},
         },
         "required": ["projectName"],

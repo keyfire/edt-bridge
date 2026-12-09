@@ -76,7 +76,10 @@ DESCRIPTOR = {
         "e1cib/app/DataProcessor.MyTool, or e1cib/app/CommonForm.Settings), form (e.g. "
         "Catalog.Items.Form.ItemForm or CommonForm.Settings) and steps or scenarios; "
         "extensions can also be combined with path (.epf/.erf). Pass interface (taxi or v85) to request Taxi "
-        "or Version 8.5 instead of the configuration default."
+        "or Version 8.5 instead of the configuration default. Pass screen (a desktop preset such as "
+        "desktop/fhd 1920x1080, laptop/hd 1366x768, sxga 1280x1024, qhd/2k 2560x1440, uhd/4k 3840x2160, or "
+        "any WxH string) and/or custom width and height (240..7680 x 240..4320 px, default 1280x900) to size "
+        "the web client viewport or Xvfb display for desktop, tablet or mobile screens."
     ),
     "descriptionRu": (
         "Запустить основную форму собранного .epf или .erf в свежей копии тестовой базы "
@@ -124,7 +127,10 @@ DESCRIPTOR = {
         "Catalog.Items.Form.ItemForm или CommonForm.Settings) и steps или scenarios; параметр extensions "
         "также можно сочетать с path (.epf/.erf). "
         "Параметр interface (taxi или v85) запрашивает интерфейс Такси или Версия 8.5 вместо "
-        "настройки конфигурации."
+        "настройки конфигурации. Параметр screen (настольный профиль desktop/fhd 1920x1080, laptop/hd 1366x768, "
+        "sxga 1280x1024, qhd/2k 2560x1440, uhd/4k 3840x2160 либо строка ШxВ) и произвольные width и height "
+        "(240..7680 x 240..4320 пкс, по умолчанию 1280x900) задают размер области просмотра веб-клиента или "
+        "экрана Xvfb для настольных, планшетных и мобильных разрешений."
     ),
     "inputSchema": {
         "type": "object",
@@ -147,6 +153,27 @@ DESCRIPTOR = {
             "interface": {"type": "string", "enum": list(native_form.INTERFACE_FLAGS),
                           "description": "Client interface mode: taxi (\"Taxi\") or v85 (\"Version 8.5\"). "
                                          "Optional: omit to use EDT_BRIDGE_INTERFACE or the configuration default"},
+            "screen": {"type": "string",
+                       "description": "Display resolution or standard desktop preset: desktop/fhd (1920x1080), "
+                                      "laptop/hd (1366x768), wxga (1280x800), sxga (1280x1024), wxga+ (1440x900), "
+                                      "hd+ (1600x900), wuxga (1920x1200), qhd/2k (2560x1440), uhd/4k (3840x2160), "
+                                      "or any \"WxH\" string (e.g. \"1280x768\" or \"390x844\"). Explicit width "
+                                      "or height overrides that axis"},
+            "width": {"type": "integer",
+                      "minimum": native_form.MIN_DISPLAY_SIZE,
+                      "maximum": native_form.MAX_DISPLAY_WIDTH,
+                      "default": native_form.DISPLAY_WIDTH,
+                      "description": "Custom web client viewport or Xvfb display width in pixels "
+                                     f"({native_form.MIN_DISPLAY_SIZE}..{native_form.MAX_DISPLAY_WIDTH}, default "
+                                     f"{native_form.DISPLAY_WIDTH}). Use arbitrary width and height for mobile "
+                                     "phones, tablets and custom viewports"},
+            "height": {"type": "integer",
+                       "minimum": native_form.MIN_DISPLAY_SIZE,
+                       "maximum": native_form.MAX_DISPLAY_HEIGHT,
+                       "default": native_form.DISPLAY_HEIGHT,
+                       "description": "Custom web client viewport or Xvfb display height in pixels "
+                                      f"({native_form.MIN_DISPLAY_SIZE}..{native_form.MAX_DISPLAY_HEIGHT}, default "
+                                      f"{native_form.DISPLAY_HEIGHT})"},
             "screenshot": {"type": "boolean",
                            "description": "With webClient: return the screenshot as an image (default true; "
                                           "blurred when EDT_BRIDGE_PII is enabled). Pass false for a model "
@@ -254,7 +281,7 @@ VERDICTS = frozenset({"scenario_completed", "command_completed"}) | native_repor
 _ANSWER_KEYS = ("ok", "status", "error", "stage", "step", "assertions", "reads", "messages", "dialog",
                 "observedFields", "matchedButtons", "observedButtons", "matchedFields", "observedForms",
                 "observedTitles", "defaultForm", "scenarios", "summary", "piiFilter", "clientType",
-                "interfaceRequested", "loadedExtensions",
+                "display", "interfaceRequested", "loadedExtensions",
                 "webForm", "webFormError", "answeredWindows", "screenshotMasked", "screenshotWithheld",
                 "screenshotCropped", "screenshotCrop",
                 "screenshotData", "highlights", "warnings")
@@ -317,6 +344,13 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
             native_form.validate_interface(interface)
         except ValueError as error:
             return _refusal("invalid_input", str(error))
+    raw_width, raw_height, raw_screen = (
+        arguments.get("width"), arguments.get("height"), arguments.get("screen"),
+    )
+    try:
+        disp_w, disp_h, disp_screen = native_form.resolve_display_size(raw_width, raw_height, raw_screen)
+    except ValueError as error:
+        return _refusal("invalid_input", str(error))
     navigation_link = arguments.get("navigationLink")
     suffix = path.suffix.lower() if has_path else ""
     button, steps, scenarios = arguments.get("button"), arguments.get("steps"), arguments.get("scenarios")
@@ -424,7 +458,10 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
             platform_bin=Path(platform), test_infobase=source if web_client else copy,
             scope="application" if not has_path else "fixture",
             epf=path if suffix == ".epf" else None, erf=path if suffix == ".erf" else None,
-            web_client=web_client, interface=interface, navigation_link=navigation_link,
+            web_client=web_client, interface=interface,
+            screen=raw_screen, width=raw_width, height=raw_height,
+            _display_size=(disp_w, disp_h), _display_screen=disp_screen,
+            navigation_link=navigation_link,
             form=form_fqn,
             form_title=None if arguments.get("formTitle") is None else str(arguments["formTitle"]),
             button=button, scenario=scenario,

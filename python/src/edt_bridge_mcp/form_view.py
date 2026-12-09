@@ -125,7 +125,23 @@ V85_DIALOG_BOUNDS = 1380, 818
 V85_SCREEN_CHROME = 280, 140
 #: Taxi: left section panel + margins (~226px), top system/tabs bar (~130px).
 TAXI_SCREEN_CHROME = 226, 130
-SCREEN_ALIASES = {"desktop": (1920, 1080), "fhd": (1920, 1080), "fullhd": (1920, 1080)}
+SCREEN_ALIASES = {
+    "desktop": (1920, 1080),
+    "fhd": (1920, 1080),
+    "fullhd": (1920, 1080),
+    "laptop": (1366, 768),
+    "hd": (1366, 768),
+    "wxga": (1280, 800),
+    "sxga": (1280, 1024),
+    "wxga+": (1440, 900),
+    "hd+": (1600, 900),
+    "wuxga": (1920, 1200),
+    "qhd": (2560, 1440),
+    "wqhd": (2560, 1440),
+    "2k": (2560, 1440),
+    "uhd": (3840, 2160),
+    "4k": (3840, 2160),
+}
 MAX_RENDER_ROW_HEIGHT = 25
 
 CSS = """
@@ -2201,21 +2217,28 @@ def build(view: dict, *, interface: str = "v85", theme: str = "light", page: str
     return drawing.render()
 
 
+def parse_screen_dimensions(screen: Any) -> tuple[int, int]:
+    """Parse a desktop preset alias or ``WxH`` resolution string into ``(width, height)``."""
+    text = str(screen or "").strip().lower()
+    if not text:
+        raise ValueError("screen must be a WxH profile such as \"1920x1080\"")
+    if text in SCREEN_ALIASES:
+        return SCREEN_ALIASES[text]
+    match = re.fullmatch(r"(\d+)\s*[x×]\s*(\d+)", text)
+    if not match:
+        raise ValueError(
+            f"unknown screen profile {screen!r}: use WxH (e.g. \"1920x1080\") or a desktop preset "
+            "(desktop, laptop, hd, wxga, sxga, wxga+, hd+, fhd, wuxga, qhd, 4k)"
+        )
+    return int(match.group(1)), int(match.group(2))
+
+
 def resolve_screen(screen: Any, interface: str = "v85") -> tuple[str, tuple[int, int], tuple[int, int]]:
     """Parse a screen profile such as \"1920x1080\" and subtract the 1C main-window chrome.
 
     Returns ``(canonical_screen, (screen_width, screen_height), (window_width, window_height))``.
     """
-    text = str(screen or "").strip().lower()
-    if not text:
-        raise ValueError("screen must be a WxH profile such as \"1920x1080\"")
-    if text in SCREEN_ALIASES:
-        sw, sh = SCREEN_ALIASES[text]
-    else:
-        match = re.fullmatch(r"(\d+)\s*[x×]\s*(\d+)", text)
-        if not match:
-            raise ValueError(f"unknown screen profile {screen!r}: use WxH such as \"1920x1080\"")
-        sw, sh = int(match.group(1)), int(match.group(2))
+    sw, sh = parse_screen_dimensions(screen)
     if sw < 640 or sh < 480 or sw > 7680 or sh > 4320:
         raise ValueError(f"screen profile {sw}x{sh} is out of supported range (640x480..7680x4320)")
     chrome_w, chrome_h = V85_SCREEN_CHROME if interface == "v85" else TAXI_SCREEN_CHROME

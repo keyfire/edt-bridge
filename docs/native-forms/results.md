@@ -13,6 +13,7 @@ manager connects or the platform reports an access or license error.
 
 `edt_test_form` answers shorter than the command. A run that reached its verdict, passed or not,
 returns `ok`, `status`, `assertions`, `reads`, the messages, the window over the form, `observedFields`,
+`display` (`width`, `height`, and `screen` when a preset or `WxH` profile was passed),
 `loadedExtensions` (when extensions were loaded),
 the logged errors of `eventLog` and, for a failed scenario, its `interaction`. The stages, the client
 environment, the platform logs and the echo of the scenario come with `details=true`, or by
