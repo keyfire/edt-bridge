@@ -35,6 +35,9 @@ missing `.bsl` only on apply after checking the owner and module type; dry-run c
 This applies to any typed module of an existing object, such as `ObjectModule` and
 `ManagerModule` of a catalog or data processor, as well as to common and form modules.
 An arbitrary missing `modulePath` is refused.
+A new or still empty module gets the line breaks of its owner's metadata files: the `Form.form`
+beside a form module, the object's `.mdo`. When those show none, it gets the line delimiter EDT's
+preferences give new files of the project.
 
 ## Replace an existing BSL method
 
