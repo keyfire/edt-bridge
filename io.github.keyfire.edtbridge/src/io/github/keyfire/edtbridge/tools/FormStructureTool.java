@@ -63,7 +63,8 @@ public final class FormStructureTool {
         t.addProperty("description",
                 "Structure of a managed form from the live EDT model: the visual items tree "
                 + "(fields, groups, tables, buttons, decorations) with their data bindings, plus the "
-                + "form's attributes (with value types and bounded dynamic-list customQuery/mainTable/queryText/useAlways), commands, parameters and event handlers "
+                + "form's attributes (with value types, the columns of value table and tree attributes, the columns a form adds to an attribute's tables, "
+                + "and bounded dynamic-list customQuery/mainTable/queryText/useAlways), commands, parameters and event handlers "
                 + "(form event -> BSL handler, with callType on extension handlers). Items also carry their static visible/enabled/readOnly "
                 + "(DESIGN values from .form – runtime BSL e.g. ПриСозданииНаСервере may override them), "
                 + "per-item event handlers (e.g. a table column's Selection/Выбор handler), a cellHyperlink "
@@ -75,7 +76,8 @@ public final class FormStructureTool {
         t.addProperty("descriptionRu",
                 "Структура управляемой формы из живой модели EDT: дерево элементов "
                 + "(поля, группы, таблицы, кнопки, декорации) с их привязками к данным, а также "
-                + "реквизиты формы (с типами значений и настройками динамических списков customQuery/mainTable/queryText), команды, параметры и обработчики событий "
+                + "реквизиты формы (с типами значений, колонками таблиц и деревьев значений, колонками, которые форма добавляет к таблицам реквизита, "
+                + "и настройками динамических списков customQuery/mainTable/queryText), команды, параметры и обработчики событий "
                 + "(событие формы -> процедура BSL, с полем callType у расширяющих обработчиков). У элементов также: обработчики уровня элемента "
                 + "(например, обработчик Выбор у колонки таблицы), флаг cellHyperlink, у полей ввода – "
                 + "design-свойства пароля/кнопки выбора (passwordMode / choiceButton / choiceButtonPicture – "
@@ -135,7 +137,7 @@ public final class FormStructureTool {
         }
     }
 
-    private JsonArray attributesJson(FormGateway.FormDetails d) {
+    static JsonArray attributesJson(FormGateway.FormDetails d) {
         JsonArray arr = new JsonArray();
         for (FormGateway.FormAttr a : d.attributes) {
             JsonObject o = new JsonObject();
@@ -143,11 +145,37 @@ public final class FormStructureTool {
             if (a.valueType != null) {
                 o.addProperty("valueType", a.valueType);
             }
+            if (!a.columns.isEmpty()) {
+                o.add("columns", columnsJson(a.columns));
+            }
+            if (!a.additionalColumns.isEmpty()) {
+                JsonArray tables = new JsonArray();
+                for (FormGateway.FormAttrAdditionalColumns added : a.additionalColumns) {
+                    JsonObject table = new JsonObject();
+                    table.addProperty("tablePath", added.tablePath);
+                    table.add("columns", columnsJson(added.columns));
+                    tables.add(table);
+                }
+                o.add("additionalColumns", tables);
+            }
             if (a.dynamicList != null) {
                 o.add("dynamicList", new com.google.gson.Gson().toJsonTree(a.dynamicList));
             }
             if (a.main) {
                 o.addProperty("main", true);
+            }
+            arr.add(o);
+        }
+        return arr;
+    }
+
+    private static JsonArray columnsJson(java.util.List<FormGateway.FormAttrColumn> columns) {
+        JsonArray arr = new JsonArray();
+        for (FormGateway.FormAttrColumn column : columns) {
+            JsonObject o = new JsonObject();
+            o.addProperty("name", column.name);
+            if (column.valueType != null) {
+                o.addProperty("valueType", column.valueType);
             }
             arr.add(o);
         }

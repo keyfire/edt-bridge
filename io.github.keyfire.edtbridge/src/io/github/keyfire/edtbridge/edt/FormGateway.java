@@ -67,6 +67,8 @@ import com._1c.g5.v8.dt.form.model.EventHandler;
 import com._1c.g5.v8.dt.form.model.FieldExtInfo;
 import com._1c.g5.v8.dt.form.model.Form;
 import com._1c.g5.v8.dt.form.model.FormAttribute;
+import com._1c.g5.v8.dt.form.model.FormAttributeAdditionalColumns;
+import com._1c.g5.v8.dt.form.model.FormAttributeColumn;
 import com._1c.g5.v8.dt.form.model.FormCommand;
 import com._1c.g5.v8.dt.form.model.FormField;
 import com._1c.g5.v8.dt.form.model.FormGroup;
@@ -182,6 +184,20 @@ public final class FormGateway {
         public String valueType;  // rendered TypeDescription
         public boolean main;      // the form's main attribute (Объект / Список / ...)
         public DynamicListInfo dynamicList;
+        public List<FormAttrColumn> columns = new ArrayList<>();  // own columns: a value table or tree
+        public List<FormAttrAdditionalColumns> additionalColumns = new ArrayList<>();  // added to its tables
+    }
+
+    /** A column of a form attribute: its own, or one the form adds to a table of the attribute. */
+    public static final class FormAttrColumn {
+        public String name;
+        public String valueType;  // rendered TypeDescription
+    }
+
+    /** The columns a form adds to one table of an attribute, such as a tabular section of Объект. */
+    public static final class FormAttrAdditionalColumns {
+        public String tablePath;  // the table they belong to, e.g. Объект.Товары
+        public List<FormAttrColumn> columns = new ArrayList<>();
     }
 
     /** Dynamic-list settings belong to the exact form attribute carrying the ext-info. */
@@ -391,6 +407,25 @@ public final class FormGateway {
             }
             result.dynamicList = dynamic;
         }
+        for (FormAttributeColumn column : attribute.getColumns()) {
+            result.columns.add(columnOf(column));
+        }
+        for (FormAttributeAdditionalColumns added : attribute.getAdditionalColumns()) {
+            FormAttrAdditionalColumns table = new FormAttrAdditionalColumns();
+            AbstractDataPath path = added.getTablePath();
+            table.tablePath = path == null || path.getSegments() == null ? null : String.join(".", path.getSegments());
+            for (FormAttributeColumn column : added.getColumns()) {
+                table.columns.add(columnOf(column));
+            }
+            result.additionalColumns.add(table);
+        }
+        return result;
+    }
+
+    private static FormAttrColumn columnOf(FormAttributeColumn column) {
+        FormAttrColumn result = new FormAttrColumn();
+        result.name = column.getName();
+        result.valueType = GatewaySupport.renderType(column.getValueType());
         return result;
     }
 
