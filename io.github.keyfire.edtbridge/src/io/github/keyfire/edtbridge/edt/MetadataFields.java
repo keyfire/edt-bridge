@@ -118,7 +118,7 @@ final class MetadataFields {
     }
 
     private static final MetadataProperties OPTIONS = new MetadataProperties(
-            "use", "multiLine", "indexing", "format", "editFormat", "createOnInput");
+            "use", "multiLine", "indexing", "format", "editFormat", "createOnInput", "fillChecking");
 
     static Map<EStructuralFeature, Object> validateOptions(EClass type, Map<String, Object> options) {
         return OPTIONS.validate(type, options, "field option");

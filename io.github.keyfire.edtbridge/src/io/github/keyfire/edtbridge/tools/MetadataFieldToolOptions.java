@@ -24,7 +24,8 @@ import com.google.gson.JsonObject;
 
 /** Typed optional metadata field settings. */
 final class MetadataFieldToolOptions {
-    private static final List<String> STRINGS = List.of("use", "indexing", "format", "editFormat", "createOnInput");
+    private static final List<String> STRINGS = List.of("use", "indexing", "format", "editFormat", "createOnInput",
+            "fillChecking");
     private MetadataFieldToolOptions() { }
     static void properties(JsonObject props) {
         JsonObject use = ToolJson.strProp("Hierarchical field use: ForFolder, ForItem or ForFolderAndItem. Optional; rejected on other fields.");
@@ -35,6 +36,16 @@ final class MetadataFieldToolOptions {
         props.add("format", ToolJson.strProp("Russian display format. An empty string removes the format for Russian."));
         props.add("editFormat", ToolJson.strProp("Russian edit format. An empty string removes the edit format for Russian."));
         props.add("createOnInput", ToolJson.strProp("Create on input mode for fields that support it. See edt_property_reference."));
+        props.add("fillChecking", fillChecking("Fill checking of the field: ShowError - the platform's fill check "
+                + "reports the field while it is empty, DontCheck - the field is not checked. Optional."));
+    }
+
+    /** The fill checking property: the platform's two values, ShowError and DontCheck. */
+    static JsonObject fillChecking(String description) {
+        JsonObject property = ToolJson.strProp(description);
+        JsonArray values = new JsonArray(); values.add("ShowError"); values.add("DontCheck");
+        property.add("enum", values);
+        return property;
     }
     static Map<String, Object> values(JsonObject args) {
         Map<String, Object> result = new LinkedHashMap<>();

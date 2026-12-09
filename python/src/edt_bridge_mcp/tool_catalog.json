@@ -1636,6 +1636,14 @@
             "type": "string",
             "description": "Create on input mode for fields that support it. See edt_property_reference."
           },
+          "fillChecking": {
+            "type": "string",
+            "description": "Fill checking of the field: ShowError - the platform's fill check reports the field while it is empty, DontCheck - the field is not checked. Optional.",
+            "enum": [
+              "ShowError",
+              "DontCheck"
+            ]
+          },
           "apply": {
             "type": "boolean",
             "description": "false (default) = dry-run: validate + return the plan, write nothing. true = perform the write (create the attribute and commit). Verify edt_support_status EDITABLE first."
@@ -2233,8 +2241,8 @@
     },
     {
       "name": "edt_add_form_attribute",
-      "description": "WRITE (Phase 2): add an attribute to a managed form. The id comes from EDT's own form identifier service and the type from the same grammar edt_add_attribute uses, so the attribute is indistinguishable from one added in the form editor. Supports DynamicList / ДинамическийСписок with optional mainTable, customQuery, queryText and autoSaveUserSettings, creating and serializing ListSettings.dcss automatically. Dry-run by default: validates and returns the plan WITHOUT writing. apply=true adds it and serializes Form.form. Additive - no force needed - but requires a configured token.",
-      "descriptionRu": "ЗАПИСЬ (Phase 2): добавить реквизит управляемой формы. Идентификатор выдает штатная служба идентификаторов формы, тип разбирается той же грамматикой, что у edt_add_attribute, поэтому реквизит неотличим от добавленного в редакторе формы. Поддерживает DynamicList / ДинамическийСписок с необязательными mainTable, customQuery, queryText и autoSaveUserSettings, автоматически создавая и сериализуя ListSettings.dcss. По умолчанию dry-run: проверяет и возвращает план БЕЗ записи. apply=true добавляет реквизит и сериализует Form.form. Аддитивно - force не нужен - но требует токен.",
+      "description": "WRITE (Phase 2): add an attribute to a managed form. The id comes from EDT's own form identifier service and the type from the same grammar edt_add_attribute uses, so the attribute is indistinguishable from one added in the form editor. Supports DynamicList / ДинамическийСписок with optional mainTable, customQuery, queryText and autoSaveUserSettings, creating and serializing ListSettings.dcss automatically. fillChecking sets the fill checking, settingsSavedData the paths kept in the form's saved settings. Dry-run by default: validates and returns the plan WITHOUT writing. apply=true adds it and serializes Form.form. Additive - no force needed - but requires a configured token.",
+      "descriptionRu": "ЗАПИСЬ (Phase 2): добавить реквизит управляемой формы. Идентификатор выдает штатная служба идентификаторов формы, тип разбирается той же грамматикой, что у edt_add_attribute, поэтому реквизит неотличим от добавленного в редакторе формы. Поддерживает DynamicList / ДинамическийСписок с необязательными mainTable, customQuery, queryText и autoSaveUserSettings, автоматически создавая и сериализуя ListSettings.dcss. fillChecking задает проверку заполнения, settingsSavedData - пути, которые форма сохраняет в настройках. По умолчанию dry-run: проверяет и возвращает план БЕЗ записи. apply=true добавляет реквизит и сериализует Form.form. Аддитивно - force не нужен - но требует токен.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2289,6 +2297,21 @@
             },
             "description": "DynamicList fields to keep in notDefaultUseAlwaysAttributes (short field names such as Description or full paths such as Список.Description). Optional; DynamicList only."
           },
+          "fillChecking": {
+            "type": "string",
+            "description": "Fill checking of the attribute or column: ShowError - the form's fill check reports it while it is empty, DontCheck - it is not checked. The platform checks attributes of primitive and reference types, StandardPeriod, ValueList, ValueTree and ValueTable. Optional.",
+            "enum": [
+              "ShowError",
+              "DontCheck"
+            ]
+          },
+          "settingsSavedData": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Paths of this attribute the form keeps in its saved settings: the attribute itself (Период), a field of it (Объект.Организация) or a short field name (Организация). The platform keeps them only while the form saves its data in settings: set autoSaveDataInSettings=Use or saveDataInSettings=UseList on the form with edt_modify_object; the result warns when neither is set. Optional; not for a column."
+          },
           "apply": {
             "type": "boolean",
             "description": "false (default) = dry-run: validate (form resolves, name free, type parses) and return the plan, write nothing. true = add the attribute and serialize Form.form."
@@ -2328,8 +2351,8 @@
     },
     {
       "name": "edt_modify_form_attribute",
-      "description": "WRITE (Phase 2): change an existing form attribute - value type, title, main flag or DynamicList useAlways fields. Renaming is deliberately not offered: form items address an attribute by name, so a rename is a refactoring, not a property edit. Dry-run by default; pass at least one of type / titleRu / main / useAlways. Requires a configured token.",
-      "descriptionRu": "ЗАПИСЬ (Phase 2): изменить существующий реквизит формы – тип значения, заголовок, признак основного или список полей useAlways у DynamicList. Переименование намеренно не предлагается: элементы формы адресуют реквизит по имени, поэтому переименование – это рефакторинг, а не правка свойства. По умолчанию пробный запуск; задать нужно хотя бы одно из type / titleRu / main / useAlways. Требует токен.",
+      "description": "WRITE (Phase 2): change an existing form attribute - value type, title, main flag, DynamicList useAlways fields, fill checking or the paths kept in the form's saved settings. Renaming is deliberately not offered: form items address an attribute by name, so a rename is a refactoring, not a property edit. Dry-run by default; pass at least one of type / titleRu / main / useAlways / fillChecking / settingsSavedData. Requires a configured token.",
+      "descriptionRu": "ЗАПИСЬ (Phase 2): изменить существующий реквизит формы – тип значения, заголовок, признак основного, список полей useAlways у DynamicList, проверку заполнения или пути, которые форма сохраняет в настройках. Переименование намеренно не предлагается: элементы формы адресуют реквизит по имени, поэтому переименование – это рефакторинг, а не правка свойства. По умолчанию пробный запуск; задать нужно хотя бы одно из type / titleRu / main / useAlways / fillChecking / settingsSavedData. Требует токен.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2367,6 +2390,21 @@
               "type": "string"
             },
             "description": "Replace notDefaultUseAlwaysAttributes of a DynamicList attribute (short field names such as Description or full paths such as Список.Description). An empty array clears the list. Optional; DynamicList only."
+          },
+          "fillChecking": {
+            "type": "string",
+            "description": "Fill checking of the attribute or column: ShowError - the form's fill check reports it while it is empty, DontCheck - it is not checked. The platform checks attributes of primitive and reference types, StandardPeriod, ValueList, ValueTree and ValueTable. Optional.",
+            "enum": [
+              "ShowError",
+              "DontCheck"
+            ]
+          },
+          "settingsSavedData": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Replace the paths of this attribute the form keeps in its saved settings: the attribute itself (Период), a field of it (Объект.Организация) or a short field name (Организация). An empty array clears them. The platform keeps them only while the form saves its data in settings: set autoSaveDataInSettings=Use or saveDataInSettings=UseList on the form with edt_modify_object; the result warns when neither is set. Optional; not for a column."
           },
           "apply": {
             "type": "boolean",
@@ -4075,6 +4113,14 @@
           "createOnInput": {
             "type": "string",
             "description": "Create on input mode for fields that support it. See edt_property_reference."
+          },
+          "fillChecking": {
+            "type": "string",
+            "description": "Fill checking of the field: ShowError - the platform's fill check reports the field while it is empty, DontCheck - the field is not checked. Optional.",
+            "enum": [
+              "ShowError",
+              "DontCheck"
+            ]
           },
           "apply": {
             "type": "boolean",
