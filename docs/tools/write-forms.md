@@ -58,6 +58,14 @@ EDT), and a usual group outside the table as `parent`. `edt_move_form_item` does
 column across the border of its table, because that would change its data binding: remove the
 column and add the field again.
 
+A field can also show a property of an attribute's value, such as `Период.ДатаНачала` of a
+`СтандартныйПериод` attribute. EDT's item service takes such a property for a table column and
+fails, so `edt_add_form_item` creates the field unbound and then binds it to the property under
+the name `Form.form` stores, `Период.StartDate`. EDT still picks the field kind and the name
+(`ПериодДатаНачала`). The dry run resolves the whole path in EDT: it names an unknown property, a
+column of a collection that no table of the form is bound to, and a field inside a table that is
+not bound to that table's columns.
+
 Choice values can be strings, numbers or booleans; references and enum values are not supported.
 An empty list clears the choices. `edt_form_structure` returns item IDs and properties for checking
 the result; on deeply nested forms pass `flat=true` for a flat preorder list with `parent` and
