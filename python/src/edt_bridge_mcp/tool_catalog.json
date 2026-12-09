@@ -1439,6 +1439,18 @@
             "type": "integer",
             "description": "Max items in the visual tree (default 500; <=0 means no cap)"
           },
+          "flat": {
+            "type": "boolean",
+            "description": "Return the visual items as a flat preorder list with parent and depth fields instead of nested items arrays (keeps JSON depth shallow on large forms)."
+          },
+          "maxDepth": {
+            "type": "integer",
+            "description": "Max visual-tree nesting depth from the root (<=0 means unlimited; 1 = top level only). Containers cut off by maxDepth carry hasChildren: true."
+          },
+          "rootItem": {
+            "type": "string",
+            "description": "Optional name of a form item to start the visual items subtree from instead of the whole form."
+          },
           "queryLimit": {
             "type": "integer",
             "description": "Maximum queryText characters per dynamic-list attribute (1-100000, default 20000). The response includes queryTextLength and queryTextTruncated."
@@ -5669,5 +5681,5 @@
       ]
     }
   ],
-  "version": "0.68.1"
+  "version": "0.69.0"
 }

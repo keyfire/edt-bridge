@@ -13,6 +13,20 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
+## 2026-12-09 – 0.69.0
+
+### Added
+
+- `edt_form_structure` now accepts `flat=true`, `maxDepth`, and `rootItem` to inspect deeply nested
+  managed forms without overflowing shallow JSON parsers. Flat output returns items in preorder with
+  `parent` and `depth` fields; `maxDepth` marks trimmed containers with `hasChildren: true`.
+
+### Fixed
+
+- `edt_test_form` in web client mode now dismisses the browser-extension install prompt
+  automatically both during file upload and on direct `navigationLink` runs, so it no longer blocks
+  opening a form or overrides target form selection.
+
 ## 2026-12-08 – 0.67.0, 0.68.0, 0.68.1
 
 ### Added
