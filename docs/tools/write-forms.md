@@ -60,9 +60,11 @@ column and add the field again.
 
 Choice values can be strings, numbers or booleans; references and enum values are not supported.
 An empty list clears the choices. `edt_form_structure` returns item IDs and properties for checking
-the result. A dynamic-list attribute also returns `customQuery`, `mainTable`, `queryText` and
-`useAlways` under `dynamicList`. `queryLimit` bounds each returned query (default 20000, maximum
-100000 characters); `queryTextTruncated` reports omitted text.
+the result; on deeply nested forms pass `flat=true` for a flat preorder list with `parent` and
+`depth`, `maxDepth` to cap nesting, or `rootItem` to inspect a single subtree. A dynamic-list
+attribute also returns `customQuery`, `mainTable`, `queryText` and `useAlways` under `dynamicList`.
+`queryLimit` bounds each returned query (default 20000, maximum 100000 characters);
+`queryTextTruncated` reports omitted text.
 
 ## Command and decoration pictures
 

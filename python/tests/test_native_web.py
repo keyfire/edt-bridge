@@ -838,3 +838,22 @@ def test_v85_menu_fallback_uses_short_timeout(tmp_path):
     native_web._open_external(taxi_page, tmp_path / "Sample.epf", time.monotonic() + 60, _Refused, interface="taxi")
     menu_timeout_taxi = next(timeout for selector, timeout in taxi_page.timeouts if selector == "#captionbarMore")
     assert menu_timeout_taxi == native_web.OPEN_STEP_MS
+
+
+def test_extension_install_prompt_is_dismissed_in_modal_and_direct_navigation(tmp_path):
+    ext_prompt = {"title": "Установка расширения для работы с 1С:Предприятие", "answer": "Отмена"}
+    page = _StartPage([ext_prompt], v85_modal=True, shortcut_opens=True, wait_for_ok_ready=True)
+    answered = native_web._open_external(page, tmp_path / "Sample.epf", time.monotonic() + 60, _Refused,
+                                         interface="v85")
+    assert answered == [ext_prompt["title"]]
+    assert ("answer", "Отмена") in _clicks(page)
+
+    direct = _StartPage([ext_prompt], v85_modal=True)
+    dismissed = native_web._dismiss_known_start_dialogs(direct, time.monotonic() + 60, _Refused)
+    assert dismissed == [ext_prompt["title"]]
+    assert direct.windows == []
+
+    # An unrelated modal form (such as a target dialog) is left open when navigating directly.
+    target_dialog = _StartPage([{"title": "Order form"}], v85_modal=True)
+    assert native_web._dismiss_known_start_dialogs(target_dialog, time.monotonic() + 60, _Refused) == []
+    assert len(target_dialog.windows) == 1

@@ -164,6 +164,7 @@ public final class FormGateway {
         public Boolean choiceButtonPicture;       // a choice-button picture is set – the button carries a glyph (the eye)
         public String choiceButtonRepresentation; // where the choice button is drawn (non-Auto only)
         public Map<String, Object> properties = new LinkedHashMap<>();
+        public Boolean hasChildren;
         public List<FormNode> children = new ArrayList<>();
     }
 
@@ -257,6 +258,11 @@ public final class FormGateway {
     }
 
     public FormDetails getFormStructure(String projectName, String fqn, int itemLimit, int queryLimit) {
+        return getFormStructure(projectName, fqn, itemLimit, queryLimit, null, 0);
+    }
+
+    public FormDetails getFormStructure(String projectName, String fqn, int itemLimit, int queryLimit,
+            String rootItem, int maxDepth) {
         if (queryLimit < 1 || queryLimit > 100000) {
             throw new IllegalArgumentException("queryLimit must be between 1 and 100000 characters per dynamic list");
         }
@@ -338,10 +344,23 @@ public final class FormGateway {
                 }
                 collectConditionalAppearance(form, r);
                 int[] counter = {0};
-                for (FormItem it : FormItemEdits.children(form)) {
-                    FormNode n = nodeOf(it, cap, counter, r);
+                if (rootItem != null && !rootItem.isEmpty()) {
+                    FormItem root = findItemByName(form, rootItem);
+                    if (root == null) {
+                        r.found = false;
+                        r.message = "rootItem not found in form: " + rootItem;
+                        return r;
+                    }
+                    FormNode n = nodeOf(root, cap, counter, r, 1, maxDepth);
                     if (n != null) {
                         r.items.add(n);
+                    }
+                } else {
+                    for (FormItem it : FormItemEdits.children(form)) {
+                        FormNode n = nodeOf(it, cap, counter, r, 1, maxDepth);
+                        if (n != null) {
+                            r.items.add(n);
+                        }
                     }
                 }
                 return r;
@@ -411,8 +430,40 @@ public final class FormGateway {
         return null;
     }
 
-    /** Recursively build a form node, honouring the {@code cap} on total tree nodes. */
-    private FormNode nodeOf(FormItem item, int cap, int[] counter, FormDetails r) {
+    private static FormItem findItemByName(Form form, String targetName) {
+        FormItem autoBar = form.getAutoCommandBar();
+        if (autoBar != null && targetName.equals(autoBar.getName())) {
+            return autoBar;
+        }
+        for (FormItem top : FormItemEdits.children(form)) {
+            FormItem match = findItemInSubtree(top, targetName);
+            if (match != null) {
+                return match;
+            }
+        }
+        return null;
+    }
+
+    private static FormItem findItemInSubtree(FormItem item, String targetName) {
+        if (item == null) {
+            return null;
+        }
+        if (targetName.equals(item.getName())) {
+            return item;
+        }
+        if (item instanceof FormItemContainer) {
+            for (FormItem child : FormItemEdits.children((FormItemContainer) item)) {
+                FormItem match = findItemInSubtree(child, targetName);
+                if (match != null) {
+                    return match;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** Recursively build a form node, honouring the {@code cap} on total tree nodes and optional {@code maxDepth}. */
+    private FormNode nodeOf(FormItem item, int cap, int[] counter, FormDetails r, int depth, int maxDepth) {
         if (item == null) {
             return null;
         }
@@ -466,10 +517,18 @@ public final class FormGateway {
             // properties are best-effort
         }
         if (item instanceof FormItemContainer) {
-            for (FormItem child : FormItemEdits.children((FormItemContainer) item)) {
-                FormNode cn = nodeOf(child, cap, counter, r);
-                if (cn != null) {
-                    n.children.add(cn);
+            List<FormItem> kids = FormItemEdits.children((FormItemContainer) item);
+            if (maxDepth > 0 && depth >= maxDepth) {
+                if (!kids.isEmpty()) {
+                    n.hasChildren = Boolean.TRUE;
+                    r.truncated = true;
+                }
+            } else {
+                for (FormItem child : kids) {
+                    FormNode cn = nodeOf(child, cap, counter, r, depth + 1, maxDepth);
+                    if (cn != null) {
+                        n.children.add(cn);
+                    }
                 }
             }
         }

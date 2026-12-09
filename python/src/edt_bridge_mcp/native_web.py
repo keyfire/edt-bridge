@@ -110,7 +110,7 @@ _TARGET_HELPERS_JS = r"""
         const style = getComputedStyle(node);
         return style.display !== "none" && style.visibility === "visible" && node.getClientRects().length > 0;
     };
-    const isSystemTitle = text => /^(?:первый запуск|добро пожаловать|блокировка работы|информационная база|начальная страница|first start|welcome)(?:$|[\s:!.,()\-\u2013\u2014])/i.test(clean(text));
+    const isSystemTitle = text => /^(?:первый запуск|добро пожаловать|блокировка работы|информационная база|начальная страница|установка расширения|подключение расширения|first start|welcome|install extension|extension installation)(?:$|[\s:!.,()\-\u2013\u2014])/i.test(clean(text));
     const windowTitle = node => {
         const stopAt = node.closest("[id^=ps][id$=win], [id^=workAreaItem_]:not([id$=formContent]), [id^=workAreaDialog_]:not([id$=_div]):not([id$=formContent])");
         for (let scope = node; scope && scope !== document.body && scope !== document.documentElement; scope = scope.parentElement) {
@@ -611,6 +611,14 @@ def _lock(stack):
 #: and lacks its check file, as every copy of a test run does: "This is a copy of the infobase" keeps the scheduled
 #: work with external resources of the copy blocked, the answer a test run needs.
 START_ANSWERS = ("Это копия информационной базы", "This is a copy of the infobase")
+#: Floating browser-extension install prompts that the 1C web client may open automatically on large configs.
+EXTENSION_PROMPT_TITLES = (
+    "установка расширения",
+    "подключение расширения",
+    "install extension",
+    "extension installation",
+)
+EXTENSION_PROMPT_ANSWERS = ("Отмена", "Закрыть", "Продолжить без установки", "Cancel", "Close")
 #: How long one step of File - Open waits before the bridge looks for a window over the main window again.
 OPEN_STEP_MS = 15_000
 #: Short fallback wait for the Taxi menu selector when Version 8.5 is active and Ctrl+O did not open the dialog yet.
@@ -646,18 +654,77 @@ def _modal(page):
     return bool(first.is_visible())
 
 
-def _find_start_answer(page):
-    for caption in START_ANSWERS:
+def _find_button_by_captions(page, captions):
+    for caption in captions:
         locator = page.get_by_title(caption, exact=True)
         if locator.count():
             return locator
     get_by_text = getattr(page, "get_by_text", None)
     if callable(get_by_text):
-        for caption in START_ANSWERS:
+        for caption in captions:
             locator = get_by_text(caption, exact=True)
             if locator.count():
                 return locator
     return None
+
+
+def _find_start_answer(page):
+    return _find_button_by_captions(page, START_ANSWERS)
+
+
+def _is_extension_prompt(titles):
+    if not titles:
+        return False
+    low = titles[0].casefold()
+    return any(low.startswith(prefix) for prefix in EXTENSION_PROMPT_TITLES)
+
+
+def _dismiss_extension_prompt(page, titles, deadline, failure):
+    """Dismiss the web-client browser-extension install prompt without treating it as a blocking form."""
+    if not _is_extension_prompt(titles):
+        return []
+    button = _find_button_by_captions(page, EXTENSION_PROMPT_ANSWERS)
+    try:
+        if button is not None:
+            first = getattr(button, "first", button)
+            vis = getattr(first, "is_visible", None)
+            if not callable(vis) or vis():
+                first.click(timeout=min(3_000, _milliseconds(deadline)))
+                wait_for_browser(page, 0.4, failure)
+                return [titles[0]]
+        page.keyboard.press("Escape")
+        wait_for_browser(page, 0.4, failure)
+        return [titles[0]]
+    except failure:
+        return []
+
+
+def _dismiss_known_start_dialogs(page, deadline, failure):
+    """Best-effort dismissal of known platform/SSL start prompts when navigating directly without File - Open."""
+    answered = []
+    for _ in range(3):
+        titles = _window_titles(page)
+        if _is_extension_prompt(titles):
+            dismissed = _dismiss_extension_prompt(page, titles, deadline, failure)
+            if dismissed:
+                answered.extend(dismissed)
+                continue
+        if _modal(page):
+            button = _find_start_answer(page)
+            if button is not None:
+                try:
+                    button.first.click(timeout=min(5_000, _milliseconds(deadline)))
+                    answered.append(titles[0] if titles else "")
+                    wait_for_browser(page, 0.5, failure)
+                    continue
+                except failure:
+                    pass
+        banner = _dismiss_bsp_copy_banner(page, deadline, failure)
+        if banner:
+            answered.extend(banner)
+            continue
+        break
+    return answered
 
 
 def _dismiss_bsp_copy_banner(page, deadline, failure):
@@ -706,6 +773,8 @@ def _answer_start_windows(page, deadline, failure):
             except failure:
                 # A window over it takes the click, such as a list a navigation link opened: Escape closes that one.
                 page.keyboard.press("Escape")
+        elif _is_extension_prompt(titles) and len(answered) < 5:
+            answered.extend(_dismiss_extension_prompt(page, titles, deadline, failure))
         elif waited >= UNKNOWN_WINDOW_SECONDS or _milliseconds(deadline) <= 1_000:
             raise WebError("web_start_window", "A window over the main window of the web client blocks File - Open"
                            + (": " + "; ".join(titles) if titles else "") + ".",
@@ -715,6 +784,9 @@ def _answer_start_windows(page, deadline, failure):
         wait_for_browser(page, 1, failure)
     if not answered:
         answered.extend(_dismiss_bsp_copy_banner(page, deadline, failure))
+    titles = _window_titles(page)
+    if _is_extension_prompt(titles):
+        answered.extend(_dismiss_extension_prompt(page, titles, deadline, failure))
     return answered
 
 
@@ -823,6 +895,8 @@ def start(stack, paths, platform, navigation_link, external, user, language, dea
                 info["cause"] = detail
             raise WebError("web_publication_failed", "Chromium could not open the external file upload dialog.",
                            info) from error
+    else:
+        answered = _dismiss_known_start_dialogs(page, deadline, Error)
     return process, page, client_id, answered
 
 
@@ -861,6 +935,7 @@ def navigate(page, navigation_link, deadline):
         unfreeze(page)
         page.evaluate(_NAVIGATE_HASH_JS, fragment)
         wait_for_browser(page, min(0.3, max(0.05, deadline - time.monotonic())), Error)
+        _dismiss_known_start_dialogs(page, deadline, Error)
     except Error as error:
         raise WebError("navigation_failed", f"Chromium could not navigate to {navigation_link}.") from error
 

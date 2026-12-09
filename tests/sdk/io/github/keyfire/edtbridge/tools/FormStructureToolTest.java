@@ -1,0 +1,94 @@
+/*
+ * edt-bridge - a 1C:EDT bridge that exposes the live EDT model over MCP.
+ * Copyright 2026 edt-bridge contributors.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package io.github.keyfire.edtbridge.tools;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+
+import io.github.keyfire.edtbridge.edt.FormGateway;
+
+class FormStructureToolTest {
+
+    @Test
+    void descriptorExposesFlatMaxDepthAndRootItem() {
+        JsonObject props = new FormStructureTool().descriptor()
+                .getAsJsonObject("inputSchema")
+                .getAsJsonObject("properties");
+
+        assertNotNull(props.getAsJsonObject("flat"));
+        assertEquals("boolean", props.getAsJsonObject("flat").get("type").getAsString());
+
+        assertNotNull(props.getAsJsonObject("maxDepth"));
+        assertEquals("integer", props.getAsJsonObject("maxDepth").get("type").getAsString());
+
+        assertNotNull(props.getAsJsonObject("rootItem"));
+        assertEquals("string", props.getAsJsonObject("rootItem").get("type").getAsString());
+    }
+
+    @Test
+    void flatNodesJsonProducesShallowPreorderListWithParentAndDepth() {
+        FormGateway.FormNode root = new FormGateway.FormNode();
+        root.id = 1;
+        root.name = "HeaderGroup";
+        root.kind = "FormGroup";
+
+        FormGateway.FormNode child = new FormGateway.FormNode();
+        child.id = 2;
+        child.name = "NestedGroup";
+        child.kind = "FormGroup";
+        child.hasChildren = Boolean.TRUE;
+
+        FormGateway.FormNode leaf = new FormGateway.FormNode();
+        leaf.id = 3;
+        leaf.name = "TotalField";
+        leaf.kind = "FormField";
+
+        child.children.add(leaf);
+        root.children.add(child);
+
+        JsonArray flat = FormStructureTool.flatNodesJson(List.of(root));
+        assertEquals(3, flat.size());
+
+        JsonObject first = flat.get(0).getAsJsonObject();
+        assertEquals("HeaderGroup", first.get("name").getAsString());
+        assertEquals(0, first.get("depth").getAsInt());
+        assertFalse(first.has("parent"));
+        assertFalse(first.has("items"));
+
+        JsonObject second = flat.get(1).getAsJsonObject();
+        assertEquals("NestedGroup", second.get("name").getAsString());
+        assertEquals(1, second.get("depth").getAsInt());
+        assertEquals("HeaderGroup", second.get("parent").getAsString());
+        assertTrue(second.get("hasChildren").getAsBoolean());
+        assertFalse(second.has("items"));
+
+        JsonObject third = flat.get(2).getAsJsonObject();
+        assertEquals("TotalField", third.get("name").getAsString());
+        assertEquals(2, third.get("depth").getAsInt());
+        assertEquals("NestedGroup", third.get("parent").getAsString());
+        assertFalse(third.has("items"));
+    }
+}

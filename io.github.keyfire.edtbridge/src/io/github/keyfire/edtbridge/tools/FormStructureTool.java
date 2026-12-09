@@ -43,6 +43,9 @@ public final class FormStructureTool {
         props.add("fqn", strProp("The old name of formFqn. Still accepted, so calls written before the "
                 + "form tools agreed on one name keep working; write formFqn in new ones."));
         props.add("limit", intProp("Max items in the visual tree (default " + DEFAULT_LIMIT + "; <=0 means no cap)"));
+        props.add("flat", boolProp("Return the visual items as a flat preorder list with parent and depth fields instead of nested items arrays (keeps JSON depth shallow on large forms)."));
+        props.add("maxDepth", intProp("Max visual-tree nesting depth from the root (<=0 means unlimited; 1 = top level only). Containers cut off by maxDepth carry hasChildren: true."));
+        props.add("rootItem", strProp("Optional name of a form item to start the visual items subtree from instead of the whole form."));
 
         props.add("queryLimit", intProp("Maximum queryText characters per dynamic-list attribute (1-100000, default 20000). The response includes queryTextLength and queryTextTruncated."));
 
@@ -91,10 +94,13 @@ public final class FormStructureTool {
             return McpServer.toolError("projectName and formFqn are required");
         }
         int limit = getInt(args, "limit", DEFAULT_LIMIT);
+        boolean flat = getBool(args, "flat", false);
+        int maxDepth = getInt(args, "maxDepth", 0);
+        String rootItem = getStr(args, "rootItem");
         try {
             int queryLimit = args.has("queryLimit") && !args.get("queryLimit").isJsonNull()
                     ? args.get("queryLimit").getAsBigDecimal().intValueExact() : FormGateway.DEFAULT_QUERY_LIMIT;
-            FormGateway.FormDetails d = gateway.getFormStructure(project, fqn, limit, queryLimit);
+            FormGateway.FormDetails d = gateway.getFormStructure(project, fqn, limit, queryLimit, rootItem, maxDepth);
             JsonObject o = new JsonObject();
             o.addProperty("found", d.found);
             o.addProperty("formFqn", d.fqn);
@@ -109,6 +115,12 @@ public final class FormStructureTool {
             o.addProperty("width", d.width);
             o.addProperty("height", d.height);
             o.addProperty("truncated", d.truncated);
+            if (rootItem != null && !rootItem.isEmpty()) {
+                o.addProperty("rootItem", rootItem);
+            }
+            if (flat) {
+                o.addProperty("flat", true);
+            }
             o.add("attributes", attributesJson(d));
             o.add("commands", commandsJson(d));
             o.add("parameters", parametersJson(d));
@@ -116,7 +128,7 @@ public final class FormStructureTool {
             if (!d.conditionalAppearance.isEmpty()) {
                 o.add("conditionalAppearance", condAppearanceJson(d));
             }
-            o.add("items", nodesJson(d.items));
+            o.add("items", flat ? flatNodesJson(d.items) : nodesJson(d.items));
             return McpServer.textResult(pretty(o));
         } catch (Exception e) {
             return McpServer.toolError("edt_form_structure failed: " + e.getMessage());
@@ -241,70 +253,102 @@ public final class FormStructureTool {
         return arr;
     }
 
-    private JsonArray nodesJson(java.util.List<FormGateway.FormNode> nodes) {
+    private static JsonObject nodeFieldsJson(FormGateway.FormNode n) {
+        JsonObject o = new JsonObject();
+        o.addProperty("id", n.id);
+        o.addProperty("name", n.name);
+        o.addProperty("kind", n.kind);
+        if (n.itemType != null) {
+            o.addProperty("itemType", n.itemType);
+        }
+        if (n.dataPath != null) {
+            o.addProperty("dataPath", n.dataPath);
+        }
+        if (n.title != null) {
+            o.addProperty("title", n.title);
+        }
+        if (n.visible != null) {
+            o.addProperty("visible", n.visible.booleanValue());
+        }
+        if (n.enabled != null) {
+            o.addProperty("enabled", n.enabled.booleanValue());
+        }
+        if (n.readOnly != null) {
+            o.addProperty("readOnly", n.readOnly.booleanValue());
+        }
+        if (n.cellHyperlink != null) {
+            o.addProperty("cellHyperlink", n.cellHyperlink.booleanValue());
+        }
+        if (n.passwordMode != null) {
+            o.addProperty("passwordMode", n.passwordMode.booleanValue());
+        }
+        if (n.choiceButton != null) {
+            o.addProperty("choiceButton", n.choiceButton.booleanValue());
+        }
+        if (n.choiceButtonPicture != null) {
+            o.addProperty("choiceButtonPicture", n.choiceButtonPicture.booleanValue());
+        }
+        if (n.choiceButtonRepresentation != null) {
+            o.addProperty("choiceButtonRepresentation", n.choiceButtonRepresentation);
+        }
+        if (n.command != null) {
+            o.addProperty("command", n.command);
+        }
+        if (n.representation != null) {
+            o.addProperty("representation", n.representation);
+        }
+        if (n.placement != null) {
+            o.addProperty("placement", n.placement);
+        }
+        if (n.properties != null && !n.properties.isEmpty()) {
+            o.add("properties", new com.google.gson.Gson().toJsonTree(n.properties));
+        }
+        if (n.handlers != null && !n.handlers.isEmpty()) {
+            o.add("handlers", evtArray(n.handlers));
+        }
+        if (Boolean.TRUE.equals(n.hasChildren)) {
+            o.addProperty("hasChildren", true);
+        }
+        return o;
+    }
+
+    static JsonArray nodesJson(java.util.List<FormGateway.FormNode> nodes) {
         JsonArray arr = new JsonArray();
         if (nodes == null) {
             return arr;
         }
         for (FormGateway.FormNode n : nodes) {
-            JsonObject o = new JsonObject();
-            o.addProperty("id", n.id);
-            o.addProperty("name", n.name);
-            o.addProperty("kind", n.kind);
-            if (n.itemType != null) {
-                o.addProperty("itemType", n.itemType);
-            }
-            if (n.dataPath != null) {
-                o.addProperty("dataPath", n.dataPath);
-            }
-            if (n.title != null) {
-                o.addProperty("title", n.title);
-            }
-            if (n.visible != null) {
-                o.addProperty("visible", n.visible.booleanValue());
-            }
-            if (n.enabled != null) {
-                o.addProperty("enabled", n.enabled.booleanValue());
-            }
-            if (n.readOnly != null) {
-                o.addProperty("readOnly", n.readOnly.booleanValue());
-            }
-            if (n.cellHyperlink != null) {
-                o.addProperty("cellHyperlink", n.cellHyperlink.booleanValue());
-            }
-            if (n.passwordMode != null) {
-                o.addProperty("passwordMode", n.passwordMode.booleanValue());
-            }
-            if (n.choiceButton != null) {
-                o.addProperty("choiceButton", n.choiceButton.booleanValue());
-            }
-            if (n.choiceButtonPicture != null) {
-                o.addProperty("choiceButtonPicture", n.choiceButtonPicture.booleanValue());
-            }
-            if (n.choiceButtonRepresentation != null) {
-                o.addProperty("choiceButtonRepresentation", n.choiceButtonRepresentation);
-            }
-            if (n.command != null) {
-                o.addProperty("command", n.command);
-            }
-            if (n.representation != null) {
-                o.addProperty("representation", n.representation);
-            }
-            if (n.placement != null) {
-                o.addProperty("placement", n.placement);
-            }
-            if (n.properties != null && !n.properties.isEmpty()) {
-                o.add("properties", new com.google.gson.Gson().toJsonTree(n.properties));
-            }
-            if (n.handlers != null && !n.handlers.isEmpty()) {
-                o.add("handlers", evtArray(n.handlers));
-            }
+            JsonObject o = nodeFieldsJson(n);
             if (n.children != null && !n.children.isEmpty()) {
                 o.add("items", nodesJson(n.children));
             }
             arr.add(o);
         }
         return arr;
+    }
+
+    static JsonArray flatNodesJson(java.util.List<FormGateway.FormNode> nodes) {
+        JsonArray arr = new JsonArray();
+        appendFlatNodes(arr, nodes, null, 0);
+        return arr;
+    }
+
+    private static void appendFlatNodes(JsonArray out, java.util.List<FormGateway.FormNode> nodes,
+            String parent, int depth) {
+        if (nodes == null) {
+            return;
+        }
+        for (FormGateway.FormNode n : nodes) {
+            JsonObject o = nodeFieldsJson(n);
+            o.addProperty("depth", depth);
+            if (parent != null) {
+                o.addProperty("parent", parent);
+            }
+            out.add(o);
+            if (n.children != null && !n.children.isEmpty()) {
+                appendFlatNodes(out, n.children, n.name, depth + 1);
+            }
+        }
     }
 
     private static String pretty(JsonObject o) {
@@ -323,6 +367,24 @@ public final class FormStructureTool {
         o.addProperty("type", "integer");
         o.addProperty("description", desc);
         return o;
+    }
+
+    private static JsonObject boolProp(String desc) {
+        JsonObject o = new JsonObject();
+        o.addProperty("type", "boolean");
+        o.addProperty("description", desc);
+        return o;
+    }
+
+    private static boolean getBool(JsonObject a, String k, boolean def) {
+        if (a.has(k) && !a.get(k).isJsonNull()) {
+            try {
+                return a.get(k).getAsBoolean();
+            } catch (RuntimeException ignored) {
+                // keep default
+            }
+        }
+        return def;
     }
 
     private static String getStr(JsonObject a, String k) {
