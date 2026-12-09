@@ -54,9 +54,16 @@ public final class DumpExternalObjectTool {
                 + "disk = the on-disk platform only. The fallback matters for an object bound to a "
                 + "base configuration: EDT's route then wants a developed application of an infobase, "
                 + "which the project does not have, while the disk route builds the file anyway. The "
-                + "disk route builds in a copy of the file infobase named by EDT_BRIDGE_DUMP_INFOBASE, "
-                + "otherwise in an empty one, where types of the base configuration (catalog or "
-                + "enumeration references) fail the import with an XDTO exception."));
+                + "disk route builds in a copy of the file infobase named by infobase or "
+                + "EDT_BRIDGE_DUMP_INFOBASE, otherwise in an empty one, where types of the base "
+                + "configuration (catalog or enumeration references) fail the import with an XDTO "
+                + "exception."));
+        props.add("infobase", strProp("File infobase that carries the base configuration, for the build "
+                + "to run in a copy of: its name or uuid in edt_infobases, or its absolute path (the "
+                + "directory, its 1Cv8.1CD, or File=\"<directory>\";). Types of the base configuration "
+                + "then resolve; the infobase itself is neither opened nor changed. It takes the build to "
+                + "the on-disk platform: with route auto the build goes straight there, route edt is "
+                + "refused. Optional - defaults to EDT_BRIDGE_DUMP_INFOBASE, otherwise an empty infobase."));
         props.add("apply", boolProp("false (default) = dry-run: resolve the object and validate that "
                 + "dump generation is available (local 1C platform). true = write the file."));
 
@@ -77,17 +84,19 @@ public final class DumpExternalObjectTool {
                 + "file via EDT's own IExternalObjectDumper (needs a locally installed 1C platform "
                 + "matching the project version). When EDT's dumper refuses, the build falls back to "
                 + "the platform found on disk (route pins it); a refusal also switches EDT's auto-dump "
-                + "generation off for the project, and the tool switches it back. Dry-run by default: "
-                + "resolves the object and validates dump availability; apply=true writes the file. "
-                + "Token-gated.");
+                + "generation off for the project, and the tool switches it back. An object with types of "
+                + "its base configuration builds on the disk in a copy of a file infobase that carries "
+                + "that configuration (infobase). Dry-run by default: resolves the object and validates "
+                + "dump availability; apply=true writes the file. Token-gated.");
         t.addProperty("descriptionRu",
                 "ЗАПИСЬ (Phase 2): скомпилировать внешнюю обработку/отчёт в бинарный файл .epf/.erf "
                 + "через штатный IExternalObjectDumper (нужна установленная платформа 1С, совместимая с "
                 + "версией проекта). Когда штатный маршрут отказывает, сборка уходит на платформу, "
                 + "найденную на диске (route задаёт маршрут явно); отказ вдобавок выключает у проекта "
-                + "автогенерацию выгрузок, и инструмент включает её обратно. По умолчанию dry-run: "
-                + "находит объект и проверяет доступность выгрузки; apply=true пишет файл. Требует "
-                + "токен.");
+                + "автогенерацию выгрузок, и инструмент включает её обратно. Объект с типами базовой "
+                + "конфигурации собирается на диске в копии файловой базы с этой конфигурацией "
+                + "(infobase). По умолчанию dry-run: находит объект и проверяет доступность выгрузки; "
+                + "apply=true пишет файл. Требует токен.");
         t.add("inputSchema", schema);
         return t;
     }
@@ -104,7 +113,7 @@ public final class DumpExternalObjectTool {
         try {
             MetadataWriteGateway.DumpExternalObjectResult res =
                     gateway.dumpExternalObject(projectName, objectName, kind, targetPath,
-                            getStr(args, "logPath"), getStr(args, "route"), apply);
+                            getStr(args, "logPath"), getStr(args, "route"), getStr(args, "infobase"), apply);
             JsonObject o = answer(res);
             return McpServer.textResult(new GsonBuilder().setPrettyPrinting().create().toJson(o));
         } catch (Exception e) {
@@ -133,6 +142,10 @@ public final class DumpExternalObjectTool {
         }
         if (res.route != null) {
             o.addProperty("route", res.route);
+        }
+        if (res.infobase != null) {
+            o.addProperty("infobase", res.infobase);
+            o.addProperty("infobaseSource", res.infobaseSource);
         }
         if (res.nativeError != null && !res.ok) {
             o.addProperty("nativeError", res.nativeError);

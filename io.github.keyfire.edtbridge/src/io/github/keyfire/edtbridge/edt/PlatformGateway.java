@@ -746,8 +746,9 @@ public final class PlatformGateway {
         } catch (RuntimeException ignore) {
             // best-effort existence check; continue
         }
-        r.plan = "Create empty file infobase \"" + name + "\" at " + path
-                + " [platform " + r.platform + "]" + (cfPath != null && !cfPath.isBlank() ? " from " + cfPath : "");
+        boolean fromCf = cfPath != null && !cfPath.isBlank();
+        r.plan = "Create " + (fromCf ? "" : "empty ") + "file infobase \"" + name + "\" at " + path
+                + " [platform " + r.platform + "]" + (fromCf ? " from " + cfPath : "");
 
         IInfobaseCreationOperation op = ServiceAccess.get(IInfobaseCreationOperation.class);
         if (op == null) {
@@ -756,6 +757,10 @@ public final class PlatformGateway {
         }
         CreateInfobaseArguments args = ModelFactory.eINSTANCE.createCreateInfobaseArguments();
         java.nio.file.Path cf = (cfPath == null || cfPath.isBlank()) ? null : java.nio.file.Path.of(cfPath);
+        if (cf != null && !java.nio.file.Files.isRegularFile(cf)) {
+            r.message = "cf is not a file: " + cf;
+            return r;
+        }
         String platform = (platformVersion == null || platformVersion.isBlank()) ? null : platformVersion.trim();
         IInfobaseCreationOperation.Descriptor desc = new IInfobaseCreationOperation.Descriptor(
                 null, name, dir, cf, platform, null, args, true, true);
@@ -794,7 +799,7 @@ public final class PlatformGateway {
         // 2) Fallback: EDT has no registered install with a thick client for this version. Find a full
         //    install on disk (highest matching version first), create the base with its own client,
         //    and register it in EDT. Honours a pinned build exactly, a line first, then descends.
-        return createInfobaseViaDiskPlatform(r, name, dir, platform, edtFailure);
+        return createInfobaseViaDiskPlatform(r, name, dir, platform, edtFailure, cf);
     }
 
     /** A full (thick-client) platform install found on disk: its {@code bin} directory and version. */
@@ -812,10 +817,11 @@ public final class PlatformGateway {
      * client: discover a full install on disk, create the file base with its own {@code 1cv8}
      * client, then register the base in EDT. Selection follows {@link PlatformSelection} – a pinned
      * build and nothing else, or the requested line first (highest build) then all other versions
-     * descending – erroring out clearly when no suitable full install exists.
+     * descending – erroring out clearly when no suitable full install exists. A {@code template} (the
+     * caller's {@code cfPath}) becomes the content of the new base, as EDT's own operation loads it.
      */
     private CreateInfobaseResult createInfobaseViaDiskPlatform(CreateInfobaseResult r, String name,
-            java.nio.file.Path dir, String platformVersion, Throwable edtFailure) {
+            java.nio.file.Path dir, String platformVersion, Throwable edtFailure, java.nio.file.Path template) {
         List<DiskPlatform> scanned = scanFullPlatforms();
         List<DiskPlatform> candidates = admitting(scanned, platformVersion);
         if (candidates.isEmpty()) {
@@ -846,13 +852,14 @@ public final class PlatformGateway {
                 continue;
             }
             Jobs.stage("creating the file infobase with the installed platform");
-            String err = runCreateInfobase(exe, dir);
+            String err = runCreateInfobase(exe, dir, template);
             if (err == null && java.nio.file.Files.exists(dir.resolve("1Cv8.1CD"))) {
                 r.applied = true;
                 r.platform = dp.version;
                 r.method = "disk:" + dp.version;
                 String reg = registerFileInfobase(name, dir);
-                r.message = "created file infobase " + name + " at " + dir + " using the on-disk platform "
+                r.message = "created file infobase " + name + " at " + dir
+                        + (template != null ? " from " + template : "") + " using the on-disk platform "
                         + dp.version + " (" + exe + ")"
                         + (reg == null ? "; registered it in EDT's infobases list" : "; EDT registration skipped: " + reg);
                 return r;
@@ -906,6 +913,55 @@ public final class PlatformGateway {
         }
     }
 
+    /**
+     * The file infobase an on-disk build resolves the base configuration's types in, and where it came
+     * from. {@code directory} is {@code null} for an empty throwaway base; {@code problem} says why the
+     * chosen infobase cannot be used; {@code fromCall} tells the call's own {@code infobase} from the
+     * environment.
+     */
+    public record BuildInfobase(java.nio.file.Path directory, String source, String problem, boolean fromCall) {
+        public static final BuildInfobase NONE = new BuildInfobase(null, null, null, false);
+
+        static BuildInfobase refused(String problem) {
+            return new BuildInfobase(null, null, problem, true);
+        }
+    }
+
+    /**
+     * The infobase of an on-disk build: the call's {@code infobase} - an infobase registered in EDT, by
+     * name or uuid, or a file infobase by path - or else the one {@link DumpInfobase#ENV} names, or none.
+     * Only a file infobase qualifies: the build copies its data file and leaves the infobase itself alone.
+     */
+    public BuildInfobase buildInfobase(String infobase) {
+        if (infobase == null || infobase.isBlank()) {
+            java.nio.file.Path configured = DumpInfobase.directory(System.getenv(DumpInfobase.ENV));
+            return configured == null ? BuildInfobase.NONE
+                    : new BuildInfobase(configured, DumpInfobase.ENV, DumpInfobase.unusable(configured), false);
+        }
+        if (DumpInfobase.isPath(infobase)) {
+            java.nio.file.Path directory = DumpInfobase.directory(infobase);
+            return new BuildInfobase(directory, "infobase argument",
+                    DumpInfobase.unusable(directory, "infobase"), true);
+        }
+        RegisteredInfobase registered = findRegisteredInfobase(infobase);
+        if (!registered.found) {
+            return BuildInfobase.refused("infobase " + infobase.strip() + " is not an absolute path of a file"
+                    + " infobase, and " + registered.problem);
+        }
+        if (!"file".equals(registered.kind)) {
+            return BuildInfobase.refused("the registered infobase " + registered.name + " is not a file"
+                    + " infobase; the build copies the data file of a file infobase, so name one, or give"
+                    + " its path");
+        }
+        if (registered.filePath == null || registered.filePath.isBlank()) {
+            return BuildInfobase.refused("EDT knows the file infobase " + registered.name + " but not its path;"
+                    + " give the path instead");
+        }
+        java.nio.file.Path directory = DumpInfobase.directory(registered.filePath);
+        return new BuildInfobase(directory, "registered infobase " + registered.name,
+                DumpInfobase.unusable(directory, "the registered infobase " + registered.name), true);
+    }
+
     /** The best full install on disk for a requested build or line, or {@code null} when none fits. */
     String diskPlatformFor(String requested) {
         for (DiskPlatform dp : discoverFullPlatforms(requested)) {
@@ -926,10 +982,13 @@ public final class PlatformGateway {
      * directory, clean up afterwards. An object created in EDT as external exports straight into the
      * external-object XML layout, so no post-processing is needed.
      *
+     * <p>{@code base} - see {@link #buildInfobase} - is the infobase the build runs in a copy of;
+     * without one the build stands up an empty throwaway infobase.
+     *
      * @return {@code null} on success, otherwise the reason it did not build
      */
     String dumpExternalObjectViaDisk(EObject root, java.nio.file.Path target, Version version,
-            java.nio.file.Path logPath, StringBuilder methodOut) {
+            java.nio.file.Path logPath, StringBuilder methodOut, BuildInfobase base) {
         String line = PlatformSelection.line(String.valueOf(version));
         List<DiskPlatform> candidates = discoverFullPlatforms(line);
         if (candidates.isEmpty()) {
@@ -983,12 +1042,9 @@ public final class PlatformGateway {
             // The import resolves the object's types against the infobase it runs in. A configured
             // infobase carrying the base configuration resolves its catalogs and enumerations; an
             // empty throwaway one knows only platform types.
-            java.nio.file.Path configured = DumpInfobase.directory(System.getenv(DumpInfobase.ENV));
-            if (configured != null) {
-                String unusable = DumpInfobase.unusable(configured);
-                if (unusable != null) {
-                    return unusable;
-                }
+            java.nio.file.Path configured = (base == null) ? null : base.directory();
+            if (base != null && base.problem() != null) {
+                return base.problem();
             }
             StringBuilder tried = new StringBuilder();
             for (DiskPlatform dp : candidates) {
@@ -1163,11 +1219,17 @@ public final class PlatformGateway {
 
     /** Run {@code 1cv8 CREATEINFOBASE} in batch mode for an empty file base. */
     static String runCreateInfobase(java.nio.file.Path exe, java.nio.file.Path dir) {
+        return runCreateInfobase(exe, dir, null);
+    }
+
+    /** {@code CREATEINFOBASE} of a file base, filled from {@code template} when one is given. */
+    static String runCreateInfobase(java.nio.file.Path exe, java.nio.file.Path dir, java.nio.file.Path template) {
         java.nio.file.Path out = null;
         try {
             out = java.nio.file.Files.createTempFile("edtbridge-createib-", ".log");
-            Duration timeout = Duration.ofSeconds(180);
-            var result = PlatformProcess.run(exe, PlatformBuildProbe.createInfobaseArgs(dir, out),
+            // Loading a configuration template takes longer than creating an empty base.
+            Duration timeout = Duration.ofSeconds(template == null ? 180 : 900);
+            var result = PlatformProcess.run(exe, PlatformBuildProbe.createInfobaseArgs(dir, out, template),
                     null, timeout, null);
             if (result.end() == PlatformProcess.End.EXITED && result.exitCode() == 0) {
                 return null;
@@ -1227,6 +1289,8 @@ public final class PlatformGateway {
         public String extensionName;
         public String outputPath;
         public String platform;       // the on-disk full install (with ibcmd) used
+        public String infobase;       // the file infobase the build ran in a copy of, if any
+        public String infobaseSource; // where that infobase came from: the infobase argument or the environment
         public String plan;
         public String message;
     }
@@ -1239,10 +1303,12 @@ public final class PlatformGateway {
      * file infobase created under the system temp directory and deleted afterwards:
      * {@code ibcmd infobase create} -> {@code config import --extension} -> {@code config save --extension}.
      * Pick the install by {@code platformVersion} (its major.minor.release line) to match the target
-     * base; otherwise the project's version. Dry-run by default.
+     * base; otherwise the project's version. {@code infobase} names a file infobase that carries the
+     * base configuration, and the extension is imported into a copy of it instead - see
+     * {@link #buildInfobase}. Dry-run by default.
      */
     public BuildExtensionResult buildExtension(String projectName, String extensionName,
-            String outputPath, String platformVersion, boolean apply) {
+            String outputPath, String platformVersion, String infobase, boolean apply) {
         BuildExtensionResult r = new BuildExtensionResult();
         r.project = projectName;
         r.outputPath = outputPath;
@@ -1288,6 +1354,19 @@ public final class PlatformGateway {
             r.message = malformed;
             return r;
         }
+        // ibcmd checks an extension against the configuration of the infobase it is imported into: a
+        // borrowed form's excluded commands and the base configuration's types resolve only where that
+        // configuration is. The infobase given to the build carries it; the build works on a copy of
+        // its data file. A wrong infobase is the call's own mistake, so it is refused before the
+        // platform is looked for.
+        BuildInfobase base = buildInfobase(infobase);
+        if (base.problem() != null) {
+            r.message = base.problem();
+            return r;
+        }
+        java.nio.file.Path configured = base.directory();
+        r.infobase = (configured == null) ? null : configured.toString();
+        r.infobaseSource = base.source();
         String requested = (platformVersion != null && !platformVersion.isBlank())
                 ? platformVersion : String.valueOf(version);
         List<DiskPlatform> scanned = scanFullPlatforms();
@@ -1299,23 +1378,11 @@ public final class PlatformGateway {
             return r;
         }
         r.platform = ib.version;
-        // ibcmd checks an extension against the configuration of the infobase it is imported into: a
-        // borrowed form's excluded commands and the base configuration's types resolve only where that
-        // configuration is. The infobase configured for the on-disk builds carries it; the build works
-        // on a copy of its data file.
-        java.nio.file.Path configured = DumpInfobase.directory(System.getenv(DumpInfobase.ENV));
-        if (configured != null) {
-            String unusable = DumpInfobase.unusable(configured);
-            if (unusable != null) {
-                r.message = unusable;
-                return r;
-            }
-        }
         java.nio.file.Path outputParent = java.nio.file.Path.of(outputPath).toAbsolutePath().getParent();
         boolean parentMissing = outputParent != null && !java.nio.file.Files.isDirectory(outputParent);
         r.plan = "Export extension \"" + extName + "\" from " + projectName + " and build .cfe via ibcmd "
                 + ib.version + (configured != null
-                        ? " in a copy of the infobase " + configured + " (" + DumpInfobase.ENV + ")"
+                        ? " in a copy of the infobase " + configured + " (" + base.source() + ")"
                         : " (throwaway temp base without the base configuration)") + " -> " + outputPath
                 + (parentMissing ? "; the directory " + outputParent + " does not exist yet and will "
                         + "be created" : "");

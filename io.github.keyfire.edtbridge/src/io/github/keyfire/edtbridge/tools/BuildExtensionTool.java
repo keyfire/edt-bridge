@@ -51,6 +51,11 @@ public final class BuildExtensionTool {
         props.add("platform", strProp("Optional platform version to match the target base, e.g. 8.5.1 "
                 + "(picks an on-disk full install of that line that carries ibcmd); defaults to the "
                 + "project's version"));
+        props.add("infobase", strProp("File infobase that carries the base configuration, for the build "
+                + "to run in a copy of: its name or uuid in edt_infobases, or its absolute path (the "
+                + "directory, its 1Cv8.1CD, or File=\"<directory>\";). The infobase itself is neither "
+                + "opened nor changed. Optional - defaults to EDT_BRIDGE_DUMP_INFOBASE, otherwise a "
+                + "throwaway empty base."));
         props.add("apply", boolProp("false (default) = dry-run: resolve the project, extension name and "
                 + "a usable on-disk ibcmd install. true = export and build the .cfe."));
 
@@ -73,9 +78,9 @@ public final class BuildExtensionTool {
                 + "throwaway temp base that is deleted afterwards. ibcmd checks the extension against the "
                 + "configuration of that base: a borrowed form whose excluded commands (Post, Write) belong "
                 + "to its main attribute, or a type of the base configuration, needs the base configuration "
-                + "there. With EDT_BRIDGE_DUMP_INFOBASE naming a file infobase that carries it, the build "
-                + "runs in a copy of that infobase. Pick platform to match the target base version. "
-                + "Dry-run by default; token-gated.");
+                + "there. With infobase (or EDT_BRIDGE_DUMP_INFOBASE) naming a file infobase that carries "
+                + "it, the build runs in a copy of that infobase. Pick platform to match the target base "
+                + "version. Dry-run by default; token-gated.");
         t.addProperty("descriptionRu",
                 "ЗАПИСЬ (Phase 2): собрать расширение конфигурации (.cfe) из проекта расширения EDT в "
                 + "обход резолвера платформы EDT. Модель выгружается в XML конструктора в процессе (толстый "
@@ -83,9 +88,9 @@ public final class BuildExtensionTool {
                 + "(infobase create -> config import --extension -> config save --extension) во временной "
                 + "базе, которая удаляется после. ibcmd проверяет расширение по конфигурации этой базы: "
                 + "заимствованной форме, исключившей команды основного реквизита (Post, Write), и типам "
-                + "базовой конфигурации нужна базовая конфигурация в базе. Если EDT_BRIDGE_DUMP_INFOBASE "
-                + "указывает на файловую базу с ней, сборка идет в копии этой базы. platform – под версию "
-                + "целевой базы. По умолчанию dry-run; требует токен.");
+                + "базовой конфигурации нужна базовая конфигурация в базе. Если infobase (или "
+                + "EDT_BRIDGE_DUMP_INFOBASE) указывает на файловую базу с ней, сборка идет в копии этой "
+                + "базы. platform – под версию целевой базы. По умолчанию dry-run; требует токен.");
         t.add("inputSchema", schema);
         return t;
     }
@@ -101,7 +106,8 @@ public final class BuildExtensionTool {
         boolean apply = args.has("apply") && !args.get("apply").isJsonNull() && args.get("apply").getAsBoolean();
         try {
             PlatformGateway.BuildExtensionResult res =
-                    gateway.buildExtension(projectName, extensionName, outputPath, platform, apply);
+                    gateway.buildExtension(projectName, extensionName, outputPath, platform,
+                            getStr(args, "infobase"), apply);
             JsonObject o = new JsonObject();
             o.addProperty("ok", res.ok);
             o.addProperty("applied", res.applied);
@@ -112,6 +118,10 @@ public final class BuildExtensionTool {
             o.addProperty("outputPath", res.outputPath);
             if (res.platform != null) {
                 o.addProperty("platform", res.platform);
+            }
+            if (res.infobase != null) {
+                o.addProperty("infobase", res.infobase);
+                o.addProperty("infobaseSource", res.infobaseSource);
             }
             BslGateway.MethodChangesResult mc = bsl.methodChanges(res.project);
             if (mc.changesMethods) {

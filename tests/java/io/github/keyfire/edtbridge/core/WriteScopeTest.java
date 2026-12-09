@@ -168,5 +168,10 @@ class WriteScopeTest {
         WriteScope.OUTPUT_PATHS.forEach((tool, arguments) -> arguments.forEach(argument ->
                 assertTrue(WriteScope.isClassifiedPath(tool, argument), tool + "." + argument)));
         assertFalse(WriteScope.isClassifiedPath("edt_dump_external_object", "unknownPath"));
+        // The infobase of an on-disk build is read - copied - and never written.
+        for (String tool : List.of("edt_dump_external_object", "edt_build_extension")) {
+            assertTrue(WriteScope.isClassifiedPath(tool, "infobase"), tool);
+            assertFalse(WriteScope.isOutputPath(tool, "infobase"), tool);
+        }
     }
 }

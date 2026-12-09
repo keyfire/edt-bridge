@@ -31,6 +31,9 @@ import java.util.Locale;
  * catalog, enumeration or defined type) fails the import with an XDTO exception on the file that
  * declares it. A file infobase that carries the base configuration resolves those types; the build
  * works on a copy of its data file, so the source infobase is never opened or changed.
+ *
+ * <p>The call names that infobase with its {@code infobase} argument; {@link #ENV} names it for every
+ * call that does not.
  */
 public final class DumpInfobase {
 
@@ -39,6 +42,11 @@ public final class DumpInfobase {
 
     /** The single data file of a file infobase; copying it is enough to open the copy. */
     public static final String DATA_FILE = "1Cv8.1CD";
+
+    /** How a build that resolves no types of the base configuration can be given them. */
+    private static final String GIVE_INFOBASE = "Pass infobase - a file infobase that carries the base"
+            + " configuration, by its name in edt_infobases or by path - or set " + ENV + " to one: the"
+            + " build then runs in a copy of it";
 
     private DumpInfobase() {
     }
@@ -72,13 +80,41 @@ public final class DumpInfobase {
         return path;
     }
 
+    /**
+     * Whether a value of the {@code infobase} argument names a file infobase by path - the absolute
+     * path of its directory or of its {@code 1Cv8.1CD}, or {@code File="<directory>";} - rather than an
+     * infobase registered in EDT by name or uuid.
+     */
+    public static boolean isPath(String value) {
+        if (value == null || value.isBlank()) {
+            return false;
+        }
+        String stripped = value.strip();
+        if (stripped.regionMatches(true, 0, "File=", 0, 5)) {
+            return true;
+        }
+        try {
+            return Paths.get(stripped).isAbsolute();
+        } catch (java.nio.file.InvalidPathException notAPath) {
+            return false;
+        }
+    }
+
     /** {@code null} when the directory holds an infobase data file, otherwise why it cannot be used. */
     public static String unusable(Path directory) {
+        return unusable(directory, ENV);
+    }
+
+    /**
+     * {@code null} when the directory holds an infobase data file, otherwise why it cannot be used;
+     * {@code source} names where the directory came from.
+     */
+    public static String unusable(Path directory, String source) {
         if (directory == null) {
-            return ENV + " is empty";
+            return source + " is empty";
         }
         if (!Files.isRegularFile(directory.resolve(DATA_FILE))) {
-            return ENV + " points to " + directory + ", which has no " + DATA_FILE;
+            return source + " points to " + directory + ", which has no " + DATA_FILE;
         }
         return null;
     }
@@ -109,8 +145,7 @@ public final class DumpInfobase {
         boolean template = TEMPLATE_FILE.matcher(log).find();
         String types = "the build ran in an empty infobase, which knows no types of the base configuration;"
                 + " an attribute of a catalog, enumeration or defined type of that configuration fails"
-                + " the import with this XDTO exception. Set " + ENV + " to a file infobase that"
-                + " carries the base configuration: the build then runs in a copy of it";
+                + " the import with this XDTO exception. " + GIVE_INFOBASE;
         String schema = "the failing file is a template, and its XML does not match the platform format:"
                 + " an unknown element, type or element order in a data composition schema is the usual"
                 + " cause, and EDT validation does not report it. Compare the schema with edt_read_dcs"
@@ -141,9 +176,7 @@ public final class DumpInfobase {
         }
         return "the build ran in an empty infobase without the base configuration, so ibcmd cannot resolve"
                 + " what the extension takes from it: the standard commands of a borrowed form, such as Post"
-                + " or Write that the form excludes, and the types of the base configuration. Set " + ENV
-                + " to a file infobase that carries the base configuration: the build then runs in a copy"
-                + " of it";
+                + " or Write that the form excludes, and the types of the base configuration. " + GIVE_INFOBASE;
     }
 
     private static final java.util.regex.Pattern TEMPLATE_FILE =

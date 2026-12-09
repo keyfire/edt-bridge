@@ -51,6 +51,28 @@ class DumpInfobaseTest {
     }
 
     @Test
+    void aRefusalNamesWhereTheInfobaseCameFrom(@TempDir Path temp) {
+        assertTrue(DumpInfobase.unusable(temp).startsWith(DumpInfobase.ENV + " points to "));
+        String argument = DumpInfobase.unusable(temp, "infobase");
+        assertTrue(argument.startsWith("infobase points to " + temp), argument);
+        assertEquals("infobase is empty", DumpInfobase.unusable(null, "infobase"));
+    }
+
+    @Test
+    void anAbsolutePathOrAConnectionStringIsAPathAndAnythingElseAName() {
+        Path absolute = Paths.get("").toAbsolutePath().resolve("bases").resolve("sm");
+        assertTrue(DumpInfobase.isPath(absolute.toString()));
+        assertTrue(DumpInfobase.isPath(absolute.resolve("1Cv8.1CD").toString()));
+        assertTrue(DumpInfobase.isPath("File=\"" + absolute + "\";"));
+        assertTrue(DumpInfobase.isPath(" file=" + absolute + ";"));
+        assertFalse(DumpInfobase.isPath("SM"));
+        assertFalse(DumpInfobase.isPath("6c2d0a3e-6b45-4c4c-9f3e-0d3c3b9f6a11"));
+        assertFalse(DumpInfobase.isPath("bases/sm"));
+        assertFalse(DumpInfobase.isPath(" "));
+        assertFalse(DumpInfobase.isPath(null));
+    }
+
+    @Test
     void xdtoFailureIsRecognisedInBothPlatformLanguages() {
         assertTrue(DumpInfobase.isXdtoReadFailure(
                 "Error loading document.\r\nXDTO exception while reading file C:\\x\\Forms\\Form\\Ext\\Form.xml."));
@@ -66,6 +88,7 @@ class DumpInfobaseTest {
         String hint = DumpInfobase.hint(log, true);
         assertNotNull(hint);
         assertTrue(hint.contains(DumpInfobase.ENV));
+        assertTrue(hint.contains("Pass infobase"), hint);
         // A configured infobase resolved the types: the same failure has another cause there.
         assertNull(DumpInfobase.hint(log, false));
         assertNull(DumpInfobase.hint("Ошибка: нет лицензии", true));
@@ -94,6 +117,7 @@ class DumpInfobaseTest {
         String hint = DumpInfobase.extensionHint(commands, true);
         assertNotNull(hint);
         assertTrue(hint.contains(DumpInfobase.ENV));
+        assertTrue(hint.contains("Pass infobase"), hint);
         assertTrue(hint.contains("borrowed form"));
         assertNotNull(DumpInfobase.extensionHint("[ERROR] Неизвестное имя типа - CatalogRef.Контрагенты", true));
         // With the base configuration there, the same text has another cause.

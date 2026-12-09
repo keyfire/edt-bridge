@@ -13,6 +13,28 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
+## Unreleased
+
+### Added
+
+- `edt_dump_external_object` and `edt_build_extension` take `infobase`: a file infobase that carries
+  the base configuration, by its name or uuid in `edt_infobases` or by path. The on-disk build runs
+  in a copy of it, so a form attribute of a catalog or enumeration type of the base configuration no
+  longer fails the `.epf` with an XDTO exception. Until now only `EDT_BRIDGE_DUMP_INFOBASE` named that
+  infobase, read from the environment of the EDT process, so a call could not choose it; the variable
+  stays the default. For the dump, `infobase` takes the build to the on-disk route. A server
+  infobase, or a path without `1Cv8.1CD`, is refused in the dry-run, and an unusable
+  `EDT_BRIDGE_DUMP_INFOBASE` is reported there too.
+
+### Fixed
+
+- `edt_create_infobase` ignored `cf` when it created the base with a full install found on disk, and
+  the base came out empty. That install now loads the `.cf` as the initial configuration, and a `cf`
+  that is not a file is refused in the dry-run.
+- `edt_dump_external_object` answered `ok: true` when EDT's own dumper refused and no disk route
+  followed. It now answers `ok: false`, and with `route=edt` the message points at the disk route and
+  `infobase`.
+
 ## 2026-12-09 – 0.69.0, 0.69.1, 0.70.0
 
 ### Added
