@@ -16,7 +16,7 @@ Changes need a token and are returned as a plan until `apply=true` is passed; se
 |------------|--------------|
 | `edt_import_project` | Registers an existing EDT project directory or creates a project from a 1C:Enterprise configuration. Registering a directory leaves its files in place. Reopening an already registered project preserves its settings and infobase associations. |
 | `edt_applications` | List native EDT applications for an open project (`action=list`). `associate` links an existing registered infobase by exact name or UUID and reuses an existing application. It does not update the database. `start` launches a thin client for an infobase application; `stop` uses its id from the list; mutations are dry-run by default and require a token. Stop is limited to the process returned to this bridge. If it is still exiting, re-read `bridgeSession` with `list` to confirm completion. |
-| `edt_create_extension` · `edt_create_external_object` | Create a configuration extension or an external object project. The extension uses `IExtensionProjectManager`; its root Configuration is adopted from the base configuration as in EDT's wizard, and a name prefix, purpose, synonym, and optional `keepMappingToExtendedConfigurationObjectsByIDs` (`keepMappingByIds`, default `true`; `false` for detachable extensions) are set. `edt_create_external_object` accepts `kind=processor` (default) or `kind=report`, optionally with `baseProjectName`. Dry-run returns the object type and FQN; apply creates the project through `IExternalObjectProjectManager`. Add its managed form and build an `.epf` or `.erf` with `edt_dump_external_object`. |
+| `edt_create_extension` · `edt_create_external_object` | Create a configuration extension or an external object project. The extension uses `IExtensionProjectManager`; its root Configuration is adopted from the base configuration as in EDT's wizard, and a name prefix, purpose, synonym, and optional `keepMappingToExtendedConfigurationObjectsByIDs` (`keepMappingByIds`, default `true`; `false` for detachable extensions) are set. `edt_create_external_object` accepts `kind=processor` (default) or `kind=report`, optionally with `baseProjectName`. Dry-run returns the object type and FQN; apply creates the project through `IExternalObjectProjectManager`. With `projectName` it adds the object to that existing external objects project instead; see [Several objects in one project](#several-objects-in-one-project). `synonymRu` sets the object's Russian synonym. Add its managed form and build an `.epf` or `.erf` with `edt_dump_external_object`. |
 | `edt_modify_external_object` | Edits the Russian synonym, comment or main form of an existing external data processor or report. Reports also have settings and variant forms and a main data composition schema. |
 | `edt_modify_extension` | Edits the synonym in the default language, comment, vendor, version, name prefix, purpose or `keepMappingToExtendedConfigurationObjectsByIDs` (`keepMappingByIds`) of an existing EDT extension project. |
 | `edt_clean_project` · `edt_delete_project` | Clear build results or remove a project. The clean operation invokes EDT's "Clean" function, reports problem counts before and after, and waits for the count to stabilize so validation can run again. For one module changed on disk, use `edt_project_errors` with `refresh=true`. Project removal uses the Eclipse workspace to update its resource tree and requires `force` because it cannot be undone. |
@@ -31,6 +31,16 @@ project in its current workspace. Importing a `.cf` requires a compatible local
 1C:Enterprise thick client to extract the configuration into temporary XML files.
 Use `apply=true` to create the project. For a large configuration, add `async=true`
 and follow the import with `edt_job_status`.
+
+## Several objects in one project
+
+An external objects project can hold several processors and reports. To add one to an
+existing project, call `edt_create_external_object` with `projectName`. The object gets the
+project's base configuration, platform version and script variant, so the main attribute of
+its forms is named `Объект` in a Russian project. `baseProjectName` and `scriptVariant` may only
+repeat the project's own values, and the name must be free among the project's processors and
+reports. The dry-run names the project, its base project and script variant; apply writes the
+object's `.mdo`, and `edt_dump_external_object` then builds it by `objectName`.
 
 ## Edit project metadata
 

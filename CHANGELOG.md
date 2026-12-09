@@ -13,6 +13,17 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
+## Unreleased
+
+### Added
+
+- `edt_create_external_object` takes `projectName` to add a processor or report to an existing
+  external objects project instead of creating a project for it. The object gets the project's
+  base configuration, platform version and script variant, and the name must be free among the
+  project's objects; `baseProjectName` and `scriptVariant` may only repeat the project's own.
+  `synonymRu` sets the object's Russian synonym in either case. Under a write scope the project
+  named by `projectName` has to be open for writing.
+
 ## 2026-12-09 – 0.69.0, 0.69.1, 0.70.0
 
 ### Added

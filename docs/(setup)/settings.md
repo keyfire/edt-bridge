@@ -88,8 +88,9 @@ calls the port directly is held to the same scope. A refusal names what is allow
 
 With the project lists set, a tool marked WRITE may change only a project from the first list, and
 any tool reads only the projects of both lists; a tool that reads every project when none is named
-needs `projectName`. A new extension or external object takes a name from the first list. The files
-the tools write – `targetPath`, `logPath`, `outputPath`, `outPath` and the folder of a new infobase
+needs `projectName`. A new extension or external object project takes a name from the first list,
+and an external object added to an existing project (`projectName`) needs that project there. The
+files the tools write – `targetPath`, `logPath`, `outputPath`, `outPath` and the folder of a new infobase
 – must lie under the output directory; once any of the settings is set, a file goes nowhere else.
 A `modulePath` may not leave its project. `/status` reports the scope the bridge holds.
 

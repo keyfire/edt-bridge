@@ -2326,6 +2326,9 @@ public final class MetadataWriteGateway {
         public String kind;           // processor | report
         public String objectType;     // ExternalDataProcessor | ExternalReport
         public String fqn;
+        public String project;        // the external objects project that holds the object
+        public boolean newProject;    // true: the call creates the project; false: adds to an existing one
+        public String synonymRu;
         public String baseProject;    // optional base configuration project
         public boolean nameValid;
         public Boolean nameAvailable;
@@ -2357,6 +2360,16 @@ public final class MetadataWriteGateway {
      */
     public CreateExternalObjectResult createExternalObject(String name, String baseProjectName,
             String scriptVariantName, String kind, boolean apply) {
+        return createExternalObject(name, baseProjectName, scriptVariantName, kind, null, null, apply);
+    }
+
+    /**
+     * The same creation, with two more choices. {@code projectName} names an existing external objects
+     * project to add the object to instead of creating a project for it (see
+     * {@link #addToExternalObjectProject}); {@code synonymRu} gives the object its Russian synonym.
+     */
+    public CreateExternalObjectResult createExternalObject(String name, String baseProjectName,
+            String scriptVariantName, String kind, String projectName, String synonymRu, boolean apply) {
         CreateExternalObjectResult r = new CreateExternalObjectResult();
         r.name = name;
         r.baseProject = (baseProjectName == null || baseProjectName.isBlank()) ? null : baseProjectName;
@@ -2373,6 +2386,7 @@ public final class MetadataWriteGateway {
             return r;
         }
         r.scriptVariant = (variant == null) ? null : variant.getName();
+        r.synonymRu = (synonymRu == null || synonymRu.isBlank()) ? null : synonymRu;
 
         if (name == null || name.isBlank() || !IDENT.matcher(name).matches()) {
             r.message = "name is not a valid identifier: \"" + name
@@ -2381,6 +2395,12 @@ public final class MetadataWriteGateway {
         }
         r.nameValid = true;
         r.fqn = r.objectType + "." + name;
+        if (projectName != null && !projectName.isBlank()) {
+            return addToExternalObjectProject(r, projectName.trim(), baseProjectName, variant, objectLabel,
+                    apply);
+        }
+        r.newProject = true;
+        r.project = name;
         IProject base = null;
         if (r.baseProject != null) {
             base = ResourcesPlugin.getWorkspace().getRoot().getProject(r.baseProject);
@@ -2396,7 +2416,8 @@ public final class MetadataWriteGateway {
         r.plan = "Create " + objectLabel + " project \"" + name + "\""
                 + (r.baseProject != null ? " for configuration project " + r.baseProject : " (standalone)")
                 + " [" + r.version + "]"
-                + (r.scriptVariant != null ? " script variant " + r.scriptVariant : "");
+                + (r.scriptVariant != null ? " script variant " + r.scriptVariant : "")
+                + (r.synonymRu != null ? ", synonym \"" + r.synonymRu + "\"" : "");
         if (variant == null && r.baseProject == null) {
             r.warning = "no scriptVariant given – EDT defaults a standalone project to English, so "
                     + "generated members are named Object rather than Объект. Pass scriptVariant=Russian "
@@ -2422,6 +2443,9 @@ public final class MetadataWriteGateway {
         }
         try {
             MdObject freshRoot = newExternalObjectRoot(factory, r.objectType, version, name);
+            if (r.synonymRu != null) {
+                freshRoot.getSynonym().put("ru", r.synonymRu);
+            }
             IProject created = eom.create(name, version, freshRoot, base,
                     new NullProgressMonitor());
             r.applied = true;
@@ -2439,6 +2463,126 @@ public final class MetadataWriteGateway {
         } catch (CoreException | RuntimeException ex) {
             r.applied = false;
             r.message = "create failed: " + GatewaySupport.describeCause(ex);
+        }
+        return r;
+    }
+
+    /**
+     * Add an external data processor or report to an existing external objects project, the way
+     * {@link #createObject} adds a top object to a configuration: EDT's object factory initializes the
+     * object for that project, the global context's import task attaches it as a top object, and the
+     * object is serialized. The project fixes the base configuration and the built-in language variant
+     * of its objects, so the call may repeat {@code baseProjectName} and {@code scriptVariant} but not
+     * ask for others. Dry-run unless {@code apply}.
+     */
+    private CreateExternalObjectResult addToExternalObjectProject(CreateExternalObjectResult r,
+            String projectName, String baseProjectName, ScriptVariant variant, String objectLabel,
+            boolean apply) {
+        r.project = projectName;
+        IProject p = ResourcesPlugin.getWorkspace().getRoot().getProject(projectName);
+        if (!p.exists() || !p.isOpen()) {
+            r.message = "project not found or closed: " + projectName;
+            return r;
+        }
+        IV8ProjectManager pm = ServiceAccess.get(IV8ProjectManager.class);
+        IV8Project v8 = (pm == null) ? null : pm.getProject(p);
+        if (v8 == null) {
+            r.message = "the model of " + projectName + " is not loaded yet – poll edt_projects";
+            return r;
+        }
+        if (!(v8 instanceof IExternalObjectProject)) {
+            r.message = projectName + " is not an external objects project; omit projectName to create "
+                    + "a new project for the object";
+            return r;
+        }
+        IExternalObjectProject target = (IExternalObjectProject) v8;
+        IProject parent = target.getParentProject();
+        r.baseProject = (parent == null) ? null : parent.getName();
+        ScriptVariant actualVariant = target.getScriptVariant();
+        r.scriptVariant = (actualVariant == null) ? null : actualVariant.getName();
+        Version version = (target.getVersion() != null) ? target.getVersion() : GatewaySupport.projectVersion(p);
+        r.version = String.valueOf(version);
+        r.location = (p.getLocation() == null) ? null : p.getLocation().toOSString();
+        List<String> existing = new ArrayList<>();
+        for (MdObject object : target.getExternalObjects()) {
+            existing.add(object.eClass().getName() + "." + object.getName());
+        }
+        String holder = io.github.keyfire.edtbridge.core.ExternalObjectPlacement.holderOf(r.name, existing);
+        r.nameAvailable = holder == null;
+        String conflict = io.github.keyfire.edtbridge.core.ExternalObjectPlacement.baseProjectConflict(
+                projectName, baseProjectName, r.baseProject);
+        if (conflict == null) {
+            conflict = io.github.keyfire.edtbridge.core.ExternalObjectPlacement.scriptVariantConflict(
+                    projectName, variant == null ? null : variant.getName(), r.scriptVariant);
+        }
+        r.ok = holder == null && conflict == null;
+        r.plan = "Add " + objectLabel + " \"" + r.name + "\" to the external objects project " + projectName
+                + (r.baseProject != null ? " for configuration project " + r.baseProject : " (standalone)")
+                + " [" + r.version + "]"
+                + (r.scriptVariant != null ? " script variant " + r.scriptVariant : "")
+                + (r.synonymRu != null ? ", synonym \"" + r.synonymRu + "\"" : "");
+        if (holder != null) {
+            r.message = "the project already holds " + holder;
+        } else if (conflict != null) {
+            r.message = conflict;
+        }
+        if (!apply) {
+            return r;
+        }
+        if (!r.ok) {
+            r.message = (r.message == null ? "validation failed" : r.message)
+                    + " – apply refused (nothing created).";
+            return r;
+        }
+        IModelObjectFactory factory = modelObjectFactory();
+        IBmModelManager mm = ServiceAccess.get(IBmModelManager.class);
+        IBmModel model = (mm == null) ? null : mm.getModel(p);
+        if (factory == null) {
+            r.message = "model object factory unavailable (EDT md model plugin not active)";
+            return r;
+        }
+        if (model == null) {
+            r.message = "no BM model for project: " + projectName;
+            return r;
+        }
+        final String fqn = r.fqn;
+        try {
+            EObject created = factory.create((EClass) MdClassPackage.eINSTANCE.getEClassifier(r.objectType), target);
+            if (!(created instanceof MdObject) || !r.objectType.equals(created.eClass().getName())) {
+                r.message = "md factory did not produce an " + r.objectType + " (got "
+                        + (created == null ? "null" : created.eClass().getName()) + ")";
+                return r;
+            }
+            final MdObject object = (MdObject) created;
+            object.setName(r.name);
+            object.setUuid(UUID.randomUUID());
+            if (r.synonymRu != null) {
+                object.getSynonym().put("ru", r.synonymRu);
+            }
+            // A new object is detached, so it enters the model through the global context's import task,
+            // as in createObject; an external objects project has no root object to link it into.
+            model.getGlobalContext().executeImportTask(new AbstractBmTask<Object>("edt-bridge.addExternalObject.apply") {
+                @Override
+                public Object execute(IBmTransaction tx, IProgressMonitor monitor) {
+                    if (tx.getTopObjectByFqn(fqn) != null) {
+                        throw new IllegalArgumentException("object already exists: " + fqn);
+                    }
+                    tx.attachTopObject((IBmObject) object, fqn);
+                    factory.fillDefaultReferences(object);
+                    return null;
+                }
+            }, false);
+            r.applied = true;
+            IDtProject dtProject = mm.getDtProject(model);
+            boolean exported = dtProject != null && mm.forceExport(dtProject, fqn);
+            r.message = "added " + objectLabel + " " + fqn + " to the external objects project " + projectName
+                    + (exported ? " (serialized: object .mdo)"
+                            : " – WARNING: added in-memory but forceExport did not write the object .mdo");
+        } catch (RuntimeException ex) {
+            r.ok = false;
+            r.message = (r.applied ? "The object was added, but export failed: "
+                    : "Adding failed; inspect the project for partial changes: ")
+                    + ex.getClass().getSimpleName() + (ex.getMessage() != null ? ": " + ex.getMessage() : "");
         }
         return r;
     }

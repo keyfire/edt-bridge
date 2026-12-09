@@ -84,6 +84,25 @@ class WriteScopeTest {
     }
 
     @Test
+    void anExternalObjectGoesIntoANewProjectOrAnExistingOneOpenForWriting() {
+        WriteScope scope = scope();
+        List<String> declared = List.of("name", "projectName", "baseProjectName", "apply");
+        // Without projectName the name is the new project's, so it has to be open for writing.
+        assertNull(scope.refusal("edt_create_external_object", true, declared, Map.of("name", "Own")));
+        String newProject = scope.refusal("edt_create_external_object", true, declared, Map.of("name", "Report"));
+        assertTrue(newProject.contains("may create Own"), newProject);
+        // With projectName the name is the object's, and the project it goes into is checked instead.
+        assertNull(scope.refusal("edt_create_external_object", true, declared,
+                Map.of("name", "Report", "projectName", "Own")));
+        String readOnly = scope.refusal("edt_create_external_object", true, declared,
+                Map.of("name", "Own", "projectName", "Base"));
+        assertTrue(readOnly.contains("writes into project Base"), readOnly);
+        String base = scope.refusal("edt_create_external_object", true, declared,
+                Map.of("name", "Report", "projectName", "Own", "baseProjectName", "Other"));
+        assertTrue(base.contains("base project Other"), base);
+    }
+
+    @Test
     void configurationImportRequiresANameInTheWriteScope() {
         WriteScope scope = scope();
         List<String> declared = List.of("path", "name", "mode", "apply");
