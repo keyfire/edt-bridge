@@ -857,3 +857,27 @@ def test_extension_install_prompt_is_dismissed_in_modal_and_direct_navigation(tm
     target_dialog = _StartPage([{"title": "Order form"}], v85_modal=True)
     assert native_web._dismiss_known_start_dialogs(target_dialog, time.monotonic() + 60, _Refused) == []
     assert len(target_dialog.windows) == 1
+
+
+def test_late_extension_prompt_behind_target_window_is_dismissed():
+    late_prompt = {
+        "title": "Установка расширения для работы с 1С:Предприятием",
+        "answer": "Создать рабочее место без установки компоненты",
+    }
+    assert native_web._is_extension_prompt(["Заказ покупателя 19", late_prompt["title"]]) is True
+    assert native_web._extension_prompt_title(["Заказ покупателя 19", late_prompt["title"]]) == late_prompt["title"]
+
+    page = _StartPage([late_prompt, {"title": "Заказ покупателя 19 от 10.03.2021"}], v85_modal=True)
+    dismissed = native_web._dismiss_extension_prompt(
+        page, ["Заказ покупателя 19 от 10.03.2021", late_prompt["title"]], time.monotonic() + 60, _Refused)
+    assert dismissed == [late_prompt["title"]]
+    assert ("answer", "Создать рабочее место без установки компоненты") in _clicks(page)
+    assert len(page.windows) == 1
+
+
+def test_native_form_manager_bsl_dismisses_extension_prompt_on_activate():
+    from pathlib import Path
+    bsl = (Path(native_web.__file__).parent / "native_form_manager.bsl").read_text(encoding="utf-8")
+    assert "DismissExtensionInstallPrompt" in bsl
+    assert "IsExtensionInstallPromptTitle" in bsl
+    assert "создать рабочее место без установки компоненты" in bsl

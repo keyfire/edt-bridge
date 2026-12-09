@@ -189,8 +189,75 @@ Function OpenedTarget(Application, Request, Report)
     EndIf;
     Report.Insert("observedForm", Target.FormName);
     Report.Insert("observedTitle", Target.TitleText);
-    Target.Activate();
+    Try
+        Target.Activate();
+    Except
+        If Not DismissExtensionInstallPrompt(Application, Target, Request.waitSeconds) Then
+            Raise;
+        EndIf;
+        Target.Activate();
+    EndTry;
     Return Target;
+EndFunction
+
+Function IsExtensionInstallPromptTitle(Title)
+    Low = Lower(TrimAll(Title));
+    Return StrStartsWith(Low, "установка расширения")
+        Or StrStartsWith(Low, "подключение расширения")
+        Or StrStartsWith(Low, "install extension")
+        Or StrStartsWith(Low, "extension installation");
+EndFunction
+
+Function DismissExtensionInstallPrompt(Application, Target, WaitSeconds)
+    CloseWait = WaitSeconds;
+    If CloseWait > 5 Then
+        CloseWait = 5;
+    EndIf;
+    Dialog = RaisedDialog(Application, Target);
+    If Dialog = Undefined Or Not IsExtensionInstallPromptTitle(Dialog.TitleText) Then
+        Dialog = Undefined;
+        For Each Candidate In Application.FindObjects(Type("TestedForm")) Do
+            If NormalizeFormName(Candidate.FormName) <> NormalizeFormName(Target.FormName)
+                And IsExtensionInstallPromptTitle(Candidate.TitleText) Then
+                Dialog = Candidate;
+                Break;
+            EndIf;
+        EndDo;
+    EndIf;
+    If Dialog <> Undefined Then
+        For Each Button In VisibleButtons(Dialog) Do
+            Caption = Lower(TrimAll(Button.TitleText));
+            If (Caption = "отмена" Or Caption = "закрыть"
+                Or Caption = "продолжить без установки"
+                Or Caption = "создать рабочее место без установки компоненты"
+                Or Caption = "cancel" Or Caption = "close")
+                And Button.CurrentEnable() Then
+                Button.Click();
+                Dialog.WaitForClosing(CloseWait);
+                Return True;
+            EndIf;
+        EndDo;
+        Try
+            ActiveWindow = Application.GetActiveWindow();
+            If ActiveWindow <> Undefined And Not ActiveWindow.IsMain Then
+                ActiveWindow.Close();
+                Dialog.WaitForClosing(CloseWait);
+                Return True;
+            EndIf;
+        Except
+        EndTry;
+        Return False;
+    EndIf;
+    Try
+        ActiveWindow = Application.GetActiveWindow();
+        If ActiveWindow <> Undefined And Not ActiveWindow.IsMain
+            And IsExtensionInstallPromptTitle(ActiveWindow.Caption) Then
+            ActiveWindow.Close();
+            Return True;
+        EndIf;
+    Except
+    EndTry;
+    Return False;
 EndFunction
 
 // Named scenarios in one session of the client. The first one runs on the form the client opened; each

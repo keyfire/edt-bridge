@@ -940,6 +940,7 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
             manager_stack = stack.enter_context(contextlib.ExitStack())
             report["connectAttempts"] = 0
             failed_connects = {"count": 0, "seconds": 0.0, "lastError": ""}
+            extension_prompt_retries = 0
             while True:
                 _seconds_left(deadline)
                 attempt_started = time.monotonic()
@@ -976,6 +977,21 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
                     # A window over the form that no step expected: what the solution showed, not a failure
                     # of the check, so the caller can judge it.
                     report["dialog"] = data["dialog"]
+                if (data["status"] == "driver_failed" and data.get("stage") == "form_lookup"
+                        and page is not None and extension_prompt_retries < 2):
+                    dismissed = native_web.dismiss_extension_prompts(page, deadline)
+                    if dismissed:
+                        extension_prompt_retries += 1
+                        report.setdefault("answeredWindows", []).extend(dismissed)
+                        manager_stack.close()
+                        manager = None
+                        pause(min(0.5, _seconds_left(deadline)))
+                        _seconds_left(deadline)
+                        if client.poll() is not None:
+                            break
+                        result.unlink()
+                        progress.unlink(missing_ok=True)
+                        continue
                 # The owned listener can open before the platform accepts a test connection.
                 if data["status"] != "driver_failed" or data.get("stage") != "connect":
                     break

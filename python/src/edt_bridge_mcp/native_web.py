@@ -618,7 +618,14 @@ EXTENSION_PROMPT_TITLES = (
     "install extension",
     "extension installation",
 )
-EXTENSION_PROMPT_ANSWERS = ("Отмена", "Закрыть", "Продолжить без установки", "Cancel", "Close")
+EXTENSION_PROMPT_ANSWERS = (
+    "Отмена",
+    "Закрыть",
+    "Продолжить без установки",
+    "Создать рабочее место без установки компоненты",
+    "Cancel",
+    "Close",
+)
 #: How long one step of File - Open waits before the bridge looks for a window over the main window again.
 OPEN_STEP_MS = 15_000
 #: Short fallback wait for the Taxi menu selector when Version 8.5 is active and Ctrl+O did not open the dialog yet.
@@ -672,16 +679,22 @@ def _find_start_answer(page):
     return _find_button_by_captions(page, START_ANSWERS)
 
 
+def _extension_prompt_title(titles):
+    for title in titles or ():
+        low = title.casefold()
+        if any(low.startswith(prefix) for prefix in EXTENSION_PROMPT_TITLES):
+            return title
+    return None
+
+
 def _is_extension_prompt(titles):
-    if not titles:
-        return False
-    low = titles[0].casefold()
-    return any(low.startswith(prefix) for prefix in EXTENSION_PROMPT_TITLES)
+    return _extension_prompt_title(titles) is not None
 
 
 def _dismiss_extension_prompt(page, titles, deadline, failure):
     """Dismiss the web-client browser-extension install prompt without treating it as a blocking form."""
-    if not _is_extension_prompt(titles):
+    matched = _extension_prompt_title(titles)
+    if matched is None:
         return []
     button = _find_button_by_captions(page, EXTENSION_PROMPT_ANSWERS)
     try:
@@ -691,12 +704,29 @@ def _dismiss_extension_prompt(page, titles, deadline, failure):
             if not callable(vis) or vis():
                 first.click(timeout=min(3_000, _milliseconds(deadline)))
                 wait_for_browser(page, 0.4, failure)
-                return [titles[0]]
+                if not _is_extension_prompt(_window_titles(page)):
+                    return [matched]
         page.keyboard.press("Escape")
         wait_for_browser(page, 0.4, failure)
-        return [titles[0]]
+        return [matched]
     except failure:
         return []
+
+
+def dismiss_extension_prompts(page, deadline):
+    """Dismiss any late-appearing browser-extension install prompts over an open form."""
+    from playwright.sync_api import Error
+
+    dismissed = []
+    for _ in range(3):
+        titles = _window_titles(page)
+        if not _is_extension_prompt(titles):
+            break
+        closed = _dismiss_extension_prompt(page, titles, deadline, Error)
+        if not closed:
+            break
+        dismissed.extend(closed)
+    return dismissed
 
 
 def _dismiss_known_start_dialogs(page, deadline, failure):
