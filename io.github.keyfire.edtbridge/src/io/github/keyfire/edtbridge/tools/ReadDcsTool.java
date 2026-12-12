@@ -20,15 +20,15 @@ public final class ReadDcsTool {
         JsonObject descriptor = new JsonObject();
         descriptor.addProperty("name", name());
         descriptor.addProperty("description", "Read the exact saved UTF-8 source of one existing DATA_COMPOSITION_SCHEMA "
-                + "template: the designer XML of the schema (root DataCompositionSchema - data sources, data sets with "
-                + "their query, fields, parameters, resources and settings variants). Resolves common and nested templates "
-                + "through EDT's live model and returns path, text and sourceHash for edt_replace_dcs. Refuses an "
-                + "unresolved template, another template type, dirty editors and out-of-sync files.");
+                + "template (root DataCompositionSchema) or a DynamicList attribute's ListSettings.dcss "
+                + "(root Settings, addressed as <formFqn>.Attribute.<attrName>). Resolves common/nested templates "
+                + "and DynamicList attributes through EDT's live model and returns path, text and sourceHash for "
+                + "edt_replace_dcs. Refuses an unresolved target, wrong type, dirty editors and out-of-sync files.");
         descriptor.addProperty("descriptionRu", "Прочитать точный сохраненный UTF-8-текст существующего макета "
-                + "DATA_COMPOSITION_SCHEMA: XML схемы в формате конфигуратора (корень DataCompositionSchema - источники, "
-                + "наборы данных с запросом, поля, параметры, ресурсы, варианты настроек). Общий или вложенный макет "
-                + "определяется по живой модели EDT. Результат содержит path, text и sourceHash для edt_replace_dcs. "
-                + "Ненайденный макет, другой тип макета, несохраненный редактор и рассинхронизация файла дают отказ.");
+                + "DATA_COMPOSITION_SCHEMA (корень DataCompositionSchema) или файла ListSettings.dcss реквизита "
+                + "DynamicList (корень Settings, адрес <formFqn>.Attribute.<attrName>). Цель определяется по живой "
+                + "модели EDT. Результат содержит path, text и sourceHash для edt_replace_dcs. Ненайденная цель, "
+                + "неподходящий тип, несохраненный редактор и рассинхронизация файла дают отказ.");
         descriptor.add("inputSchema", schema(identity(), false));
         return descriptor;
     }
@@ -50,8 +50,9 @@ public final class ReadDcsTool {
     static JsonObject identity() {
         JsonObject properties = new JsonObject();
         properties.add("projectName", ReadHtmlTemplateTool.property("string", "Loaded EDT project name."));
-        properties.add("templateFqn", ReadHtmlTemplateTool.property("string", "Existing schema template, e.g. "
-                + "ExternalReport.Demo.Template.MainSchema or Report.Sales.Template.MainSchema."));
+        properties.add("templateFqn", ReadHtmlTemplateTool.property("string", "Existing schema template "
+                + "(e.g. ExternalReport.Demo.Template.MainSchema, Report.Sales.Template.MainSchema) or "
+                + "DynamicList attribute ListSettings.dcss target (e.g. Catalog.Products.Form.ListForm.Attribute.Список)."));
         return properties;
     }
 

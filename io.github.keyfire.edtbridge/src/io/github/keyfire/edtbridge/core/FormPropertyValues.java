@@ -188,6 +188,28 @@ public final class FormPropertyValues {
     }
 
     /**
+     * Parse a dynamic-list settings FQN of the form {@code <formFqn>.Attribute.<attrName>}, where
+     * {@code <formFqn>} is either {@code CommonForm.<Name>} or {@code <Owner>.Form.<Name>}.
+     * Returns {@code null} when the FQN does not address a form attribute (for example a regular
+     * schema template FQN).
+     */
+    public static String[] parseListSettingsTarget(String fqn) {
+        if (fqn == null || fqn.isBlank()) return null;
+        String trimmed = fqn.trim();
+        int idx = trimmed.lastIndexOf(".Attribute.");
+        if (idx <= 0) return null;
+        String formPart = trimmed.substring(0, idx);
+        String attrPart = trimmed.substring(idx + ".Attribute.".length());
+        boolean looksLikeForm = formPart.contains(".Form.") || formPart.startsWith("CommonForm.");
+        if (!looksLikeForm) return null;
+        if (attrPart.isBlank() || attrPart.contains(".")) {
+            throw new IllegalArgumentException("invalid dynamic-list attribute target: " + fqn
+                    + " (expected <formFqn>.Attribute.<AttributeName>)");
+        }
+        return new String[] { formPart, attrPart };
+    }
+
+    /**
      * Normalize an Eclipse full workspace path for a BSL module target passed to EDT's check
      * scheduler (unencoded path with a leading slash, e.g. {@code /Proj/src/.../Module.bsl}).
      * Returns {@code null} when the path is blank or does not name a {@code .bsl} file.

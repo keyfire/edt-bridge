@@ -46,6 +46,10 @@ import com._1c.g5.v8.dt.core.platform.IBmModelManager;
 import com._1c.g5.v8.dt.core.platform.IResourceLookup;
 import com._1c.g5.v8.dt.core.platform.IDerivedDataManagerProvider;
 import com._1c.g5.v8.derived.IDerivedDataManager;
+import com._1c.g5.v8.dt.dcs.model.settings.DataCompositionSettings;
+import com._1c.g5.v8.dt.form.model.DynamicListExtInfo;
+import com._1c.g5.v8.dt.form.model.Form;
+import com._1c.g5.v8.dt.form.model.FormAttribute;
 import com._1c.g5.v8.dt.htmldocument.model.HtmlDocument;
 import com._1c.g5.v8.dt.htmldocument.model.HtmlDocumentPage;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicTemplate;
@@ -55,6 +59,7 @@ import com._1c.g5.v8.dt.ui.editor.IDtGranularEditorEmbeddedEditorPage;
 import com._1c.g5.wiring.ServiceAccess;
 import io.github.keyfire.edtbridge.core.DcsCheck;
 import io.github.keyfire.edtbridge.core.ExactTextReplacement;
+import io.github.keyfire.edtbridge.core.FormPropertyValues;
 
 /** Resolve one existing HTML locale through EDT and replace only its exact UTF-8 source. */
 public final class HtmlTemplateGateway {
@@ -71,6 +76,9 @@ public final class HtmlTemplateGateway {
 
     /** The language slot of a spreadsheet template: one Template.mxlx file, like the schema. */
     static final String SPREADSHEET = "spreadsheet";
+
+    /** The language slot of a DynamicList's ListSettings.dcss file. */
+    static final String LIST_SETTINGS = "listSettings";
 
     /**
      * How long the first resolve waits for the files of a template EDT has just created.
@@ -212,16 +220,21 @@ public final class HtmlTemplateGateway {
             result.sourceHash = plan.sourceHash(); result.resultHash = plan.resultHash();
             result.unchanged = plan.unchanged(); result.valid = true;
             String unreadable = null;
-            if (SCHEMA.equals(language)) {
-                // The schema is checked as the build and EDT will read it, before anything is written: a text EDT
-                // cannot read leaves the template on its previous schema, its previous problems and its previous
-                // build, and nothing says so until the report runs.
-                var inspection = DcsCheck.inspect(plan.newText());
+            if (SCHEMA.equals(language) || LIST_SETTINGS.equals(language)) {
+                // Checked as the build and EDT will read it, before anything is written: a text EDT
+                // cannot read leaves the model on its previous state and problems.
+                var inspection = LIST_SETTINGS.equals(language)
+                        ? DcsCheck.inspectSettings(plan.newText())
+                        : DcsCheck.inspect(plan.newText());
                 result.problems = new ArrayList<>(inspection.problems());
                 DcsCheck.Problem blocking;
                 if (inspection.schemaXml()) {
                     blocking = access.unreadableSchema(target, plan.newText());
-                    if (blocking != null) result.problems.add(0, blocking);
+                    if (blocking != null) {
+                        result.problems.add(0, blocking);
+                    } else if (LIST_SETTINGS.equals(language)) {
+                        blocking = result.problems.stream().filter(DcsCheck.Problem::error).findFirst().orElse(null);
+                    }
                 } else {
                     blocking = result.problems.get(0);
                 }
@@ -237,8 +250,9 @@ public final class HtmlTemplateGateway {
                 return result;
             }
             if (unreadable != null) {
-                throw new IllegalArgumentException("EDT would not read this schema and would keep the previous one: "
-                        + unreadable + "; nothing was written");
+                String subject = LIST_SETTINGS.equals(language) ? "list settings" : "schema";
+                throw new IllegalArgumentException("EDT would not read this " + subject
+                        + " and would keep the previous one: " + unreadable + "; nothing was written");
             }
             Exception[] callbackFailure = {null};
             access.exclusive(target, () -> {
@@ -267,9 +281,9 @@ public final class HtmlTemplateGateway {
                 throw new IllegalStateException("exclusive " + kind(language) + " replacement did not complete and verify");
             }
             result.ok = true;
-            if (SCHEMA.equals(language)) {
+            if (SCHEMA.equals(language) || LIST_SETTINGS.equals(language)) {
                 // EDT takes the file into its model and checks it again in the background: a report of problems
-                // asked for right after the write sees the new schema only once that is done.
+                // asked for right after the write sees the new schema/settings only once that is done.
                 result.revalidated = access.awaitTaken(target, SCHEMA_TAKE_WAIT_MS);
                 if (Boolean.TRUE.equals(result.revalidated)) {
                     // A marker older than this write that the check just finished did not renew is a leftover.
@@ -280,6 +294,10 @@ public final class HtmlTemplateGateway {
                     ? "exact schema source replaced and reread; " + (Boolean.TRUE.equals(result.revalidated)
                             ? "EDT has taken the new schema and checked it" : "EDT takes the new schema in the background")
                             + ", template metadata was not written" + problemSummary(result.problems)
+                    : LIST_SETTINGS.equals(language)
+                    ? "exact list settings source replaced and reread; " + (Boolean.TRUE.equals(result.revalidated)
+                            ? "EDT has taken the new ListSettings.dcss and checked it" : "EDT takes the new ListSettings.dcss in the background")
+                            + ", Form.form was not written" + problemSummary(result.problems)
                     : SPREADSHEET.equals(language)
                     ? "exact spreadsheet source replaced and reread; EDT reloads the template from the file, template metadata was not written"
                     : "exact HTML locale source replaced and reread; other locales and metadata were not written";
@@ -313,14 +331,22 @@ public final class HtmlTemplateGateway {
         return sb.toString();
     }
 
-    /** The schema calls: the same exact read and replacement, addressed to the one schema file. */
+    /** The schema calls: the same exact read and replacement, addressed to the one schema file or ListSettings.dcss. */
     public Result readSchema(String projectName, String fqn) {
-        return read(projectName, fqn, SCHEMA);
+        return read(projectName, fqn, listSettingsLanguageOr(fqn, SCHEMA));
     }
 
     public Result replaceSchema(String projectName, String fqn, String text, String expectedHash,
             boolean apply, boolean force) {
-        return replace(projectName, fqn, SCHEMA, text, expectedHash, apply, force);
+        return replace(projectName, fqn, listSettingsLanguageOr(fqn, SCHEMA), text, expectedHash, apply, force);
+    }
+
+    private static String listSettingsLanguageOr(String fqn, String fallback) {
+        try {
+            return FormPropertyValues.parseListSettingsTarget(fqn) != null ? LIST_SETTINGS : fallback;
+        } catch (IllegalArgumentException invalid) {
+            return LIST_SETTINGS;
+        }
     }
 
     /** {@link #replaceSchema} with the additions applied to the saved schema, plus what they were. */
@@ -415,7 +441,9 @@ public final class HtmlTemplateGateway {
     }
 
     private static String kind(String language) {
-        return SCHEMA.equals(language) ? "schema" : SPREADSHEET.equals(language) ? "spreadsheet" : "HTML";
+        return SCHEMA.equals(language) ? "schema"
+                : LIST_SETTINGS.equals(language) ? "list settings"
+                : SPREADSHEET.equals(language) ? "spreadsheet" : "HTML";
     }
 
     private static void requireArguments(String projectName, String fqn, String language) {
@@ -513,6 +541,9 @@ public final class HtmlTemplateGateway {
             if (lookup == null) throw new IllegalStateException("EDT resource lookup is unavailable");
             return model.executeReadonlyTask(new AbstractBmTask<Target>("edt-bridge.htmlTemplate.resolve") {
                 @Override public Target execute(IBmTransaction transaction, IProgressMonitor monitor) {
+                    if (LIST_SETTINGS.equals(language)) {
+                        return listSettingsTarget(projectName, fqn, transaction, project, operations, lookup);
+                    }
                     BasicTemplate template = resolveTemplate(transaction, fqn);
                     if (SCHEMA.equals(language) || SPREADSHEET.equals(language)) {
                         return contentTarget(projectName, fqn, template, project, operations, lookup, language);
@@ -577,6 +608,53 @@ public final class HtmlTemplateGateway {
             String path = file.getProjectRelativePath().toPortableString();
             return new Target(projectName, fqn, template.getUuid().toString(), template.getTemplateType().getLiteral(),
                     language, List.of(language), Map.of(language, path), file, metadata, null);
+        }
+
+        private static Target listSettingsTarget(String projectName, String fqn, IBmTransaction transaction,
+                IProject project, IProjectOperationApi operations, IResourceLookup lookup) {
+            String[] parsed = FormPropertyValues.parseListSettingsTarget(fqn);
+            if (parsed == null) {
+                throw new IllegalArgumentException("invalid dynamic-list settings target: " + fqn);
+            }
+            String formFqn = parsed[0];
+            String attrName = parsed[1];
+            Form form = FormWriteGateway.resolveForm(transaction, formFqn);
+            if (form == null) {
+                throw new IllegalArgumentException("form not found: " + formFqn);
+            }
+            FormAttribute attr = null;
+            for (FormAttribute candidate : form.getAttributes()) {
+                if (attrName.equalsIgnoreCase(candidate.getName())) {
+                    attr = candidate;
+                    break;
+                }
+            }
+            if (attr == null) {
+                throw new IllegalArgumentException("form attribute not found: " + attrName + " on " + formFqn);
+            }
+            if (!(attr.getExtInfo() instanceof DynamicListExtInfo extInfo)) {
+                throw new IllegalArgumentException("attribute \"" + attr.getName() + "\" is not a DynamicList");
+            }
+            DataCompositionSettings settings = extInfo.getListSettings();
+            if (settings == null || settings.eIsProxy()) {
+                throw new IllegalArgumentException("DynamicList attribute \"" + attr.getName()
+                        + "\" has no ListSettings.dcss loaded in EDT; modify or save the form first");
+            }
+            requireContextSaved(operations.getExistingContext(form));
+            requireContextSaved(operations.getExistingContext(settings));
+            IFile file = lookup.getPlatformResource(settings);
+            requireFile(projectName, file);
+            IFile formFile = lookup.getPlatformResource(form);
+            if (formFile != null && project.equals(formFile.getProject())) {
+                requireFile(projectName, formFile);
+            } else {
+                formFile = file;
+            }
+            String uuid = form.getMdForm() != null && form.getMdForm().getUuid() != null
+                    ? form.getMdForm().getUuid().toString() : "";
+            String path = file.getProjectRelativePath().toPortableString();
+            return new Target(projectName, fqn, uuid, "LIST_SETTINGS", LIST_SETTINGS,
+                    List.of(LIST_SETTINGS), Map.of(LIST_SETTINGS, path), file, formFile, null);
         }
 
         public Source read(Target target) throws Exception {
@@ -656,11 +734,13 @@ public final class HtmlTemplateGateway {
             IResourceLookup lookup = FormWriteGateway.coreService(IResourceLookup.class);
             var dtProject = file == null || projects == null ? null : projects.getDtProject(file.getProject());
             if (dtProject == null || lookup == null) return null;
-            // The resource EDT loads a .dcs file with, on the text instead of the file: the same reader, the same
-            // refusal, the same place in the text.
-            var resource = new com._1c.g5.v8.dt.dcs.resource.DcsResource(
-                    org.eclipse.emf.common.util.URI.createPlatformResourceURI(file.getFullPath().toString(), true),
-                    dtProject, lookup);
+            // The resource EDT loads a .dcs / .dcss file with, on the text instead of the file: the same reader,
+            // the same refusal, the same place in the text.
+            var uri = org.eclipse.emf.common.util.URI.createPlatformResourceURI(file.getFullPath().toString(), true);
+            org.eclipse.emf.ecore.resource.Resource resource = LIST_SETTINGS.equals(target.language())
+                    ? new com._1c.g5.v8.dt.dcs.resource.DcssResource(uri, dtProject, lookup)
+                    : new com._1c.g5.v8.dt.dcs.resource.DcsResource(uri, dtProject, lookup);
+            String what = LIST_SETTINGS.equals(target.language()) ? "list settings" : "schema";
             try {
                 resource.load(new ByteArrayInputStream(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)), Map.of());
                 return null;
@@ -675,11 +755,11 @@ public final class HtmlTemplateGateway {
                             line = DcsCheck.numberAfter(String.valueOf(stream.getMessage()), "Line number = ");
                             column = DcsCheck.numberAfter(String.valueOf(stream.getMessage()), "Column number = ");
                         }
-                        return new DcsCheck.Problem("error", "EDT cannot read the schema: " + readerMessage(stream),
+                        return new DcsCheck.Problem("error", "EDT cannot read the " + what + ": " + readerMessage(stream),
                                 line, column);
                     }
                     if ("ExportException".equals(cause.getClass().getSimpleName())) {
-                        return new DcsCheck.Problem("error", "EDT cannot read the schema: " + cause.getMessage(), 0, 0);
+                        return new DcsCheck.Problem("error", "EDT cannot read the " + what + ": " + cause.getMessage(), 0, 0);
                     }
                 }
                 // Not a refusal of the reader: the check itself could not run, which says nothing of the text.

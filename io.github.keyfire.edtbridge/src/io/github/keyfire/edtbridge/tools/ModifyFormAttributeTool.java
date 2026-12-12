@@ -18,7 +18,13 @@ package io.github.keyfire.edtbridge.tools;
 
 import io.github.keyfire.edtbridge.edt.FormWriteGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 
 /**
  * MCP tool: edt_modify_form_attribute - WRITE (Phase 2). Changes an existing form attribute's value
@@ -46,6 +52,15 @@ public final class ModifyFormAttributeTool {
         props.add("titleRu", ToolJson.strProp("New Russian title; an empty string clears it. Optional."));
         props.add("main", ToolJson.boolProp("Whether this is the form's main attribute. Optional."));
         props.add("columnOf", ToolJson.strProp("Work on a COLUMN of this value-table form attribute instead of a form attribute, e.g. columnOf=Курсы addresses the columns of the Курсы attribute. Optional."));
+        props.add("mainTable", ToolJson.strProp("Main table of a DynamicList attribute: metadata object FQN "
+                + "(English or Russian prefix, e.g. Document.Order, Catalog.Products, Документ.Заказ); "
+                + "an empty string clears mainTable. Optional; DynamicList only."));
+        props.add("customQuery", ToolJson.boolProp("Enable or disable custom query mode on a DynamicList attribute "
+                + "(false clears queryText). Optional; DynamicList only."));
+        props.add("queryText", ToolJson.strProp("Custom query text for a DynamicList attribute; non-empty enables "
+                + "customQuery=true, an empty string clears queryText. Optional; DynamicList only."));
+        props.add("autoSaveUserSettings", ToolJson.boolProp("Automatically save user settings of a DynamicList "
+                + "attribute. Optional; DynamicList only."));
         JsonObject useAlways = new JsonObject();
         useAlways.addProperty("type", "array");
         JsonObject useAlwaysItems = new JsonObject();
@@ -55,19 +70,45 @@ public final class ModifyFormAttributeTool {
                 + "(short field names such as Description or full paths such as Список.Description). "
                 + "An empty array clears the list. Optional; DynamicList only.");
         props.add("useAlways", useAlways);
+        JsonObject listSettings = new JsonObject();
+        listSettings.addProperty("type", "object");
+        listSettings.addProperty("description", "Update structured ListSettings.dcss sections of a DynamicList "
+                + "attribute: order (array of {field, direction: Asc|Desc, use?}) and/or filter (array of "
+                + "{field, comparison, value?, use?}). An empty array clears that section; omitted sections stay "
+                + "unchanged. For full ListSettings.dcss XML, use edt_read_dcs / edt_replace_dcs with "
+                + "<formFqn>.Attribute.<name>. Optional; DynamicList only.");
+        JsonObject lsProps = new JsonObject();
+        JsonObject orderArr = new JsonObject();
+        orderArr.addProperty("type", "array");
+        orderArr.addProperty("description", "Sort order items: {field, direction?: \"Asc\"|\"Desc\", use?: true}.");
+        JsonObject orderItem = new JsonObject();
+        orderItem.addProperty("type", "object");
+        orderArr.add("items", orderItem);
+        lsProps.add("order", orderArr);
+        JsonObject filterArr = new JsonObject();
+        filterArr.addProperty("type", "array");
+        filterArr.addProperty("description", "Filter items: {field, comparison (e.g. Equal, NotEqual, Contains, Filled, NotFilled, InList), value?, use?: true}.");
+        JsonObject filterItem = new JsonObject();
+        filterItem.addProperty("type", "object");
+        filterArr.add("items", filterItem);
+        lsProps.add("filter", filterArr);
+        listSettings.add("properties", lsProps);
+        props.add("listSettings", listSettings);
         props.add("apply", ToolJson.boolProp("false (default) = dry-run: validate and return the plan, "
-                + "write nothing. true = apply the change and serialize Form.form."));
+                + "write nothing. true = apply the change and serialize Form.form (and ListSettings.dcss when changed)."));
         return ToolJson.descriptor(name(),
                 "WRITE (Phase 2): change an existing form attribute - value type, title, main flag or "
-                + "DynamicList useAlways fields. "
+                + "DynamicList settings (mainTable, customQuery, queryText, autoSaveUserSettings, useAlways "
+                + "and structured listSettings order/filter in ListSettings.dcss). "
                 + "Renaming is deliberately not offered: form items address an attribute by name, so a "
                 + "rename is a refactoring, not a property edit. Dry-run by default; pass at least one "
-                + "of type / titleRu / main / useAlways. Requires a configured token.",
+                + "property to change. Requires a configured token.",
                 "ЗАПИСЬ (Phase 2): изменить существующий реквизит формы – тип значения, заголовок, "
-                + "признак основного или список полей useAlways у DynamicList. Переименование намеренно не предлагается: элементы формы "
-                + "адресуют реквизит по имени, поэтому переименование – это рефакторинг, а не правка "
-                + "свойства. По умолчанию пробный запуск; задать нужно хотя бы одно из type / titleRu / main / useAlways. "
-                + "Требует токен.",
+                + "признак основного или настройки DynamicList (mainTable, customQuery, queryText, "
+                + "autoSaveUserSettings, useAlways и listSettings order/filter в ListSettings.dcss). "
+                + "Переименование намеренно не предлагается: элементы формы адресуют реквизит по имени, "
+                + "поэтому переименование – это рефакторинг, а не правка свойства. По умолчанию пробный запуск; "
+                + "нужно передать хотя бы одно изменяемое свойство. Требует токен.",
                 props, "projectName", "formFqn", "name");
     }
 
@@ -79,12 +120,53 @@ public final class ModifyFormAttributeTool {
             return McpServer.toolError("projectName, formFqn and name are required");
         }
         try {
+            FormWriteGateway.DynamicListOptions dynamicList = new FormWriteGateway.DynamicListOptions(
+                    ToolJson.getStr(args, "mainTable"),
+                    ToolJson.getBoolOrNull(args, "customQuery"),
+                    ToolJson.getStr(args, "queryText"),
+                    ToolJson.getBoolOrNull(args, "autoSaveUserSettings"),
+                    AddFormAttributeTool.stringList(args, "useAlways"));
             return McpServer.textResult(ToolJson.render(gateway.modifyFormAttribute(project, formFqn,
                     name, ToolJson.getStr(args, "type"), ToolJson.getStr(args, "titleRu"),
                     ToolJson.getBoolOrNull(args, "main"), ToolJson.getStr(args, "columnOf"),
-                    AddFormAttributeTool.stringList(args, "useAlways"), ToolJson.getBool(args, "apply"))));
+                    dynamicList, objectMap(args, "listSettings"), ToolJson.getBool(args, "apply"))));
         } catch (Exception e) {
             return McpServer.toolError("edt_modify_form_attribute failed: " + e.getMessage());
         }
+    }
+
+    private static Map<String, Object> objectMap(JsonObject args, String key) {
+        if (!args.has(key) || args.get(key).isJsonNull()) {
+            return null;
+        }
+        JsonElement raw = args.get(key);
+        if (!raw.isJsonObject()) {
+            throw new IllegalArgumentException(key + " must be a JSON object");
+        }
+        return toJavaMap(raw.getAsJsonObject());
+    }
+
+    private static Map<String, Object> toJavaMap(JsonObject obj) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (Map.Entry<String, JsonElement> entry : obj.entrySet()) {
+            out.put(entry.getKey(), toJavaValue(entry.getValue()));
+        }
+        return out;
+    }
+
+    private static Object toJavaValue(JsonElement el) {
+        if (el == null || el.isJsonNull()) return null;
+        if (el.isJsonObject()) return toJavaMap(el.getAsJsonObject());
+        if (el.isJsonArray()) {
+            List<Object> list = new ArrayList<>();
+            for (JsonElement item : el.getAsJsonArray()) {
+                list.add(toJavaValue(item));
+            }
+            return list;
+        }
+        JsonPrimitive prim = el.getAsJsonPrimitive();
+        if (prim.isBoolean()) return prim.getAsBoolean();
+        if (prim.isNumber()) return prim.getAsBigDecimal();
+        return prim.getAsString();
     }
 }

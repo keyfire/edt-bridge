@@ -63,7 +63,7 @@ public final class FormStructureTool {
         t.addProperty("description",
                 "Structure of a managed form from the live EDT model: the visual items tree "
                 + "(fields, groups, tables, buttons, decorations) with their data bindings, plus the "
-                + "form's attributes (with value types and bounded dynamic-list customQuery/mainTable/queryText/useAlways), commands, parameters and event handlers "
+                + "form's attributes (with value types and bounded dynamic-list customQuery/mainTable/queryText/autoSaveUserSettings/useAlways/listSettings), commands, parameters and event handlers "
                 + "(form event -> BSL handler, with callType on extension handlers). Items also carry their static visible/enabled/readOnly "
                 + "(DESIGN values from .form – runtime BSL e.g. ПриСозданииНаСервере may override them), "
                 + "per-item event handlers (e.g. a table column's Selection/Выбор handler), a cellHyperlink "
@@ -75,7 +75,7 @@ public final class FormStructureTool {
         t.addProperty("descriptionRu",
                 "Структура управляемой формы из живой модели EDT: дерево элементов "
                 + "(поля, группы, таблицы, кнопки, декорации) с их привязками к данным, а также "
-                + "реквизиты формы (с типами значений и настройками динамических списков customQuery/mainTable/queryText), команды, параметры и обработчики событий "
+                + "реквизиты формы (с типами значений и настройками динамических списков customQuery/mainTable/queryText/autoSaveUserSettings/useAlways/listSettings), команды, параметры и обработчики событий "
                 + "(событие формы -> процедура BSL, с полем callType у расширяющих обработчиков). У элементов также: обработчики уровня элемента "
                 + "(например, обработчик Выбор у колонки таблицы), флаг cellHyperlink, у полей ввода – "
                 + "design-свойства пароля/кнопки выбора (passwordMode / choiceButton / choiceButtonPicture – "

@@ -45,4 +45,23 @@ class DynamicListAttributeToolTest {
         assertNotNull(props.getAsJsonObject("autoSaveUserSettings"));
         assertEquals("boolean", props.getAsJsonObject("autoSaveUserSettings").get("type").getAsString());
     }
+
+    @Test
+    void modifyFormAttributeExposesDynamicListAndListSettingsParameters() {
+        JsonObject props = new ModifyFormAttributeTool().descriptor()
+                .getAsJsonObject("inputSchema")
+                .getAsJsonObject("properties");
+
+        assertEquals("string", props.getAsJsonObject("mainTable").get("type").getAsString());
+        assertEquals("boolean", props.getAsJsonObject("customQuery").get("type").getAsString());
+        assertEquals("string", props.getAsJsonObject("queryText").get("type").getAsString());
+        assertEquals("boolean", props.getAsJsonObject("autoSaveUserSettings").get("type").getAsString());
+        assertEquals("array", props.getAsJsonObject("useAlways").get("type").getAsString());
+        assertEquals("object", props.getAsJsonObject("listSettings").get("type").getAsString());
+        JsonObject lsProps = props.getAsJsonObject("listSettings").getAsJsonObject("properties");
+        assertEquals("object", lsProps.getAsJsonObject("order").getAsJsonObject("items").get("type").getAsString());
+        assertEquals("object", lsProps.getAsJsonObject("filter").getAsJsonObject("items").get("type").getAsString());
+        assertTrue(new ReadDcsTool().descriptor().get("description").getAsString().contains("ListSettings.dcss"));
+        assertTrue(new ReplaceDcsTool().descriptor().get("description").getAsString().contains("ListSettings.dcss"));
+    }
 }

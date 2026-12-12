@@ -1103,8 +1103,8 @@
     },
     {
       "name": "edt_read_dcs",
-      "description": "Read the exact saved UTF-8 source of one existing DATA_COMPOSITION_SCHEMA template: the designer XML of the schema (root DataCompositionSchema - data sources, data sets with their query, fields, parameters, resources and settings variants). Resolves common and nested templates through EDT's live model and returns path, text and sourceHash for edt_replace_dcs. Refuses an unresolved template, another template type, dirty editors and out-of-sync files.",
-      "descriptionRu": "Прочитать точный сохраненный UTF-8-текст существующего макета DATA_COMPOSITION_SCHEMA: XML схемы в формате конфигуратора (корень DataCompositionSchema - источники, наборы данных с запросом, поля, параметры, ресурсы, варианты настроек). Общий или вложенный макет определяется по живой модели EDT. Результат содержит path, text и sourceHash для edt_replace_dcs. Ненайденный макет, другой тип макета, несохраненный редактор и рассинхронизация файла дают отказ.",
+      "description": "Read the exact saved UTF-8 source of one existing DATA_COMPOSITION_SCHEMA template (root DataCompositionSchema) or a DynamicList attribute's ListSettings.dcss (root Settings, addressed as <formFqn>.Attribute.<attrName>). Resolves common/nested templates and DynamicList attributes through EDT's live model and returns path, text and sourceHash for edt_replace_dcs. Refuses an unresolved target, wrong type, dirty editors and out-of-sync files.",
+      "descriptionRu": "Прочитать точный сохраненный UTF-8-текст существующего макета DATA_COMPOSITION_SCHEMA (корень DataCompositionSchema) или файла ListSettings.dcss реквизита DynamicList (корень Settings, адрес <formFqn>.Attribute.<attrName>). Цель определяется по живой модели EDT. Результат содержит path, text и sourceHash для edt_replace_dcs. Ненайденная цель, неподходящий тип, несохраненный редактор и рассинхронизация файла дают отказ.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1114,7 +1114,7 @@
           },
           "templateFqn": {
             "type": "string",
-            "description": "Existing schema template, e.g. ExternalReport.Demo.Template.MainSchema or Report.Sales.Template.MainSchema."
+            "description": "Existing schema template (e.g. ExternalReport.Demo.Template.MainSchema, Report.Sales.Template.MainSchema) or DynamicList attribute ListSettings.dcss target (e.g. Catalog.Products.Form.ListForm.Attribute.Список)."
           }
         },
         "required": [
@@ -1128,8 +1128,8 @@
     },
     {
       "name": "edt_replace_dcs",
-      "description": "WRITE: replace the complete source of one existing DATA_COMPOSITION_SCHEMA template with designer XML of the schema; EDT reloads the schema from the file. Dry-run returns oldText/newText, sourceHash and resultHash. Apply requires the current expectedHash and force=true, writes only the schema file and rereads it. The dry-run and the write check the schema first: a text EDT cannot read is refused with the line and column where it stops (EDT would keep the previous schema and its problems), and problems lists a data set without a data source and a settings variant without structure. After the write, revalidated says whether EDT has taken the schema and checked it. The platform format beyond that is checked by the build (edt_dump_external_object). To change a part, edt_modify_dcs takes just the change. Create the template with edt_add_template; when its schema file is not on disk yet, the call waits for it up to 15 s. Requires a configured write token.",
-      "descriptionRu": "ЗАПИСЬ: заменить полный текст существующего макета DATA_COMPOSITION_SCHEMA на XML схемы в формате конфигуратора; EDT перечитывает схему из файла. Dry-run возвращает oldText/newText, sourceHash и resultHash. Для apply нужны актуальный expectedHash и force=true; записывается только файл схемы, результат перечитывается. Предпросмотр и запись сначала проверяют схему: текст, который EDT не прочитает, отклоняется со строкой и колонкой, где чтение останавливается (EDT оставил бы прежнюю схему и ее замечания), а problems называет набор данных без источника и вариант настроек без структуры. После записи revalidated говорит, принял ли EDT схему и проверил ли ее. Остальное в формате платформы проверяет сборка (edt_dump_external_object). Часть схемы меняет edt_modify_dcs без передачи всей схемы. Макет создает edt_add_template; если файла схемы еще нет на диске, вызов ждет его до 15 с. Нужен токен записи.",
+      "description": "WRITE: replace the complete source of one existing DATA_COMPOSITION_SCHEMA template (root DataCompositionSchema) or a DynamicList attribute's ListSettings.dcss (root Settings, addressed as <formFqn>.Attribute.<attrName>); EDT reloads it from the file. Dry-run returns oldText/newText, sourceHash and resultHash. Apply requires the current expectedHash and force=true, writes only the target file and rereads it. The dry-run and the write validate the XML structure and EDT's own DcsResource/DcssResource reader first: a text EDT cannot read is refused with the line and column where it stops. After the write, revalidated says whether EDT has taken and checked it. To change a part of a schema, edt_modify_dcs takes just the change; for DynamicList order/filter, edt_modify_form_attribute accepts structured listSettings. Requires a configured write token.",
+      "descriptionRu": "ЗАПИСЬ: заменить полный текст существующего макета DATA_COMPOSITION_SCHEMA (корень DataCompositionSchema) или файла ListSettings.dcss реквизита DynamicList (корень Settings, адрес <formFqn>.Attribute.<attrName>); EDT перечитывает его из файла. Dry-run возвращает oldText/newText, sourceHash и resultHash. Для apply нужны актуальный expectedHash и force=true; записывается только целевой файл, результат перечитывается. Предпросмотр и запись сначала проверяют структуру XML и чтение штатным DcsResource/DcssResource: текст, который EDT не прочитает, отклоняется со строкой и колонкой. После записи revalidated говорит, принял ли EDT изменения и проверил ли их. Часть схемы меняет edt_modify_dcs, а order/filter динамического списка – edt_modify_form_attribute. Нужен токен записи.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1139,11 +1139,11 @@
           },
           "templateFqn": {
             "type": "string",
-            "description": "Existing schema template, e.g. ExternalReport.Demo.Template.MainSchema or Report.Sales.Template.MainSchema."
+            "description": "Existing schema template (e.g. ExternalReport.Demo.Template.MainSchema, Report.Sales.Template.MainSchema) or DynamicList attribute ListSettings.dcss target (e.g. Catalog.Products.Form.ListForm.Attribute.Список)."
           },
           "text": {
             "type": "string",
-            "description": "Complete designer XML of the schema (root DataCompositionSchema, as in a designer dump), taken literally. Start from edt_read_dcs and edit it."
+            "description": "Complete designer XML of the schema (root DataCompositionSchema) or of DynamicList ListSettings.dcss (root Settings), taken literally. Start from edt_read_dcs and edit it."
           },
           "expectedHash": {
             "type": "string",
@@ -1181,7 +1181,7 @@
           },
           "templateFqn": {
             "type": "string",
-            "description": "Existing schema template, e.g. ExternalReport.Demo.Template.MainSchema or Report.Sales.Template.MainSchema."
+            "description": "Existing schema template (e.g. ExternalReport.Demo.Template.MainSchema, Report.Sales.Template.MainSchema) or DynamicList attribute ListSettings.dcss target (e.g. Catalog.Products.Form.ListForm.Attribute.Список)."
           },
           "edits": {
             "type": "array",
@@ -1418,8 +1418,8 @@
     },
     {
       "name": "edt_form_structure",
-      "description": "Structure of a managed form from the live EDT model: the visual items tree (fields, groups, tables, buttons, decorations) with their data bindings, plus the form's attributes (with value types and bounded dynamic-list customQuery/mainTable/queryText/useAlways), commands, parameters and event handlers (form event -> BSL handler, with callType on extension handlers). Items also carry their static visible/enabled/readOnly (DESIGN values from .form – runtime BSL e.g. ПриСозданииНаСервере may override them), per-item event handlers (e.g. a table column's Selection/Выбор handler), a cellHyperlink flag, for input fields the password/choice-button design props (passwordMode / choiceButton / choiceButtonPicture – the reveal-eye secret idiom), and for buttons the wired command + representation/placement (command -> button). The form's declarative conditional appearance (УсловноеОформление: fields + filter + appearance) is returned in conditionalAppearance when present. Cleaner than parsing the serialized .form.",
-      "descriptionRu": "Структура управляемой формы из живой модели EDT: дерево элементов (поля, группы, таблицы, кнопки, декорации) с их привязками к данным, а также реквизиты формы (с типами значений и настройками динамических списков customQuery/mainTable/queryText), команды, параметры и обработчики событий (событие формы -> процедура BSL, с полем callType у расширяющих обработчиков). У элементов также: обработчики уровня элемента (например, обработчик Выбор у колонки таблицы), флаг cellHyperlink, у полей ввода – design-свойства пароля/кнопки выбора (passwordMode / choiceButton / choiceButtonPicture – идиома \"глазика\" раскрытия секрета) и для кнопок – привязанная команда + представление/размещение (команда -> кнопка). Декларативное условное оформление (УсловноеОформление: поля + отбор + оформление) – в conditionalAppearance, если задано. Чище, чем разбор сериализованного файла .form.",
+      "description": "Structure of a managed form from the live EDT model: the visual items tree (fields, groups, tables, buttons, decorations) with their data bindings, plus the form's attributes (with value types and bounded dynamic-list customQuery/mainTable/queryText/autoSaveUserSettings/useAlways/listSettings), commands, parameters and event handlers (form event -> BSL handler, with callType on extension handlers). Items also carry their static visible/enabled/readOnly (DESIGN values from .form – runtime BSL e.g. ПриСозданииНаСервере may override them), per-item event handlers (e.g. a table column's Selection/Выбор handler), a cellHyperlink flag, for input fields the password/choice-button design props (passwordMode / choiceButton / choiceButtonPicture – the reveal-eye secret idiom), and for buttons the wired command + representation/placement (command -> button). The form's declarative conditional appearance (УсловноеОформление: fields + filter + appearance) is returned in conditionalAppearance when present. Cleaner than parsing the serialized .form.",
+      "descriptionRu": "Структура управляемой формы из живой модели EDT: дерево элементов (поля, группы, таблицы, кнопки, декорации) с их привязками к данным, а также реквизиты формы (с типами значений и настройками динамических списков customQuery/mainTable/queryText/autoSaveUserSettings/useAlways/listSettings), команды, параметры и обработчики событий (событие формы -> процедура BSL, с полем callType у расширяющих обработчиков). У элементов также: обработчики уровня элемента (например, обработчик Выбор у колонки таблицы), флаг cellHyperlink, у полей ввода – design-свойства пароля/кнопки выбора (passwordMode / choiceButton / choiceButtonPicture – идиома \"глазика\" раскрытия секрета) и для кнопок – привязанная команда + представление/размещение (команда -> кнопка). Декларативное условное оформление (УсловноеОформление: поля + отбор + оформление) – в conditionalAppearance, если задано. Чище, чем разбор сериализованного файла .form.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2328,8 +2328,8 @@
     },
     {
       "name": "edt_modify_form_attribute",
-      "description": "WRITE (Phase 2): change an existing form attribute - value type, title, main flag or DynamicList useAlways fields. Renaming is deliberately not offered: form items address an attribute by name, so a rename is a refactoring, not a property edit. Dry-run by default; pass at least one of type / titleRu / main / useAlways. Requires a configured token.",
-      "descriptionRu": "ЗАПИСЬ (Phase 2): изменить существующий реквизит формы – тип значения, заголовок, признак основного или список полей useAlways у DynamicList. Переименование намеренно не предлагается: элементы формы адресуют реквизит по имени, поэтому переименование – это рефакторинг, а не правка свойства. По умолчанию пробный запуск; задать нужно хотя бы одно из type / titleRu / main / useAlways. Требует токен.",
+      "description": "WRITE (Phase 2): change an existing form attribute - value type, title, main flag or DynamicList settings (mainTable, customQuery, queryText, autoSaveUserSettings, useAlways and structured listSettings order/filter in ListSettings.dcss). Renaming is deliberately not offered: form items address an attribute by name, so a rename is a refactoring, not a property edit. Dry-run by default; pass at least one property to change. Requires a configured token.",
+      "descriptionRu": "ЗАПИСЬ (Phase 2): изменить существующий реквизит формы – тип значения, заголовок, признак основного или настройки DynamicList (mainTable, customQuery, queryText, autoSaveUserSettings, useAlways и listSettings order/filter в ListSettings.dcss). Переименование намеренно не предлагается: элементы формы адресуют реквизит по имени, поэтому переименование – это рефакторинг, а не правка свойства. По умолчанию пробный запуск; нужно передать хотя бы одно изменяемое свойство. Требует токен.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2361,6 +2361,22 @@
             "type": "string",
             "description": "Work on a COLUMN of this value-table form attribute instead of a form attribute, e.g. columnOf=Курсы addresses the columns of the Курсы attribute. Optional."
           },
+          "mainTable": {
+            "type": "string",
+            "description": "Main table of a DynamicList attribute: metadata object FQN (English or Russian prefix, e.g. Document.Order, Catalog.Products, Документ.Заказ); an empty string clears mainTable. Optional; DynamicList only."
+          },
+          "customQuery": {
+            "type": "boolean",
+            "description": "Enable or disable custom query mode on a DynamicList attribute (false clears queryText). Optional; DynamicList only."
+          },
+          "queryText": {
+            "type": "string",
+            "description": "Custom query text for a DynamicList attribute; non-empty enables customQuery=true, an empty string clears queryText. Optional; DynamicList only."
+          },
+          "autoSaveUserSettings": {
+            "type": "boolean",
+            "description": "Automatically save user settings of a DynamicList attribute. Optional; DynamicList only."
+          },
           "useAlways": {
             "type": "array",
             "items": {
@@ -2368,9 +2384,29 @@
             },
             "description": "Replace notDefaultUseAlwaysAttributes of a DynamicList attribute (short field names such as Description or full paths such as Список.Description). An empty array clears the list. Optional; DynamicList only."
           },
+          "listSettings": {
+            "type": "object",
+            "description": "Update structured ListSettings.dcss sections of a DynamicList attribute: order (array of {field, direction: Asc|Desc, use?}) and/or filter (array of {field, comparison, value?, use?}). An empty array clears that section; omitted sections stay unchanged. For full ListSettings.dcss XML, use edt_read_dcs / edt_replace_dcs with <formFqn>.Attribute.<name>. Optional; DynamicList only.",
+            "properties": {
+              "order": {
+                "type": "array",
+                "description": "Sort order items: {field, direction?: \"Asc\"|\"Desc\", use?: true}.",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "filter": {
+                "type": "array",
+                "description": "Filter items: {field, comparison (e.g. Equal, NotEqual, Contains, Filled, NotFilled, InList), value?, use?: true}.",
+                "items": {
+                  "type": "object"
+                }
+              }
+            }
+          },
           "apply": {
             "type": "boolean",
-            "description": "false (default) = dry-run: validate and return the plan, write nothing. true = apply the change and serialize Form.form."
+            "description": "false (default) = dry-run: validate and return the plan, write nothing. true = apply the change and serialize Form.form (and ListSettings.dcss when changed)."
           },
           "fqn": {
             "type": "string",
@@ -2880,8 +2916,8 @@
     },
     {
       "name": "edt_add_form_item",
-      "description": "WRITE (Phase 2): add a visual item to a managed form - field, table, button, group or decoration - through EDT's own IFormItemManagementService, the service the form editor itself calls. Naming, ids, a field's actual type and a table's auto-filled columns are decided by EDT, not assembled here. A table bound to a value-table attribute gets its columns filled in. Use decorationType to create a Label or Picture. index/beforeItem/afterItem select an exclusive insertion position. Typed group/field/table/button options and scalar choiceList are validated before writing. Dry-run by default. Additive - no force - but requires a token.",
-      "descriptionRu": "ЗАПИСЬ (Phase 2): добавить элемент управляемой формы - поле, таблицу, кнопку, группу или декорацию - через штатный IFormItemManagementService, тот самый, который вызывает редактор форм. Имена, идентификаторы, фактический вид поля и автозаполнение колонок таблицы определяет EDT, а не сборка здесь. Таблица, связанная с реквизитом типа ТаблицаЗначений, получает колонки автоматически. decorationType задает вид декорации Label или Picture. index/beforeItem/afterItem задают одно место вставки. Свойства групп, полей, таблиц и кнопок и scalar choiceList проверяются до записи. По умолчанию dry-run. Аддитивно - force не нужен - но требует токен.",
+      "description": "WRITE (Phase 2): add a visual item to a managed form - field, table, button, group or decoration - through EDT's own IFormItemManagementService, the service the form editor itself calls. Naming, ids, a field's actual type and a table's auto-filled columns are decided by EDT, not assembled here. A table bound to a value-table attribute gets its columns filled in. Use decorationType to create a Label or Picture. index/beforeItem/afterItem select an exclusive insertion position. Typed group/field/table/button options (including passwordMode, choiceParameters, choiceParameterLinks, editMode, showInHeader, showInFooter, autoCommandBarAutoFill, showRoot, toolTipRu and scalar choiceList) are validated before writing. Dry-run by default. Additive - no force - but requires a token.",
+      "descriptionRu": "ЗАПИСЬ (Phase 2): добавить элемент управляемой формы – поле, таблицу, кнопку, группу или декорацию – через штатный IFormItemManagementService, который вызывает редактор форм. Имена, идентификаторы, фактический вид поля и автозаполнение колонок таблицы определяет EDT. Таблица, связанная с реквизитом типа ТаблицаЗначений, получает колонки автоматически. decorationType задает вид декорации Label или Picture. index/beforeItem/afterItem задают одно место вставки. Свойства групп, полей, таблиц и кнопок (включая passwordMode, choiceParameters, choiceParameterLinks, editMode, showInHeader, showInFooter, autoCommandBarAutoFill, showRoot, toolTipRu и choiceList) проверяются до записи. По умолчанию пробный запуск. Аддитивно – force не нужен – но требует токен.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2993,12 +3029,12 @@
           "width": {
             "type": "integer",
             "minimum": 0,
-            "description": "Design-time width of a field or table. Optional; must exist on the target item."
+            "description": "Design-time width of a field (including CheckBoxField/RadioButtonField itemWidth/itemHeight) or table. Optional; must exist on the target item."
           },
           "height": {
             "type": "integer",
             "minimum": 0,
-            "description": "Design-time height of a field or table. Optional; must exist on the target item."
+            "description": "Design-time height of a field (including CheckBoxField/RadioButtonField itemWidth/itemHeight) or table. Optional; must exist on the target item."
           },
           "horizontalStretch": {
             "type": "boolean",
@@ -3063,6 +3099,44 @@
           "wrap": {
             "type": "boolean",
             "description": "Wrap the text of an input field to its width. Optional; InputField only."
+          },
+          "passwordMode": {
+            "type": "boolean",
+            "description": "Mask input characters as a password. Optional; InputField or LabelField."
+          },
+          "editMode": {
+            "type": "string",
+            "description": "Table column edit mode: Directly, Enter, EnterOnInput or Auto. Optional; form field only.",
+            "enum": [
+              "Directly",
+              "Enter",
+              "EnterOnInput",
+              "Auto"
+            ]
+          },
+          "showInHeader": {
+            "type": "boolean",
+            "description": "Show a table column or column group in the table header. Optional; form field or column group."
+          },
+          "showInFooter": {
+            "type": "boolean",
+            "description": "Show a table column in the table footer. Optional; form field only."
+          },
+          "autoFill": {
+            "type": "boolean",
+            "description": "Autofill standard commands in an AutoCommandBar (form or table command bar). Optional; AutoCommandBar only."
+          },
+          "autoCommandBarAutoFill": {
+            "type": "boolean",
+            "description": "Autofill standard commands in a table's autoCommandBar. Optional; table only."
+          },
+          "showRoot": {
+            "type": "boolean",
+            "description": "Show root folder in a hierarchical dynamic-list table. Optional; DynamicList table only."
+          },
+          "toolTipRu": {
+            "type": "string",
+            "description": "Russian tooltip text (toolTip, or extendedTooltip title on buttons and groups); an empty string clears the Russian value. Optional."
           },
           "picture": {
             "type": "string",
@@ -3196,6 +3270,62 @@
               ]
             }
           },
+          "choiceParameters": {
+            "type": "array",
+            "description": "Replace InputField choiceParameters. Entries have {name, value} where value is a scalar string/number/boolean or an array of scalars. An empty array clears the list. Optional; InputField only.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "Choice parameter name, e.g. Отбор.ПометкаУдаления."
+                },
+                "value": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "array"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "value"
+              ]
+            }
+          },
+          "choiceParameterLinks": {
+            "type": "array",
+            "description": "Replace InputField choiceParameterLinks. Entries have {name, dataPath, changeMode?} where changeMode is Clear (default) or DontChange. An empty array clears the list. Optional; InputField only.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "Choice parameter name, e.g. Отбор.Владелец."
+                },
+                "dataPath": {
+                  "type": "string",
+                  "description": "Bound form data path, e.g. Объект.Контрагент."
+                },
+                "changeMode": {
+                  "type": "string",
+                  "description": "Linked value change mode: Clear (default) or DontChange. Optional.",
+                  "enum": [
+                    "Clear",
+                    "DontChange"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "dataPath"
+              ]
+            }
+          },
           "apply": {
             "type": "boolean",
             "description": "false (default) = dry-run: validate (form resolves, parent exists, name free, data path and command resolve) and return the plan, add nothing. true = add the item and serialize Form.form."
@@ -3234,8 +3364,8 @@
     },
     {
       "name": "edt_modify_form_item",
-      "description": "WRITE (Phase 2): rename a form item or change its title, visibility, enabled state or typed group/field/table/button options (including defaultButton and buttonImportance on buttons in autoCommandBar, and selectionMode/initialTreeView on tables). Except for the name these are the DESIGN values stored in Form.form - runtime BSL (ПриСозданииНаСервере and friends) can still override them. Dry-run by default; pass at least one of newName/titleRu/visible/enabled or a typed option. Supports fieldType and scalar choiceList replacement. Requires a configured token.",
-      "descriptionRu": "ЗАПИСЬ (Phase 2): переименовать элемент формы или изменить его заголовок, видимость, доступность или типизированные свойства группы, поля, таблицы или кнопки (включая defaultButton и buttonImportance у кнопок в autoCommandBar, selectionMode и initialTreeView у таблиц). Кроме имени это ПРОЕКТНЫЕ значения, хранящиеся в Form.form, - код (ПриСозданииНаСервере и подобные) может переопределить их в рантайме. По умолчанию dry-run; задать нужно хотя бы одно из newName / titleRu / visible / enabled или типизированное свойство. Доступны fieldType и замена scalar choiceList. Требует токен.",
+      "description": "WRITE (Phase 2): rename a form item or change its title, visibility, enabled state or typed group/field/table/button/command-bar options (including passwordMode, choiceParameters, choiceParameterLinks, editMode, showInHeader, showInFooter, width on CheckBoxField, autoFill on AutoCommandBar, autoCommandBarAutoFill and showRoot on tables, toolTipRu, defaultButton and buttonImportance on buttons). Except for the name these are the DESIGN values stored in Form.form - runtime BSL (ПриСозданииНаСервере and friends) can still override them. Dry-run by default; pass at least one of newName/titleRu/visible/enabled or a typed option. Supports fieldType and scalar choiceList replacement. Requires a configured token.",
+      "descriptionRu": "ЗАПИСЬ (Phase 2): переименовать элемент формы или изменить его заголовок, видимость, доступность или типизированные свойства группы, поля, таблицы, кнопки или командной панели (включая passwordMode, choiceParameters, choiceParameterLinks, editMode, showInHeader, showInFooter, width у CheckBoxField, autoFill у AutoCommandBar, autoCommandBarAutoFill и showRoot у таблиц, toolTipRu, defaultButton и buttonImportance у кнопок). Кроме имени это ПРОЕКТНЫЕ значения, хранящиеся в Form.form – код (ПриСозданииНаСервере и подобные) может переопределить их во время выполнения. По умолчанию пробный запуск; задать нужно хотя бы одно из newName / titleRu / visible / enabled или типизированное свойство. Доступны fieldType и замена choiceList. Требует токен.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3318,12 +3448,12 @@
           "width": {
             "type": "integer",
             "minimum": 0,
-            "description": "Design-time width of a field or table. Optional; must exist on the target item."
+            "description": "Design-time width of a field (including CheckBoxField/RadioButtonField itemWidth/itemHeight) or table. Optional; must exist on the target item."
           },
           "height": {
             "type": "integer",
             "minimum": 0,
-            "description": "Design-time height of a field or table. Optional; must exist on the target item."
+            "description": "Design-time height of a field (including CheckBoxField/RadioButtonField itemWidth/itemHeight) or table. Optional; must exist on the target item."
           },
           "horizontalStretch": {
             "type": "boolean",
@@ -3388,6 +3518,44 @@
           "wrap": {
             "type": "boolean",
             "description": "Wrap the text of an input field to its width. Optional; InputField only."
+          },
+          "passwordMode": {
+            "type": "boolean",
+            "description": "Mask input characters as a password. Optional; InputField or LabelField."
+          },
+          "editMode": {
+            "type": "string",
+            "description": "Table column edit mode: Directly, Enter, EnterOnInput or Auto. Optional; form field only.",
+            "enum": [
+              "Directly",
+              "Enter",
+              "EnterOnInput",
+              "Auto"
+            ]
+          },
+          "showInHeader": {
+            "type": "boolean",
+            "description": "Show a table column or column group in the table header. Optional; form field or column group."
+          },
+          "showInFooter": {
+            "type": "boolean",
+            "description": "Show a table column in the table footer. Optional; form field only."
+          },
+          "autoFill": {
+            "type": "boolean",
+            "description": "Autofill standard commands in an AutoCommandBar (form or table command bar). Optional; AutoCommandBar only."
+          },
+          "autoCommandBarAutoFill": {
+            "type": "boolean",
+            "description": "Autofill standard commands in a table's autoCommandBar. Optional; table only."
+          },
+          "showRoot": {
+            "type": "boolean",
+            "description": "Show root folder in a hierarchical dynamic-list table. Optional; DynamicList table only."
+          },
+          "toolTipRu": {
+            "type": "string",
+            "description": "Russian tooltip text (toolTip, or extendedTooltip title on buttons and groups); an empty string clears the Russian value. Optional."
           },
           "picture": {
             "type": "string",
@@ -3518,6 +3686,62 @@
               },
               "required": [
                 "value"
+              ]
+            }
+          },
+          "choiceParameters": {
+            "type": "array",
+            "description": "Replace InputField choiceParameters. Entries have {name, value} where value is a scalar string/number/boolean or an array of scalars. An empty array clears the list. Optional; InputField only.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "Choice parameter name, e.g. Отбор.ПометкаУдаления."
+                },
+                "value": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "array"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "value"
+              ]
+            }
+          },
+          "choiceParameterLinks": {
+            "type": "array",
+            "description": "Replace InputField choiceParameterLinks. Entries have {name, dataPath, changeMode?} where changeMode is Clear (default) or DontChange. An empty array clears the list. Optional; InputField only.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "Choice parameter name, e.g. Отбор.Владелец."
+                },
+                "dataPath": {
+                  "type": "string",
+                  "description": "Bound form data path, e.g. Объект.Контрагент."
+                },
+                "changeMode": {
+                  "type": "string",
+                  "description": "Linked value change mode: Clear (default) or DontChange. Optional.",
+                  "enum": [
+                    "Clear",
+                    "DontChange"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "dataPath"
               ]
             }
           },

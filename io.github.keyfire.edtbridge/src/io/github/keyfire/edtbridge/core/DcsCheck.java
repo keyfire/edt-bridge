@@ -41,8 +41,12 @@ import org.xml.sax.SAXParseException;
  */
 public final class DcsCheck {
     public static final String SCHEMA_NS = "http://v8.1c.ru/8.1/data-composition-system/schema";
-    private static final String SETTINGS_NS = "http://v8.1c.ru/8.1/data-composition-system/settings";
+    public static final String SETTINGS_NS = "http://v8.1c.ru/8.1/data-composition-system/settings";
     private static final String XSI_NS = "http://www.w3.org/2001/XMLSchema-instance";
+    private static final Set<String> SETTINGS_ROOT_CHILDREN = Set.of(
+            "userFields", "selection", "filter", "dataParameters", "order",
+            "conditionalAppearance", "outputParameters", "item", "additionalProperties",
+            "itemsViewMode", "itemsUserSettingID", "itemsUserSettingPresentation");
 
     /** One finding: error or warning, what is wrong, and where when the text says (line and column from 1, else 0). */
     public record Problem(String severity, String message, int line, int column) {
@@ -102,6 +106,94 @@ public final class DcsCheck {
         }
         problems.addAll(warnings);
         return new Inspection(problems, true);
+    }
+
+    /**
+     * Validate standalone dynamic-list settings XML ({@code ListSettings.dcss}): well-formed XML,
+     * root {@code Settings} in {@link #SETTINGS_NS}, known top-level sections, and valid basic
+     * structure of order and filter items.
+     */
+    public static Inspection inspectSettings(String text) {
+        List<Problem> problems = new ArrayList<>();
+        if (text == null || text.isBlank()) {
+            problems.add(new Problem("error", "the list settings text is empty", 0, 0));
+            return new Inspection(problems, false);
+        }
+        Document document;
+        try {
+            DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+            factory.setNamespaceAware(true);
+            factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+            factory.setExpandEntityReferences(false);
+            var builder = factory.newDocumentBuilder();
+            builder.setErrorHandler(null);
+            document = builder.parse(xmlInput(text));
+        } catch (SAXParseException malformed) {
+            problems.add(new Problem("error", "not well-formed XML: " + malformed.getMessage(),
+                    Math.max(0, malformed.getLineNumber()), Math.max(0, malformed.getColumnNumber())));
+            return new Inspection(problems, false);
+        } catch (Exception unreadable) {
+            problems.add(new Problem("error", "the text cannot be read as XML: " + unreadable.getMessage(), 0, 0));
+            return new Inspection(problems, false);
+        }
+        Element root = document.getDocumentElement();
+        if (!"Settings".equals(root.getLocalName()) || !SETTINGS_NS.equals(root.getNamespaceURI())) {
+            problems.add(new Problem("error", "the root is " + root.getNodeName() + " in "
+                    + root.getNamespaceURI() + ", not Settings in " + SETTINGS_NS, 2, 1));
+            return new Inspection(problems, false);
+        }
+        for (Node node = root.getFirstChild(); node != null; node = node.getNextSibling()) {
+            if (!(node instanceof Element child)) continue;
+            String ns = child.getNamespaceURI();
+            String local = child.getLocalName();
+            if (!SETTINGS_NS.equals(ns) || !SETTINGS_ROOT_CHILDREN.contains(local)) {
+                problems.add(new Problem("error", "unexpected element <" + child.getNodeName()
+                        + "> under Settings", lineOf(text, "<" + child.getNodeName()), 0));
+                continue;
+            }
+            if ("order".equals(local)) {
+                checkOrderSection(text, child, problems);
+            } else if ("filter".equals(local)) {
+                checkFilterSection(text, child, problems);
+            }
+        }
+        return new Inspection(problems, true);
+    }
+
+    private static void checkOrderSection(String text, Element order, List<Problem> problems) {
+        for (Element item : children(order, SETTINGS_NS, "item")) {
+            String xsiType = type(item);
+            if (xsiType.endsWith("OrderItemAuto")) continue;
+            if (xsiType.isEmpty() || xsiType.endsWith("OrderItemField")) {
+                Element field = first(item, SETTINGS_NS, "field");
+                if (field == null || field.getTextContent().trim().isEmpty()) {
+                    problems.add(new Problem("error", "order item is missing a non-empty <field>",
+                            lineOf(text, "<order"), 0));
+                }
+            }
+        }
+    }
+
+    private static void checkFilterSection(String text, Element filter, List<Problem> problems) {
+        for (Element item : children(filter, SETTINGS_NS, "item")) {
+            String xsiType = type(item);
+            if (xsiType.endsWith("FilterItemGroup")) {
+                checkFilterSection(text, item, problems);
+                continue;
+            }
+            if (xsiType.isEmpty() || xsiType.endsWith("FilterItemComparison")) {
+                Element left = first(item, SETTINGS_NS, "left");
+                Element cmp = first(item, SETTINGS_NS, "comparisonType");
+                if (left == null || left.getTextContent().trim().isEmpty()) {
+                    problems.add(new Problem("error", "filter item is missing a non-empty <left> field",
+                            lineOf(text, "<filter"), 0));
+                }
+                if (cmp == null || cmp.getTextContent().trim().isEmpty()) {
+                    problems.add(new Problem("error", "filter item is missing <comparisonType>",
+                            lineOf(text, "<filter"), 0));
+                }
+            }
+        }
     }
 
     static InputSource xmlInput(String text) {

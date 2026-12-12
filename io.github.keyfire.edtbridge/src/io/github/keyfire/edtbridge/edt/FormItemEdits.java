@@ -35,6 +35,9 @@ import io.github.keyfire.edtbridge.core.ColorNames;
 import io.github.keyfire.edtbridge.core.FormPropertyValues;
 import com._1c.g5.v8.dt.form.service.item.IFormItemMovementService;
 import com._1c.g5.v8.dt.mcore.*;
+import com._1c.g5.v8.dt.metadata.common.ChoiceParameter;
+import com._1c.g5.v8.dt.metadata.common.CommonFactory;
+import com._1c.g5.v8.dt.metadata.common.LinkedValueChangeMode;
 
 /** Validated edits over the EDT form model, shared by preflight and apply. */
 public final class FormItemEdits {
@@ -46,7 +49,10 @@ public final class FormItemEdits {
             "changeRowSet", "autoInsertNewRow", "changeRowOrder", "selectionMode", "initialTreeView",
             "initialRowActivation", "cellHyperlinksRepresentation", "header", "showCommandBar",
             "defaultButton", "buttonImportance", "showAsCard",
-            "multiLine", "wrap", "picture", "pictureColor", "backgroundDisplay");
+            "multiLine", "wrap", "picture", "pictureColor", "backgroundDisplay",
+            "passwordMode", "choiceParameters", "choiceParameterLinks",
+            "editMode", "showInHeader", "showInFooter",
+            "autoFill", "autoCommandBarAutoFill", "showRoot", "toolTipRu");
 
     /** A zero-based destination index in the sibling list after excluding the moved item. */
     public static final class Position {
@@ -289,6 +295,7 @@ public final class FormItemEdits {
             if (settings.containsKey("fieldType")) { return fieldInfo(fieldType(settings.get("fieldType"))); }
             return ((FormField) item).getExtInfo();
         }
+        if (item instanceof Table table) { return table.getExtInfo(); }
         if (item instanceof Decoration decoration) { return decoration.getExtInfo(); }
         return item instanceof FormGroup ? ((FormGroup) item).getExtInfo() : null;
     }
@@ -317,6 +324,39 @@ public final class FormItemEdits {
                 }
                 choices(value); result.add(new Assignment(key, value)); continue;
             }
+            if ("choiceParameters".equals(key)) {
+                if (!(info instanceof InputFieldExtInfo)) {
+                    throw new IllegalArgumentException("choiceParameters requires InputField");
+                }
+                choiceParameters(value); result.add(new Assignment(key, value)); continue;
+            }
+            if ("choiceParameterLinks".equals(key)) {
+                if (!(info instanceof InputFieldExtInfo)) {
+                    throw new IllegalArgumentException("choiceParameterLinks requires InputField");
+                }
+                choiceParameterLinks(value); result.add(new Assignment(key, value)); continue;
+            }
+            if ("toolTipRu".equals(key)) {
+                if (!supportsToolTip(item)) {
+                    throw new IllegalArgumentException("toolTipRu is not available on " + item.eClass().getName());
+                }
+                if (!(value instanceof String)) {
+                    throw new IllegalArgumentException("toolTipRu must be a string");
+                }
+                result.add(new Assignment(key, value)); continue;
+            }
+            if ("autoCommandBarAutoFill".equals(key)) {
+                if (!(item instanceof Table table)) {
+                    throw new IllegalArgumentException("autoCommandBarAutoFill requires a table");
+                }
+                if (table.getAutoCommandBar() == null) {
+                    throw new IllegalArgumentException("table \"" + table.getName() + "\" has no autoCommandBar");
+                }
+                if (!(value instanceof Boolean)) {
+                    throw new IllegalArgumentException("autoCommandBarAutoFill must be boolean");
+                }
+                result.add(new Assignment(key, value)); continue;
+            }
             if ("picture".equals(key)) {
                 propertyTarget(item, info, key);
                 result.add(new Assignment(key, picture(value))); continue;
@@ -335,7 +375,7 @@ public final class FormItemEdits {
                 result.add(new Assignment(key, value));
                 continue;
             }
-            String featureName = featureName(item, key);
+            String featureName = featureName(item, target, key);
             EStructuralFeature feature = target.eClass().getEStructuralFeature(featureName);
             if (feature == null || !feature.isChangeable() || feature.isMany()) {
                 throw new IllegalArgumentException(AllowedValues.unavailable(key, item.eClass().getName(), settingNames(item)));
@@ -345,12 +385,22 @@ public final class FormItemEdits {
         }
         return result;
     }
-    private static String featureName(FormItem item, String key) {
+    private static String featureName(FormItem item, EObject target, String key) {
         if ("groupDirection".equals(key)) { return "group"; }
         if ("titleLocation".equals(key) && item instanceof FormGroup) { return "childItemsTitleLocation"; }
         if ("tableAutoWidth".equals(key)) { return "autoWidthInTable"; }
         if ("backgroundDisplay".equals(key)) { return "backgroundShowMode"; }
+        if ("width".equals(key) && (target instanceof CheckBoxFieldExtInfo || target instanceof RadioButtonsFieldExtInfo)) {
+            return "itemWidth";
+        }
+        if ("height".equals(key) && (target instanceof CheckBoxFieldExtInfo || target instanceof RadioButtonsFieldExtInfo)) {
+            return "itemHeight";
+        }
         return key;
+    }
+
+    private static boolean supportsToolTip(FormItem item) {
+        return item instanceof TooltipContainer || item instanceof ExtendedTooltipHolder;
     }
     /**
      * The picture to store: one the form tools have looked up in the project, or none for an empty
@@ -441,9 +491,35 @@ public final class FormItemEdits {
             if (!(info instanceof UsualGroupExtInfo)) { throw new IllegalArgumentException(key + " requires a usual group"); }
             return info;
         }
-        if ("autoMaxWidth".equals(key) || "format".equals(key)) {
+        if ("autoMaxWidth".equals(key) || "format".equals(key) || "passwordMode".equals(key)) {
             if (!(info instanceof InputFieldExtInfo) && !(info instanceof LabelFieldExtInfo)) {
                 throw new IllegalArgumentException(key + " requires an input field or label field");
+            }
+            return info;
+        }
+        if ("editMode".equals(key) || "showInFooter".equals(key)) {
+            if (!(item instanceof FormField)) {
+                throw new IllegalArgumentException(key + " requires a form field");
+            }
+            return item;
+        }
+        if ("showInHeader".equals(key)) {
+            if (item instanceof FormField) { return item; }
+            if (info instanceof ColumnGroupExtInfo) { return info; }
+            throw new IllegalArgumentException("showInHeader requires a form field or column group");
+        }
+        if ("autoFill".equals(key)) {
+            if (!(item instanceof AutoCommandBar)) {
+                throw new IllegalArgumentException("autoFill requires an autoCommandBar (use autoCommandBarAutoFill on a table)");
+            }
+            return item;
+        }
+        if ("showRoot".equals(key)) {
+            if (!(item instanceof Table)) {
+                throw new IllegalArgumentException("showRoot requires a dynamic-list table");
+            }
+            if (!(info instanceof DynamicListTableExtInfo)) {
+                throw new IllegalArgumentException("showRoot requires a table bound to a DynamicList (DynamicListTableExtInfo)");
             }
             return info;
         }
@@ -528,6 +604,22 @@ public final class FormItemEdits {
                 if (!(info instanceof InputFieldExtInfo) && !(info instanceof RadioButtonsFieldExtInfo)) { continue; }
                 entry.put("type", "array");
                 entry.put("note", "entries {value, titleRu}; value is a string, number or boolean; an empty array clears the list");
+            } else if ("choiceParameters".equals(key)) {
+                if (!(info instanceof InputFieldExtInfo)) { continue; }
+                entry.put("type", "array");
+                entry.put("note", "entries {name, value}; value is a scalar string/number/boolean or array of scalars; an empty array clears the list");
+            } else if ("choiceParameterLinks".equals(key)) {
+                if (!(info instanceof InputFieldExtInfo)) { continue; }
+                entry.put("type", "array");
+                entry.put("note", "entries {name, dataPath, changeMode?}; changeMode is Clear (default) or DontChange; an empty array clears the list");
+            } else if ("toolTipRu".equals(key)) {
+                if (!supportsToolTip(item)) { continue; }
+                entry.put("type", "string");
+                entry.put("note", "Russian tooltip text; an empty string clears the Russian value");
+            } else if ("autoCommandBarAutoFill".equals(key)) {
+                if (!(item instanceof Table table) || table.getAutoCommandBar() == null) { continue; }
+                entry.put("type", "boolean");
+                entry.put("note", "Autofill of the table's autoCommandBar");
             } else if ("showCommandBar".equals(key)) {
                 try {
                     propertyTarget(item, info, key);
@@ -538,7 +630,8 @@ public final class FormItemEdits {
             } else {
                 EStructuralFeature feature;
                 try {
-                    feature = propertyTarget(item, info, key).eClass().getEStructuralFeature(featureName(item, key));
+                    EObject target = propertyTarget(item, info, key);
+                    feature = target.eClass().getEStructuralFeature(featureName(item, target, key));
                 } catch (IllegalArgumentException unavailable) { continue; }
                 if (feature == null || !feature.isChangeable() || (feature.isMany() && !isInputFormat(key))) { continue; }
                 Class<?> type = feature.getEType().getInstanceClass();
@@ -592,6 +685,120 @@ public final class FormItemEdits {
         }
         return result;
     }
+
+    private static List<ChoiceParameter> choiceParameters(Object value) {
+        if (!(value instanceof List<?>)) { throw new IllegalArgumentException("choiceParameters must be an array"); }
+        List<ChoiceParameter> result = new ArrayList<>();
+        for (Object raw : (List<?>) value) {
+            if (!(raw instanceof Map<?, ?> param)) {
+                throw new IllegalArgumentException("each choiceParameters entry must be an object");
+            }
+            if (!param.containsKey("name") || !param.containsKey("value")
+                    || !Set.of("name", "value").containsAll(param.keySet())) {
+                throw new IllegalArgumentException("each choiceParameters entry needs name and value");
+            }
+            if (!(param.get("name") instanceof String name) || name.isBlank()) {
+                throw new IllegalArgumentException("choiceParameters name must be a non-empty string");
+            }
+            ChoiceParameter target = CommonFactory.eINSTANCE.createChoiceParameter();
+            target.setName(name.trim());
+            target.setValue(choiceParamValue(param.get("value")));
+            result.add(target);
+        }
+        return result;
+    }
+
+    private static Value choiceParamValue(Object raw) {
+        if (raw instanceof String s) {
+            StringValue v = McoreFactory.eINSTANCE.createStringValue(); v.setValue(s); return v;
+        }
+        if (raw instanceof Boolean b) {
+            BooleanValue v = McoreFactory.eINSTANCE.createBooleanValue(); v.setValue(b); return v;
+        }
+        if (raw instanceof Number n) {
+            NumberValue v = McoreFactory.eINSTANCE.createNumberValue(); v.setValue(new BigDecimal(n.toString())); return v;
+        }
+        if (raw instanceof List<?> list) {
+            FixedArrayValue arr = McoreFactory.eINSTANCE.createFixedArrayValue();
+            for (Object elem : list) {
+                if (elem instanceof List<?>) {
+                    throw new IllegalArgumentException("nested arrays are not supported in choiceParameters value");
+                }
+                arr.getValues().add(choiceParamValue(elem));
+            }
+            return arr;
+        }
+        throw new IllegalArgumentException("choiceParameters value must be a string, number, boolean or array of scalars");
+    }
+
+    private static List<FormChoiceParameterLink> choiceParameterLinks(Object value) {
+        if (!(value instanceof List<?>)) { throw new IllegalArgumentException("choiceParameterLinks must be an array"); }
+        List<FormChoiceParameterLink> result = new ArrayList<>();
+        for (Object raw : (List<?>) value) {
+            if (!(raw instanceof Map<?, ?> link)) {
+                throw new IllegalArgumentException("each choiceParameterLinks entry must be an object");
+            }
+            if (!link.containsKey("name") || !link.containsKey("dataPath")
+                    || !Set.of("name", "dataPath", "changeMode").containsAll(link.keySet())) {
+                throw new IllegalArgumentException("each choiceParameterLinks entry needs name, dataPath and optional changeMode");
+            }
+            if (!(link.get("name") instanceof String name) || name.isBlank()) {
+                throw new IllegalArgumentException("choiceParameterLinks name must be a non-empty string");
+            }
+            if (!(link.get("dataPath") instanceof String path) || path.isBlank()) {
+                throw new IllegalArgumentException("choiceParameterLinks dataPath must be a non-empty string");
+            }
+            DataPath dp = FormFactory.eINSTANCE.createDataPath();
+            for (String segment : path.trim().split("\\.", -1)) {
+                if (segment.isBlank()) {
+                    throw new IllegalArgumentException("choiceParameterLinks dataPath contains an empty segment: \"" + path + "\"");
+                }
+                dp.getSegments().add(segment.trim());
+            }
+            LinkedValueChangeMode mode = LinkedValueChangeMode.CLEAR;
+            if (link.containsKey("changeMode") && link.get("changeMode") != null) {
+                if (!(link.get("changeMode") instanceof String modeStr)) {
+                    throw new IllegalArgumentException("choiceParameterLinks changeMode must be Clear or DontChange");
+                }
+                mode = parseChangeMode(modeStr);
+            }
+            FormChoiceParameterLink target = FormFactory.eINSTANCE.createFormChoiceParameterLink();
+            target.setName(name.trim());
+            target.setDatapath(dp);
+            target.setChangeMode(mode);
+            result.add(target);
+        }
+        return result;
+    }
+
+    private static LinkedValueChangeMode parseChangeMode(String raw) {
+        String key = raw.trim();
+        for (LinkedValueChangeMode literal : LinkedValueChangeMode.VALUES) {
+            if (literal.getLiteral().equalsIgnoreCase(key) || literal.getName().equalsIgnoreCase(key)) {
+                return literal;
+            }
+        }
+        throw new IllegalArgumentException(
+                AllowedValues.unknownValue("changeMode", raw, List.of("Clear", "DontChange")));
+    }
+
+    private static void putScalarOrArrayValue(Map<String, Object> entry, Value value) {
+        if (value instanceof StringValue s) { entry.put("value", s.getValue()); }
+        else if (value instanceof NumberValue n) { entry.put("value", n.getValue()); }
+        else if (value instanceof BooleanValue b) { entry.put("value", b.isValue()); }
+        else if (value instanceof FixedArrayValue arr) {
+            List<Object> items = new ArrayList<>();
+            for (Value v : arr.getValues()) {
+                if (v instanceof StringValue s) items.add(s.getValue());
+                else if (v instanceof NumberValue n) items.add(n.getValue());
+                else if (v instanceof BooleanValue b) items.add(b.isValue());
+                else items.add(v == null ? null : v.eClass().getName());
+            }
+            entry.put("value", items);
+        } else {
+            entry.put("valueType", value == null ? null : value.eClass().getName());
+        }
+    }
     public static void applySettings(FormItem item, Map<String, Object> settings,
             Consumer<ManagedFormFieldType> changeType) {
         applySettings(item, settings, changeType, true);
@@ -611,6 +818,37 @@ public final class FormItemEdits {
             if ("choiceList".equals(change.key)) {
                 List<FormChoiceListDesTimeValue> target = (List<FormChoiceListDesTimeValue>) info.eGet(info.eClass().getEStructuralFeature("choiceList"));
                 target.clear(); target.addAll(choices(change.value));
+            } else if ("choiceParameters".equals(change.key)) {
+                InputFieldExtInfo input = (InputFieldExtInfo) info;
+                input.getChoiceParameters().clear();
+                input.getChoiceParameters().addAll(choiceParameters(change.value));
+            } else if ("choiceParameterLinks".equals(change.key)) {
+                InputFieldExtInfo input = (InputFieldExtInfo) info;
+                input.getChoiceParameterLinks().clear();
+                input.getChoiceParameterLinks().addAll(choiceParameterLinks(change.value));
+            } else if ("toolTipRu".equals(change.key)) {
+                String value = (String) change.value;
+                EMap<String, String> targetMap;
+                if (item instanceof TooltipContainer container) {
+                    targetMap = container.getToolTip();
+                } else {
+                    ExtendedTooltipHolder holder = (ExtendedTooltipHolder) item;
+                    ExtendedTooltip ext = holder.getExtendedTooltip();
+                    if (ext == null) {
+                        ext = FormFactory.eINSTANCE.createExtendedTooltip();
+                        holder.setExtendedTooltip(ext);
+                    }
+                    targetMap = ext.getTitle();
+                }
+                if (value.isBlank()) { targetMap.removeKey("ru"); }
+                else { targetMap.put("ru", value); }
+            } else if ("autoCommandBarAutoFill".equals(change.key)) {
+                Table table = (Table) item;
+                AutoCommandBar bar = table.getAutoCommandBar();
+                if (bar == null) {
+                    throw new IllegalArgumentException("table \"" + table.getName() + "\" has no autoCommandBar");
+                }
+                bar.setAutoFill(((Boolean) change.value).booleanValue());
             } else if (isInputFormat(change.key)) {
                 EMap<String, String> values = formats(info, change.key);
                 String value = (String) change.value;
@@ -618,7 +856,7 @@ public final class FormItemEdits {
                 else { values.put("ru", value); }
             } else {
                 EObject target = propertyTarget(item, info, change.key);
-                EStructuralFeature feature = target.eClass().getEStructuralFeature(featureName(item, change.key));
+                EStructuralFeature feature = target.eClass().getEStructuralFeature(featureName(item, target, change.key));
                 if ("showCommandBar".equals(change.key)) {
                     FormPropertyValues.TriStateBoolean tri = (FormPropertyValues.TriStateBoolean) change.value;
                     if (tri.isAuto()) { target.eUnset(feature); }
@@ -652,10 +890,12 @@ public final class FormItemEdits {
         Map<String, Object> result = new LinkedHashMap<>();
         EObject info = effectiveInfo(item, Map.of());
         for (String key : SETTINGS.stream().sorted().toList()) {
-            if ("fieldType".equals(key) || "choiceList".equals(key)) { continue; }
+            if ("fieldType".equals(key) || "choiceList".equals(key)
+                    || "choiceParameters".equals(key) || "choiceParameterLinks".equals(key)
+                    || "toolTipRu".equals(key) || "autoCommandBarAutoFill".equals(key)) { continue; }
             try {
                 EObject target = propertyTarget(item, info, key);
-                EStructuralFeature feature = target.eClass().getEStructuralFeature(featureName(item, key));
+                EStructuralFeature feature = target.eClass().getEStructuralFeature(featureName(item, target, key));
                 if (feature != null) {
                     Object value = isInputFormat(key)
                             ? formats(target, key).get("ru") : target.eGet(feature);
@@ -704,6 +944,41 @@ public final class FormItemEdits {
                 entries.add(entry);
             }
             result.put("choiceList", entries);
+        }
+        if (info instanceof InputFieldExtInfo input) {
+            if (!input.getChoiceParameters().isEmpty()) {
+                List<Map<String, Object>> params = new ArrayList<>();
+                for (ChoiceParameter cp : input.getChoiceParameters()) {
+                    Map<String, Object> entry = new LinkedHashMap<>();
+                    entry.put("name", cp.getName());
+                    putScalarOrArrayValue(entry, cp.getValue());
+                    params.add(entry);
+                }
+                result.put("choiceParameters", params);
+            }
+            if (!input.getChoiceParameterLinks().isEmpty()) {
+                List<Map<String, Object>> links = new ArrayList<>();
+                for (FormChoiceParameterLink link : input.getChoiceParameterLinks()) {
+                    Map<String, Object> entry = new LinkedHashMap<>();
+                    entry.put("name", link.getName());
+                    AbstractDataPath dp = link.getDatapath();
+                    entry.put("dataPath", dp == null || dp.getSegments() == null ? null : String.join(".", dp.getSegments()));
+                    if (link.getChangeMode() != null) {
+                        entry.put("changeMode", link.getChangeMode().getLiteral());
+                    }
+                    links.add(entry);
+                }
+                result.put("choiceParameterLinks", links);
+            }
+        }
+        if (item instanceof Table table && table.getAutoCommandBar() != null) {
+            result.put("autoCommandBarAutoFill", table.getAutoCommandBar().isAutoFill());
+        }
+        String tip = item instanceof TooltipContainer container ? container.getToolTip().get("ru")
+                : (item instanceof ExtendedTooltipHolder holder && holder.getExtendedTooltip() != null
+                        ? holder.getExtendedTooltip().getTitle().get("ru") : null);
+        if (tip != null && !tip.isBlank()) {
+            result.put("toolTipRu", tip);
         }
         return result;
     }
