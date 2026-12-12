@@ -22,6 +22,11 @@ public final class ToolArguments {
             case "edt_check_info" -> List.of(new Alias("checkId", "check"));
             case "edt_property_reference" -> List.of(new Alias("formFqn", "fqn"));
             case "edt_support_status" -> List.of(new Alias("fqn", "objectFqn"));
+            case "edt_metadata_objects" -> List.of(
+                    new Alias("project", "projectName"),
+                    new Alias("nameContains", "nameFilter"),
+                    new Alias("kind", "type"),
+                    new Alias("metadataType", "type"));
             case "edt_module_text" -> List.of(new Alias("moduleFqn", "fqn"), new Alias("objectFqn", "fqn"));
             case "edt_validate_query" -> List.of(new Alias("query", "queryText"));
             case "edt_project_errors" -> List.of(new Alias("severities", "severity"), new Alias("levels", "severity"));

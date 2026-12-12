@@ -17,6 +17,7 @@
 package io.github.keyfire.edtbridge.tools;
 
 import io.github.keyfire.edtbridge.edt.ProjectGateway;
+import io.github.keyfire.edtbridge.core.ModelReadinessWait;
 import io.github.keyfire.edtbridge.core.ProblemBaselines;
 import io.github.keyfire.edtbridge.core.ToolSets;
 import io.github.keyfire.edtbridge.mcp.McpServer;
@@ -50,8 +51,11 @@ public final class ProjectErrorsTool {
         props.add("modulePath", strProp("Narrow to one module by project-relative path, e.g. "
                 + "src/CommonModules/X/Module.bsl, or a folder prefix. Includes EDT check markers traced to files; unresolved markers set complete=false and a hint. "
                 + "Optional."));
-        props.add("waitSeconds", intProp("Validation wait after refresh=true or a baseline operation, in seconds (1-600, default 120). "
-                + "A timeout still returns the current markers with complete=false and refreshed.settled=false."));
+        props.add("waitSeconds", intProp("Optional wait budget in seconds before reading markers. "
+                + "Without refresh or baseline: 0-600 (default 0); when > 0 and modelReady=false, waits for "
+                + "model and derived-data readiness in a single call instead of polling. "
+                + "With refresh=true or baseline: 1-600 (default 120), waiting for validation to settle. "
+                + "A timeout still returns the current markers with complete=false and diagnostics."));
         props.add("baseline", strProp("Optional: save captures all matching problems, compare returns only "
                 + "new problems and resolvedProblems relative to baselineId. Snapshots last for this EDT session; "
                 + "project location and filters must match. Both operations refresh and wait for scoped validation to settle. Incomplete snapshots are refused."));
@@ -146,14 +150,23 @@ public final class ProjectErrorsTool {
         boolean details = getBool(args, "details");
         boolean brief = getBool(args, "brief");
         boolean refresh = getBool(args, "refresh");
-        int waitSeconds = args.has("waitSeconds") && !args.get("waitSeconds").isJsonNull()
-                ? args.get("waitSeconds").getAsInt() : REFRESH_WAIT_SECONDS;
-        if (waitSeconds < 1 || waitSeconds > 600) {
-            return McpServer.toolError("waitSeconds must be between 1 and 600");
-        }
-        int limit = (args.has("limit") && !args.get("limit").isJsonNull()) ? args.get("limit").getAsInt() : 1000;
         String baselineMode = getStr(args, "baseline");
         String baselineId = getStr(args, "baselineId");
+        boolean needsRefresh = refresh || baselineMode != null;
+        int waitSeconds;
+        if (args.has("waitSeconds") && !args.get("waitSeconds").isJsonNull()) {
+            waitSeconds = args.get("waitSeconds").getAsInt();
+        } else {
+            waitSeconds = needsRefresh ? REFRESH_WAIT_SECONDS : 0;
+        }
+        if (needsRefresh) {
+            if (waitSeconds < 1 || waitSeconds > 600) {
+                return McpServer.toolError("waitSeconds must be between 1 and 600 when refresh=true or baseline is set");
+            }
+        } else if (waitSeconds < 0 || waitSeconds > 600) {
+            return McpServer.toolError("waitSeconds must be between 0 and 600");
+        }
+        int limit = (args.has("limit") && !args.get("limit").isJsonNull()) ? args.get("limit").getAsInt() : 1000;
         if (baselineMode != null && !"save".equals(baselineMode) && !"compare".equals(baselineMode)) {
             return McpServer.toolError("baseline must be save or compare");
         }
@@ -164,11 +177,15 @@ public final class ProjectErrorsTool {
             return McpServer.toolError("baselineId requires baseline=compare");
         }
         try {
-            ProjectGateway.RefreshResult refreshed = (refresh || baselineMode != null)
+            ProjectGateway.RefreshResult refreshed = needsRefresh
                     ? gateway.refreshScope(project, fqn, modulePath, waitSeconds)
                     : null;
+            ModelReadinessWait.Result readinessWait = (!needsRefresh && waitSeconds > 0)
+                    ? gateway.waitForModelReady(project, waitSeconds)
+                    : null;
             ProjectGateway.ProblemReport rep = gateway.reportProblems(project, fqn, modulePath, severity,
-                    baselineMode == null && countOnly, baselineMode == null ? limit : BASELINE_MARKER_LIMIT, refreshed);
+                    baselineMode == null && countOnly, baselineMode == null ? limit : BASELINE_MARKER_LIMIT,
+                    refreshed, readinessWait);
             String hint = toolset.annotate(rep.hint);
             JsonObject baseline = null;
             String baselineText = "";
@@ -248,15 +265,6 @@ public final class ProjectErrorsTool {
             rep.locations.forEach(locations::addProperty);
             payload.add("locations", locations);
             payload.addProperty("modelReady", rep.modelReady);
-            // A count is asked for to keep the answer short. The readiness diagnostics explain
-            // a partial snapshot, so a count-only report carries them only when something
-            // besides the skipped freshness check made it partial, or when asked to.
-            boolean diagnostics = !countOnly || details || degraded(rep);
-            if (diagnostics) {
-                payload.add("diagnostics", new GsonBuilder().create().toJsonTree(rep.diagnostics));
-                payload.add("modelStatus", new GsonBuilder().create().toJsonTree(rep.modelStatus));
-            }
-            payload.addProperty("unresolvedEdtMarkers", rep.unresolvedEdtMarkers);
             payload.addProperty("complete", complete(rep));
             payload.addProperty("markerFreshnessComplete", rep.markerFreshnessComplete);
             if (baseline != null) payload.add("baseline", baseline);
@@ -271,6 +279,21 @@ public final class ProjectErrorsTool {
             bySource.addProperty("eclipse", rep.eclipse);
             bySource.addProperty("edtCheck", rep.edtCheck);
             payload.add("bySource", bySource);
+            if (hint != null) {
+                payload.addProperty("hint", hint);
+            }
+            if (rep.readinessWait != null) {
+                JsonObject waited = new JsonObject();
+                waited.addProperty("requestedSeconds", rep.readinessWait.requestedSeconds());
+                waited.addProperty("waitedMs", rep.readinessWait.waitedMs());
+                waited.addProperty("polls", rep.readinessWait.polls());
+                waited.addProperty("ready", rep.readinessWait.ready());
+                waited.addProperty("timedOut", rep.readinessWait.timedOut());
+                if (rep.readinessWait.interrupted()) {
+                    waited.addProperty("interrupted", true);
+                }
+                payload.add("waited", waited);
+            }
             // Freshness: how many listed markers outlived a change of their file, which files the
             // workspace has not read, and the one line saying what to do about it.
             if (rep.staleCount >= 0) {
@@ -283,8 +306,14 @@ public final class ProjectErrorsTool {
             rep.unsynchronized.forEach(unsynchronized::add);
             payload.add("unsynchronized", unsynchronized);
             payload.addProperty("unsynchronizedCount", rep.unsynchronizedCount);
-            if (hint != null) {
-                payload.addProperty("hint", hint);
+            payload.addProperty("unresolvedEdtMarkers", rep.unresolvedEdtMarkers);
+            // A count is asked for to keep the answer short. The readiness diagnostics explain
+            // a partial snapshot, so a count-only report carries them only when something
+            // besides the skipped freshness check made it partial, or when asked to.
+            boolean diagnostics = !countOnly || details || degraded(rep);
+            if (diagnostics) {
+                payload.add("diagnostics", new GsonBuilder().create().toJsonTree(rep.diagnostics));
+                payload.add("modelStatus", new GsonBuilder().create().toJsonTree(rep.modelStatus));
             }
             if (rep.refreshed != null) {
                 payload.add("refreshed", refreshedJson(rep.refreshed, diagnostics));

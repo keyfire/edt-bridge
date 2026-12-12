@@ -1833,6 +1833,11 @@ _SEMANTIC_ARG_HINTS: dict[str, tuple[str, ...]] = {
     "file": ("modulePath", "path"),
     "path": ("modulePath", "path"),
     "template": ("templateFqn",),
+    "namecontains": ("nameFilter",),
+    "contains": ("nameFilter",),
+    "filter": ("nameFilter",),
+    "kind": ("type", "objectType"),
+    "metadatatype": ("type", "objectType"),
 }
 
 #: Bilingual Russian/English metadata object kinds accepted by edt_create_object.
@@ -2011,6 +2016,21 @@ def normalize_bridge_arguments(name: str | None, arguments: dict) -> tuple[dict,
         normalized = dict(arguments)
         normalized["objectFqn"] = normalized.pop("fqn")
         return normalized, None
+    if name == "edt_metadata_objects":
+        aliases = (
+            ("project", "projectName"),
+            ("nameContains", "nameFilter"),
+            ("kind", "type"),
+            ("metadataType", "type"),
+        )
+        if any(alias in arguments for alias, _ in aliases):
+            normalized = dict(arguments)
+            for alias, canonical in aliases:
+                if alias in normalized:
+                    if canonical in normalized:
+                        return arguments, f"edt_metadata_objects: pass only one of '{canonical}' and '{alias}'"
+                    normalized[canonical] = normalized.pop(alias)
+            return normalized, None
     if name == "edt_create_object" and isinstance(arguments.get("objectType"), str):
         resolved = resolve_object_type(arguments["objectType"])
         if resolved is not None and resolved != arguments["objectType"]:

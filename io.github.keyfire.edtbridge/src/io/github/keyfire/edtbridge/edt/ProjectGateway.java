@@ -25,6 +25,7 @@ import java.util.function.BooleanSupplier;
 import io.github.keyfire.edtbridge.core.Jobs;
 import io.github.keyfire.edtbridge.core.MarkerFreshness;
 import io.github.keyfire.edtbridge.core.MetadataPaths;
+import io.github.keyfire.edtbridge.core.ModelReadinessWait;
 import io.github.keyfire.edtbridge.core.ProblemFilter;
 import io.github.keyfire.edtbridge.core.ServiceWait;
 import io.github.keyfire.edtbridge.core.ValidationSettle;
@@ -203,6 +204,8 @@ public final class ProjectGateway {
         public String hint;
         /** The refresh that preceded this report, when the caller asked for one. */
         public RefreshResult refreshed;
+        /** The readiness wait that preceded a non-refresh read when waitSeconds > 0. */
+        public ModelReadinessWait.Result readinessWait;
         public boolean modelReady;
         public java.util.List<ProjInfo> modelStatus = new ArrayList<>();
         public int unresolvedEdtMarkers;
@@ -233,6 +236,53 @@ public final class ProjectGateway {
      */
     public ProblemReport reportProblems(String projectName, String fqn, String modulePath,
             String severity, boolean countOnly, int limit, RefreshResult refreshed)
+            throws CoreException {
+        return reportProblems(projectName, fqn, modulePath, severity, countOnly, limit, refreshed, null);
+    }
+
+    /**
+     * Wait up to {@code waitSeconds} for the selected project(s) to report {@code modelReady=true},
+     * waking up promptly when {@link IDerivedDataManager#waitAllComputations(long)} completes.
+     */
+    public ModelReadinessWait.Result waitForModelReady(String projectName, int waitSeconds) {
+        if (waitSeconds <= 0) {
+            return null;
+        }
+        Jobs.stage("waiting for model readiness");
+        return ModelReadinessWait.await(() -> modelsReady(projectName), waitSeconds,
+                ModelReadinessWait.DEFAULT_POLL_INTERVAL_MS, sliceMs -> {
+                    long started = System.currentTimeMillis();
+                    try {
+                        IDerivedDataManagerProvider provider =
+                                FormWriteGateway.coreService(IDerivedDataManagerProvider.class);
+                        if (provider != null) {
+                            for (IProject project : selectProjects(projectName)) {
+                                long left = sliceMs - (System.currentTimeMillis() - started);
+                                if (left <= 0L) {
+                                    break;
+                                }
+                                IDerivedDataManager derived = provider.get(project);
+                                if (derived != null && !derived.isAllComputed()) {
+                                    derived.waitAllComputations(left);
+                                }
+                            }
+                        }
+                    } catch (RuntimeException | LinkageError ignored) {
+                        // Fall through to bounded sleep when derived data service is unavailable.
+                    }
+                    long remaining = sliceMs - (System.currentTimeMillis() - started);
+                    if (remaining > 0L && !modelsReady(projectName)) {
+                        Thread.sleep(remaining);
+                    }
+                }, System::currentTimeMillis);
+    }
+
+    /**
+     * Full problem report with optional preceding refresh or non-refresh readiness wait.
+     */
+    public ProblemReport reportProblems(String projectName, String fqn, String modulePath,
+            String severity, boolean countOnly, int limit, RefreshResult refreshed,
+            ModelReadinessWait.Result readinessWait)
             throws CoreException {
         Jobs.stage("reading validation problems");
         boolean modelReadyAtStart = modelsReady(projectName);
@@ -344,18 +394,75 @@ public final class ProjectGateway {
         }
         r.modelReady = modelReadyAtStart && !r.modelStatus.isEmpty()
                 && r.modelStatus.stream().allMatch(pi -> !pi.dtProject || pi.modelReady);
+        r.readinessWait = readinessWait;
+        r.diagnostics = ProjectProgress.report(projectName, r.totalBeforeFilter, r.modelReady,
+                refreshed == null ? null : refreshed.validationCompleted,
+                refreshed == null ? null : refreshed.settled, refreshed == null ? -1 : refreshed.quietPolls);
         if (!r.modelReady) {
-            r.hint = appendHint(r.hint, "The project model or derived data is not ready. Counts are a partial "
-                    + "snapshot, not a clean validation result; check edt_projects and re-read later.");
+            int requestedWait = readinessWait != null ? readinessWait.requestedSeconds() : 0;
+            r.hint = appendHint(r.hint, ModelReadinessWait.notReadyHint(
+                    r.total, requestedWait, readinessWait,
+                    activeJobSummaries(r.diagnostics), pendingModelSummaries(r.modelStatus)));
         }
         if (r.unresolvedEdtMarkers > 0) {
             r.hint = appendHint(r.hint, "Some EDT markers could not be traced to files; modulePath coverage "
                     + "is incomplete. Use fqn to include object-presentation markers.");
         }
-        r.diagnostics = ProjectProgress.report(projectName, r.totalBeforeFilter, r.modelReady,
-                refreshed == null ? null : refreshed.validationCompleted,
-                refreshed == null ? null : refreshed.settled, refreshed == null ? -1 : refreshed.quietPolls);
         return r;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<String> activeJobSummaries(java.util.Map<String, Object> diagnostics) {
+        List<String> out = new ArrayList<>();
+        if (diagnostics == null) {
+            return out;
+        }
+        Object jobsObj = diagnostics.get("backgroundJobs");
+        if (!(jobsObj instanceof java.util.Map<?, ?> jobs)) {
+            return out;
+        }
+        Object activeObj = jobs.get("active");
+        if (!(activeObj instanceof List<?> active)) {
+            return out;
+        }
+        for (Object item : active) {
+            if (item instanceof java.util.Map<?, ?> map) {
+                Object name = map.get("name");
+                Object state = map.get("state");
+                if (name != null && !String.valueOf(name).isBlank()) {
+                    out.add(state != null ? name + " (" + state + ")" : String.valueOf(name));
+                }
+            }
+        }
+        return out;
+    }
+
+    private static List<String> pendingModelSummaries(List<ProjInfo> modelStatus) {
+        List<String> out = new ArrayList<>();
+        if (modelStatus == null) {
+            return out;
+        }
+        for (ProjInfo pi : modelStatus) {
+            if (pi == null || !pi.dtProject || pi.modelReady) {
+                continue;
+            }
+            String detail = null;
+            if (pi.diagnostics != null && pi.diagnostics.get("derivedData") instanceof java.util.Map<?, ?> dd
+                    && Boolean.TRUE.equals(dd.get("available"))) {
+                Object stage = dd.get("activeStage");
+                Object status = dd.get("pipelineStatus");
+                if (stage != null || status != null) {
+                    detail = (stage != null ? stage : "unknown") + "/" + (status != null ? status : "unknown");
+                }
+            }
+            if (detail == null && pi.modelHint != null && !pi.modelHint.isBlank()) {
+                detail = pi.modelHint;
+            }
+            if (detail != null) {
+                out.add(pi.name + ": " + detail);
+            }
+        }
+        return out;
     }
 
     private static String appendHint(String current, String extra) {

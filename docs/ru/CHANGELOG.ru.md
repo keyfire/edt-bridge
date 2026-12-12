@@ -11,7 +11,7 @@
 Записи о выпущенных версиях заканчиваются ссылкой на пул-реквест, в котором внесли изменение –
 `([#12](https://github.com/keyfire/edt-bridge/pull/12))`. В пул-реквесте можно найти код и причину изменения.
 
-## 12.12.2026 – 0.71.0, 0.71.1
+## 12.12.2026 – 0.71.0, 0.71.1, 0.71.2
 
 ### Добавлено
 
@@ -66,6 +66,20 @@
   кадр выделенный элемент из `highlights`.
 - Инструменты правки элементов формы теперь ставят `ok`, `applied` и `message` в начало JSON-ответа
   перед `properties`, чтобы пробный запуск (`applied: false`) был виден сразу.
+- `edt_project_errors` теперь поддерживает `waitSeconds` (0..600, по умолчанию 0) при обычном чтении
+  без `refresh` и `baseline`, чтобы ждать готовности модели EDT за один вызов, выносит `modelReady`,
+  `total`, `bySeverity`, `hint` и `waited` в начало JSON перед `diagnostics` и `modelStatus`, и
+  перечисляет активные задачи EDT в `hint`, если модель занята при нуле ошибок.
+- `edt_test_form` теперь выносит диагностику сбоя (`ok`, `status`, `stage`, `error`, `failedStep`,
+  `actualDialog`, `dialogText`, `warningText`, `similarFields` и `visibleFields`) в начало каждого
+  JSON-ответа перед объемными блоками `webForm`, `reads`, `logs` и `screenshotData`.
+- `edt_form_render` теперь ограничивает аномально большие ширины колонок таблиц `v85` (вроде
+  значений 90..300 в символьных единицах) и пропорционально ужимает такие таблицы в бюджет 1200 px
+  с учетом `maxWidth` и `autoMaxWidth`, исключая раздувание `contentWidth` свыше 6000 px и отказы
+  по `extreme_aspect`.
+- `edt_metadata_objects` теперь принимает частые синонимы параметров (`project` -> `projectName`,
+  `nameContains` -> `nameFilter`, `kind`/`metadataType` -> `type`) и в Java-плагине, и в
+  Python-обертке MCP, с подсказками по неизвестным именам аргументов.
 
 ## 09.12.2026 – 0.69.0, 0.69.1, 0.70.0, 0.70.1
 

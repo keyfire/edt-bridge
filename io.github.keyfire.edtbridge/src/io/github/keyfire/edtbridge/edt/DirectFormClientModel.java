@@ -323,6 +323,7 @@ final class DirectFormClientModel {
             if (in.getMaxWidth() > 0) {
                 spec.maxWidth = in.getMaxWidth();
             }
+            spec.autoMaxWidth = boxedBoolIfSet(in, "autoMaxWidth");
             if (in.getHeight() > 0) {
                 spec.height = in.getHeight();
             }
@@ -377,6 +378,7 @@ final class DirectFormClientModel {
             if (lbl.getMaxWidth() > 0) {
                 spec.maxWidth = lbl.getMaxWidth();
             }
+            spec.autoMaxWidth = boxedBoolIfSet(lbl, "autoMaxWidth");
             spec.horizontalStretch = lbl.getHorizontalStretch();
             spec.verticalStretch = lbl.getVerticalStretch();
             spec.font = extractFont(lbl.getFont());

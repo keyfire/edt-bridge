@@ -13,12 +13,15 @@ from __future__ import annotations
 
 import argparse
 import base64
+import difflib
 import json
 import os
+import re
 import shutil
 import tempfile
 import time
 from pathlib import Path
+from typing import Any
 
 from . import (form_view, highlights as form_highlights, jobs, native_extensions,
                native_form, native_reports, native_scenario, native_web, pii)
@@ -317,29 +320,333 @@ DESCRIPTOR = {
 #: The statuses of a run that reached its verdict: the form ran, and the solution passed or did not.
 #: Any other status is the run's own failure, and its answer keeps the diagnostics.
 VERDICTS = frozenset({"scenario_completed", "command_completed"}) | native_reports.FAILURES
+#: Diagnostic and verdict fields that MUST always appear first in every edt_test_form answer
+#: so truncated JSON outputs still expose the exact failure cause before large trees/reads/logs.
+_PRIORITY_KEYS = (
+    "ok", "status", "stage", "error", "failedStep", "step",
+    "actualDialog", "dialogText", "warningText",
+    "similarFields", "visibleFields",
+    "dialog", "questionDialog", "expectedQuestion", "questionButtons",
+    "assertions", "warnings", "webFormError", "interaction",
+)
+#: Compact metadata fields placed after diagnostics and before large payloads.
+_COMPACT_KEYS = (
+    "messages", "observedFields", "matchedButtons", "observedButtons", "matchedFields",
+    "observedForms", "observedTitles", "defaultForm", "summary", "piiFilter", "clientType",
+    "externalStand", "webUrl", "display", "interfaceRequested", "loadedExtensions",
+    "answeredWindows", "highlights", "screenshotMasked", "screenshotWithheld",
+    "screenshotCropped", "screenshotCrop", "collapsedBands", "omitted",
+)
+#: Large/verbose payloads always placed last so they never push error diagnostics past truncation limits.
+_TRAILING_KEYS = (
+    "reads", "scenarios", "webForm", "formTree", "eventLog", "screenshotData",
+    "phases", "steps", "scenario", "timings", "clientEnvironment", "managerCache",
+    "clientLog", "managerLog", "clientProcessLog", "managerProcessLog", "displayLog",
+    "setupLog", "lastInteraction",
+)
 #: What the answer keeps of a run that reached its verdict: what the caller judges the solution by.
-_ANSWER_KEYS = ("ok", "status", "error", "stage", "step", "assertions", "reads", "messages", "dialog",
-                "questionDialog", "expectedQuestion", "questionButtons",
-                "observedFields", "matchedButtons", "observedButtons", "matchedFields", "observedForms",
-                "observedTitles", "defaultForm", "scenarios", "summary", "piiFilter", "clientType",
-                "externalStand", "webUrl",
-                "display", "interfaceRequested", "loadedExtensions",
-                "webForm", "webFormError", "answeredWindows", "screenshotMasked", "screenshotWithheld",
-                "screenshotCropped", "screenshotCrop", "collapsedBands",
-                "screenshotData", "highlights", "warnings")
+_ANSWER_KEYS = (
+    *(key for key in _PRIORITY_KEYS if key != "interaction"),
+    *(key for key in _COMPACT_KEYS if key != "omitted"),
+    "reads", "scenarios", "webForm", "formTree", "screenshotData",
+)
+_FIELD_ERROR_STATUSES = frozenset({
+    "field_not_found", "button_not_found", "ambiguous_field", "ambiguous_button", "scenario_error",
+})
+_FIELD_ERROR_STAGES = frozenset({
+    "form_interaction", "input", "click", "field_lookup", "button_lookup", "step",
+    "assert_field", "assert_cell", "assert_table", "read_table",
+})
+_QUOTED_IDENT_RE = re.compile(r"['\"«]([^'\"»\r\n]{2,80})['\"»]")
+_MAX_VISIBLE_FIELDS = 30
+_MAX_SIMILAR_FIELDS = 8
 
 
 def _refusal(status: str, message: str) -> dict:
     return {"ok": False, "status": status, "error": message}
 
 
-def answer(report: dict, details: bool = False) -> dict:
+def _collect_visible_controls(report: dict, interaction: dict | None) -> list[tuple[str, str]]:
+    """Collect (name, title) pairs of visible form fields/buttons from observedFields, buttons and webForm."""
+    controls: list[tuple[str, str]] = []
+    seen: set[str] = set()
+
+    def add(name: Any, title: Any = "") -> None:
+        if not isinstance(name, str):
+            return
+        clean = name.strip()
+        if not clean or clean in seen:
+            return
+        seen.add(clean)
+        controls.append((clean, str(title or "").strip()))
+
+    for source in (report, interaction or {}):
+        obs_fields = source.get("observedFields")
+        if isinstance(obs_fields, dict):
+            for entry in obs_fields.get("fields") or ():
+                if isinstance(entry, dict):
+                    if entry.get("visible") is False:
+                        continue
+                    add(entry.get("name"), entry.get("title"))
+                elif isinstance(entry, str):
+                    add(entry)
+        elif isinstance(obs_fields, list):
+            for entry in obs_fields:
+                if isinstance(entry, dict):
+                    if entry.get("visible") is False:
+                        continue
+                    add(entry.get("name"), entry.get("title"))
+                elif isinstance(entry, str):
+                    add(entry)
+        for key in ("matchedFields", "observedButtons", "matchedButtons"):
+            bucket = source.get(key)
+            if isinstance(bucket, dict):
+                bucket = bucket.get("buttons") or bucket.get("fields") or ()
+            if isinstance(bucket, list):
+                for entry in bucket:
+                    if isinstance(entry, dict):
+                        if entry.get("visible") is False:
+                            continue
+                        add(entry.get("name"), entry.get("title"))
+                    elif isinstance(entry, str):
+                        add(entry)
+
+    web_form = report.get("webForm")
+    if isinstance(web_form, dict) and isinstance(web_form.get("items"), list):
+        for raw in web_form["items"]:
+            if not isinstance(raw, str) or "|" not in raw:
+                continue
+            parts = [part.strip() for part in raw.split("|")]
+            if len(parts) < 2:
+                continue
+            name = parts[0]
+            kind = parts[1].lower()
+            title = parts[2].rstrip(":") if len(parts) > 2 else ""
+            flags = parts[5].lower() if len(parts) > 5 else ""
+            if "hidden" in flags or "invisible" in flags:
+                continue
+            if kind in ("input", "checkbox", "radio", "select", "table", "button", "link", "label", "field"):
+                add(name, title)
+    return controls
+
+
+def _find_similar_controls(target: str, controls: list[tuple[str, str]]) -> list[str]:
+    """Return control names closest to `target` (case-insensitive substring hits first, then fuzzy)."""
+    needle = target.strip().lower()
+    if not needle or not controls:
+        return []
+    hits: list[str] = []
+    # 1. Substring / prefix match on control name (e.g. ДатаОтгрузки -> ДатаОтгрузкиБезОплаты).
+    for name, _ in controls:
+        low = name.lower()
+        if needle in low or low in needle:
+            if name not in hits:
+                hits.append(name)
+    # 2. Substring match on control title.
+    for name, title in controls:
+        if title and (needle in title.lower() or title.lower() in needle):
+            if name not in hits:
+                hits.append(name)
+    # 3. Fuzzy name match.
+    lower_to_name: dict[str, str] = {}
+    for name, _ in controls:
+        lower_to_name.setdefault(name.lower(), name)
+    for close in difflib.get_close_matches(needle, list(lower_to_name), n=_MAX_SIMILAR_FIELDS, cutoff=0.5):
+        cand = lower_to_name[close]
+        if cand not in hits:
+            hits.append(cand)
+    return hits[:_MAX_SIMILAR_FIELDS]
+
+
+def _extract_failure_diagnostics(report: dict, steps: list | None = None) -> dict:
+    """Derive concise top-level diagnostic fields when a run did not succeed."""
+    if report.get("ok"):
+        return {}
+    interaction = report.get("interaction") if isinstance(report.get("interaction"), dict) else None
+    assertions = report.get("assertions") if isinstance(report.get("assertions"), list) else []
+    failed_assertion = next((a for a in assertions if isinstance(a, dict) and a.get("ok") is False), None)
+    status = str(report.get("status") or (interaction.get("status") if interaction else "") or "")
+    stage = str(report.get("stage") or (interaction.get("stage") if interaction else "") or "")
+
+    step_list = steps
+    if not isinstance(step_list, list):
+        scen = report.get("scenario")
+        if isinstance(scen, dict) and isinstance(scen.get("steps"), list):
+            step_list = scen["steps"]
+
+    diag: dict = {}
+
+    # 1. failedStep: combine step index with action/field/button from scenario steps or interaction.
+    step_no = report.get("step")
+    if not isinstance(step_no, int) and interaction and isinstance(interaction.get("step"), int):
+        step_no = interaction["step"]
+    if not isinstance(step_no, int) and failed_assertion and isinstance(failed_assertion.get("step"), int):
+        step_no = failed_assertion["step"]
+
+    step_spec = None
+    if isinstance(step_no, int) and isinstance(step_list, list) and 1 <= step_no <= len(step_list):
+        if isinstance(step_list[step_no - 1], dict):
+            step_spec = step_list[step_no - 1]
+
+    if isinstance(step_no, int):
+        failed_step: dict = {"step": step_no}
+        action = (step_spec.get("action") if step_spec else None) or (
+            failed_assertion.get("action") if failed_assertion else None
+        ) or (interaction.get("stage") if interaction else None)
+        if action:
+            failed_step["action"] = action
+        if step_spec:
+            for key in ("field", "button", "button_name", "expect_warning", "expect_error_dialog"):
+                if key in step_spec and step_spec[key] is not None:
+                    failed_step[key] = step_spec[key]
+        elif interaction:
+            for key in ("field", "button", "button_name"):
+                if key in interaction and interaction[key] is not None:
+                    failed_step[key] = interaction[key]
+        diag["failedStep"] = failed_step
+
+    # 2. Dialog / warning diagnostics (unexpected_dialog, expect_warning, expect_question, expect_error_dialog).
+    dialog = report.get("dialog") if isinstance(report.get("dialog"), dict) else None
+    if dialog is None and interaction and isinstance(interaction.get("dialog"), dict):
+        dialog = interaction["dialog"]
+    question_dialog = report.get("questionDialog")
+    if question_dialog is None and interaction and "questionDialog" in interaction:
+        question_dialog = interaction["questionDialog"]
+
+    if dialog is not None:
+        diag["actualDialog"] = dialog
+        dtext = dialog.get("text") or dialog.get("title")
+        if isinstance(dtext, str) and dtext:
+            diag["dialogText"] = dtext
+            if "warning" in str(dialog.get("kind") or "").lower():
+                diag["warningText"] = dtext
+    elif question_dialog is not None:
+        if isinstance(question_dialog, dict):
+            diag["actualDialog"] = question_dialog
+            qtext = question_dialog.get("text") or question_dialog.get("title")
+            if isinstance(qtext, str) and qtext:
+                diag["dialogText"] = qtext
+        elif isinstance(question_dialog, str) and question_dialog:
+            diag["dialogText"] = question_dialog
+
+    if failed_assertion:
+        a_action = failed_assertion.get("action")
+        actual = failed_assertion.get("actual")
+        if a_action == "expect_warning":
+            if isinstance(actual, str) and actual:
+                diag.setdefault("warningText", actual)
+                if failed_assertion.get("source") == "dialog":
+                    diag.setdefault("dialogText", actual)
+                    diag.setdefault("actualDialog", {"kind": "warning", "text": actual})
+            elif failed_assertion.get("source") == "message_panel" and interaction:
+                obs_list = interaction.get("observations")
+                if isinstance(obs_list, list) and isinstance(step_no, int) and 1 <= step_no <= len(obs_list):
+                    obs = obs_list[step_no - 1]
+                    panel = obs.get("warningPanel") if isinstance(obs, dict) else None
+                    if isinstance(panel, dict) and isinstance(panel.get("actual"), list):
+                        before = panel.get("before") if isinstance(panel.get("before"), list) else []
+                        added = [m for m in panel["actual"] if m not in before]
+                        diag["warningText"] = "; ".join(added) if added else "(no warning message appeared)"
+        elif a_action == "expect_question" and isinstance(actual, str) and actual:
+            diag.setdefault("dialogText", actual)
+            if "actualDialog" not in diag:
+                q_obj = {"kind": "question", "text": actual}
+                if isinstance(failed_assertion.get("buttons"), list):
+                    q_obj["buttons"] = failed_assertion["buttons"]
+                diag["actualDialog"] = q_obj
+        elif a_action == "expect_error_dialog" and isinstance(actual, str) and actual:
+            diag.setdefault("dialogText", actual)
+            diag.setdefault("actualDialog", {"kind": "error", "text": actual})
+
+    # 3. Top-level error summary if not already set on report.
+    error_text = report.get("error")
+    if not (isinstance(error_text, str) and error_text.strip()):
+        inter_err = interaction.get("error") if interaction else None
+        if isinstance(inter_err, str) and inter_err.strip():
+            diag["error"] = inter_err.strip()
+        elif status == "unexpected_dialog" and diag.get("dialogText"):
+            kind = str((dialog or {}).get("kind") or "modal")
+            prefix = f"Step {step_no}: " if isinstance(step_no, int) else ""
+            diag["error"] = f"{prefix}unexpected {kind} dialog: {diag['dialogText']!r}"
+        elif failed_assertion:
+            a_step = failed_assertion.get("step")
+            a_act = failed_assertion.get("action") or "assertion"
+            diag["error"] = (
+                f"Step {a_step} ({a_act}) failed: expected {failed_assertion.get('expected')!r}, "
+                f"actual {failed_assertion.get('actual')!r}"
+            )
+        elif isinstance(report.get("scenarios"), list):
+            failed_scen = next((s for s in report["scenarios"] if isinstance(s, dict) and not s.get("ok")), None)
+            if failed_scen:
+                scen_err = failed_scen.get("error") or failed_scen.get("status")
+                if scen_err:
+                    diag["error"] = f"Scenario {failed_scen.get('name')!r} failed: {scen_err}"
+
+    # 4. Field/button lookup diagnostics (visibleFields & similarFields).
+    effective_error = str(diag.get("error") or report.get("error") or "")
+    target_name = None
+    if step_spec:
+        target_name = step_spec.get("field") or step_spec.get("button_name") or step_spec.get("button")
+    if not target_name and interaction:
+        target_name = interaction.get("field") or interaction.get("button_name") or interaction.get("button")
+    if not target_name and effective_error:
+        match = _QUOTED_IDENT_RE.search(effective_error)
+        if match:
+            target_name = match.group(1)
+
+    looks_like_lookup_failure = (
+        status in _FIELD_ERROR_STATUSES
+        or stage in _FIELD_ERROR_STAGES
+        or any(tok in effective_error.lower() for tok in ("not found", "не найден", "скрыт", "hidden", "invisible"))
+    )
+    if looks_like_lookup_failure and status not in ("assertion_failed", "unexpected_dialog", "command_error"):
+        controls = _collect_visible_controls(report, interaction)
+        if controls:
+            if isinstance(target_name, str) and target_name.strip():
+                similar = _find_similar_controls(target_name, controls)
+                if similar:
+                    diag["similarFields"] = similar
+            diag["visibleFields"] = [name for name, _ in controls[:_MAX_VISIBLE_FIELDS]]
+
+    return diag
+
+
+def _order_report_keys(payload: dict) -> dict:
+    """Return a copy of `payload` with diagnostic keys first and large trees/reads/logs last."""
+    ordered: dict = {}
+    for key in _PRIORITY_KEYS:
+        if key in payload:
+            ordered[key] = payload[key]
+    for key in _COMPACT_KEYS:
+        if key in payload and key not in ordered:
+            ordered[key] = payload[key]
+    trailing = set(_TRAILING_KEYS)
+    for key, value in payload.items():
+        if key not in ordered and key not in trailing:
+            ordered[key] = value
+    for key in _TRAILING_KEYS:
+        if key in payload and key not in ordered:
+            ordered[key] = payload[key]
+    return ordered
+
+
+def answer(report: dict, details: bool = False, *, steps: list | None = None) -> dict:
     """The answer of the tool. A run that reached its verdict answers with the verdict, the assertions, the
     reads, the messages, the window and the errors the platform logged; the stages, the client environment,
-    the logs and the echo of the scenario come with details or when the run itself failed."""
+    the logs and the echo of the scenario come with details or when the run itself failed.
+
+    Diagnostic fields (ok, status, stage, error, failedStep, actualDialog/dialogText/warningText,
+    similarFields/visibleFields) always precede large payloads (reads, webForm, logs, screenshotData).
+    """
+    diag = _extract_failure_diagnostics(report, steps=steps)
     if details or report.get("status") not in VERDICTS:
-        return report
+        merged = dict(report)
+        for key, value in diag.items():
+            merged.setdefault(key, value)
+        return _order_report_keys(merged)
     short = {key: report[key] for key in _ANSWER_KEYS if key in report}
+    for key, value in diag.items():
+        short.setdefault(key, value)
     if report.get("ok"):
         short.pop("stage", None)
     interaction = report.get("interaction")
@@ -357,7 +664,7 @@ def answer(report: dict, details: bool = False) -> dict:
     if isinstance(log, dict) and (log.get("errors") or log.get("read") is False):
         short["eventLog"] = log
     short["omitted"] = "the stages, the client environment and the logs: pass details=true"
-    return short
+    return _order_report_keys(short)
 
 
 def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_stage=None) -> dict:
@@ -631,4 +938,4 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
         # The copy of a large infobase is part of the run the caller waits for.
         timings["stages"] = {"infobaseCopy": round(copy_seconds, 2), **timings["stages"]}
         timings["totalSeconds"] = round(timings.get("totalSeconds", 0) + copy_seconds, 2)
-    return answer(report, arguments.get("details") is True)
+    return answer(report, arguments.get("details") is True, steps=arguments.get("steps"))

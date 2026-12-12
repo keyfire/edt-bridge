@@ -41,14 +41,19 @@ public final class ArgumentNames {
     private static final int MIN_TOKEN_LENGTH = 3;
 
     /** Narrow semantic fallbacks when an unknown parameter name is a common shorthand. */
-    private static final Map<String, List<String>> SEMANTIC_HINTS = Map.of(
-            "object", List.of("fqn", "objectFqn", "targetFqn", "ownerFqn"),
-            "project", List.of("projectName", "baseProjectName"),
-            "form", List.of("formFqn", "fqn"),
-            "module", List.of("modulePath", "moduleFqn", "fqn"),
-            "file", List.of("modulePath", "path"),
-            "path", List.of("modulePath", "path"),
-            "template", List.of("templateFqn"));
+    private static final Map<String, List<String>> SEMANTIC_HINTS = Map.ofEntries(
+            Map.entry("object", List.of("fqn", "objectFqn", "targetFqn", "ownerFqn")),
+            Map.entry("project", List.of("projectName", "baseProjectName")),
+            Map.entry("form", List.of("formFqn", "fqn")),
+            Map.entry("module", List.of("modulePath", "moduleFqn", "fqn")),
+            Map.entry("file", List.of("modulePath", "path")),
+            Map.entry("path", List.of("modulePath", "path")),
+            Map.entry("template", List.of("templateFqn")),
+            Map.entry("namecontains", List.of("nameFilter")),
+            Map.entry("contains", List.of("nameFilter")),
+            Map.entry("filter", List.of("nameFilter")),
+            Map.entry("kind", List.of("type", "objectType")),
+            Map.entry("metadatatype", List.of("type", "objectType")));
 
     private ArgumentNames() {
     }

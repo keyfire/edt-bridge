@@ -22,6 +22,8 @@ class ToolArgumentsTest {
         "edt_check_info, checkId, check", "edt_form_structure, fqn, formFqn",
         "edt_remove_form_handler, fqn, formFqn",
         "edt_property_reference, formFqn, fqn", "edt_support_status, fqn, objectFqn",
+        "edt_metadata_objects, project, projectName", "edt_metadata_objects, nameContains, nameFilter",
+        "edt_metadata_objects, kind, type", "edt_metadata_objects, metadataType, type",
         "edt_module_text, objectFqn, fqn",
         "edt_module_text, moduleFqn, fqn", "edt_validate_query, query, queryText",
         "edt_create_extension, keepMappingByIds, keepMappingToExtendedConfigurationObjectsByIDs",
@@ -37,6 +39,11 @@ class ToolArgumentsTest {
         if (tool.startsWith("edt_search_")) {
             props.add("pattern", ToolJson.strProp("Pattern."));
             props.add("maxResults", ToolJson.intProp("Limit."));
+        }
+        if ("edt_metadata_objects".equals(tool)) {
+            props.add("projectName", ToolJson.strProp("Project."));
+            props.add("nameFilter", ToolJson.strProp("Filter."));
+            props.add("type", ToolJson.strProp("Type."));
         }
         if ("edt_modify_extension".equals(tool)) {
             props.add("keepMappingToExtendedConfigurationObjectsByIDs", ToolJson.boolProp("Mapping."));

@@ -270,6 +270,7 @@ public final class FormClientLayout {
         public Integer width;
         public Integer minWidth;
         public Integer maxWidth;
+        public Boolean autoMaxWidth;
         public Integer height;
         public Boolean horizontalStretch;
         public Boolean verticalStretch;
@@ -1476,6 +1477,12 @@ public final class FormClientLayout {
             }
             if (item.width != null && item.width > 0) {
                 col.put("width", item.width);
+            }
+            if (item.maxWidth != null && item.maxWidth > 0) {
+                col.put("maxWidth", item.maxWidth);
+            }
+            if (item.autoMaxWidth != null) {
+                col.put("autoMaxWidth", item.autoMaxWidth);
             }
             if (item.autoWidthInTable != null && !item.autoWidthInTable.isBlank()
                     && !"Auto".equalsIgnoreCase(item.autoWidthInTable)) {

@@ -465,4 +465,29 @@ class FormClientLayoutTest {
         assertNotNull(hiddenPage);
         assertEquals(Boolean.FALSE, hiddenPage.get("visible"));
     }
+
+    @Test
+    void tableColumnsPreserveMaxWidthAndAutoMaxWidth() {
+        FormClientLayout.FormSpec spec = new FormClientLayout.FormSpec();
+        FormClientLayout.ItemSpec table = new FormClientLayout.ItemSpec();
+        table.kind = "Table";
+        table.name = "Results";
+        FormClientLayout.ItemSpec col = new FormClientLayout.ItemSpec();
+        col.kind = "FormField";
+        col.itemType = "InputField";
+        col.name = "ResultsRef";
+        col.title = "Item";
+        col.width = 140;
+        col.maxWidth = 30;
+        col.autoMaxWidth = Boolean.TRUE;
+        table.children.add(col);
+        spec.items.add(table);
+
+        FormClientLayout.BuildResult res = FormClientLayout.build(spec, true);
+        Map<String, Object> colNode = find(res.lay, "ResultsRef");
+        assertNotNull(colNode);
+        assertEquals(140, colNode.get("width"));
+        assertEquals(30, colNode.get("maxWidth"));
+        assertEquals(Boolean.TRUE, colNode.get("autoMaxWidth"));
+    }
 }

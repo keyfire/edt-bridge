@@ -702,3 +702,131 @@ def test_invalid_display_size_options_refused_before_copy(setup, bad_options):
     assert answer["ok"] is False
     assert answer["status"] == "invalid_input"
 
+
+def test_failed_scenario_prioritizes_error_and_similar_fields_before_webform(setup):
+    _, artifact, environ = setup
+    huge_web_form = {
+        "title": "Заказ покупателя 19 от 10.03.2024",
+        "size": "1613x860",
+        "items": [
+            "Контрагент | input | Покупатель: | ООО Ромашка | 153,56 315x32 | focus",
+            "Дата | input | от: | 10.03.2024 | 759,12 167x32 |",
+            "ДатаОтгрузкиБезОплаты | input | Отгрузка: | 31.03.2024 | 570,100 334x32 | offscreen",
+            *[f"Строка{i} | input | Поле {i}: | Значение {i} | 0,{i*30} 200x30 |" for i in range(60)],
+        ],
+    }
+    report = {
+        "ok": False,
+        "status": "scenario_error",
+        "stage": "form_interaction",
+        "clientType": "web",
+        "webForm": huge_web_form,
+        "reads": [{"step": 1, "action": "read_form", "actual": {"fields": [{"name": "A"}] * 50}}],
+        "interaction": {
+            "status": "scenario_error",
+            "stage": "input",
+            "step": 1,
+            "error": "Field 'ДатаОтгрузки' not found or hidden",
+        },
+        "timings": {"stages": {}},
+    }
+    answer = form_run.run_tool(
+        {
+            "path": str(artifact),
+            "form": "ExternalDataProcessor.Check.Form.Form",
+            "steps": [
+                {"action": "input", "field": "ДатаОтгрузки", "text": "01.01.2020"},
+                {"action": "read_form"},
+            ],
+        },
+        runner=lambda _args: report,
+        environ=environ,
+    )
+    keys = list(answer.keys())
+    assert keys[:4] == ["ok", "status", "stage", "error"]
+    assert answer["failedStep"] == {"step": 1, "action": "input", "field": "ДатаОтгрузки"}
+    assert "ДатаОтгрузкиБезОплаты" in answer["similarFields"]
+    assert "ДатаОтгрузкиБезОплаты" in answer["visibleFields"]
+    for diag_key in ("error", "failedStep", "similarFields", "visibleFields", "interaction"):
+        assert keys.index(diag_key) < keys.index("reads")
+        assert keys.index(diag_key) < keys.index("webForm")
+    # Even a short prefix slice shows the failure reason and similar field name.
+    serialized = json.dumps(answer, ensure_ascii=False)
+    assert serialized.index("ДатаОтгрузкиБезОплаты") < 600
+
+
+def test_unexpected_dialog_and_expect_warning_promote_dialog_text_first(setup):
+    _, artifact, environ = setup
+    dlg = {
+        "kind": "warning",
+        "formName": "MessageBox85",
+        "text": "Плановая дата отгрузки раньше даты заказа.",
+        "buttons": ["OK"],
+    }
+    report = {
+        "ok": False,
+        "status": "unexpected_dialog",
+        "stage": "form_interaction",
+        "webForm": {"title": "Заказ", "items": ["A | input | A | 1 | 0,0 10x10 |"] * 40},
+        "interaction": {
+            "status": "unexpected_dialog",
+            "stage": "click",
+            "step": 2,
+            "dialog": dlg,
+        },
+    }
+    answer = form_run.answer(report, steps=[
+        {"action": "input", "field": "ДатаОтгрузкиБезОплаты", "text": "01.01.2020"},
+        {"action": "click", "button_name": "ФормаЗаписать"},
+    ])
+    keys = list(answer.keys())
+    assert answer["actualDialog"] == dlg
+    assert answer["dialogText"] == dlg["text"]
+    assert answer["warningText"] == dlg["text"]
+    assert "Плановая дата отгрузки" in answer["error"]
+    assert answer["failedStep"]["step"] == 2
+    assert keys.index("warningText") < keys.index("webForm")
+
+    warn_fail = {
+        "ok": False,
+        "status": "assertion_failed",
+        "stage": "form_interaction",
+        "webForm": {"title": "Заказ", "items": ["A | input | A | 1 | 0,0 10x10 |"] * 40},
+        "assertions": [{
+            "step": 2,
+            "action": "expect_warning",
+            "expected": "Другой текст",
+            "actual": "Плановая дата отгрузки раньше даты заказа.",
+            "source": "dialog",
+            "ok": False,
+        }],
+        "reads": [{"step": 3, "action": "read_form", "actual": {"fields": []}}],
+    }
+    warn_answer = form_run.answer(warn_fail)
+    wkeys = list(warn_answer.keys())
+    assert warn_answer["warningText"] == "Плановая дата отгрузки раньше даты заказа."
+    assert warn_answer["dialogText"] == "Плановая дата отгрузки раньше даты заказа."
+    assert warn_answer["failedStep"] == {"step": 2, "action": "expect_warning"}
+    assert wkeys.index("warningText") < wkeys.index("reads") < wkeys.index("webForm")
+
+
+def test_details_true_and_non_verdict_failures_prioritize_error_keys():
+    report = {
+        "clientLog": "x" * 2000,
+        "webForm": {"title": "T", "items": ["A | input | A | 1 | 0,0 10x10 |"] * 20},
+        "reads": [{"step": 1, "action": "read_form", "actual": {"fields": []}}],
+        "timings": {"totalSeconds": 10},
+        "ok": False,
+        "status": "driver_failed",
+        "stage": "form_interaction",
+        "error": "Session exited unexpectedly",
+    }
+    for detailed in (False, True):
+        out = form_run.answer(report, details=detailed)
+        keys = list(out.keys())
+        assert keys[:4] == ["ok", "status", "stage", "error"]
+        assert keys.index("error") < keys.index("reads")
+        assert keys.index("error") < keys.index("webForm")
+        assert keys.index("error") < keys.index("clientLog")
+
+

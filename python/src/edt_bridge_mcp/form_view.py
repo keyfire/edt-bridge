@@ -143,6 +143,10 @@ SCREEN_ALIASES = {
     "4k": (3840, 2160),
 }
 MAX_RENDER_ROW_HEIGHT = 25
+MAX_RENDER_V85_COLUMN_CHARS = 40
+MAX_RENDER_TAXI_COLUMN_CHARS = 80
+MAX_RENDER_V85_OVERSIZED_TABLE_WIDTH = 1200
+MAX_RENDER_FIELD_CHARS = 80
 
 CSS = """
 * { box-sizing: border-box; }
@@ -1585,7 +1589,18 @@ class FormHtml:
                 classes.append("empty")
         # EDT uses 40 characters for automatic input widths in 8.5.
         default_width = 40 if self.v85 else 20
-        width = self.char_px(n.get("width") or default_width)
+        raw_width = n.get("width")
+        eff_width = raw_width or default_width
+        try:
+            if float(eff_width) > MAX_RENDER_FIELD_CHARS:
+                self.warnings.append(
+                    f"field {item_name(n)}: width={raw_width} chars capped to {MAX_RENDER_FIELD_CHARS} chars "
+                    "in render (1C width is in characters, not pixels)"
+                )
+                eff_width = MAX_RENDER_FIELD_CHARS
+        except (TypeError, ValueError):
+            pass
+        width = self.char_px(eff_width)
         style = ""
         if lines > 1:
             classes.append("multi")
@@ -2029,11 +2044,27 @@ class FormHtml:
             except (TypeError, ValueError, OverflowError):
                 return 0
 
+        capped_cols: list[str] = []
+
         def width(column: dict) -> int:
             title = str(column.get("title") or "")
-            declared = layout_width(column.get("width"))
+            raw_chars = column.get("width")
+            eff_chars = raw_chars
+            try:
+                if eff_chars is not None:
+                    num_chars = float(eff_chars)
+                    max_w = column.get("maxWidth")
+                    if isinstance(max_w, (int, float)) and max_w > 0 and num_chars > max_w:
+                        num_chars = float(max_w)
+                    if num_chars > MAX_RENDER_TAXI_COLUMN_CHARS:
+                        capped_cols.append(f"{item_name(column) or title}={raw_chars}")
+                        num_chars = float(MAX_RENDER_TAXI_COLUMN_CHARS)
+                    eff_chars = num_chars
+            except (TypeError, ValueError):
+                pass
+            declared = layout_width(eff_chars)
             if declared and column.get("spinButton"):
-                declared = max(declared, self.char_px(column["width"]))
+                declared = max(declared, self.char_px(eff_chars))
             if column.get("columnMode") == "Check":
                 # Include the header padding even when the cell itself is only a check box.
                 return max(34, declared, layout_width(len(title) + 2) if title else 0)
@@ -2051,7 +2082,18 @@ class FormHtml:
             if any(member.get("columnMode") != "Check" for member in members):
                 text = index
 
-        minimum = max(sum(widths), layout_width(n.get("width")))
+        if capped_cols:
+            self.warnings.append(
+                f"table {item_name(n)}: column width(s) ({', '.join(capped_cols)}) exceed "
+                f"{MAX_RENDER_TAXI_COLUMN_CHARS} chars and were capped in render "
+                "(1C width is in characters, not pixels)"
+            )
+        raw_table_w = n.get("width")
+        try:
+            eff_table_w = min(float(raw_table_w), float(MAX_RENDER_FIELD_CHARS)) if raw_table_w else 0
+        except (TypeError, ValueError):
+            eff_table_w = 0
+        minimum = max(sum(widths), layout_width(eff_table_w))
         # The unassigned column takes the remaining width without enlarging the check columns.
         flexible = stretch if stretch is not None else text
         style = f'min-width:{minimum}px'
@@ -2061,20 +2103,80 @@ class FormHtml:
                        for index, pixels in enumerate(widths))
         return style, f'<colgroup>{cols}</colgroup>' if cols else ""
 
-    def v85_table_widths(self, columns: list, together: dict, checks: bool) -> list[int]:
-        def width(column: dict) -> int:
+    def v85_table_widths(self, columns: list, together: dict, checks: bool,
+                         table_name: str | None = None) -> list[int]:
+        capped_cols: list[str] = []
+        col_widths: list[int] = [47] if checks else []
+        # Track oversized columns (width > MAX_RENDER_V85_COLUMN_CHARS) so that if several columns
+        # carry pixel-like character widths (e.g. 90/140/300/120/180), they are proportionally
+        # bounded instead of inflating the table to 6000+ px and tripping extreme_aspect.
+        oversized: list[tuple[int, float, int, int]] = []  # (idx, raw_weight, floor_px, ceil_px)
+
+        def member_width(column: dict) -> tuple[int, float, int, int]:
             title = str(column.get("title") or "")
             title_width = self.char_px(len(title)) - 24
             if column.get("columnMode") == "Check":
-                return max(int(self.metrics()["row-h"][:-2]), title_width)
+                w = max(int(self.metrics()["row-h"][:-2]), title_width)
+                return w, 0.0, w, w
             if (column.get("autoWidthInTable") == "ByDataAndTitle"
                     and column.get("defaultHeaderFooterWidth")):
                 # EDT gives the header cell's default width in character units, including its padding.
-                return max(round(10.9 * column["defaultHeaderFooterWidth"] + 19), title_width)
-            return max(self.char_px(column.get("width") or 0) - 14, title_width)
+                raw_hf = float(column["defaultHeaderFooterWidth"])
+                eff_hf = min(raw_hf, float(MAX_RENDER_V85_COLUMN_CHARS))
+                if raw_hf > MAX_RENDER_V85_COLUMN_CHARS:
+                    capped_cols.append(f"{item_name(column) or title}={column['defaultHeaderFooterWidth']}")
+                w = max(round(10.9 * eff_hf + 19), title_width)
+                return w, (raw_hf if raw_hf > MAX_RENDER_V85_COLUMN_CHARS else 0.0), max(title_width, 80), w
+            raw_val = column.get("width") or 0
+            try:
+                raw_chars = float(raw_val)
+            except (TypeError, ValueError):
+                raw_chars = 0.0
+            eff_chars = raw_chars
+            max_w = column.get("maxWidth")
+            if isinstance(max_w, (int, float)) and max_w > 0 and eff_chars > max_w:
+                eff_chars = float(max_w)
+            is_oversized = eff_chars > MAX_RENDER_V85_COLUMN_CHARS
+            if is_oversized:
+                capped_cols.append(f"{item_name(column) or title}={raw_val}")
+                eff_chars = float(MAX_RENDER_V85_COLUMN_CHARS)
+            w = max(self.char_px(eff_chars) - 14, title_width)
+            return w, (raw_chars if is_oversized else 0.0), max(title_width, 80), w
 
-        return ([47] if checks else []) + [sum(width(member) for member in [col, *together.get(id(col), [])])
-                                           for col in columns]
+        for col in columns:
+            members = [col, *together.get(id(col), [])]
+            total_w = 0
+            total_raw = 0.0
+            total_floor = 0
+            total_ceil = 0
+            for member in members:
+                w, raw_w, floor_w, ceil_w = member_width(member)
+                total_w += w
+                total_raw += raw_w
+                total_floor += floor_w
+                total_ceil += ceil_w
+            idx = len(col_widths)
+            col_widths.append(total_w)
+            if total_raw > 0.0:
+                oversized.append((idx, total_raw, total_floor, total_ceil))
+
+        if oversized:
+            self.warnings.append(
+                f"table {table_name or ''}: column width(s) ({', '.join(capped_cols)}) exceed "
+                f"{MAX_RENDER_V85_COLUMN_CHARS} chars and were capped in render "
+                "(1C width is in characters, not pixels)"
+            )
+            if sum(col_widths) > MAX_RENDER_V85_OVERSIZED_TABLE_WIDTH:
+                oversized_indices = {idx for idx, _, _, _ in oversized}
+                fixed_total = sum(w for i, w in enumerate(col_widths) if i not in oversized_indices)
+                budget = max(0, MAX_RENDER_V85_OVERSIZED_TABLE_WIDTH - fixed_total)
+                total_weight = sum(weight for _, weight, _, _ in oversized)
+                if total_weight > 0:
+                    for idx, weight, floor_px, ceil_px in oversized:
+                        scaled = round(budget * (weight / total_weight))
+                        col_widths[idx] = max(floor_px, min(ceil_px, scaled))
+
+        return col_widths
 
     def table(self, n: dict) -> str:
         checks = self.v85 and n.get("rowsSelectionMode") != "SingleRow"
@@ -2147,8 +2249,13 @@ class FormHtml:
                       f'style="height:calc({minimum - len(rows)} * var(--row-h))"></td></tr>')
         classes = "grid no-row-lines" if n.get("showHorLines") is False else "grid"
         if self.v85:
-            width = self.char_px(n.get("width") or 40)
-            widths = self.v85_table_widths(columns, together, checks)
+            raw_table_w = n.get("width") or 40
+            try:
+                eff_table_w = min(float(raw_table_w), float(MAX_RENDER_FIELD_CHARS))
+            except (TypeError, ValueError):
+                eff_table_w = 40
+            width = self.char_px(eff_table_w)
+            widths = self.v85_table_widths(columns, together, checks, table_name=item_name(n))
             colgroup, box_style = "", ""
             style = f"min-width:{width}px"
             if (len(widths) == 1 and not checks and columns[0].get("columnMode") != "Check"

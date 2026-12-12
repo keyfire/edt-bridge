@@ -13,7 +13,7 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
-## 2026-12-12 – 0.71.0, 0.71.1
+## 2026-12-12 – 0.71.0, 0.71.1, 0.71.2
 
 ### Added
 
@@ -67,6 +67,19 @@ to the code and the reasoning behind it.
   screenshot so left-edge fields are not clipped, unless a requested highlight sits off to the right.
 - Form-item write tools now place `ok`, `applied`, and `message` at the top of the JSON reply
   before `properties`, keeping dry-run results immediately visible.
+- `edt_project_errors` now supports `waitSeconds` (0..600, default 0) on plain read calls without
+  `refresh` or `baseline` to wait for background EDT model computations in a single call, places
+  `modelReady`, `total`, `bySeverity`, `hint`, and `waited` ahead of `diagnostics` and `modelStatus`,
+  and lists active EDT jobs in `hint` when the model is still busy with zero problems.
+- `edt_test_form` now puts failure diagnostics (`ok`, `status`, `stage`, `error`, `failedStep`,
+  `actualDialog`, `dialogText`, `warningText`, `similarFields`, and `visibleFields`) at the start of
+  every JSON reply before large `webForm`, `reads`, `logs`, and `screenshotData` payloads.
+- `edt_form_render` now caps oversized `v85` table column character widths (such as pixel-like values
+  90..300) and scales oversized tables within a 1200 px budget while propagating `maxWidth` and
+  `autoMaxWidth`, preventing 6000+ px `contentWidth` and `extreme_aspect` rejections.
+- `edt_metadata_objects` now accepts common parameter aliases (`project` -> `projectName`,
+  `nameContains` -> `nameFilter`, `kind`/`metadataType` -> `type`) in both the Java plugin and the
+  Python MCP wrapper, with semantic hints on unknown argument names.
 
 ## 2026-12-09 – 0.69.0, 0.69.1, 0.70.0, 0.70.1
 

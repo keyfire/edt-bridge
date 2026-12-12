@@ -51,7 +51,11 @@ final class FormItemToolOptions {
         JsonArray types = new JsonArray(); types.add("InputField"); types.add("LabelField"); types.add("RadioButtonField"); types.add("CheckBoxField"); types.add("HTMLDocumentField"); type.add("enum", types); props.add("fieldType", type);
         for (String key : List.of("width", "height")) {
             JsonObject size = new JsonObject(); size.addProperty("type", "integer"); size.addProperty("minimum", 0);
-            size.addProperty("description", "Design-time " + key + " of a field (including CheckBoxField/RadioButtonField itemWidth/itemHeight) or table. Optional; must exist on the target item.");
+            String units = "width".equals(key)
+                    ? " in average characters (typical 10-40, NOT pixels)"
+                    : " in lines/rows (NOT pixels)";
+            size.addProperty("description", "Design-time " + key + units
+                    + " of a field (including CheckBoxField/RadioButtonField itemWidth/itemHeight) or table. Optional; must exist on the target item.");
             props.add(key, size);
         }
         props.add("horizontalStretch", ToolJson.boolProp("Horizontal stretch of a field, group or table, where supported. Optional."));

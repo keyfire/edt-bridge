@@ -21,7 +21,7 @@
           },
           "waitSeconds": {
             "type": "integer",
-            "description": "Validation wait after refresh=true or a baseline operation, in seconds (1-600, default 120). A timeout still returns the current markers with complete=false and refreshed.settled=false."
+            "description": "Optional wait budget in seconds before reading markers. Without refresh or baseline: 0-600 (default 0); when > 0 and modelReady=false, waits for model and derived-data readiness in a single call instead of polling. With refresh=true or baseline: 1-600 (default 120), waiting for validation to settle. A timeout still returns the current markers with complete=false and diagnostics."
           },
           "baseline": {
             "type": "string",
@@ -643,6 +643,22 @@
           "limit": {
             "type": "integer",
             "description": "Max objects returned (default 500)"
+          },
+          "project": {
+            "type": "string",
+            "description": "Alias for projectName. Pass only one name."
+          },
+          "nameContains": {
+            "type": "string",
+            "description": "Alias for nameFilter. Pass only one name."
+          },
+          "kind": {
+            "type": "string",
+            "description": "Alias for type. Pass only one name."
+          },
+          "metadataType": {
+            "type": "string",
+            "description": "Alias for type. Pass only one name."
           }
         },
         "required": []
@@ -3133,12 +3149,12 @@
           "width": {
             "type": "integer",
             "minimum": 0,
-            "description": "Design-time width of a field (including CheckBoxField/RadioButtonField itemWidth/itemHeight) or table. Optional; must exist on the target item."
+            "description": "Design-time width in average characters (typical 10-40, NOT pixels) of a field (including CheckBoxField/RadioButtonField itemWidth/itemHeight) or table. Optional; must exist on the target item."
           },
           "height": {
             "type": "integer",
             "minimum": 0,
-            "description": "Design-time height of a field (including CheckBoxField/RadioButtonField itemWidth/itemHeight) or table. Optional; must exist on the target item."
+            "description": "Design-time height in lines/rows (NOT pixels) of a field (including CheckBoxField/RadioButtonField itemWidth/itemHeight) or table. Optional; must exist on the target item."
           },
           "horizontalStretch": {
             "type": "boolean",
@@ -3552,12 +3568,12 @@
           "width": {
             "type": "integer",
             "minimum": 0,
-            "description": "Design-time width of a field (including CheckBoxField/RadioButtonField itemWidth/itemHeight) or table. Optional; must exist on the target item."
+            "description": "Design-time width in average characters (typical 10-40, NOT pixels) of a field (including CheckBoxField/RadioButtonField itemWidth/itemHeight) or table. Optional; must exist on the target item."
           },
           "height": {
             "type": "integer",
             "minimum": 0,
-            "description": "Design-time height of a field (including CheckBoxField/RadioButtonField itemWidth/itemHeight) or table. Optional; must exist on the target item."
+            "description": "Design-time height in lines/rows (NOT pixels) of a field (including CheckBoxField/RadioButtonField itemWidth/itemHeight) or table. Optional; must exist on the target item."
           },
           "horizontalStretch": {
             "type": "boolean",
@@ -6145,5 +6161,5 @@
       ]
     }
   ],
-  "version": "0.71.1"
+  "version": "0.71.2"
 }

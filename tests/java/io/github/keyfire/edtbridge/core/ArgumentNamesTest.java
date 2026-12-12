@@ -113,5 +113,11 @@ class ArgumentNamesTest {
         assertTrue(refusal.contains("'project' (did you mean 'projectName'?)"), refusal);
         assertTrue(refusal.contains("'object' (did you mean 'fqn'?)"), refusal);
         assertTrue(refusal.contains("Arguments this tool takes: fqn, projectName"), refusal);
+
+        List<String> meta = List.of("projectName", "type", "nameFilter", "limit");
+        assertEquals("nameFilter", ArgumentNames.nearest("nameContains", meta));
+        assertEquals("nameFilter", ArgumentNames.nearest("filter", meta));
+        assertEquals("type", ArgumentNames.nearest("kind", meta));
+        assertEquals("type", ArgumentNames.nearest("metadataType", meta));
     }
 }

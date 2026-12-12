@@ -157,3 +157,53 @@ def test_huge_table_height_is_capped_with_warning_and_auto_width_bounded():
     assert f"calc({form_view.MAX_RENDER_ROW_HEIGHT} * var(--row-h))" in rendered.html
     assert any("capped to" in w for w in rendered.warnings)
     assert "max-width:min(1600px, calc(100vw - 36px));" in rendered.html
+
+
+def test_v85_oversized_pixel_like_column_widths_are_capped_and_proportionally_fitted():
+    import re
+    cols = [
+        column("Code", "Код", width=90, autoMaxWidth=True, stretchableMode="Hor"),
+        column("Ref", "Номенклатура", width=140, autoMaxWidth=True, stretchableMode="Hor"),
+        column("Name", "Наименование", width=300, autoMaxWidth=True, stretchableMode="Hor"),
+        column("Article", "Артикул", width=120, autoMaxWidth=True, stretchableMode="Hor"),
+        column("Problem", "Проблема", width=180, autoMaxWidth=True, stretchableMode="Hor"),
+    ]
+    grid = {"_c": "HippoLayTable", "name": "Results", "width": 0, "rowsSelectionMode": "MultiRow",
+            "height": 4, "stretchableMode": "Any", "children": cols}
+    table_group = {"_c": "HippoLayLogicGroup", "role": "TableGroupRole", "children": [grid]}
+    rich = {"_c": "HippoLayFormRichElement", "name": "Results#richGroup", "children": [table_group]}
+    view = {"lay": {"_c": "HippoLayForm", "children": [rich]}}
+    rendered = form_view.build(view, interface="v85", theme="light")
+
+    match = re.search(r'contain-intrinsic-inline-size:(\d+)px', rendered.html)
+    assert match is not None
+    total_px = int(match.group(1))
+    assert total_px <= form_view.MAX_RENDER_V85_OVERSIZED_TABLE_WIDTH + 50, total_px
+    assert any("not pixels" in w and "exceed" in w for w in rendered.warnings)
+
+    # Extract per-column base pixel widths after the 47px checkbox column and verify relative ordering.
+    col_widths = [int(m) for m in re.findall(r'<col style="width:(?:calc\()?(\d+)px', rendered.html)]
+    assert col_widths[0] == 47
+    code_w, ref_w, name_w, art_w, prob_w = col_widths[1:6]
+    assert name_w > prob_w > ref_w > art_w > code_w
+
+
+def test_v85_single_oversized_column_and_explicit_max_width():
+    import re
+    cols = [
+        column("Code", "Код", width=10, stretchableMode="Hor"),
+        column("Long", "Описание", width=300, stretchableMode="Hor"),
+        column("Bounded", "Ограничено", width=60, maxWidth=20, stretchableMode="Hor"),
+    ]
+    grid = {"_c": "HippoLayTable", "name": "Grid", "width": 40, "rowsSelectionMode": "SingleRow",
+            "height": 3, "stretchableMode": "Any", "children": cols}
+    table_group = {"_c": "HippoLayLogicGroup", "role": "TableGroupRole", "children": [grid]}
+    rich = {"_c": "HippoLayFormRichElement", "name": "Grid#richGroup", "children": [table_group]}
+    rendered = form_view.build({"lay": {"_c": "HippoLayForm", "children": [rich]}}, interface="v85")
+
+    match = re.search(r'contain-intrinsic-inline-size:(\d+)px', rendered.html)
+    assert match is not None
+    assert int(match.group(1)) < 900
+    assert any("Long=300" in w for w in rendered.warnings)
+    assert not any("Bounded=60" in w for w in rendered.warnings)
+

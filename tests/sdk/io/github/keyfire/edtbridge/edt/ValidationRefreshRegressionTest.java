@@ -87,6 +87,22 @@ class ValidationRefreshRegressionTest {
         assertEquals(0, report.staleCount);
     }
 
+    @Test
+    void waitSecondsRejectsNegativeAndRequiresPositiveWithRefresh() {
+        var tool = new ProjectErrorsTool();
+        var all = io.github.keyfire.edtbridge.core.ToolSets.parse(null);
+        var neg = new com.google.gson.JsonObject();
+        neg.addProperty("waitSeconds", -1);
+        var negRes = tool.call(neg, all);
+        assertTrue(negRes.get("isError").getAsBoolean());
+
+        var zeroRefresh = new com.google.gson.JsonObject();
+        zeroRefresh.addProperty("refresh", true);
+        zeroRefresh.addProperty("waitSeconds", 0);
+        var zeroRes = tool.call(zeroRefresh, all);
+        assertTrue(zeroRes.get("isError").getAsBoolean());
+    }
+
     private static ProjectGateway.ProblemReport report() {
         var report = new ProjectGateway.ProblemReport();
         report.modelReady = true;

@@ -410,3 +410,51 @@ def test_stdio_server_normalizes_create_object_type_and_enriches_unknown(monkeyp
     payload = json.loads(frames[-1]["result"]["content"][0]["text"])
     assert "did you mean 'ScheduledJob'" in payload["message"]
     assert "РегламентноеЗадание (ScheduledJob)" in payload["message"]
+
+
+def test_metadata_objects_normalizes_project_namecontains_and_kind_aliases(monkeypatch):
+    backend = server.Backend()
+    monkeypatch.setattr(backend, "ensure", lambda wait: (True, "up"))
+    forwarded: list[dict] = []
+    monkeypatch.setattr(
+        backend,
+        "forward",
+        lambda payload: forwarded.append(payload) or {
+            "jsonrpc": "2.0", "id": payload["id"],
+            "result": {"content": [{"type": "text", "text": "{}"}]},
+        },
+    )
+    srv, frames = _recorder(monkeypatch, backend)
+    srv.handle({
+        "jsonrpc": "2.0", "id": 12, "method": "tools/call",
+        "params": {
+            "name": "edt_metadata_objects",
+            "arguments": {"project": "Demo", "kind": "Report", "nameContains": "Заказ"},
+        },
+    })
+    assert forwarded[0]["params"]["arguments"] == {
+        "projectName": "Demo",
+        "type": "Report",
+        "nameFilter": "Заказ",
+    }
+
+    srv.handle({
+        "jsonrpc": "2.0", "id": 13, "method": "tools/call",
+        "params": {
+            "name": "edt_metadata_objects",
+            "arguments": {"projectName": "Demo", "metadataType": "Document"},
+        },
+    })
+    assert forwarded[1]["params"]["arguments"] == {"projectName": "Demo", "type": "Document"}
+
+    srv.handle({
+        "jsonrpc": "2.0", "id": 14, "method": "tools/call",
+        "params": {
+            "name": "edt_metadata_objects",
+            "arguments": {"project": "Demo", "projectName": "Demo"},
+        },
+    })
+    assert frames[-1]["result"]["isError"] is True
+    assert "pass only one of 'projectName' and 'project'" in frames[-1]["result"]["content"][0]["text"]
+    assert server.nearest_argument("nameContains", ["limit", "nameFilter", "projectName", "type"]) == "nameFilter"
+
