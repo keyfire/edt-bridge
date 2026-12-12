@@ -172,7 +172,7 @@ line and remap highlight coordinates before drawing; the report adds `collapsedB
 | `message_baseline_not_empty` | The message panel did not change and already held the expected text, so whether the click wrote it again is not established. |
 | `scenario_error`, `command_error` | An action, element lookup, or platform operation failed. |
 | `reopen_failed`, `not_run`, `interrupted` | Named scenarios only. The form could not be opened again before this scenario; the scenario was not reached; the session stopped while it ran. |
-| `unexpected_dialog` | A click raised a warning or a question window over the form that the step did not expect. `dialog` holds its `kind` (`warning`, `question`), `text` and visible `buttons`; the scenario stops there and a question is left unanswered, so the caller decides whether the window is an acceptable answer. |
+| `unexpected_dialog` | A click raised a warning or a question window over the form that the step did not expect. `dialog` holds its `kind` (`warning`, `question`), `text` and visible `buttons`; the scenario stops there and a question is left unanswered unless the `click` declares `expect_question`. |
 | `dependency_missing`, `license_unavailable`, `access_denied`, `setup_failed` | The environment or permissions do not allow the check to run. |
 | `extension_load_failed` | `ibcmd` could not load or apply a `.cfe` extension into the infobase copy; `error` quotes the `ibcmd` output. |
 | `extension_name_mismatch` | The `.cfe` file holds an extension with a different name than passed in `--extension` / `extensions`. |

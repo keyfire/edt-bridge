@@ -38,7 +38,10 @@ DESCRIPTOR = {
         "test client, on Linux with Xvfb. Either press one command (button) and get the messages and "
         "any error, or play a scenario (steps: input, click, assert_messages, assert_field, "
         "assert_cell, assert_table, assert_table_size, read_form, read_table; the last action must "
-        "be followed by an assertion or a read). read_form returns every visible field, form table "
+        "be followed by an assertion or a read). A click step may also include expect_error_dialog, "
+        "expect_warning, or expect_question ({text or contains, answer: Yes/No/OK/Cancel/custom caption "
+        "or close}; verifies the question text before answering and stops without clicking on mismatch). "
+        "read_form returns every visible field, form table "
         "and spreadsheet of the form in reads; assert_table and read_table take a form table too. "
         "assert_messages counts the messages with its text that the preceding click added, so a "
         "repeated click is checked with count 1 again. A field selector that matches no field or "
@@ -91,7 +94,10 @@ DESCRIPTOR = {
         "платформы, на Linux с Xvfb. Либо нажать одну команду (button) и получить сообщения и ошибку, "
         "либо проиграть сценарий (steps: input, click, assert_messages, assert_field, assert_cell, "
         "assert_table, assert_table_size, read_form, read_table; после последнего действия нужна "
-        "проверка или чтение). read_form возвращает в reads все видимые поля, таблицы формы и "
+        "проверка или чтение). Шаг click принимает необязательные expect_error_dialog, expect_warning "
+        "или expect_question ({text или contains, answer: Да/Нет/ОК/Отмена/произвольный заголовок "
+        "кнопки или close для закрытия окна}; текст вопроса сверяется до выбора ответа, при "
+        "несовпадении сценарий останавливается без нажатия). read_form возвращает в reads все видимые поля, таблицы формы и "
         "табличные документы формы; assert_table и read_table принимают и таблицу формы. "
         "assert_messages считает сообщения со своим текстом, которые добавило предыдущее нажатие, "
         "поэтому повторное нажатие снова проверяется с count 1. Селектор поля, не нашедший ровно "
@@ -291,6 +297,7 @@ DESCRIPTOR = {
 VERDICTS = frozenset({"scenario_completed", "command_completed"}) | native_reports.FAILURES
 #: What the answer keeps of a run that reached its verdict: what the caller judges the solution by.
 _ANSWER_KEYS = ("ok", "status", "error", "stage", "step", "assertions", "reads", "messages", "dialog",
+                "questionDialog", "expectedQuestion", "questionButtons",
                 "observedFields", "matchedButtons", "observedButtons", "matchedFields", "observedForms",
                 "observedTitles", "defaultForm", "scenarios", "summary", "piiFilter", "clientType",
                 "display", "interfaceRequested", "loadedExtensions",

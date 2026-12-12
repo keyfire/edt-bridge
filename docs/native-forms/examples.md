@@ -120,4 +120,22 @@ The manager checks for a new message with that text. If the click opens a warnin
 the manager checks its text and closes it with `OK` before continuing. The assertion reports
 `source: "message_panel"` or `source: "dialog"`. A missing or mismatched warning fails the step
 with `assertion_failed`. An unrelated dialog returns `unexpected_dialog` and stays open.
-Use either `expect_error_dialog` or `expect_warning` on a click.
+
+To answer or close a native question dialog (`ShowQueryBox`), add `expect_question` to the
+`click` step with `answer` and either `text` (exact match) or `contains` (substring match):
+
+```json
+{"action": "click", "button": "Clear list",
+ "expect_question": {"text": "Delete all rows?", "answer": "Yes"}}
+```
+
+The driver verifies the question text before pressing any button. If no question appears or the
+observed text does not match, the step fails with `assertion_failed` without pressing an answer,
+keeps the dialog open, and reports the actual text and visible buttons in `questionDialog`,
+`questionButtons`, and `error`. When the text matches, `answer` accepts standard RU/EN button
+labels (`Yes`/`Да`, `No`/`Нет`, `OK`/`ОК`, `Cancel`/`Отмена`, `Abort`/`Прервать`,
+`Retry`/`Повторить`, `Ignore`/`Пропустить`), an exact custom button caption, or `close`
+(`Закрыть`) to close the dialog window. After the dialog closes, the next step continues on the
+underlying form. The assertion reports `expected`, `match` (`exact` or `contains`), `actual`,
+`answer`, and `buttons` (filtered by `EDT_BRIDGE_PII` when enabled).
+Use at most one of `expect_error_dialog`, `expect_warning`, and `expect_question` on a click.

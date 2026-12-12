@@ -1,5 +1,6 @@
 import contextlib
 import json
+import re
 import sys
 import threading
 import time
@@ -1553,4 +1554,94 @@ def test_web_and_xvfb_sessions_forward_custom_and_preset_display_sizes(monkeypat
     assert seen_viewports == [(390, 844)]
     assert web_report["display"] == {"width": 390, "height": 844}
     assert pii.mask(web_report, pii.Filter("redact"))["display"] == {"width": 390, "height": 844}
+
+
+def test_native_form_manager_bsl_question_dialog_structure_and_order():
+    bsl = (Path(native_form.__file__).parent / "native_form_manager.bsl").read_text(encoding="utf-8")
+    for symbol in (
+        "AnswerExpectedQuestion", "QuestionTextMatches", "QuestionMismatchError",
+        "QuestionAnswerKey", "IsQuestionCloseAnswer", "FindQuestionButtons", "TryWebQuestionDialog",
+    ):
+        assert symbol in bsl
+    # Negative control: text match must happen BEFORE clicking any button or closing the window.
+    fn_start = bsl.index("Function AnswerExpectedQuestion(")
+    fn_end = bsl.index("EndFunction", fn_start)
+    body = bsl[fn_start:fn_end]
+    assert body.index("QuestionTextMatches(") < body.index("ActiveWindow.Close()")
+    assert body.index("QuestionTextMatches(") < body.index("ChosenButton.Click()")
+    # BSL rules: no em/en dashes, no guillemets, balanced Function/Procedure blocks.
+    assert "\u2013" not in bsl and "\u2014" not in bsl
+    assert "\u00ab" not in bsl and "\u00bb" not in bsl
+    assert len(re.findall(r"(?m)^\s*Function\s+", bsl)) == len(re.findall(r"(?m)^\s*EndFunction\b", bsl))
+    assert len(re.findall(r"(?m)^\s*Procedure\s+", bsl)) == len(re.findall(r"(?m)^\s*EndProcedure\b", bsl))
+
+
+def test_question_dialog_mismatch_and_web_action_service(monkeypatch, tmp_path):
+    from edt_bridge_mcp import form_run, native_web
+
+    args = _fixture_args(tmp_path)
+    args.output_dir.mkdir()
+    monkeypatch.setattr(native_form, "_display", lambda *a: {})
+    monkeypatch.setattr(native_form, "_owns_listener", lambda *a: True)
+    monkeypatch.setattr(native_form, "_capture", lambda *a: {"screenshot": "screenshot.png"})
+
+    steps = [
+        {"action": "click", "button": "Очистить", "expect_question": {"text": "Удалить все?", "answer": "Да"}},
+        {"action": "assert_field", "field": "RowCount", "equals": "1"},
+    ]
+    requests = []
+
+    def spawn_mismatch(_stack, argv, _env, _log):
+        if "/TestManager" in argv:
+            request = json.loads(Path(next(arg[2:] for arg in argv if arg.startswith("/C"))).read_text(encoding="utf-8"))
+            requests.append(request)
+            Path(request["result"]).write_text(json.dumps({
+                "status": "assertion_failed", "stage": "expected_question", "step": 1,
+                "error": "Question dialog text did not match expectation; stopped before answering.",
+                "questionDialog": "Другой вопрос?", "questionButtons": ["Да", "Нет"],
+                "expectedQuestion": steps[0]["expect_question"],
+                "dialog": {"kind": "question", "formName": "MessageBox", "text": "Другой вопрос?", "buttons": ["Да", "Нет"]},
+            }, ensure_ascii=False), encoding="utf-8")
+        return SimpleNamespace(poll=lambda: None)
+
+    monkeypatch.setattr(native_form, "_spawn", spawn_mismatch)
+    report = native_form._run_session(
+        args, args.test_infobase, args.epf, args.output_dir,
+        tmp_path / "session-mismatch", tmp_path / "manager", {},
+        ["1cv8", "ENTERPRISE"], "Xvfb", time.monotonic() + 30, steps,
+    )
+    assert requests[0]["steps"] == steps
+    assert report["ok"] is False
+    assert report["status"] == "assertion_failed"
+    assert report["questionDialog"] == "Другой вопрос?"
+    assert report["questionButtons"] == ["Да", "Нет"]
+    assert report["dialog"]["text"] == "Другой вопрос?"
+    assert "stopped before answering" in report["error"]
+    short = form_run.answer(report)
+    assert short["questionDialog"] == "Другой вопрос?"
+    assert short["questionButtons"] == ["Да", "Нет"]
+    assert short["expectedQuestion"] == steps[0]["expect_question"]
+
+    # Web action dir servicing calls native_web.answer_question_dialog and writes .done JSON.
+    action_dir = tmp_path / "web-actions"
+    action_dir.mkdir()
+    (action_dir / "question-1.ready").write_text(
+        json.dumps({"expectQuestion": {"text": "Удалить все?", "answer": "Да"}}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    called = []
+    monkeypatch.setattr(
+        native_web, "answer_question_dialog",
+        lambda page, expectation, deadline: (
+            called.append(expectation),
+            {"ok": True, "status": "question_answered", "questionDialog": "Удалить все?",
+             "questionButtons": ["Да", "Нет"], "questionAnswer": "Да", "questionAction": "button",
+             "dialogClosed": True},
+        )[1],
+    )
+    native_form._service_web_question_actions(action_dir, object(), time.monotonic() + 10)
+    assert called == [{"text": "Удалить все?", "answer": "Да"}]
+    done = json.loads((action_dir / "question-1.done").read_text(encoding="utf-8"))
+    assert done["ok"] is True and done["questionAnswer"] == "Да"
+
 

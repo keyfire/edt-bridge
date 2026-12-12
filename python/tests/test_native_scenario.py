@@ -608,3 +608,186 @@ def test_scenarios_the_driver_reports_as_not_run_keep_their_reason():
 def test_scenario_results_the_driver_cannot_have_written_are_refused(parts):
     with pytest.raises(native_scenario.DriverResultError):
         native_scenario.scenario_results([{"name": "Only", "steps": [_READ_FORM]}], parts)
+
+
+# -- EDT-TEST-23: question dialog (ShowQueryBox) ---------------------------------------------------
+
+def test_click_schema_offers_expect_question():
+    clicks = [schema for schema in native_scenario.step_schemas() if schema["properties"]["action"]["const"] == "click"]
+    assert clicks
+    for schema in clicks:
+        q_schema = schema["properties"]["expect_question"]
+        assert q_schema["type"] == "object"
+        assert q_schema["required"] == ["answer"]
+        assert {"text", "contains", "answer"} == set(q_schema["properties"])
+        assert q_schema["additionalProperties"] is False
+
+
+@pytest.mark.parametrize("raw, expected_kind, expected_canonical", [
+    ("Yes", "button", "yes"),
+    ("Да", "button", "yes"),
+    ("да", "button", "yes"),
+    ("No", "button", "no"),
+    ("Нет", "button", "no"),
+    ("OK", "button", "ok"),
+    ("ОК", "button", "ok"),
+    ("Cancel", "button", "cancel"),
+    ("Отмена", "button", "cancel"),
+    ("Abort", "button", "abort"),
+    ("Прервать", "button", "abort"),
+    ("Retry", "button", "retry"),
+    ("Повторить", "button", "retry"),
+    ("Ignore", "button", "ignore"),
+    ("Пропустить", "button", "ignore"),
+    ("close", "close", "close"),
+    ("Close", "close", "close"),
+    ("Закрыть", "close", "close"),
+    ("Продолжить без проверки", "button", "Продолжить без проверки"),
+])
+def test_question_answer_normalization_supports_ru_en_custom_and_close(raw, expected_kind, expected_canonical):
+    info = native_scenario.normalize_question_answer(raw)
+    assert info["kind"] == expected_kind
+    assert info["canonical"] == expected_canonical
+
+
+@pytest.mark.parametrize("caption, requested, expected", [
+    ("Да", "Yes", True),
+    ("Yes", "Да", True),
+    ("Нет", "No", True),
+    ("ОК", "OK", True),
+    ("OK", "ОК", True),
+    ("Отмена", "Cancel", True),
+    ("Продолжить без проверки", "Продолжить без проверки", True),
+    ("Да", "Нет", False),
+    ("Отмена", "Yes", False),
+])
+def test_question_button_matching_handles_localization_pairs(caption, requested, expected):
+    assert native_scenario.match_question_button(caption, requested) is expected
+
+
+@pytest.mark.parametrize("expect_question, observed_extra, expected_assertion", [
+    (
+        {"text": "Удалить все строки?", "answer": "Да"},
+        {"questionDialog": "Удалить все строки?", "questionButtons": ["Да", "Нет"],
+         "questionAnswer": "Да", "questionAction": "button", "dialogClosed": True},
+        {"step": 1, "action": "expect_question", "expected": "Удалить все строки?", "match": "exact",
+         "actual": "Удалить все строки?", "answer": "Да", "buttons": ["Да", "Нет"], "ok": True},
+    ),
+    (
+        {"contains": "все строки", "answer": "No"},
+        {"questionDialog": "Удалить все строки?", "questionButtons": ["Да", "Нет"],
+         "questionAnswer": "Нет", "questionAction": "button", "dialogClosed": True},
+        {"step": 1, "action": "expect_question", "expected": "все строки", "match": "contains",
+         "actual": "Удалить все строки?", "answer": "Нет", "buttons": ["Да", "Нет"], "ok": True},
+    ),
+    (
+        {"text": "Удалить все строки?", "answer": "close"},
+        {"questionDialog": "Удалить все строки?", "questionButtons": ["Да", "Нет"],
+         "questionAnswer": "close", "questionAction": "close", "dialogClosed": True},
+        {"step": 1, "action": "expect_question", "expected": "Удалить все строки?", "match": "exact",
+         "actual": "Удалить все строки?", "answer": "close", "buttons": ["Да", "Нет"],
+         "closedBy": "window", "ok": True},
+    ),
+    (
+        {"text": "Выберите режим", "answer": "Оставить 1 строку"},
+        {"questionDialog": "Выберите режим", "questionButtons": ["Оставить 1 строку", "Отмена"],
+         "questionAnswer": "Оставить 1 строку", "questionAction": "button", "dialogClosed": True},
+        {"step": 1, "action": "expect_question", "expected": "Выберите режим", "match": "exact",
+         "actual": "Выберите режим", "answer": "Оставить 1 строку",
+         "buttons": ["Оставить 1 строку", "Отмена"], "ok": True},
+    ),
+])
+def test_expected_question_evaluates_exact_contains_custom_and_close(expect_question, observed_extra, expected_assertion):
+    steps = [
+        {"action": "click", "button": "Очистить", "expect_question": expect_question},
+        {"action": "assert_field", "field": "RowCount", "equals": "3"},
+    ]
+    native_scenario.validate(_scenario(*steps))
+    observations = [
+        {"action": "click", "completed": True, **observed_extra},
+        {"action": "assert_field", "actual": "3"},
+    ]
+    result = native_scenario.evaluate(steps, observations)
+    assert result["ok"] is True
+    assert result["status"] == "scenario_completed"
+    assert result["assertions"][0] == expected_assertion
+
+
+def test_expected_question_rejects_mismatched_text_or_broken_driver_observations():
+    step = {"action": "click", "button": "Clear", "expect_question": {"text": "Delete all?", "answer": "Yes"}}
+    follow = {"action": "assert_field", "field": "Count", "equals": "1"}
+    # Mismatched text fails the assertion.
+    mismatch = native_scenario.evaluate(
+        [step, follow],
+        [{"action": "click", "completed": True, "questionDialog": "Other question?", "questionButtons": ["Yes", "No"],
+          "questionAnswer": "Yes", "questionAction": "button", "dialogClosed": True},
+         {"action": "assert_field", "actual": "1"}],
+    )
+    assert mismatch["ok"] is False and mismatch["status"] == "assertion_failed"
+    assert mismatch["assertions"][0]["ok"] is False
+
+    # Driver claiming a wrong answer button or unclosed dialog is refused as DriverResultError.
+    for broken in (
+        {"action": "click", "completed": True, "questionDialog": "Delete all?",
+         "questionAnswer": "No", "questionAction": "button", "dialogClosed": True},
+        {"action": "click", "completed": True, "questionDialog": "Delete all?",
+         "questionAnswer": "Yes", "questionAction": "button", "dialogClosed": False},
+        {"action": "click", "completed": True, "questionAnswer": "Yes", "dialogClosed": True},
+        {"action": "click", "completed": True, "questionDialog": "Delete all?", "dialogClosed": True},
+    ):
+        with pytest.raises(native_scenario.DriverResultError, match="question dialog"):
+            native_scenario.evaluate([step, follow], [broken, {"action": "assert_field", "actual": "1"}])
+
+
+@pytest.mark.parametrize("step, pattern", [
+    ({"action": "click", "button": "Clear", "expect_question": "Delete?"}, "expect_question must be"),
+    ({"action": "click", "button": "Clear", "expect_question": {"answer": "Yes"}}, "missing text or contains"),
+    ({"action": "click", "button": "Clear", "expect_question": {"text": "Delete?"}}, "missing answer"),
+    ({"action": "click", "button": "Clear", "expect_question": {"text": "A", "contains": "A", "answer": "Yes"}},
+     "both text and contains"),
+    ({"action": "click", "button": "Clear", "expect_question": {"text": "A", "answer": "Yes", "extra": 1}},
+     "unexpected extra"),
+    ({"action": "click", "button": "Clear", "expect_question": {"text": " ", "answer": "Yes"}},
+     "expect_question.text must be"),
+    ({"action": "click", "button": "Clear", "expect_question": {"contains": "", "answer": "Yes"}},
+     "expect_question.contains must be"),
+    ({"action": "click", "button": "Clear", "expect_question": {"text": "A", "answer": " "}},
+     "expect_question.answer must be"),
+    ({"action": "click", "button": "Clear", "expect_warning": "W",
+      "expect_question": {"text": "A", "answer": "Yes"}}, "expect_warning or expect_question, not both"),
+    ({"action": "click", "button": "Clear", "expect_error_dialog": "E",
+      "expect_question": {"text": "A", "answer": "Yes"}}, "expect_error_dialog or expect_question, not both"),
+    ({"action": "input", "field": "F", "text": "1",
+      "expect_question": {"text": "A", "answer": "Yes"}}, "unexpected expect_question"),
+])
+def test_invalid_expect_question_steps_are_rejected(step, pattern):
+    with pytest.raises(native_scenario.ScenarioError, match=pattern):
+        native_scenario.validate(_scenario(step, {"action": "read_form"}))
+
+
+def test_expect_question_cannot_replace_trailing_assertion_or_read():
+    with pytest.raises(native_scenario.ScenarioError, match="must confirm the result"):
+        native_scenario.validate(_scenario(
+            {"action": "click", "button": "Clear", "expect_question": {"text": "Delete?", "answer": "Yes"}}
+        ))
+
+
+def test_named_scenario_failure_preserves_question_diagnostics():
+    scenarios = [{"name": "Negative control", "steps": [
+        {"action": "click", "button": "Clear", "expect_question": {"text": "Expected?", "answer": "Yes"}},
+        {"action": "read_form"},
+    ]}]
+    parts = [{
+        "name": "Negative control", "status": "assertion_failed", "stage": "expected_question", "step": 1,
+        "finished": True, "error": "Question dialog text did not match.",
+        "questionDialog": "Actual question?", "questionButtons": ["Да", "Нет"],
+        "expectedQuestion": {"text": "Expected?", "answer": "Yes"},
+        "dialog": {"kind": "question", "formName": "MessageBox", "text": "Actual question?", "buttons": ["Да", "Нет"]},
+    }]
+    results = native_scenario.scenario_results(scenarios, parts)
+    assert results[0]["status"] == "assertion_failed"
+    assert results[0]["questionDialog"] == "Actual question?"
+    assert results[0]["questionButtons"] == ["Да", "Нет"]
+    assert results[0]["expectedQuestion"] == {"text": "Expected?", "answer": "Yes"}
+    assert results[0]["dialog"]["text"] == "Actual question?"
+
