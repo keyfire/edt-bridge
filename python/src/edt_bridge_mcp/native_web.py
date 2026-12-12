@@ -1214,14 +1214,316 @@ _FORM_CROP_BOX = r"""
 
 _HIGHLIGHT_OVERLAY_ID = "edt-bridge-highlights-overlay"
 _REMOVE_HIGHLIGHTS = f'() => {{ const el = document.getElementById("{_HIGHLIGHT_OVERLAY_ID}"); if (el) el.remove(); }}'
+
+_WEB_RESOLVE_HELPERS_JS = r"""
+    const normText = text => clean(text).toLowerCase();
+    const captionOf = node => {
+        if (!node) return "";
+        const dc = node.querySelector && node.querySelector("[data-content]");
+        if (dc && dc.dataset && dc.dataset.content) return dc.dataset.content;
+        if (node.dataset && node.dataset.content) return node.dataset.content;
+        const inner = (node.innerText || "").trim();
+        if (inner) return inner;
+        return node.getAttribute("title") || node.getAttribute("aria-label") || "";
+    };
+    const specLabel = sel => {
+        if (typeof sel === "string") return sel;
+        if (sel.item && sel.row !== undefined) return `${sel.item}[row=${sel.row}]`;
+        if (sel.item && sel.text) return `${sel.item}[text=${sel.text}]`;
+        if (sel.item) return sel.item;
+        if (sel.row !== undefined) return `row:${sel.row}`;
+        if (sel.text) return `text:${sel.text}`;
+        return "target";
+    };
+    const resolveTargetWeb = (sel, target, items, pages, hiddenPageDivs, clipX, clipY, clipW, clipH) => {
+        const s = typeof sel === "string" ? {item: sel} : sel;
+        const inClip = node => {
+            const r = node.getBoundingClientRect();
+            return r.width > 0 && r.height > 0
+                && r.right > clipX && r.left < clipX + clipW
+                && r.bottom > clipY && r.top < clipY + clipH;
+        };
+        const resolveByName = name => {
+            if (pages.has(name)) {
+                const header = pages.get(name);
+                const content = document.getElementById(target.prefix + name + "_div");
+                if (shown(header)) return {box: header, onOtherPage: false};
+                if (shown(content)) return {box: content, onOtherPage: false};
+                return {box: null, onOtherPage: Boolean(content)};
+            }
+            const parts = items.get(name);
+            if (parts) {
+                const main = parts[""] || parts["#text"] || parts["#image"];
+                const input = parts["_i0"];
+                let box = [main, parts["_div"], parts["#text_div"], parts["#image_div"], input].find(shown);
+                if (main && main.classList.contains("grid")) {
+                    const grid = document.getElementById("grid_" + target.prefix + name);
+                    if (shown(grid)) box = grid;
+                }
+                if (box && box.getBoundingClientRect().width && box.getBoundingClientRect().height) {
+                    return {box, onOtherPage: false};
+                }
+                const probe = parts["_div"] || main || parts["#text_div"] || parts["#image_div"] || input;
+                const onOtherPage = Boolean(probe && hiddenPageDivs.some(div => div.contains(probe)));
+                return {box: null, onOtherPage};
+            }
+            const msgMatch = /^(?:\$?message):(\d+)$/.exec(name);
+            if (msgMatch) {
+                const panel = document.getElementById((target.floating ? target.floating.id.slice(0, -3) : "") + "messageCell");
+                if (shown(panel)) {
+                    const lines = [...panel.querySelectorAll(".gridBody .gridLine")].filter(shown);
+                    const line = lines[Number(msgMatch[1])];
+                    if (line) return {box: line, onOtherPage: false};
+                }
+            }
+            return {box: null, onOtherPage: false};
+        };
+
+        // 1. Table row selector (optional table item + row index or row text).
+        if (s.row !== undefined && s.row !== null) {
+            const grids = [];
+            if (s.item) {
+                const explicitGrid = document.getElementById("grid_" + target.prefix + s.item);
+                if (shown(explicitGrid)) {
+                    grids.push(explicitGrid);
+                } else {
+                    const named = resolveByName(s.item);
+                    if (!named.box) return named;
+                    grids.push(named.box);
+                }
+            } else {
+                const foundGrids = [];
+                for (const [name, parts] of items) {
+                    const main = parts[""];
+                    if (main && main.classList.contains("grid")) {
+                        const g = document.getElementById("grid_" + target.prefix + name) || main;
+                        if (shown(g)) foundGrids.push(g);
+                    }
+                }
+                if (!foundGrids.length) {
+                    for (const g of target.area.querySelectorAll(".grid, table")) {
+                        if (shown(g)) foundGrids.push(g);
+                    }
+                }
+                // Prefer the table that currently has a selected or focused row.
+                foundGrids.sort((a, b) => {
+                    const sa = a.querySelector(".gridBody .gridLine.select, tbody tr.select, tbody tr.cur") ? 1 : 0;
+                    const sb = b.querySelector(".gridBody .gridLine.select, tbody tr.select, tbody tr.cur") ? 1 : 0;
+                    return sb - sa;
+                });
+                grids.push(...foundGrids);
+            }
+            const getRows = grid => {
+                let rows = [...grid.querySelectorAll(".gridBody .gridLine")].filter(shown);
+                if (!rows.length) rows = [...grid.querySelectorAll("tbody tr, [role='row']")].filter(shown);
+                return rows;
+            };
+            if (typeof s.row === "number") {
+                for (const grid of grids) {
+                    const rows = getRows(grid);
+                    if (s.row >= 0 && s.row < rows.length) {
+                        return {box: rows[s.row], onOtherPage: false};
+                    }
+                }
+                return {box: null, onOtherPage: false};
+            }
+            const needle = normText(s.row);
+            for (const exact of [true, false]) {
+                for (const grid of grids) {
+                    const rows = getRows(grid);
+                    for (const rowEl of rows) {
+                        const cells = [...rowEl.querySelectorAll(".gridBox, td, th, [role='gridcell']")].filter(shown);
+                        const rowNorm = normText(rowEl.innerText);
+                        if (exact) {
+                            if (rowNorm === needle || cells.some(c => normText(c.innerText) === needle)) {
+                                return {box: rowEl, onOtherPage: false};
+                            }
+                        } else if (rowNorm.includes(needle)) {
+                            return {box: rowEl, onOtherPage: false};
+                        }
+                    }
+                }
+            }
+            return {box: null, onOtherPage: false};
+        }
+
+        // 2. Visible text selector (tabs, buttons, section switches, radio/tumbler items).
+        if (s.text) {
+            const needle = normText(s.text);
+            let scope = target.area;
+            if (s.item) {
+                const scoped = resolveByName(s.item);
+                if (!scoped.box) return scoped;
+                scope = scoped.box;
+            }
+            const searchLists = [];
+            // Tier 1: page tabs inside scope.
+            const tabNodes = [];
+            for (const header of pages.values()) {
+                if (shown(header) && scope.contains(header) && inClip(header)) tabNodes.push(header);
+            }
+            for (const tab of scope.querySelectorAll("[role='tab'], .tab, .stab")) {
+                if (shown(tab) && inClip(tab) && !tabNodes.includes(tab)) tabNodes.push(tab);
+            }
+            searchLists.push(tabNodes);
+            // Tier 2: interactive controls inside scope.
+            const controlNodes = [
+                ...scope.querySelectorAll(
+                    "a.press, .press, button, [role='button'], .tumblerItem, .radioItem, "
+                    + ".checkbox, .switch, .staticTextHyper, [role='menuitem'], [role='option']"
+                ),
+            ].filter(el => shown(el) && inClip(el));
+            searchLists.push(controlNodes);
+            // Tier 3: client shell section switches and open-bar tabs (when not scoped to a single item).
+            if (!s.item) {
+                const shellRoots = [
+                    ...document.querySelectorAll("#themesCell, #sidebar, #sidebarCell, #openbar, #openbarCell, #openedCell, #toolbar"),
+                ].filter(shown);
+                const shellNodes = [];
+                for (const root of shellRoots) {
+                    for (const el of root.querySelectorAll(
+                        "a, button, [role='tab'], [role='button'], [role='menuitem'], "
+                        + ".themeItem, .funcItem, .navItem, .press, li, div, span"
+                    )) {
+                        if (!shown(el) || !inClip(el)) continue;
+                        // Skip large container wrappers; prefer leaf or near-leaf clickable items.
+                        const r = el.getBoundingClientRect();
+                        if (r.height > 80 || r.width > 420) continue;
+                        if (el.children.length > 0 && [...el.children].some(ch => shown(ch) && normText(captionOf(ch)) === normText(captionOf(el)))) {
+                            continue;
+                        }
+                        shellNodes.push(el);
+                    }
+                }
+                searchLists.push(shellNodes);
+            }
+            for (const exact of [true, false]) {
+                for (const list of searchLists) {
+                    for (const el of list) {
+                        const txt = normText(captionOf(el));
+                        if (!txt) continue;
+                        if (exact ? (txt === needle) : txt.includes(needle)) {
+                            return {box: el, onOtherPage: false};
+                        }
+                    }
+                }
+            }
+            return {box: null, onOtherPage: false};
+        }
+
+        return resolveByName(s.item);
+    };
+
+    const collectWebObstacles = (target, items, pages, clipX, clipY, clipW, clipH) => {
+        const obs = [];
+        const pushNode = node => {
+            if (!shown(node)) return;
+            const r = node.getBoundingClientRect();
+            const l = Math.max(clipX, r.left), t = Math.max(clipY, r.top);
+            const rr = Math.min(clipX + clipW, r.right), bb = Math.min(clipY + clipH, r.bottom);
+            const w = Math.round(rr - l), h = Math.round(bb - t);
+            if (w > 2 && h > 2) obs.push({x: Math.round(l - clipX), y: Math.round(t - clipY), width: w, height: h});
+        };
+        for (const header of pages.values()) pushNode(header);
+        for (const parts of items.values()) {
+            const main = parts[""] || parts["#text"] || parts["#image"];
+            const input = parts["_i0"];
+            const box = [main, parts["_div"], parts["#text_div"], parts["#image_div"], input].find(shown);
+            if (box) pushNode(box);
+            if (parts["#title_text"]) pushNode(parts["#title_text"]);
+        }
+        for (const el of target.area.querySelectorAll(".gridHead, .gridBody .gridLine, [id$=headerTopLine_title]")) {
+            pushNode(el);
+        }
+        return obs;
+    };
+
+    const measureWebSpecs = (specs, target, items, pages, hiddenPageDivs, clipX, clipY, clipW, clipH) => {
+        const entries = [], missing = [], otherPage = [];
+        const toBounds = (rect, pad) => {
+            const left = Math.max(clipX, rect.left - pad);
+            const top = Math.max(clipY, rect.top - pad);
+            const right = Math.min(clipX + clipW, rect.right + pad);
+            const bottom = Math.min(clipY + clipH, rect.bottom + pad);
+            if (right <= left || bottom <= top) return null;
+            return {
+                x: Math.round(left - clipX),
+                y: Math.round(top - clipY),
+                width: Math.max(1, Math.round(right - left)),
+                height: Math.max(1, Math.round(bottom - top)),
+            };
+        };
+        for (const spec of specs) {
+            const pad = spec.padding ?? 4;
+            if (Array.isArray(spec.items)) {
+                let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+                const foundLabels = [], missingLabels = [];
+                for (const member of spec.items) {
+                    const label = specLabel(member);
+                    const res = resolveTargetWeb(member, target, items, pages, hiddenPageDivs, clipX, clipY, clipW, clipH);
+                    if (!res.box) {
+                        missingLabels.push(label);
+                        missing.push(label);
+                        if (res.onOtherPage) otherPage.push(label);
+                        continue;
+                    }
+                    const r = res.box.getBoundingClientRect();
+                    foundLabels.push(label);
+                    left = Math.min(left, r.left);
+                    top = Math.min(top, r.top);
+                    right = Math.max(right, r.right);
+                    bottom = Math.max(bottom, r.bottom);
+                }
+                if (!foundLabels.length) continue;
+                const bounds = toBounds({left, top, right, bottom}, pad);
+                if (!bounds) {
+                    for (const lbl of foundLabels) missing.push(lbl);
+                    continue;
+                }
+                const report = {items: foundLabels, bounds};
+                if (missingLabels.length) report.missingItems = missingLabels;
+                entries.push({bounds, spec, report});
+                continue;
+            }
+            const label = specLabel(spec);
+            const resolved = resolveTargetWeb(spec, target, items, pages, hiddenPageDivs, clipX, clipY, clipW, clipH);
+            if (!resolved.box) {
+                missing.push(label);
+                if (resolved.onOtherPage) otherPage.push(label);
+                continue;
+            }
+            const bounds = toBounds(resolved.box.getBoundingClientRect(), pad);
+            if (!bounds) {
+                missing.push(label);
+                continue;
+            }
+            const report = {bounds};
+            if (spec.item && spec.row === undefined && !spec.text) {
+                report.item = spec.item;
+            } else {
+                report.item = label;
+                if (spec.text) report.text = spec.text;
+                if (spec.row !== undefined) report.row = spec.row;
+            }
+            entries.push({bounds, spec, report});
+        }
+        return {entries, missing, otherPage};
+    };
+"""
+
 _HIGHLIGHT_WEB = r"""
-({specs, title: wanted, clip = null}) => {
-""" + _TARGET_HELPERS_JS + form_highlights.OVERLAY_HELPER_JS + r"""
+({specs, title: wanted, clip = null, autoNumber = false}) => {
+""" + _TARGET_HELPERS_JS + form_highlights.OVERLAY_HELPER_JS + _WEB_RESOLVE_HELPERS_JS + r"""
     const old = document.getElementById("edt-bridge-highlights-overlay");
     if (old) old.remove();
     const found = findTarget(wanted);
     if (!found) {
-        return {matched: [], missing: specs.map(s => s.item), otherPage: []};
+        const missing = [];
+        for (const s of specs) {
+            if (Array.isArray(s.items)) missing.push(...s.items.map(specLabel));
+            else missing.push(specLabel(s));
+        }
+        return {matched: [], missing, otherPage: []};
     }
     const {target} = found;
     const {items, pages} = collectElements(target);
@@ -1230,41 +1532,6 @@ _HIGHLIGHT_WEB = r"""
         const content = document.getElementById(target.prefix + pageName + "_div");
         if (content && !shown(content)) hiddenPageDivs.push(content);
     }
-    const resolveNode = name => {
-        if (pages.has(name)) {
-            const header = pages.get(name);
-            const content = document.getElementById(target.prefix + name + "_div");
-            if (shown(header)) return {box: header, onOtherPage: false};
-            if (shown(content)) return {box: content, onOtherPage: false};
-            return {box: null, onOtherPage: Boolean(content)};
-        }
-        const parts = items.get(name);
-        if (parts) {
-            const main = parts[""] || parts["#text"] || parts["#image"];
-            const input = parts["_i0"];
-            let box = [main, parts["_div"], parts["#text_div"], parts["#image_div"], input].find(shown);
-            if (main && main.classList.contains("grid")) {
-                const grid = document.getElementById("grid_" + target.prefix + name);
-                if (shown(grid)) box = grid;
-            }
-            if (box && box.getBoundingClientRect().width && box.getBoundingClientRect().height) {
-                return {box, onOtherPage: false};
-            }
-            const probe = parts["_div"] || main || parts["#text_div"] || parts["#image_div"] || input;
-            const onOtherPage = Boolean(probe && hiddenPageDivs.some(div => div.contains(probe)));
-            return {box: null, onOtherPage};
-        }
-        const msgMatch = /^(?:\$?message):(\d+)$/.exec(name);
-        if (msgMatch) {
-            const panel = document.getElementById((target.floating ? target.floating.id.slice(0, -3) : "") + "messageCell");
-            if (shown(panel)) {
-                const lines = [...panel.querySelectorAll(".gridBody .gridLine")].filter(shown);
-                const line = lines[Number(msgMatch[1])];
-                if (line) return {box: line, onOtherPage: false};
-            }
-        }
-        return {box: null, onOtherPage: false};
-    };
     const clipX = clip ? clip.x : 0;
     const clipY = clip ? clip.y : 0;
     const clipW = clip ? clip.width : innerWidth;
@@ -1276,34 +1543,44 @@ _HIGHLIGHT_WEB = r"""
         + "overflow:hidden;pointer-events:none;z-index:2147483647;"
     );
     document.body.appendChild(container);
-    const matched = [], missing = [], otherPage = [];
-    for (const spec of specs) {
-        const resolved = resolveNode(spec.item);
-        if (!resolved.box) {
-            missing.push(spec.item);
-            if (resolved.onOtherPage) otherPage.push(spec.item);
-            continue;
-        }
-        const rect = resolved.box.getBoundingClientRect();
-        const pad = spec.padding ?? 4;
-        const left = Math.max(clipX, rect.left - pad);
-        const top = Math.max(clipY, rect.top - pad);
-        const right = Math.min(clipX + clipW, rect.right + pad);
-        const bottom = Math.min(clipY + clipH, rect.bottom + pad);
-        if (right <= left || bottom <= top) {
-            missing.push(spec.item);
-            continue;
-        }
-        const bounds = {
-            x: Math.round(left - clipX),
-            y: Math.round(top - clipY),
-            width: Math.max(1, Math.round(right - left)),
-            height: Math.max(1, Math.round(bottom - top)),
-        };
-        appendHighlightBox(container, bounds, spec);
-        matched.push({item: spec.item, bounds});
-    }
+    const {entries, missing, otherPage} = measureWebSpecs(
+        specs, target, items, pages, hiddenPageDivs, clipX, clipY, clipW, clipH
+    );
+    const obstacles = collectWebObstacles(target, items, pages, clipX, clipY, clipW, clipH);
+    const matched = layoutAndRenderHighlights(container, clipW, clipH, entries, obstacles, Boolean(autoNumber));
     return {matched, missing, otherPage};
+}
+"""
+
+_MEASURE_HIGHLIGHTS_WEB = r"""
+({specs, title: wanted, clip = null}) => {
+""" + _TARGET_HELPERS_JS + _WEB_RESOLVE_HELPERS_JS + r"""
+    const found = findTarget(wanted);
+    const clipX = clip ? clip.x : 0;
+    const clipY = clip ? clip.y : 0;
+    const clipW = clip ? clip.width : innerWidth;
+    const clipH = clip ? clip.height : innerHeight;
+    if (!found) {
+        const missing = [];
+        for (const s of specs) {
+            if (Array.isArray(s.items)) missing.push(...s.items.map(specLabel));
+            else missing.push(specLabel(s));
+        }
+        return {matched: [], missing, otherPage: [], obstacles: [], canvasWidth: clipW, canvasHeight: clipH};
+    }
+    const {target} = found;
+    const {items, pages} = collectElements(target);
+    const hiddenPageDivs = [];
+    for (const pageName of pages.keys()) {
+        const content = document.getElementById(target.prefix + pageName + "_div");
+        if (content && !shown(content)) hiddenPageDivs.push(content);
+    }
+    const {entries, missing, otherPage} = measureWebSpecs(
+        specs, target, items, pages, hiddenPageDivs, clipX, clipY, clipW, clipH
+    );
+    const obstacles = collectWebObstacles(target, items, pages, clipX, clipY, clipW, clipH);
+    const matched = entries.map(e => Object.assign({}, e.report, {spec: e.spec}));
+    return {matched, missing, otherPage, obstacles, canvasWidth: clipW, canvasHeight: clipH};
 }
 """
 
@@ -1323,16 +1600,20 @@ def _normalize_clip(raw):
     return {"x": x, "y": y, "width": width, "height": height}
 
 
-def capture(page, output, flt, deadline, *, highlights=None, title="", crop_to_form=False):
+def capture(page, output, flt, deadline, *, highlights=None, title="", crop_to_form=False,
+            auto_number=False, collapse_empty=None):
     """Save the Chromium capture: with the field masks applied when the personal data filter is on.
 
     When ``crop_to_form`` is true, clips the capture to the active form container in the DOM while
     preserving ``EDT_BRIDGE_PII`` masking and recalculating ``highlights`` frames and reported
-    bounds relative to the cropped frame.
+    bounds relative to the cropped frame. When ``collapse_empty`` is enabled, collapses tall
+    homogeneous empty vertical bands with a double wavy break line and recalculates highlight
+    and obstacle coordinates before drawing frames and callouts.
     """
     from playwright.sync_api import Error
 
     highlight_raw = None
+    collapsed_bands = None
     clip = None
     warnings = []
     try:
@@ -1349,19 +1630,70 @@ def capture(page, output, flt, deadline, *, highlights=None, title="", crop_to_f
             if not rows:
                 raise WebError("screenshot_failed", "No visible DOM content was available for filtering.")
             options["style"] = _build_mask_style(mask_indexes(rows, flt))
-        if highlights is not None:
-            payload = {"specs": highlights, "title": title or ""}
-            if clip is not None:
-                payload["clip"] = clip
-            highlight_raw = page.evaluate(_HIGHLIGHT_WEB, payload)
-        try:
-            png = page.screenshot(**options)
-        finally:
+
+        if collapse_empty is not None:
+            measured = None
             if highlights is not None:
-                try:
-                    page.evaluate(_REMOVE_HIGHLIGHTS)
-                except Error:
-                    pass
+                payload = {"specs": highlights, "title": title or ""}
+                if clip is not None:
+                    payload["clip"] = clip
+                measured = page.evaluate(_MEASURE_HIGHLIGHTS_WEB, payload)
+            raw_png = page.screenshot(**options)
+            collapsed = form_highlights.collapse_empty_png(
+                raw_png,
+                collapse_empty,
+                scale_factor=1.0,
+                boxes=(measured.get("matched") if isinstance(measured, dict) else []),
+                obstacles=(measured.get("obstacles") if isinstance(measured, dict) else []),
+            )
+            collapsed_bands = collapsed["collapsedBands"]
+            png = collapsed["pngBytes"]
+            if highlights is not None and isinstance(measured, dict):
+                planned = form_highlights.layout_callouts(
+                    collapsed["cssWidth"],
+                    collapsed["cssHeight"],
+                    collapsed["boxes"],
+                    obstacles=collapsed["obstacles"],
+                    break_strips=collapsed["breakStrips"],
+                    auto_number=auto_number,
+                )
+                if planned:
+                    def _new_overlay_page(w, h):
+                        browser_obj = getattr(page.context, "browser", None)
+                        if browser_obj is not None:
+                            return browser_obj.new_page(viewport={"width": max(1, w), "height": max(1, h)})
+                        overlay_page = page.context.new_page()
+                        overlay_page.set_viewport_size({"width": max(1, w), "height": max(1, h)})
+                        return overlay_page
+
+                    png = form_highlights.composite_overlay_png(
+                        _new_overlay_page,
+                        png,
+                        collapsed["cssWidth"],
+                        collapsed["cssHeight"],
+                        planned,
+                    )
+                highlight_raw = {
+                    "matched": form_highlights.build_matched_report(planned),
+                    "missing": measured.get("missing") or [],
+                    "otherPage": measured.get("otherPage") or [],
+                }
+        else:
+            if highlights is not None:
+                payload = {"specs": highlights, "title": title or ""}
+                if clip is not None:
+                    payload["clip"] = clip
+                if auto_number:
+                    payload["autoNumber"] = True
+                highlight_raw = page.evaluate(_HIGHLIGHT_WEB, payload)
+            try:
+                png = page.screenshot(**options)
+            finally:
+                if highlights is not None:
+                    try:
+                        page.evaluate(_REMOVE_HIGHLIGHTS)
+                    except Error:
+                        pass
     except Error as error:
         raise WebError("screenshot_failed", "Chromium could not capture the masked DOM.") from error
     destination = output / "screenshot.png"
@@ -1371,6 +1703,8 @@ def capture(page, output, flt, deadline, *, highlights=None, title="", crop_to_f
         result["screenshotCropped"] = clip is not None
         if clip is not None:
             result["screenshotCrop"] = clip
+    if collapsed_bands is not None:
+        result["collapsedBands"] = collapsed_bands
     if highlights is not None:
         summary, highlight_warnings = form_highlights.summarize(highlight_raw)
         result["highlights"] = summary

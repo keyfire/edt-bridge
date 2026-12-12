@@ -61,8 +61,12 @@ DESCRIPTOR = {
         "leaves the image out. cropToForm=true crops the screenshot to the active form area "
         "without client panels (and without empty Xvfb margins in the desktop client), keeping EDT_BRIDGE_PII "
         "masking and recalculating highlights bounds relative to the cropped image (default false). "
-        "highlights draws non-shifting rectangular frames around named "
-        "items on the web client screenshot and returns matched bounds and missing items. In that mode use "
+        "highlights draws non-shifting rectangular frames and optional numbered callouts around named "
+        "items, item groups (items), visible text of tabs/buttons/section switches (text) or table rows "
+        "(row) on the web client screenshot (use autoNumber=true for sequential 1..N badges) and returns "
+        "matched bounds, numbers and missing items. collapseEmpty=true (or a threshold object) collapses "
+        "tall empty vertical areas into a double wavy break line and recalculates highlight coordinates "
+        "before drawing. In that mode use "
         "path and button, steps or scenarios for an external file, or navigationLink (e1cib/data/, "
         "e1cib/list/, e1cib/app/, e1cib/command/, e1cib/navigationpoint/) with form (FQN) and steps or "
         "scenarios for configuration objects and forms. With webClient=true and scenarios, all named "
@@ -110,9 +114,12 @@ DESCRIPTOR = {
         "убирает изображение. Параметр cropToForm=true обрезает снимок до области "
         "активной формы без панелей клиента (и без пустых полей Xvfb в тонком клиенте), сохраняя маскирование "
         "EDT_BRIDGE_PII и пересчитывая координаты highlights относительно обрезанного кадра (по умолчанию false). "
-        "Параметр highlights в режиме веб-клиента рисует "
-        "прямоугольные рамки вокруг указанных элементов формы на снимке и возвращает координаты и список "
-        "ненайденных элементов. Для внешнего файла укажите path, form (FQN) и button, steps или "
+        "Параметр highlights в режиме веб-клиента рисует прямоугольные рамки вокруг указанных элементов, "
+        "групп элементов (items), вкладок, кнопок или переключателей по видимому тексту (text) и строк "
+        "таблиц (row), поддерживает нумерованные выноски (number или autoNumber=true) и раскладку плашек "
+        "с обходом наложений (labelPosition), возвращая координаты, номера и список ненайденных целей. "
+        "Параметр collapseEmpty схлопывает высокие пустые вертикальные области двойной волнистой линией "
+        "разрыва и пересчитывает координаты выносок до отрисовки. Для внешнего файла укажите path, form (FQN) и button, steps или "
         "scenarios. Для объектов и форм конфигурации укажите webClient=true, navigationLink (e1cib/data/, "
         "e1cib/list/, e1cib/app/, e1cib/command/, e1cib/navigationpoint/), form (FQN) и steps или scenarios. "
         "При webClient=true и scenarios все именованные сценарии выполняются за один старт Apache и "
@@ -184,9 +191,14 @@ DESCRIPTOR = {
                                           "recalculates highlights coordinates relative to the cropped frame"},
             "highlights": form_highlights.schema(
                 "With webClient=true and screenshot enabled: highlight form elements on the screenshot with "
-                "non-shifting rectangular frames. Each entry is an item name (\"ItemName\") or an object "
-                "{\"item\": name, \"color\"?: \"#E53935\", \"label\"?: text, \"padding\"?: 4}."
+                "non-shifting rectangular frames and optional numbered callouts. Each entry is an item name "
+                "(\"ItemName\") or an object {\"item\"?: name, \"items\"?: [...], \"text\"?: caption, "
+                "\"row\"?: index|text, \"color\"?: \"#E53935\", \"label\"?: text, \"number\"?: 1, "
+                "\"labelPosition\"?: \"auto\", \"padding\"?: 4}.",
+                allow_web_selectors=True,
             ),
+            "autoNumber": form_highlights.auto_number_schema(),
+            "collapseEmpty": form_highlights.collapse_empty_schema(),
             "navigationLink": {"type": "string",
                                "description": "Internal e1cib/ navigation link in the test infobase: "
                                               "e1cib/data/<Kind>.<Name>?ref=<uuid> (all-zero ref opens a new "
@@ -283,7 +295,7 @@ _ANSWER_KEYS = ("ok", "status", "error", "stage", "step", "assertions", "reads",
                 "observedTitles", "defaultForm", "scenarios", "summary", "piiFilter", "clientType",
                 "display", "interfaceRequested", "loadedExtensions",
                 "webForm", "webFormError", "answeredWindows", "screenshotMasked", "screenshotWithheld",
-                "screenshotCropped", "screenshotCrop",
+                "screenshotCropped", "screenshotCrop", "collapsedBands",
                 "screenshotData", "highlights", "warnings")
 
 
@@ -431,7 +443,9 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
     if crop_to_form and web_client and arguments.get("screenshot") is False:
         return _refusal("invalid_input", "cropToForm requires screenshot (do not pass screenshot=false)")
     try:
-        highlight_specs = form_highlights.normalize(arguments.get("highlights"))
+        highlight_specs = form_highlights.normalize(arguments.get("highlights"), allow_web_selectors=True)
+        auto_number = form_highlights.normalize_auto_number(arguments.get("autoNumber"))
+        collapse_empty = form_highlights.normalize_collapse_empty(arguments.get("collapseEmpty"))
     except form_highlights.HighlightError as error:
         return _refusal("invalid_input", str(error))
     if highlight_specs is not None:
@@ -439,6 +453,13 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
             return _refusal("invalid_input", "highlights requires webClient=true")
         if arguments.get("screenshot") is False:
             return _refusal("invalid_input", "highlights requires screenshot (do not pass screenshot=false)")
+    if auto_number:
+        if not web_client:
+            return _refusal("invalid_input", "autoNumber requires webClient=true")
+        if arguments.get("screenshot") is False:
+            return _refusal("invalid_input", "autoNumber requires screenshot (do not pass screenshot=false)")
+    if collapse_empty is not None and web_client and arguments.get("screenshot") is False:
+        return _refusal("invalid_input", "collapseEmpty requires screenshot (do not pass screenshot=false)")
     with tempfile.TemporaryDirectory(prefix="edt-bridge-form-run-") as temporary:
         root = Path(temporary)
         copy = root / "infobase"
@@ -470,7 +491,9 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
             output_dir=root / "output", timeout=timeout, _on_stage=on_stage,
             web_screenshot=arguments.get("screenshot") is not False,
             web_highlights=highlight_specs,
-            crop_to_form=crop_to_form)
+            web_auto_number=auto_number,
+            crop_to_form=crop_to_form,
+            collapse_empty=collapse_empty)
         report = runner(args)
         pii_active = bool(report.get("piiFilter")) or (
             str(environ.get(pii.ENV_MODE) or "").strip().lower() not in ("", "off")

@@ -397,8 +397,9 @@ usage: edt-bridge-mcp test-form [-h] --platform-bin PLATFORM_BIN --test-infobase
                                 --scenario SCENARIO) [--expect-message EXPECT_MESSAGE]
                                 [--user USER] [--extension NAME=PATH] [--web-client]
                                 [--interface {taxi,v85}] [--screen SCREEN] [--width
-                                WIDTH] [--height HEIGHT] [--crop-to-form] --output-dir
-                                OUTPUT_DIR [--timeout TIMEOUT] [--version]
+                                WIDTH] [--height HEIGHT] [--crop-to-form]
+                                [--collapse-empty] --output-dir OUTPUT_DIR [--timeout
+                                TIMEOUT] [--version]
 ```
 
 **Options**
@@ -425,6 +426,7 @@ usage: edt-bridge-mcp test-form [-h] --platform-bin PLATFORM_BIN --test-infobase
 | `--width WIDTH` | web client viewport or Xvfb display width in pixels, 240 to 7680 (default 1280; overrides `--screen` width) |
 | `--height HEIGHT` | web client viewport or Xvfb display height in pixels, 240 to 4320 (default 900; overrides `--screen` height) |
 | `--crop-to-form` | crop the screenshot to the active form area without client panels and empty Xvfb margins |
+| `--collapse-empty` | collapse tall empty vertical areas of the screenshot into a double wavy break line |
 | `--output-dir OUTPUT_DIR` | new directory for the JSON report and PNG screenshot; missing parent directories are created |
 | `--timeout TIMEOUT` | check time limit in seconds, default 120 |
 | `--version` | show the version and exit |

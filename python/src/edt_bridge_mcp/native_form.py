@@ -22,8 +22,8 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from . import (event_log, form_view, i18n, native_cache, native_extensions, native_report,
-               native_reports, native_scenario, native_web, pii)
+from . import (event_log, form_view, highlights as form_highlights, i18n, native_cache,
+               native_extensions, native_report, native_reports, native_scenario, native_web, pii)
 from ._file_copy import fast_copyfile
 
 
@@ -163,6 +163,7 @@ def add_arguments(parser):
     parser.add_argument("--width", type=int, help=i18n.t("test-form.width"))
     parser.add_argument("--height", type=int, help=i18n.t("test-form.height"))
     parser.add_argument("--crop-to-form", action="store_true", help=i18n.t("test-form.crop-to-form"))
+    parser.add_argument("--collapse-empty", action="store_true", help=i18n.t("test-form.collapse-empty"))
     parser.add_argument("--output-dir", required=True, type=Path, help=i18n.t("test-form.output-dir"))
     parser.add_argument("--timeout", type=int, default=120, help=i18n.t("test-form.timeout"))
 
@@ -671,7 +672,7 @@ def _wait_for_client(client, port, deadline):
         time.sleep(min(0.2, _seconds_left(deadline)))
 
 
-def _capture(stack, env, root, output, crop_to_form=False):
+def _capture(stack, env, root, output, crop_to_form=False, collapse_empty=None):
     image = root / "screenshot.png"
     script = Path(__file__).with_name("_x11_capture.py")
     log = root / "screenshot.log"
@@ -704,6 +705,11 @@ def _capture(stack, env, root, output, crop_to_form=False):
             result["screenshotCrop"] = meta["crop"]
         elif not cropped:
             result["warnings"] = ["cropToForm: active form area not detected; saved full screenshot"]
+    collapse_cfg = form_highlights.normalize_collapse_empty(collapse_empty)
+    if collapse_cfg is not None:
+        collapsed = form_highlights.collapse_empty_png(destination.read_bytes(), collapse_cfg, scale_factor=1.0)
+        destination.write_bytes(collapsed["pngBytes"])
+        result["collapsedBands"] = collapsed["collapsedBands"]
     return result
 
 
@@ -792,12 +798,18 @@ def _capture_web_state(page, args, output, target_title, web_observations, layou
         try:
             crop_to_form = bool(getattr(args, "crop_to_form", False))
             web_highlights = getattr(args, "web_highlights", None)
-            if web_highlights is not None or crop_to_form:
+            web_auto_number = bool(getattr(args, "web_auto_number", False))
+            collapse_cfg = form_highlights.normalize_collapse_empty(getattr(args, "collapse_empty", None))
+            if web_highlights is not None or crop_to_form or web_auto_number or collapse_cfg is not None:
                 capture_kwargs = {"title": target_title}
                 if web_highlights is not None:
                     capture_kwargs["highlights"] = web_highlights
                 if crop_to_form:
                     capture_kwargs["crop_to_form"] = True
+                if web_auto_number:
+                    capture_kwargs["auto_number"] = True
+                if collapse_cfg is not None:
+                    capture_kwargs["collapse_empty"] = collapse_cfg
                 capture = native_web.capture(page, output, args._web_filter, deadline, **capture_kwargs)
             else:
                 capture = native_web.capture(page, output, args._web_filter, deadline)
@@ -863,7 +875,7 @@ def _merge_scenario_web_states(report, per_scenario_web):
         if not state:
             continue
         for key in ("webForm", "webFormError", "screenshot", "screenshotMasked", "screenshotWithheld",
-                    "screenshotError", "screenshotCropped", "screenshotCrop", "highlights"):
+                    "screenshotError", "screenshotCropped", "screenshotCrop", "collapsedBands", "highlights"):
             if key in state:
                 entry[key] = state[key]
         if state.get("warnings"):
@@ -880,7 +892,7 @@ def _merge_scenario_web_states(report, per_scenario_web):
             report.setdefault("warnings", []).extend(last_web_form["warnings"])
     if last_shot_state is not None:
         for key in ("screenshot", "screenshotMasked", "screenshotWithheld", "screenshotError",
-                    "screenshotCropped", "screenshotCrop", "highlights"):
+                    "screenshotCropped", "screenshotCrop", "collapsedBands", "highlights"):
             if key in last_shot_state:
                 report[key] = last_shot_state[key]
 
@@ -1113,8 +1125,13 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
                 timeline.enter("screenshot")
                 try:
                     crop_to_form = bool(getattr(args, "crop_to_form", False))
-                    capture = (_capture(stack, client_env, root, output, True) if crop_to_form
-                               else _capture(stack, client_env, root, output))
+                    collapse_empty = getattr(args, "collapse_empty", None)
+                    if collapse_empty:
+                        capture = _capture(stack, client_env, root, output, crop_to_form, collapse_empty)
+                    elif crop_to_form:
+                        capture = _capture(stack, client_env, root, output, True)
+                    else:
+                        capture = _capture(stack, client_env, root, output)
                     capture_warnings = capture.pop("warnings", None)
                     if capture_warnings:
                         report.setdefault("warnings", []).extend(capture_warnings)
