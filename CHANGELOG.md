@@ -13,6 +13,49 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
+## 2026-12-12 – 0.71.0
+
+### Added
+
+- `edt-bridge-mcp validate --project-path` now creates a temporary workspace automatically when
+  `--workspace` is omitted and removes it after the check finishes.
+- New CLI commands `edt-bridge-mcp check` and `edt-bridge-mcp run-update` run `ibcmd config check`
+  and platform update commands with log collection. `edt-bridge-mcp call` now accepts
+  `--project-path` and `--ephemeral` to start headless EDT for one call and shut it down afterward.
+- `edt_test_form` and `edt-bridge-mcp test-form` can now run scenarios against an already published
+  external web stand via `webUrl` and explicit opt-in `allowExternalStand=true`. Credentials use
+  `user` and `passwordEnv` without copying a local infobase or starting Apache.
+- `edt_form_render` and `edt_test_form` now support numbered callouts (`autoNumber`), automatic
+  label overlap avoidance, group frames, and vertical empty-band collapse (`collapseEmpty`) marked
+  with a double wavy break line. `edt_form_render` also accepts `items` and `cropToForm`, while
+  `edt_test_form` highlights accept `text` and `row` selectors.
+- `edt_test_form` click steps now accept `expect_question` to inspect a modal question dialog in
+  both the thin client and the web client before answering or closing it. If the dialog text does
+  not match, the scenario stops before clicking any button and reports the actual text and buttons.
+- New tools `edt_add_html_template_language` and `edt_remove_html_template_language` add or remove
+  a language page in an HTML template while keeping the EDT model and template files in sync.
+- `edt_role_rights` and `edt_modify_role_rights` now handle role-level flags (`setForNewObjects`,
+  `setForAttributesByDefault`, `independentRightsOfChildObjects`), data access restrictions
+  (`restrictions`, `clearRestrictions`), restriction templates (`restrictionTemplates`), and child
+  metadata objects.
+- `edt_modify_form_attribute` now edits `DynamicList` settings (`mainTable`, `customQuery`,
+  `queryText`, `autoSaveUserSettings`, `useAlways`, `listSettings`), and `edt_read_dcs` and
+  `edt_replace_dcs` work with `ListSettings.dcss`. `edt_add_form_item` and `edt_modify_form_item`
+  now support `passwordMode`, `choiceParameters`, `choiceParameterLinks`, `editMode`,
+  `showInHeader`, `showInFooter`, `autoFill`, `autoCommandBarAutoFill`, `showRoot`, and
+  `toolTipRu`.
+- `edt_adopt_object` and `edt_modify_object` now support `extendModule=true` with optional
+  `moduleType` across metadata objects that carry BSL modules, including `HTTPService`,
+  `WebService`, catalogs, documents, and registers, creating missing extension module files
+  automatically. `edt_modify_extension` and `edt_extension_properties` expose extension
+  `Configuration` compatibility and run-mode settings, and form tools validate and clear
+  `StdPicture` values.
+- `edt_create_object` and `edt_modify_object` now support `EventSubscription`, `FunctionalOption`,
+  `CommonForm`, `XDTOPackage`, and `ScheduledJob` settings, `Configuration.version`, and content
+  lists for `FunctionalOption` and `ExchangePlan`. `edt_add_attribute`, `edt_modify_attribute`, and
+  `edt_modify_object` now also support `fullTextSearch`, `fillChecking`, `denyIncompleteValues`,
+  `choiceParameters`, and `choiceParameterLinks`.
+
 ## 2026-12-09 – 0.69.0, 0.69.1, 0.70.0, 0.70.1
 
 ### Added
