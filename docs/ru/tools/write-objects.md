@@ -16,11 +16,11 @@ sidebar:
 | Инструмент записи | Что делает |
 |-------------------|------------|
 | `edt_create_object` · `edt_delete_object` | Создает объект верхнего уровня – справочник, документ, перечисление, регистр сведений, роль и прочие – через фабрику EDT и инициализатор типа и регистрирует его в Configuration. Роль создается вместе с `Rights.rights`. В расширении объект создается собственным, и к его имени добавляется префикс расширения. Удаление выполняется штатным рефакторингом EDT и требует `force`. Предпросмотр показывает индексированные ссылки и возможные обращения в BSL, текстах запросов и привязках форм. Такие обращения могут остаться после удаления; ответ не обещает полный каскад. |
-| `edt_add_attribute` · `edt_modify_attribute` · `edt_remove_attribute` | Добавляет или меняет реквизит, ресурс или измерение регистра (`kind`, по умолчанию `attribute`). При добавлении проверяет имя по всем трем спискам полей. Меняет тип, русский синоним и комментарий. `edt_remove_attribute` удаляет реквизиты; ресурсы и измерения удаляются через `edt_delete_object` с FQN члена. Параметр `use=ForFolder\|ForItem\|ForFolderAndItem` задает применение реквизита иерархического объекта; `multiLine` разрешает многострочный ввод. Неприменимые и неверные параметры отклоняются до записи. Изменение сохраняет UUID реквизита; `properties` содержит фактические значения. |
+| `edt_add_attribute` · `edt_modify_attribute` · `edt_remove_attribute` | Добавляет или меняет реквизит, ресурс или измерение регистра (`kind`, по умолчанию `attribute`). При добавлении проверяет имя по всем трем спискам полей. Меняет тип, русский синоним, комментарий и свойства поля (`use`, `multiLine`, `indexing`, `fullTextSearch`, `fillChecking`, `denyIncompleteValues`, `format`, `editFormat`, `createOnInput`, `choiceParameters`, `choiceParameterLinks`). `edt_remove_attribute` удаляет реквизиты; ресурсы и измерения удаляются через `edt_delete_object` с FQN члена. Неприменимые и неверные параметры отклоняются до записи. Изменение сохраняет UUID реквизита; `properties` содержит фактические значения. |
 | `edt_add_predefined` · `edt_modify_predefined` | Добавляет предопределенный элемент или группу в Справочник, ПланВидовХарактеристик, ПланСчетов или ПланВидовРасчета либо меняет существующий по пути `itemPath` через слэш. `parent` задает группы; код нормализуется средствами EDT и проверяется на уникальность по всему дереву, пропущенный код генерируется автоматически. `type` задает тип значения элемента ПланаВидовХарактеристик: обязателен при добавлении, меняется при правке и должен входить в тип характеристики владельца (пустой тип владельца допускает любой); группам тип не задается, очистить его при правке нельзя. Имена проверяются только среди соседей; изменение сохраняет id элемента и отклоняет поля, недоступные для правки у заимствованных и защищенных поддержкой объектов. Пробный запуск возвращает план; `apply=true` записывает и сериализует `Predefined.xml` владельца, а при неподтвержденной сериализации возвращает WARNING. Дерево читает `edt_predefined`. |
 | `edt_rename` | Переименовывает метод, объект метаданных или член через штатный движок EDT. Предпросмотр возвращает известные затрагиваемые файлы и признаки полноты списка и счетчиков. Нужен `force`: переименование ломает все, что построено на старом имени. |
 | `edt_adopt_object` | Заимствует объект базовой конфигурации в проект расширения штатным `IModelObjectAdopter`. Пока это не сделано, расширение не может перехватить у объекта ничего; этим же шагом достраивается `edt_create_extension`. |
-| `edt_modify_object` · `edt_update_subsystem` | Меняет типизированные свойства объектов метаданных (включая свойства корня `Configuration` – `interfaceCompatibilityMode`, `compatibilityMode`, `briefInformationRu`; основные и дополнительные формы `default*Form` и `auxiliary*Form` объектов с формами; `codeType`, `codeLength`, `descriptionLength`, `numberLength`, `posting`, `dataLockControlMode`, `dataLockFields`, русские представления, флаги выполнения и повторное использование результатов общего модуля), задает свойства корня управляемой формы (`autoTitle`, `titleRu`, `windowOpeningMode`, `scaleVariant`, `width`, `height`, `showCommandBar`, `createButtonsGroupTitleRu`, `createButtonsGroupPicture`, `useInInterfaceCompatibilityMode`, `interfaceType` и другие) либо добавляет и удаляет существующие объекты из состава подсистемы. Весь запрос проверяется до записи; по умолчанию возвращается план. Удаление из состава дополнительно требует `force=true`. `extendModule=true` разрешает расширение заимствованного общего модуля. |
+| `edt_modify_object` · `edt_update_subsystem` | Меняет типизированные свойства объектов метаданных (включая свойства корня `Configuration` – `version`, `interfaceCompatibilityMode`, `compatibilityMode`, `briefInformationRu`; свойства `ScheduledJob` – `methodName`, `predefined`, `use`, `description`; свойства `Constant` – `type`, `fillChecking`, `choiceParameters`, `choiceParameterLinks`; свойства `EventSubscription` – `source`, `event`, `handler`; свойства `FunctionalOption` – `location`, `privilegedGetMode`, `content`/`addContent`/`removeContent`; состав `ExchangePlan` с `autoRecord`; свойства `CommonForm` – `usePurposes`, `synonymRu`; `namespace` у `XDTOPackage`; основные и дополнительные формы `default*Form` и `auxiliary*Form` объектов с формами; `codeType`, `codeLength`, `descriptionLength`, `numberLength`, `posting`, `dataLockControlMode`, `dataLockFields`, русские представления, флаги выполнения и повторное использование результатов общего модуля), задает свойства корня управляемой формы (`autoTitle`, `titleRu`, `windowOpeningMode`, `scaleVariant`, `width`, `height`, `showCommandBar`, `createButtonsGroupTitleRu`, `createButtonsGroupPicture`, `useInInterfaceCompatibilityMode`, `interfaceType` и другие) либо добавляет и удаляет существующие объекты из состава подсистемы. Весь запрос проверяется до записи; по умолчанию возвращается план. Удаление из состава подсистемы дополнительно требует `force=true`. `extendModule=true` разрешает расширение заимствованного общего модуля. |
 | `edt_modify_role_rights` | Задает права роли на один объект так же, как редактор прав EDT: значение, равное значению по умолчанию, убирает явную запись. Выгружает роль и ее `Rights.rights`; роли без собственного `Rights.rights` он создается. Неизвестное право отклоняется с перечнем прав объекта, право с ограничением доступа к данным не меняется. В расширении роль и объект должны быть собственными или заимствованными. По умолчанию dry-run, для записи нужен токен. |
 | `edt_modify_command_interface` | Меняет `CommandInterface.cmi` раздела подсистемы: видимость команды общую и по ролям, ее группу в пределах панели, порядок группы, возврат к значению по умолчанию. Принимает имена, которые печатает `edt_command_interface`. Заимствованной подсистеме без своего `CommandInterface.cmi` он создается. По умолчанию dry-run, для записи нужен токен. |
 | `edt_enable_configuration_editing` | Включает возможность изменения проекта на полной поддержке. Объекты поставщиков, переведенных с полной поддержки, остаются закрыты для редактирования. |
@@ -80,10 +80,17 @@ sidebar:
 
 ## Объекты метаданных и их состав
 
-`edt_create_object` принимает `HTTPService`, `Subsystem` и `ScheduledJob`.
-Передайте для соответствующего вида `rootURL`, `includeInCommandInterface`
-или `methodName` в `properties`. Маршруты добавляет `edt_add_route`,
-объекты в состав подсистемы – `edt_update_subsystem`.
+`edt_create_object` принимает `HTTPService`, `Subsystem`, `ScheduledJob`,
+`EventSubscription`, `FunctionalOption`, `CommonForm` и `XDTOPackage` наряду
+со стандартными типами данных. Начальные настройки передаются в `properties`:
+`rootURL` для HTTP-сервиса, `includeInCommandInterface` для подсистемы,
+`methodName`, `predefined`, `use` и `description` для регламентного задания,
+`source`, `event` и `handler` для подписки на событие, `location`,
+`privilegedGetMode` и `content` для функциональной опции, `usePurposes` для
+общей формы и `namespace` для пакета XDTO. Создание `CommonForm` формирует
+также ее `Form.form` и модуль; создание `XDTOPackage` формирует `Package.xdto`.
+Маршруты добавляет `edt_add_route`, объекты в состав подсистемы –
+`edt_update_subsystem`.
 
 Чтобы добавить значение перечисления, вызовите `edt_add_attribute` с
 `kind=enumValue` и `ownerFqn=Enum.OrderState`. Для табличной части передайте
@@ -96,13 +103,28 @@ sidebar:
 
 Перед вызовом `edt_modify_object` или `edt_modify_attribute` проверьте
 доступные свойства и текущие значения через `edt_property_reference`.
-Набор зависит от вида объекта. У корня `Configuration` доступны
+Набор зависит от вида объекта. У корня `Configuration` доступны `version`,
 `interfaceCompatibilityMode`, `compatibilityMode` и `briefInformationRu`. У
 объектов с формами доступны свойства основных (`default*Form`) и дополнительных
 (`auxiliary*Form`) форм: они принимают имя или FQN существующей формы объекта,
-а пустая строка очищает назначение. Среди прочих свойств есть тип значения
-константы, длина и тип кода и номера, проведение документа, блокировки данных,
-представления, индексирование, форматы и создание при вводе.
+а пустая строка очищает назначение. У `FunctionalOption` и `ExchangePlan`
+свойство `content` заменяет весь состав (пустой массив очищает его), а
+`addContent` и `removeContent` изменяют его точечно; существование каждого FQN
+проверяется в живой модели до записи. Для `ExchangePlan` каждый элемент
+`content` или `addContent` задается строкой FQN (значение `autoRecord` по
+умолчанию – `Deny`) либо объектом `{"object": "<FQN>", "autoRecord": "Allow" | "Deny"}`.
+
+Для реквизитов, измерений, ресурсов регистров, реквизитов табличных частей и
+констант (в пределах свойств, существующих у конкретного класса модели)
+`edt_add_attribute`, `edt_modify_attribute` и `edt_modify_object` поддерживают
+`fullTextSearch` (`Use` / `DontUse`), `fillChecking` (`DontCheck` / `ShowError`),
+`denyIncompleteValues` (только для измерений регистров), `choiceParameters`
+(массив `{"name": "...", "value": ...}` с булевым, числовым, строковым,
+ссылочным или массивным значением) и `choiceParameterLinks` (массив
+`{"name": "...", "dataPath": "...", "valueChange": "Clear" | "DontChange"}`).
+Среди прочих свойств есть тип значения константы, длина и тип кода и номера,
+проведение документа, блокировки данных, представления, индексирование,
+форматы и создание при вводе.
 
 ## Поля регистров
 

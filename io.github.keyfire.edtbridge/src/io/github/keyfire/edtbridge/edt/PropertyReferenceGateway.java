@@ -38,6 +38,7 @@ import com._1c.g5.v8.dt.form.model.Form;
 import com._1c.g5.v8.dt.form.model.FormCommand;
 import com._1c.g5.v8.dt.form.model.FormItem;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicFeature;
+import com._1c.g5.v8.dt.metadata.mdclass.CommonForm;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonModule;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.ExternalDataProcessor;
@@ -156,7 +157,7 @@ public final class PropertyReferenceGateway {
             if (field == null) {
                 throw new IllegalArgumentException(MetadataFields.missingMessage(owner, fqn.substring(0, index), kind, name));
             }
-            field(field, kind, fqn.substring(0, index), result);
+            field(tx, owner, field, kind, fqn.substring(0, index), result);
             return;
         }
         EObject object = tx.getTopObjectByFqn(fqn);
@@ -203,6 +204,28 @@ public final class PropertyReferenceGateway {
             });
             return;
         }
+        if (object instanceof CommonForm commonForm) {
+            Form form = FormWriteGateway.asFormContent(commonForm);
+            result.kind = form != null ? "form" : "object";
+            result.objectType = "CommonForm";
+            result.tool = "edt_modify_object";
+            result.usage = form != null
+                    ? "pass the listed names inside the properties argument of edt_modify_object; "
+                      + "pass item for a form item (edt_modify_form_item) or command for a form command (edt_modify_form_command)"
+                    : "pass the listed names inside the properties argument";
+            List<Map<String, Object>> props = new ArrayList<>(MetadataObjectProperties.reference(tx, commonForm));
+            if (form != null) {
+                java.util.Set<Object> seen = new java.util.HashSet<>();
+                props.forEach(p -> seen.add(p.get("name")));
+                for (Map<String, Object> entry : FormSettings.reference(form)) {
+                    if (seen.add(entry.get("name"))) props.add(entry);
+                }
+                result.items = itemNames(form);
+                result.commands = commandNames(form);
+            }
+            result.properties = props;
+            return;
+        }
         Form form = FormWriteGateway.resolveForm(tx, fqn);
         if (form != null) {
             result.kind = "form"; result.objectType = "Form";
@@ -219,7 +242,7 @@ public final class PropertyReferenceGateway {
         if (MetadataObjectProperties.supports(object)) {
             result.tool = "edt_modify_object";
             result.usage = "pass the listed names inside the properties argument";
-            result.properties = MetadataObjectProperties.reference(object);
+            result.properties = MetadataObjectProperties.reference(tx, object);
             return;
         }
         result.message = "For a field of this object pass its FQN, e.g. " + fqn + ".Attribute.Name; "
@@ -272,7 +295,7 @@ public final class PropertyReferenceGateway {
         result.properties.addAll(FormItemEdits.describeSettings(item));
     }
 
-    private static void field(MdObject field, String kind, String ownerFqn, Result result) {
+    private static void field(IBmTransaction tx, EObject owner, MdObject field, String kind, String ownerFqn, Result result) {
         result.kind = "field"; result.objectType = field.eClass().getName();
         result.tool = "edt_modify_attribute";
         result.usage = "pass ownerFqn=" + ownerFqn + ", name=" + field.getName() + ", kind=" + kind
@@ -281,7 +304,7 @@ public final class PropertyReferenceGateway {
         result.properties.add(entry("newType", "type", type, "value type in the grammar of edt_add_attribute"));
         result.properties.add(entry("newSynonymRu", "string", field.getSynonym().get("ru"), "an empty string clears the synonym"));
         result.properties.add(entry("newComment", "string", field.getComment(), "an empty string clears the comment"));
-        result.properties.addAll(MetadataFields.optionReference(field));
+        result.properties.addAll(MetadataFields.optionReference(field, ChoiceProperties.context(tx, owner, field)));
     }
 
     private static Map<String, Object> entry(String name, String type, Object current, String note) {

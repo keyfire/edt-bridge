@@ -16,11 +16,11 @@ Changes need a token and are returned as a plan until `apply=true` is passed; se
 | Write tool | What it does |
 |------------|--------------|
 | `edt_create_object` · `edt_delete_object` | Creates a new top-level object – Catalog, Document, Enum, InformationRegister, Role and the rest – through EDT's factory and the per-type initializer, and registers it in the Configuration. A role comes with its `Rights.rights`. In an extension the object is the extension's own, and its name gets the extension's prefix. Deletion uses EDT refactoring and requires `force`. The preview reports indexed references and possible uses in BSL, query text and form bindings. These uses can remain after deletion; the response does not promise a complete cascade. |
-| `edt_add_attribute` · `edt_modify_attribute` · `edt_remove_attribute` | Adds or changes an attribute, register resource or dimension (`kind`, default `attribute`). Addition checks the name across all three field lists. Changes support the type, Russian synonym and comment. `edt_remove_attribute` removes attributes; use `edt_delete_object` with the member FQN for resources and dimensions. Optional `use=ForFolder\|ForItem\|ForFolderAndItem` applies to hierarchical fields; `multiLine` controls multiline input. Invalid or inapplicable options are rejected before writing. Modification preserves the field UUID; `properties` reports the actual values. |
+| `edt_add_attribute` · `edt_modify_attribute` · `edt_remove_attribute` | Adds or changes an attribute, register resource or dimension (`kind`, default `attribute`). Addition checks the name across all three field lists. Changes support the type, Russian synonym, comment and field options (`use`, `multiLine`, `indexing`, `fullTextSearch`, `fillChecking`, `denyIncompleteValues`, `format`, `editFormat`, `createOnInput`, `choiceParameters`, `choiceParameterLinks`). `edt_remove_attribute` removes attributes; use `edt_delete_object` with the member FQN for resources and dimensions. Invalid or inapplicable options are rejected before writing. Modification preserves the field UUID; `properties` reports the actual values. |
 | `edt_add_predefined` · `edt_modify_predefined` | Adds a predefined item or folder to a `Catalog`, `ChartOfCharacteristicTypes`, `ChartOfAccounts` or `ChartOfCalculationTypes`, or changes one in place by its slash `itemPath`. `parent` addresses folders; EDT normalizes the code and checks tree-wide uniqueness, and an omitted code is auto-generated. `type` sets the value type of a `ChartOfCharacteristicTypes` item: required on add, editable on modify, and it must be contained in the owner's characteristic type (an empty owner type accepts any); folders take no type, and modify cannot clear it. Names are checked among siblings only; modify keeps the item id and refuses fields EDT marks non-editable on adopted or support-protected objects. Dry-run returns the plan; `apply=true` writes and serializes the owner's `Predefined.xml`, with a WARNING when serialization is not confirmed. Read the tree with `edt_predefined`. |
 | `edt_rename` | Renames a method, metadata object or member and updates references through EDT's refactoring engine. The preview reports known affected files and the completeness of file and edit counts. Requires `force` because external uses of the old name may break. |
 | `edt_adopt_object` | Adopts an object of the base configuration into an extension project through EDT's own `IModelObjectAdopter`. Nothing in an extension can intercept that object until this happens, and it is the step that completes `edt_create_extension`. |
-| `edt_modify_object` · `edt_update_subsystem` | Sets typed settings of metadata objects (including `Configuration` settings `interfaceCompatibilityMode`, `compatibilityMode` and `briefInformationRu`; default and auxiliary forms `default*Form` / `auxiliary*Form` on objects with forms; `codeType`, `codeLength`, `descriptionLength`, `numberLength`, `posting`, `dataLockControlMode`, `dataLockFields`, Russian presentations, common-module execution flags and result reuse), sets typed root properties of a managed form (`autoTitle`, `titleRu`, `windowOpeningMode`, `scaleVariant`, `width`, `height`, `showCommandBar`, `createButtonsGroupTitleRu`, `createButtonsGroupPicture`, `useInInterfaceCompatibilityMode`, `interfaceType` and others), or adds/removes existing objects from a subsystem. Both validate the whole request before writing and show a plan. Removing members additionally requires `force=true`. `extendModule=true` enables an adopted common module for extension. |
+| `edt_modify_object` · `edt_update_subsystem` | Sets typed settings of metadata objects (including `Configuration` settings `version`, `interfaceCompatibilityMode`, `compatibilityMode` and `briefInformationRu`; `ScheduledJob` settings `methodName`, `predefined`, `use` and `description`; `Constant` settings `type`, `fillChecking`, `choiceParameters` and `choiceParameterLinks`; `EventSubscription` settings `source`, `event` and `handler`; `FunctionalOption` settings `location`, `privilegedGetMode` and `content`/`addContent`/`removeContent`; `ExchangePlan` content with `autoRecord`; `CommonForm` settings `usePurposes` and `synonymRu`; `XDTOPackage` `namespace`; default and auxiliary forms `default*Form` / `auxiliary*Form` on objects with forms; `codeType`, `codeLength`, `descriptionLength`, `numberLength`, `posting`, `dataLockControlMode`, `dataLockFields`, Russian presentations, common-module execution flags and result reuse), sets typed root properties of a managed form (`autoTitle`, `titleRu`, `windowOpeningMode`, `scaleVariant`, `width`, `height`, `showCommandBar`, `createButtonsGroupTitleRu`, `createButtonsGroupPicture`, `useInInterfaceCompatibilityMode`, `interfaceType` and others), or adds/removes existing objects from a subsystem. Both validate the whole request before writing and show a plan. Removing subsystem members additionally requires `force=true`. `extendModule=true` enables an adopted common module for extension. |
 | `edt_modify_role_rights` | Sets rights of a role on one object the way the rights editor of EDT does: a value equal to the role's default removes the explicit entry. Exports the role and its `Rights.rights`; a role without its own `Rights.rights` gets one. An unknown right is refused with the rights the object has, and a right with a data access restriction is never changed. In an extension the role and the object must be the extension's own or adopted. Dry-run by default; apply needs a token. |
 | `edt_modify_command_interface` | Changes `CommandInterface.cmi` of a subsystem section: the visibility of a command in common and by role, its group within its panel, the order of a group, or a return to the default. Takes the names `edt_command_interface` prints. An adopted subsystem without its own `CommandInterface.cmi` gets one. Dry-run by default; apply needs a token. |
 | `edt_enable_configuration_editing` | Enables edits in a project on full support. Objects of suppliers converted from full support start locked. |
@@ -78,10 +78,17 @@ the response states the limits of the export wait and after-audit.
 
 ## Metadata objects and members
 
-`edt_create_object` accepts `HTTPService`, `Subsystem` and `ScheduledJob`. Pass
-`rootURL`, `includeInCommandInterface` or `methodName` in `properties` for the
-corresponding kind. Add routes with `edt_add_route` and subsystem members with
-`edt_update_subsystem`.
+`edt_create_object` accepts `HTTPService`, `Subsystem`, `ScheduledJob`,
+`EventSubscription`, `FunctionalOption`, `CommonForm` and `XDTOPackage` in
+addition to the standard data types. Pass initial settings in `properties`, for
+example `rootURL` for an HTTP service, `includeInCommandInterface` for a
+subsystem, `methodName`/`predefined`/`use`/`description` for a scheduled job,
+`source`/`event`/`handler` for an event subscription,
+`location`/`privilegedGetMode`/`content` for a functional option, `usePurposes`
+for a common form, or `namespace` for an XDTO package. Creating a `CommonForm`
+also generates its `Form.form` and module; creating an `XDTOPackage` also
+creates its `Package.xdto`. Add routes with `edt_add_route` and subsystem
+members with `edt_update_subsystem`.
 
 Use `edt_add_attribute` with `kind=enumValue` and `ownerFqn=Enum.OrderState`
 to add an enumeration value. Use `kind=tabularSection` with a catalog or
@@ -93,13 +100,28 @@ Attributes and tabular sections of the same catalog or document must have distin
 
 Use `edt_property_reference` to check the current and accepted properties before
 calling `edt_modify_object` or `edt_modify_attribute`. The available properties
-depend on the object's kind. On `Configuration` they include
+depend on the object's kind. On `Configuration` they include `version`,
 `interfaceCompatibilityMode`, `compatibilityMode` and `briefInformationRu`. On
 objects with forms they include `default*Form` and `auxiliary*Form` slots, which
-accept the name (or FQN) of an existing form of that object or an empty string to
-clear the assignment. Other properties include constant value types, code and number
-lengths and types, document posting, data locking, presentations, field indexing,
-input formats and create-on-input behavior.
+accept the name or FQN of an existing form of that object or an empty string to
+clear the assignment. On `FunctionalOption` and `ExchangePlan`, `content`
+replaces the member list (an empty array clears it), while `addContent` and
+`removeContent` update it incrementally; every target FQN is verified in the
+live model before writing. For `ExchangePlan`, each entry in `content` or
+`addContent` is either an FQN string (defaulting `autoRecord` to `Deny`) or an
+object `{"object": "<FQN>", "autoRecord": "Allow" | "Deny"}`.
+
+On attributes, register dimensions, register resources, tabular-section
+attributes and constants (for features present on the EMF class),
+`edt_add_attribute`, `edt_modify_attribute` and `edt_modify_object` support
+`fullTextSearch` (`Use` / `DontUse`), `fillChecking` (`DontCheck` / `ShowError`),
+`denyIncompleteValues` (register dimensions only), `choiceParameters` (array of
+`{"name": "...", "value": ...}` with boolean, number, string, enum or predefined
+reference, or array values) and `choiceParameterLinks` (array of
+`{"name": "...", "dataPath": "...", "valueChange": "Clear" | "DontChange"}`).
+Other properties include constant value types, code and number lengths and
+types, document posting, data locking, presentations, field indexing, input
+formats and create-on-input behavior.
 
 ## Register fields
 

@@ -17,7 +17,7 @@
 package io.github.keyfire.edtbridge.tools;
 
 import java.util.LinkedHashMap;
-import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
@@ -27,6 +27,10 @@ import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** Typed metadata settings; object identity and arbitrary references cannot be changed here. */
 public final class ModifyObjectTool {
+    private static final List<String> ARRAY_PROPERTIES = List.of(
+            "dataLockFields", "choiceParameters", "choiceParameterLinks",
+            "usePurposes", "source", "content", "addContent", "removeContent");
+
     public String name() { return "edt_modify_object"; }
     public boolean isWrite() { return true; }
 
@@ -38,8 +42,12 @@ public final class ModifyObjectTool {
         JsonObject settings = new JsonObject();
         settings.addProperty("type", "object");
         settings.addProperty("description", "Typed settings listed by edt_property_reference for the target. "
-                + "Examples: interfaceCompatibilityMode, compatibilityMode and briefInformationRu on Configuration; "
-                + "default*Form and auxiliary*Form on objects with forms; type for a constant; codeType, codeLength "
+                + "Examples: version, interfaceCompatibilityMode, compatibilityMode and briefInformationRu on Configuration; "
+                + "default*Form and auxiliary*Form on objects with forms; type, fillChecking, choiceParameters and "
+                + "choiceParameterLinks for a constant; methodName, predefined, use and description for a ScheduledJob; "
+                + "source, event and handler for an EventSubscription; location, privilegedGetMode and "
+                + "content/addContent/removeContent for a FunctionalOption; content/addContent/removeContent for an ExchangePlan; "
+                + "usePurposes and synonymRu for a CommonForm; namespace for an XDTOPackage; codeType, codeLength "
                 + "and descriptionLength for a catalog; numberType, numberLength and posting for a document; "
                 + "dataLockControlMode and dataLockFields; Russian presentations; or form root settings such as "
                 + "showCommandBar, createButtonsGroupTitleRu, createButtonsGroupPicture and useInInterfaceCompatibilityMode.");
@@ -74,15 +82,8 @@ public final class ModifyObjectTool {
         if (!args.has("properties") || args.get("properties").isJsonNull()) return result;
         if (!args.get("properties").isJsonObject()) throw new IllegalArgumentException("properties must be an object");
         for (Map.Entry<String, JsonElement> entry : args.getAsJsonObject("properties").entrySet()) {
-            if ("dataLockFields".equals(entry.getKey()) && entry.getValue().isJsonArray()) {
-                var fields = new ArrayList<String>();
-                for (var field : entry.getValue().getAsJsonArray()) {
-                    if (!field.isJsonPrimitive() || !field.getAsJsonPrimitive().isString()) {
-                        throw new IllegalArgumentException("dataLockFields must contain only strings");
-                    }
-                    fields.add(field.getAsString());
-                }
-                result.put(entry.getKey(), fields);
+            if (ARRAY_PROPERTIES.contains(entry.getKey()) && entry.getValue().isJsonArray()) {
+                result.put(entry.getKey(), MetadataFieldToolOptions.decodeJson(entry.getValue()));
                 continue;
             }
             if (!entry.getValue().isJsonPrimitive()) {
