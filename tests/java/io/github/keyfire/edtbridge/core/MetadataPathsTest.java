@@ -42,6 +42,9 @@ class MetadataPathsTest {
         "InformationRegister.Курсы,          InformationRegisters/Курсы",
         "HTTPService.Payments,               HTTPServices/Payments",
         "WebService.Exchange,                WebServices/Exchange",
+        "EventSubscription.OnWrite,          EventSubscriptions/OnWrite",
+        "FunctionalOption.UseDiscounts,      FunctionalOptions/UseDiscounts",
+        "XDTOPackage.Exchange,               XDTOPackages/Exchange",
         "ExternalDataProcessor.Загрузка,     ExternalDataProcessors/Загрузка",
     })
     @DisplayName("an object FQN resolves to its source folder")

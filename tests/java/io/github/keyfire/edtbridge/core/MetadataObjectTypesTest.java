@@ -37,6 +37,18 @@ class MetadataObjectTypesTest {
         assertEquals("BusinessProcess", MetadataObjectTypes.resolve("Бизнес-процесс"));
         assertEquals("CommonModule", MetadataObjectTypes.resolve("Общие модули"));
         assertEquals("InformationRegister", MetadataObjectTypes.resolve("Регистр сведений"));
+        assertEquals("EventSubscription", MetadataObjectTypes.resolve("ПодпискаНаСобытие"));
+        assertEquals("EventSubscription", MetadataObjectTypes.resolve("Подписки на события"));
+        assertEquals("EventSubscription", MetadataObjectTypes.resolve("EventSubscription"));
+        assertEquals("FunctionalOption", MetadataObjectTypes.resolve("ФункциональнаяОпция"));
+        assertEquals("FunctionalOption", MetadataObjectTypes.resolve("Функциональные опции"));
+        assertEquals("FunctionalOption", MetadataObjectTypes.resolve("FunctionalOptions"));
+        assertEquals("CommonForm", MetadataObjectTypes.resolve("ОбщаяФорма"));
+        assertEquals("CommonForm", MetadataObjectTypes.resolve("Общие формы"));
+        assertEquals("CommonForm", MetadataObjectTypes.resolve("CommonForm"));
+        assertEquals("XDTOPackage", MetadataObjectTypes.resolve("ПакетXDTO"));
+        assertEquals("XDTOPackage", MetadataObjectTypes.resolve("Пакеты XDTO"));
+        assertEquals("XDTOPackage", MetadataObjectTypes.resolve("XDTOPackages"));
         assertNull(MetadataObjectTypes.resolve("UnknownThing"));
         assertNull(MetadataObjectTypes.resolve(""));
         assertNull(MetadataObjectTypes.resolve(null));

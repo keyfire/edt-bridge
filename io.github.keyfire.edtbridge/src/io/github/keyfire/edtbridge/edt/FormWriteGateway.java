@@ -509,6 +509,68 @@ public final class FormWriteGateway {
         return file.getProjectRelativePath().toString();
     }
 
+    /** Generate and attach the Form content of a newly created CommonForm inside an import transaction. */
+    static String attachNewCommonForm(IBmTransaction tx, MdObject config, BasicForm commonForm,
+            IProject project, Version version) {
+        IFormGenerator generator = formGenerator();
+        if (generator == null) {
+            throw new IllegalStateException("form generator unavailable (EDT form plugin not active)");
+        }
+        ITopObjectFqnGenerator fqnGenerator = topObjectFqnGenerator();
+        if (fqnGenerator == null) {
+            throw new IllegalStateException("top object FQN generator unavailable (EDT core plugin not active)");
+        }
+        FormWriteGateway helper = new FormWriteGateway();
+        ScriptVariant scriptVariant = helper.scriptVariantOf(project);
+        String languageCode = helper.editingLanguageCode(project);
+        Form form = generator.generateForm(config, commonForm, FormType.GENERIC, scriptVariant,
+                languageCode, version, null, Integer.valueOf(1), interfaceCompatibilityMode(tx));
+        if (form == null) {
+            throw new IllegalStateException("form generator produced no content for CommonForm");
+        }
+        form.setMdForm(commonForm);
+        String formFqn = fqnGenerator.generateExternalPropertyFqn(commonForm,
+                MdClassPackage.Literals.BASIC_FORM__FORM);
+        tx.attachTopObject((IBmObject) form, formFqn);
+        return formFqn;
+    }
+
+    /** Materialise the Module.bsl of a newly created CommonForm from the form generator, if any. */
+    static String writeCommonFormModule(IProject project, IBmModel model, String commonFormFqn,
+            Version version) throws Exception {
+        IFormGenerator generator = formGenerator();
+        if (generator == null) return null;
+        FormWriteGateway helper = new FormWriteGateway();
+        Supplier<InputStream> content = generator.generateModuleContent(
+                FormType.GENERIC, helper.scriptVariantOf(project), helper.editingLanguageCode(project), version);
+        if (content == null) return null;
+        IProjectFileSystemSupportProvider provider = helper.fileSystemSupportProvider();
+        if (provider == null) {
+            throw new IllegalStateException("project file-system support unavailable");
+        }
+        IProjectFileSystemSupport support = provider.getProjectFileSystemSupport(project);
+        final IFile[] target = {null};
+        model.executeReadonlyTask(new AbstractBmTask<Object>("edt-bridge.createCommonForm.modulePath") {
+            @Override
+            public Object execute(IBmTransaction tx, IProgressMonitor monitor) {
+                EObject obj = tx.getTopObjectByFqn(commonFormFqn);
+                if (obj instanceof BasicForm bf) {
+                    target[0] = support.getFile(bf, MdClassPackage.Literals.ABSTRACT_FORM__MODULE);
+                }
+                return null;
+            }
+        });
+        IFile file = target[0];
+        if (file == null) return null;
+        IProgressMonitor monitor = new NullProgressMonitor();
+        createParentFolders(file);
+        try (InputStream in = content.get()) {
+            if (file.exists()) file.setContents(in, true, true, monitor);
+            else file.create(in, true, monitor);
+        }
+        return file.getProjectRelativePath().toString();
+    }
+
     /** Create every missing folder above {@code file} (EDT's FileUtil equivalent, kept dependency-free). */
     static void createParentFolders(IFile file) throws Exception {
         IContainer parent = file.getParent();

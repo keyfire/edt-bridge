@@ -7,6 +7,7 @@ import java.util.Map;
 
 import org.eclipse.emf.common.util.EMap;
 import org.eclipse.emf.common.util.Enumerator;
+import org.eclipse.emf.ecore.EAttribute;
 import org.eclipse.emf.ecore.EClass;
 import org.eclipse.emf.ecore.EEnum;
 import org.eclipse.emf.ecore.EObject;
@@ -29,8 +30,10 @@ final class MetadataProperties {
     private EStructuralFeature feature(EClass type, String name) {
         if (!names.contains(name)) return null;
         var feature = type.getEStructuralFeature(name.endsWith("Ru") ? name.substring(0, name.length() - 2) : name);
-        return feature != null && feature.isChangeable()
-                && (feature.isMany() == isLocalized(name)) ? feature : null;
+        if (feature == null || !feature.isChangeable()) return null;
+        return isLocalized(name)
+                ? (feature.isMany() ? feature : null)
+                : (!feature.isMany() && feature instanceof EAttribute ? feature : null);
     }
 
     private static boolean isLocalized(String name) {

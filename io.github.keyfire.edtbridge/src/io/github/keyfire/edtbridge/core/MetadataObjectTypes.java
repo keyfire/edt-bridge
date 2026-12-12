@@ -58,7 +58,11 @@ public final class MetadataObjectTypes {
             new Kind("Роль", "Role", "Роли", "Roles"),
             new Kind("HTTPСервис", "HTTPService", "HTTPСервисы", "HTTPServices"),
             new Kind("Подсистема", "Subsystem", "Подсистемы", "Subsystems"),
-            new Kind("РегламентноеЗадание", "ScheduledJob", "РегламентныеЗадания", "ScheduledJobs"));
+            new Kind("РегламентноеЗадание", "ScheduledJob", "РегламентныеЗадания", "ScheduledJobs"),
+            new Kind("ПодпискаНаСобытие", "EventSubscription", "ПодпискиНаСобытия", "EventSubscriptions"),
+            new Kind("ФункциональнаяОпция", "FunctionalOption", "ФункциональныеОпции", "FunctionalOptions"),
+            new Kind("ОбщаяФорма", "CommonForm", "ОбщиеФормы", "CommonForms"),
+            new Kind("ПакетXDTO", "XDTOPackage", "ПакетыXDTO", "XDTOPackages"));
 
     private static final Map<String, String> BY_KEY = buildIndex();
 

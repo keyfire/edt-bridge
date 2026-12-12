@@ -30,14 +30,22 @@ import org.eclipse.emf.ecore.EReference;
 import org.eclipse.emf.ecore.EStructuralFeature;
 import org.eclipse.emf.ecore.util.EcoreUtil;
 
+import com._1c.g5.v8.bm.core.IBmTransaction;
+import com._1c.g5.v8.dt.mcore.Field;
+import com._1c.g5.v8.dt.mcore.TypeDescription;
+import com._1c.g5.v8.dt.metadata.common.ApplicationUsePurpose;
+import com._1c.g5.v8.dt.metadata.common.ChoiceParameter;
+import com._1c.g5.v8.dt.metadata.common.ChoiceParameterLink;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicDbObject;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicForm;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.Constant;
+import com._1c.g5.v8.dt.metadata.mdclass.EventSubscription;
+import com._1c.g5.v8.dt.metadata.mdclass.ExchangePlan;
+import com._1c.g5.v8.dt.metadata.mdclass.FunctionalOption;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
-import com._1c.g5.v8.dt.mcore.Field;
-import com._1c.g5.v8.dt.mcore.TypeDescription;
+import com._1c.g5.v8.dt.metadata.mdclass.XDTOPackage;
 
 import io.github.keyfire.edtbridge.core.AllowedValues;
 import io.github.keyfire.edtbridge.edt.MetadataSettingsGateway.Change;
@@ -45,9 +53,18 @@ import io.github.keyfire.edtbridge.edt.MetadataSettingsGateway.Change;
 /** The supported metadata object properties and their values in the live EDT model. */
 final class MetadataObjectProperties {
     private static final String TYPE = "type";
+    private static final String SOURCE = "source";
     private static final String DATA_LOCK_FIELDS = "dataLockFields";
     private static final MetadataProperties SCALARS = new MetadataProperties(
-            "rootURL", "includeInCommandInterface", "methodName",
+            "synonymRu", "comment",
+            "version",
+            "rootURL", "includeInCommandInterface",
+            "methodName", "predefined", "use", "description",
+            "event", "handler",
+            "privilegedGetMode",
+            "namespace",
+            "useStandardCommands", "includeHelpInContents", "explanationRu", "useInInterfaceCompatibilityMode",
+            "fillChecking",
             "codeType", "codeLength", "descriptionLength", "orderLength",
             "numberType", "numberLength", "posting",
             "dataLockControlMode", "createOnInput",
@@ -64,7 +81,16 @@ final class MetadataObjectProperties {
         return object != null && (!SCALARS.available(object.eClass()).isEmpty() || !formSlots(object).isEmpty());
     }
 
+    static List<String> supportedNames(EObject object) {
+        if (object == null) return List.of();
+        return allSupportedNames(object, formSlots(object));
+    }
+
     static List<Map<String, Object>> reference(EObject object) {
+        return reference(null, object);
+    }
+
+    static List<Map<String, Object>> reference(IBmTransaction tx, EObject object) {
         var properties = new ArrayList<>(SCALARS.reference(object));
         if (object instanceof Constant constant) {
             var entry = new LinkedHashMap<String, Object>();
@@ -73,6 +99,49 @@ final class MetadataObjectProperties {
             entry.put("note", "Value type in the grammar of edt_add_attribute.");
             entry.put("current", GatewaySupport.renderType(constant.getType()));
             properties.add(entry);
+            properties.addAll(ChoiceProperties.reference(constant, ChoiceProperties.context(tx, constant, constant)));
+        }
+        if (object instanceof EventSubscription subscription) {
+            var entry = new LinkedHashMap<String, Object>();
+            entry.put("name", SOURCE);
+            entry.put("type", "type");
+            entry.put("note", "Source object types as a comma-separated string or array of strings (e.g. CatalogObject.Products, DocumentObject.Order, InformationRegisterRecordSet.Prices). Empty string or array clears it.");
+            entry.put("current", GatewaySupport.renderType(subscription.getSource()));
+            properties.add(entry);
+        }
+        if (object instanceof FunctionalOption option) {
+            var loc = new LinkedHashMap<String, Object>();
+            loc.put("name", MetadataObjectContent.LOCATION);
+            loc.put("type", "string");
+            loc.put("note", "FQN of a Constant, attribute or register resource storing the option value; empty string clears it.");
+            if (option.getLocation() != null) loc.put("current", MetadataObjectContent.fqnOf(option.getLocation()));
+            properties.add(loc);
+
+            var content = new LinkedHashMap<String, Object>();
+            content.put("name", MetadataObjectContent.CONTENT);
+            content.put("type", "array");
+            content.put("items", "string");
+            content.put("note", "Metadata object or member FQNs. Replaces the whole list; empty array clears it. Use addContent/removeContent for incremental edits.");
+            content.put("current", MetadataObjectContent.renderFunctionalOptionContent(option.getContent()));
+            properties.add(content);
+        }
+        if (object instanceof BasicForm form) {
+            var purposes = new LinkedHashMap<String, Object>();
+            purposes.put("name", MetadataObjectContent.USE_PURPOSES);
+            purposes.put("type", "array");
+            purposes.put("items", "enum");
+            purposes.put("values", ApplicationUsePurpose.VALUES.stream().map(ApplicationUsePurpose::getLiteral).toList());
+            purposes.put("current", MetadataObjectContent.renderUsePurposes(form));
+            properties.add(purposes);
+        }
+        if (object instanceof ExchangePlan plan) {
+            var content = new LinkedHashMap<String, Object>();
+            content.put("name", MetadataObjectContent.CONTENT);
+            content.put("type", "array");
+            content.put("items", "{object, autoRecord?} or string FQN");
+            content.put("note", "Exchange plan content (autoRecord: Allow or Deny, default Deny). Replaces the whole list; empty array clears it. Use addContent/removeContent for incremental edits.");
+            content.put("current", MetadataObjectContent.renderExchangePlanContent(plan));
+            properties.add(content);
         }
         if (object instanceof BasicDbObject databaseObject) {
             var entry = new LinkedHashMap<String, Object>();
@@ -105,6 +174,14 @@ final class MetadataObjectProperties {
 
     static Map<String, Object> current(EObject object) {
         var result = new LinkedHashMap<>(SCALARS.current(object));
+        result.remove("synonymRu");
+        result.remove("comment");
+        if (object instanceof FunctionalOption option && option.getLocation() != null) {
+            result.put(MetadataObjectContent.LOCATION, MetadataObjectContent.fqnOf(option.getLocation()));
+        }
+        if (object instanceof BasicForm form && !form.getUsePurposes().isEmpty()) {
+            result.put(MetadataObjectContent.USE_PURPOSES, MetadataObjectContent.renderUsePurposes(form));
+        }
         for (var slotEntry : formSlots(object).entrySet()) {
             Object current = object.eGet(slotEntry.getValue().feature());
             if (current instanceof BasicForm form && form.getName() != null) {
@@ -116,9 +193,33 @@ final class MetadataObjectProperties {
 
     static Map<String, Change> update(EObject object, Map<String, Object> properties,
             Function<String, TypeDescription> resolveType, boolean apply) {
+        return update(null, object, properties, resolveType, apply);
+    }
+
+    static Map<String, Change> update(IBmTransaction tx, EObject object, Map<String, Object> properties,
+            Function<String, TypeDescription> resolveType, boolean apply) {
         var scalars = new LinkedHashMap<>(properties);
+        boolean hasType = scalars.containsKey(TYPE);
         Object requestedType = scalars.remove(TYPE);
+        boolean hasSource = scalars.containsKey(SOURCE);
+        Object requestedSource = scalars.remove(SOURCE);
+        boolean hasLocks = scalars.containsKey(DATA_LOCK_FIELDS);
         Object requestedLocks = scalars.remove(DATA_LOCK_FIELDS);
+        boolean hasChoiceParams = scalars.containsKey(ChoiceProperties.CHOICE_PARAMETERS);
+        Object requestedChoiceParams = scalars.remove(ChoiceProperties.CHOICE_PARAMETERS);
+        boolean hasChoiceLinks = scalars.containsKey(ChoiceProperties.CHOICE_PARAMETER_LINKS);
+        Object requestedChoiceLinks = scalars.remove(ChoiceProperties.CHOICE_PARAMETER_LINKS);
+        boolean hasLocation = scalars.containsKey(MetadataObjectContent.LOCATION);
+        Object requestedLocation = scalars.remove(MetadataObjectContent.LOCATION);
+        boolean hasContent = scalars.containsKey(MetadataObjectContent.CONTENT);
+        Object requestedContent = scalars.remove(MetadataObjectContent.CONTENT);
+        boolean hasAddContent = scalars.containsKey(MetadataObjectContent.ADD_CONTENT);
+        Object requestedAddContent = scalars.remove(MetadataObjectContent.ADD_CONTENT);
+        boolean hasRemoveContent = scalars.containsKey(MetadataObjectContent.REMOVE_CONTENT);
+        Object requestedRemoveContent = scalars.remove(MetadataObjectContent.REMOVE_CONTENT);
+        boolean hasUsePurposes = scalars.containsKey(MetadataObjectContent.USE_PURPOSES);
+        Object requestedUsePurposes = scalars.remove(MetadataObjectContent.USE_PURPOSES);
+
         Map<String, FormSlot> slots = formSlots(object);
         Map<String, BasicForm> formUpdates = new LinkedHashMap<>();
         for (String slotName : List.copyOf(scalars.keySet())) {
@@ -128,23 +229,27 @@ final class MetadataObjectProperties {
             formUpdates.put(slotName, resolveFormSlot(object, slotName, slot, raw));
         }
 
+        if (scalars.get("useInInterfaceCompatibilityMode") instanceof String mode
+                && "Version8_5".equalsIgnoreCase(mode.trim())) {
+            scalars.put("useInInterfaceCompatibilityMode", "Version85");
+        }
+
         Map<EStructuralFeature, Object> scalarValues;
         try {
             scalarValues = SCALARS.validate(object.eClass(), scalars, "object property");
         } catch (IllegalArgumentException invalid) {
-            if (!slots.isEmpty()) {
-                for (String key : scalars.keySet()) {
-                    if (!SCALARS.available(object.eClass()).contains(key)) {
-                        throw new IllegalArgumentException(AllowedValues.unsupportedName(
-                                "object property", key, allSupportedNames(object, slots)));
-                    }
+            for (String key : scalars.keySet()) {
+                if (!SCALARS.available(object.eClass()).contains(key)) {
+                    throw new IllegalArgumentException(AllowedValues.unsupportedName(
+                            "object property", key, allSupportedNames(object, slots)));
                 }
             }
             throw invalid;
         }
+
         Constant constant = object instanceof Constant value ? value : null;
         TypeDescription newType = null;
-        if (properties.containsKey(TYPE)) {
+        if (hasType) {
             if (constant == null) throw new IllegalArgumentException("type is only supported on Constant");
             if (!(requestedType instanceof String spec) || spec.isBlank()) {
                 throw new IllegalArgumentException("type must be a value type string, as in edt_add_attribute");
@@ -152,9 +257,82 @@ final class MetadataObjectProperties {
             newType = resolveType.apply(spec);
             if (newType == null) throw new IllegalArgumentException("invalid constant type: " + spec);
         }
+
+        ChoiceProperties.Context choiceCtx = (hasChoiceParams || hasChoiceLinks)
+                ? ChoiceProperties.context(tx, object, object) : null;
+        List<ChoiceParameter> newChoiceParams = null;
+        if (hasChoiceParams) {
+            if (!ChoiceProperties.supportsParameters(object.eClass())) {
+                throw new IllegalArgumentException(ChoiceProperties.CHOICE_PARAMETERS + " is unavailable for " + object.eClass().getName());
+            }
+            newChoiceParams = ChoiceProperties.parseParameters(requestedChoiceParams, choiceCtx);
+        }
+        List<ChoiceParameterLink> newChoiceLinks = null;
+        if (hasChoiceLinks) {
+            if (!ChoiceProperties.supportsLinks(object.eClass())) {
+                throw new IllegalArgumentException(ChoiceProperties.CHOICE_PARAMETER_LINKS + " is unavailable for " + object.eClass().getName());
+            }
+            newChoiceLinks = ChoiceProperties.parseLinks(requestedChoiceLinks, choiceCtx);
+        }
+
+        EventSubscription subscription = object instanceof EventSubscription value ? value : null;
+        TypeDescription newSource = null;
+        boolean clearSource = false;
+        if (hasSource) {
+            if (subscription == null) {
+                throw new IllegalArgumentException("source is only supported on EventSubscription");
+            }
+            String spec = parseSourceSpec(requestedSource);
+            if (spec.isEmpty()) {
+                clearSource = true;
+            } else {
+                newSource = resolveType.apply(spec);
+                if (newSource == null) {
+                    throw new IllegalArgumentException("invalid EventSubscription source type: " + spec);
+                }
+            }
+        }
+
+        FunctionalOption option = object instanceof FunctionalOption value ? value : null;
+        MdObject newLocation = null;
+        if (hasLocation) {
+            if (option == null) {
+                throw new IllegalArgumentException("location is only supported on FunctionalOption");
+            }
+            newLocation = MetadataObjectContent.parseLocation(tx, requestedLocation);
+        }
+
+        ExchangePlan exchangePlan = object instanceof ExchangePlan value ? value : null;
+        List<MdObject> newOptionContent = null;
+        List<MetadataObjectContent.ExchangeEntry> newExchangeContent = null;
+        if (hasContent || hasAddContent || hasRemoveContent) {
+            if (option != null) {
+                newOptionContent = MetadataObjectContent.computeFunctionalOptionContent(tx, option,
+                        hasContent, requestedContent, hasAddContent, requestedAddContent,
+                        hasRemoveContent, requestedRemoveContent);
+            } else if (exchangePlan != null) {
+                newExchangeContent = MetadataObjectContent.computeExchangePlanContent(tx, exchangePlan,
+                        hasContent, requestedContent, hasAddContent, requestedAddContent,
+                        hasRemoveContent, requestedRemoveContent);
+            } else {
+                String bad = hasContent ? MetadataObjectContent.CONTENT
+                        : hasAddContent ? MetadataObjectContent.ADD_CONTENT : MetadataObjectContent.REMOVE_CONTENT;
+                throw new IllegalArgumentException(bad + " is only supported on FunctionalOption and ExchangePlan");
+            }
+        }
+
+        BasicForm basicForm = object instanceof BasicForm value ? value : null;
+        List<ApplicationUsePurpose> newUsePurposes = null;
+        if (hasUsePurposes) {
+            if (basicForm == null) {
+                throw new IllegalArgumentException("usePurposes is only supported on forms (e.g. CommonForm)");
+            }
+            newUsePurposes = MetadataObjectContent.parseUsePurposes(requestedUsePurposes);
+        }
+
         BasicDbObject databaseObject = object instanceof BasicDbObject value ? value : null;
         List<Field> newLocks = null;
-        if (properties.containsKey(DATA_LOCK_FIELDS)) {
+        if (hasLocks) {
             if (databaseObject == null) {
                 throw new IllegalArgumentException("dataLockFields is unavailable for " + object.eClass().getName());
             }
@@ -174,10 +352,78 @@ final class MetadataObjectProperties {
                 if (apply) MetadataProperties.apply(object, feature, entry.getValue());
             }
         }
+        if (apply && object instanceof XDTOPackage xdto && changes.containsKey("namespace")
+                && xdto.getPackage() != null) {
+            xdto.getPackage().setNsUri(xdto.getNamespace());
+        }
         if (newType != null && !EcoreUtil.equals(constant.getType(), newType)) {
             changes.put(TYPE, new Change(GatewaySupport.renderType(constant.getType()),
                     GatewaySupport.renderType(newType)));
             if (apply) constant.setType(newType);
+        }
+        if (newChoiceParams != null) {
+            var before = ChoiceProperties.renderParameters(object);
+            var after = ChoiceProperties.renderParametersList(newChoiceParams);
+            if (!Objects.equals(before, after)) {
+                changes.put(ChoiceProperties.CHOICE_PARAMETERS, new Change(before, after));
+                if (apply) ChoiceProperties.applyParameters(object, newChoiceParams);
+            }
+        }
+        if (newChoiceLinks != null) {
+            var before = ChoiceProperties.renderLinks(object);
+            var after = ChoiceProperties.renderLinksList(newChoiceLinks);
+            if (!Objects.equals(before, after)) {
+                changes.put(ChoiceProperties.CHOICE_PARAMETER_LINKS, new Change(before, after));
+                if (apply) ChoiceProperties.applyLinks(object, newChoiceLinks);
+            }
+        }
+        if (hasSource) {
+            String before = GatewaySupport.renderType(subscription.getSource());
+            String after = clearSource ? null : GatewaySupport.renderType(newSource);
+            boolean differs = clearSource ? (subscription.getSource() != null && !subscription.getSource().getTypes().isEmpty())
+                    : !EcoreUtil.equals(subscription.getSource(), newSource);
+            if (differs || !Objects.equals(before, after)) {
+                changes.put(SOURCE, new Change(before, after));
+                if (apply) subscription.setSource(clearSource ? null : newSource);
+            }
+        }
+        if (hasLocation) {
+            String before = MetadataObjectContent.fqnOf(option.getLocation());
+            String after = MetadataObjectContent.fqnOf(newLocation);
+            if (!MetadataObjectContent.sameMd(option.getLocation(), newLocation)) {
+                changes.put(MetadataObjectContent.LOCATION, new Change(before, after));
+                if (apply) option.setLocation(newLocation);
+            }
+        }
+        if (newOptionContent != null) {
+            var before = MetadataObjectContent.renderFunctionalOptionContent(option.getContent());
+            var after = MetadataObjectContent.renderFunctionalOptionContent(newOptionContent);
+            if (!Objects.equals(before, after)) {
+                changes.put(MetadataObjectContent.CONTENT, new Change(before, after));
+                if (apply) {
+                    option.getContent().clear();
+                    option.getContent().addAll(newOptionContent);
+                }
+            }
+        }
+        if (newExchangeContent != null) {
+            var before = MetadataObjectContent.renderExchangePlanContent(exchangePlan);
+            var after = MetadataObjectContent.renderExchangeEntries(newExchangeContent);
+            if (!Objects.equals(before, after)) {
+                changes.put(MetadataObjectContent.CONTENT, new Change(before, after));
+                if (apply) MetadataObjectContent.applyExchangePlanContent(exchangePlan, newExchangeContent);
+            }
+        }
+        if (newUsePurposes != null) {
+            var before = MetadataObjectContent.renderUsePurposes(basicForm);
+            var after = MetadataObjectContent.renderUsePurposesList(newUsePurposes);
+            if (!Objects.equals(before, after)) {
+                changes.put(MetadataObjectContent.USE_PURPOSES, new Change(before, after));
+                if (apply) {
+                    basicForm.getUsePurposes().clear();
+                    basicForm.getUsePurposes().addAll(newUsePurposes);
+                }
+            }
         }
         if (newLocks != null && !databaseObject.getDataLockFields().equals(newLocks)) {
             changes.put(DATA_LOCK_FIELDS, new Change(lockNames(databaseObject.getDataLockFields()), lockNames(newLocks)));
@@ -205,9 +451,43 @@ final class MetadataObjectProperties {
         return changes;
     }
 
+    private static String parseSourceSpec(Object raw) {
+        if (raw instanceof String text) {
+            return text.trim();
+        }
+        if (raw instanceof List<?> items) {
+            List<String> parts = new ArrayList<>(items.size());
+            for (Object item : items) {
+                if (!(item instanceof String s) || s.isBlank()) {
+                    throw new IllegalArgumentException("source array must contain nonempty type strings");
+                }
+                parts.add(s.trim());
+            }
+            return String.join(", ", parts);
+        }
+        throw new IllegalArgumentException("source must be a type string or an array of type strings");
+    }
+
     private static List<String> allSupportedNames(EObject object, Map<String, FormSlot> slots) {
         var names = new ArrayList<>(SCALARS.available(object.eClass()));
-        if (object instanceof Constant) names.add(TYPE);
+        if (object instanceof Constant) {
+            names.add(TYPE);
+            names.add(ChoiceProperties.CHOICE_PARAMETERS);
+            names.add(ChoiceProperties.CHOICE_PARAMETER_LINKS);
+        }
+        if (object instanceof EventSubscription) names.add(SOURCE);
+        if (object instanceof FunctionalOption) {
+            names.add(MetadataObjectContent.LOCATION);
+            names.add(MetadataObjectContent.CONTENT);
+            names.add(MetadataObjectContent.ADD_CONTENT);
+            names.add(MetadataObjectContent.REMOVE_CONTENT);
+        }
+        if (object instanceof BasicForm) names.add(MetadataObjectContent.USE_PURPOSES);
+        if (object instanceof ExchangePlan) {
+            names.add(MetadataObjectContent.CONTENT);
+            names.add(MetadataObjectContent.ADD_CONTENT);
+            names.add(MetadataObjectContent.REMOVE_CONTENT);
+        }
         if (object instanceof BasicDbObject) names.add(DATA_LOCK_FIELDS);
         names.addAll(slots.keySet());
         return names;

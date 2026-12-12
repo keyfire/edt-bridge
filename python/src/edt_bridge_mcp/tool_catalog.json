@@ -1700,6 +1700,26 @@
             "type": "string",
             "description": "Indexing mode for fields that support it. See edt_property_reference."
           },
+          "fullTextSearch": {
+            "type": "string",
+            "description": "Full-text search usage: Use or DontUse. Optional; rejected on fields that lack it.",
+            "enum": [
+              "Use",
+              "DontUse"
+            ]
+          },
+          "fillChecking": {
+            "type": "string",
+            "description": "Fill checking mode: DontCheck or ShowError. Optional.",
+            "enum": [
+              "DontCheck",
+              "ShowError"
+            ]
+          },
+          "denyIncompleteValues": {
+            "type": "boolean",
+            "description": "Deny incomplete values (register dimensions only). Optional."
+          },
           "format": {
             "type": "string",
             "description": "Russian display format. An empty string removes the format for Russian."
@@ -1711,6 +1731,14 @@
           "createOnInput": {
             "type": "string",
             "description": "Create on input mode for fields that support it. See edt_property_reference."
+          },
+          "choiceParameters": {
+            "type": "array",
+            "description": "Choice parameters: array of {name, value, valueType?}. Values can be boolean, number, string, enum/predefined reference (e.g. Enum.Status.EnumValue.Open) or an array of values. Replaces the list; empty array clears it."
+          },
+          "choiceParameterLinks": {
+            "type": "array",
+            "description": "Choice parameter links: array of {name, dataPath, valueChange?}. dataPath names a field of the owner (or parent for tabular sections); valueChange is Clear (default) or DontChange. Replaces the list; empty array clears it."
           },
           "apply": {
             "type": "boolean",
@@ -4364,6 +4392,26 @@
             "type": "string",
             "description": "Indexing mode for fields that support it. See edt_property_reference."
           },
+          "fullTextSearch": {
+            "type": "string",
+            "description": "Full-text search usage: Use or DontUse. Optional; rejected on fields that lack it.",
+            "enum": [
+              "Use",
+              "DontUse"
+            ]
+          },
+          "fillChecking": {
+            "type": "string",
+            "description": "Fill checking mode: DontCheck or ShowError. Optional.",
+            "enum": [
+              "DontCheck",
+              "ShowError"
+            ]
+          },
+          "denyIncompleteValues": {
+            "type": "boolean",
+            "description": "Deny incomplete values (register dimensions only). Optional."
+          },
           "format": {
             "type": "string",
             "description": "Russian display format. An empty string removes the format for Russian."
@@ -4375,6 +4423,14 @@
           "createOnInput": {
             "type": "string",
             "description": "Create on input mode for fields that support it. See edt_property_reference."
+          },
+          "choiceParameters": {
+            "type": "array",
+            "description": "Choice parameters: array of {name, value, valueType?}. Values can be boolean, number, string, enum/predefined reference (e.g. Enum.Status.EnumValue.Open) or an array of values. Replaces the list; empty array clears it."
+          },
+          "choiceParameterLinks": {
+            "type": "array",
+            "description": "Choice parameter links: array of {name, dataPath, valueChange?}. dataPath names a field of the owner (or parent for tabular sections); valueChange is Clear (default) or DontChange. Replaces the list; empty array clears it."
           },
           "apply": {
             "type": "boolean",
@@ -4442,8 +4498,8 @@
     },
     {
       "name": "edt_create_object",
-      "description": "WRITE: create a top-level metadata object, including HTTPService, Subsystem and ScheduledJob, registered in the Configuration. In an extension the object is the extension's own and its name gets the extension's prefix. A role gets its Rights.rights: in a configuration with the main window modes and the analytics system client on the configuration, as the designer creates a role, in an extension with no rights; set others with edt_modify_role_rights. Dry-run by default: validates and returns the plan WITHOUT creating. apply=true creates it (object .mdo + Configuration.mdo). Additive – no force needed – but requires a configured token. Verify edt_support_status EDITABLE before apply.",
-      "descriptionRu": "ЗАПИСЬ: создать объект метаданных, в том числе HTTP-сервис, подсистему или регламентное задание, и зарегистрировать его в Configuration. В расширении объект собственный, и к имени добавляется префикс расширения. Роль получает Rights.rights: в конфигурации с режимами основного окна и клиентом системы аналитики на конфигурацию, как роль создает конфигуратор, в расширении без прав; другие права задает edt_modify_role_rights. По умолчанию dry-run: проверяет и возвращает план БЕЗ создания. apply=true создаёт (object .mdo + Configuration.mdo). Аддитивно – force не нужен – но требует токен. Перед apply проверить edt_support_status = EDITABLE.",
+      "description": "WRITE: create a top-level metadata object, including HTTPService, Subsystem, ScheduledJob, EventSubscription, FunctionalOption, CommonForm and XDTOPackage, registered in the Configuration. In an extension the object is the extension's own and its name gets the extension's prefix. A role gets its Rights.rights: in a configuration with the main window modes and the analytics system client on the configuration, as the designer creates a role, in an extension with no rights; set others with edt_modify_role_rights. Dry-run by default: validates and returns the plan WITHOUT creating. apply=true creates it (object .mdo + Configuration.mdo). Additive – no force needed – but requires a configured token. Verify edt_support_status EDITABLE before apply.",
+      "descriptionRu": "ЗАПИСЬ: создать объект метаданных, в том числе HTTP-сервис, подсистему, регламентное задание, подписку на событие, функциональную опцию, общую форму или пакет XDTO, и зарегистрировать его в Configuration. В расширении объект собственный, и к имени добавляется префикс расширения. Роль получает Rights.rights: в конфигурации с режимами основного окна и клиентом системы аналитики на конфигурацию, как роль создает конфигуратор, в расширении без прав; другие права задает edt_modify_role_rights. По умолчанию пробный запуск: проверяет и возвращает план без создания. apply=true создает (object .mdo + Configuration.mdo). Аддитивно – force не нужен – но требует токен. Перед apply проверить edt_support_status = EDITABLE.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -4453,7 +4509,7 @@
           },
           "objectType": {
             "type": "string",
-            "description": "Object kind in Russian or the English metadata class name. Russian names: Справочник, Документ, Перечисление, РегистрСведений, РегистрНакопления, РегистрБухгалтерии, РегистрРасчета, Отчет, Обработка, ПланВидовХарактеристик, ПланСчетов, ПланВидовРасчета, БизнесПроцесс, Задача, ПланОбмена, Константа, ОбщийМодуль, Роль, HTTPСервис, Подсистема, РегламентноеЗадание"
+            "description": "Object kind in Russian or the English metadata class name. Russian names: Справочник, Документ, Перечисление, РегистрСведений, РегистрНакопления, РегистрБухгалтерии, РегистрРасчета, Отчет, Обработка, ПланВидовХарактеристик, ПланСчетов, ПланВидовРасчета, БизнесПроцесс, Задача, ПланОбмена, Константа, ОбщийМодуль, Роль, HTTPСервис, Подсистема, РегламентноеЗадание, ПодпискаНаСобытие, ФункциональнаяОпция, ОбщаяФорма, ПакетXDTO"
           },
           "name": {
             "type": "string",
@@ -4469,7 +4525,7 @@
           },
           "properties": {
             "type": "object",
-            "description": "Optional settings: rootURL for HTTPService, includeInCommandInterface for Subsystem, methodName for ScheduledJob (e.g. CommonModule.Jobs.Run), or execution flags and returnValuesReuse for CommonModule."
+            "description": "Optional settings: rootURL for HTTPService, includeInCommandInterface for Subsystem, methodName/predefined/use/description for ScheduledJob, source/event/handler for EventSubscription, location/privilegedGetMode/content for FunctionalOption, usePurposes for CommonForm, namespace for XDTOPackage, content for ExchangePlan, type/fillChecking/choiceParameters/choiceParameterLinks for Constant, or execution flags and returnValuesReuse for CommonModule."
           },
           "apply": {
             "type": "boolean",
@@ -4501,7 +4557,7 @@
           },
           "properties": {
             "type": "object",
-            "description": "Typed settings listed by edt_property_reference for the target. Examples: interfaceCompatibilityMode, compatibilityMode and briefInformationRu on Configuration; default*Form and auxiliary*Form on objects with forms; type for a constant; codeType, codeLength and descriptionLength for a catalog; numberType, numberLength and posting for a document; dataLockControlMode and dataLockFields; Russian presentations; or form root settings such as showCommandBar, createButtonsGroupTitleRu, createButtonsGroupPicture and useInInterfaceCompatibilityMode."
+            "description": "Typed settings listed by edt_property_reference for the target. Examples: version, interfaceCompatibilityMode, compatibilityMode and briefInformationRu on Configuration; default*Form and auxiliary*Form on objects with forms; type, fillChecking, choiceParameters and choiceParameterLinks for a constant; methodName, predefined, use and description for a ScheduledJob; source, event and handler for an EventSubscription; location, privilegedGetMode and content/addContent/removeContent for a FunctionalOption; content/addContent/removeContent for an ExchangePlan; usePurposes and synonymRu for a CommonForm; namespace for an XDTOPackage; codeType, codeLength and descriptionLength for a catalog; numberType, numberLength and posting for a document; dataLockControlMode and dataLockFields; Russian presentations; or form root settings such as showCommandBar, createButtonsGroupTitleRu, createButtonsGroupPicture and useInInterfaceCompatibilityMode."
           },
           "extendModule": {
             "type": "boolean",
