@@ -1051,6 +1051,82 @@
       "toolsets": []
     },
     {
+      "name": "edt_add_html_template_language",
+      "description": "WRITE: add a new language page to an existing HTML_DOCUMENT template through the live EDT model. Dry-run (apply=false) reports availableLanguages, projectLanguages, language, resultingLanguages, path, documentPath, resultHash and planned changes without modifying anything. apply=true adds the page to the HTML document model, exports Template.htmldoc, creates the UTF-8 page resource file with literal text (default empty) and rereads availableLanguages and sourceHash in one operation, leaving other language files and template metadata untouched. Additive - no force required. Refuses languages already present in the template (use edt_replace_html_template to update them), invalid or unconfigured project language codes, non-HTML or missing templates, existing page files on disk, dirty editors and read-only or out-of-sync resources. Requires a configured write token and caller verification of edt_support_status=EDITABLE.",
+      "descriptionRu": "ЗАПИСЬ: добавить новую языковую страницу в существующий макет HTML_DOCUMENT через живую модель EDT. Предпросмотр (apply=false) возвращает availableLanguages, projectLanguages, language, resultingLanguages, path, documentPath, resultHash и список планируемых изменений без записи. При apply=true добавляет страницу в модель HTML-документа, экспортирует Template.htmldoc, создает UTF-8 файл ресурса страницы с буквальным текстом из text (по умолчанию пустая строка) и перечитывает availableLanguages и sourceHash за одну операцию; файлы других языков и метаданные макета не изменяются. Операция аддитивна, force не требуется. Отклоняет язык, который уже есть в макете (для обновления используйте edt_replace_html_template), некорректный или отсутствующий в проекте код языка, не-HTML или отсутствующий макет, уже существующий файл страницы на диске, несохраненный редактор, ресурс только для чтения и рассинхронизацию. Нужны токен записи и предварительная проверка вызывающим edt_support_status=EDITABLE.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectName": {
+            "type": "string",
+            "description": "Loaded EDT project name."
+          },
+          "templateFqn": {
+            "type": "string",
+            "description": "Existing CommonTemplate.Name or nested owner FQN, e.g. DataProcessor.Demo.Template.Notice."
+          },
+          "language": {
+            "type": "string",
+            "description": "Exact language code configured in the project to add, e.g. en or ru."
+          },
+          "text": {
+            "type": "string",
+            "description": "Optional starting UTF-8 source for the new language page (defaults to empty string). All whitespace, line endings and any leading BOM are written literally."
+          },
+          "apply": {
+            "type": "boolean",
+            "description": "false (default): return current languages, project languages, target language, planned path, resultHash and planned changes without writing. true: add the page to Template.htmldoc, create its HTML file and reread availableLanguages and sourceHash. Additive - no force needed. Verify edt_support_status=EDITABLE first."
+          }
+        },
+        "required": [
+          "projectName",
+          "templateFqn",
+          "language"
+        ]
+      },
+      "toolsets": []
+    },
+    {
+      "name": "edt_remove_html_template_language",
+      "description": "WRITE, DESTRUCTIVE: remove one existing language page of an HTML_DOCUMENT template through the live EDT model. Dry-run (apply=false) reports availableLanguages, language, remainingLanguages, path, documentPath, sourceHash and planned changes without modifying anything. apply=true (with force=true) removes the page from the HTML document model, exports Template.htmldoc and deletes the page resource file in one operation, leaving other language files and template metadata untouched. Refuses removing the last remaining language page, unknown languages (listing availableLanguages), non-HTML or missing templates, dirty text or metadata editors, read-only or out-of-sync resources and mismatched expectedHash. Requires a configured write token and caller verification of edt_support_status=EDITABLE.",
+      "descriptionRu": "ЗАПИСЬ, ДЕСТРУКТИВНО: удалить одну существующую языковую страницу макета HTML_DOCUMENT через живую модель EDT. Предпросмотр (apply=false) возвращает availableLanguages, language, remainingLanguages, path, documentPath, sourceHash и список планируемых изменений без записи. При apply=true и force=true удаляет страницу из модели HTML-документа, экспортирует Template.htmldoc и удаляет файл ресурса страницы за одну операцию; файлы других языков и метаданные макета не изменяются. Попытка удалить последнюю оставшуюся страницу, несуществующий язык (в ответе возвращается список availableLanguages), не-HTML или отсутствующий макет, несохраненный редактор, ресурс только для чтения, рассинхронизация и несовпадение expectedHash дают отказ. Нужны токен записи и предварительная проверка вызывающим edt_support_status=EDITABLE.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectName": {
+            "type": "string",
+            "description": "Loaded EDT project name."
+          },
+          "templateFqn": {
+            "type": "string",
+            "description": "Existing CommonTemplate.Name or nested owner FQN, e.g. DataProcessor.Demo.Template.Notice."
+          },
+          "language": {
+            "type": "string",
+            "description": "Exact existing page language code, e.g. ru or en. No fallback or locale creation."
+          },
+          "expectedHash": {
+            "type": "string",
+            "description": "Optional sourceHash from edt_read_html_template or a dry-run of this tool; when provided, refuses if the page file changed."
+          },
+          "apply": {
+            "type": "boolean",
+            "description": "false (default): return current languages, target language, remaining languages and planned changes without modifying the model or files. true: remove the language page from Template.htmldoc and delete its HTML page file (requires force=true). Verify edt_support_status=EDITABLE first."
+          },
+          "force": {
+            "type": "boolean",
+            "description": "Required with apply=true. Deleting a language page removes its HTML file and its entry in Template.htmldoc. Does not bypass last-language, dirty-editor, changed-identity, read-only or stale-source checks."
+          }
+        },
+        "required": [
+          "projectName",
+          "templateFqn",
+          "language"
+        ]
+      },
+      "toolsets": []
+    },
+    {
       "name": "edt_add_template",
       "description": "WRITE: create a template on a metadata object (report, external report, data processor, document, catalog): a DATA_COMPOSITION_SCHEMA with an empty schema, optionally the report's main one, a SPREADSHEET_DOCUMENT - an empty print form layout, an HTML_DOCUMENT with one page in the editing language, or a TEXT_DOCUMENT; the last two take their starting text from text. Fill a schema with edt_replace_dcs or edt_modify_dcs, a spreadsheet with edt_write_spreadsheet, an HTML page with edt_replace_html_template. EDT validation does not check the XML of a schema or a spreadsheet; the build (edt_dump_external_object) does. Dry-run by default; apply=true creates, waits until EDT has written the content file and reads it back: contentReadable, contentPath and sourceHash, which is the expectedHash of the first write. Token-gated.",
       "descriptionRu": "ЗАПИСЬ: создать макет у объекта метаданных (отчет, внешний отчет, обработка, документ, справочник): DATA_COMPOSITION_SCHEMA с пустой схемой, при необходимости основной схемой отчета, SPREADSHEET_DOCUMENT – пустой макет печатной формы, HTML_DOCUMENT с одной страницей на языке редактирования или TEXT_DOCUMENT; два последних берут начальный текст из text. Схему заполняют edt_replace_dcs или edt_modify_dcs, табличный макет – edt_write_spreadsheet, страницу HTML – edt_replace_html_template. XML схемы и табличного макета проверяет не проверка EDT, а сборка (edt_dump_external_object). По умолчанию dry-run; apply=true создает макет, ждет, пока EDT запишет файл содержимого, и читает его: contentReadable, contentPath и sourceHash, который служит expectedHash первой записи. Требует токен.",
@@ -1103,8 +1179,8 @@
     },
     {
       "name": "edt_read_dcs",
-      "description": "Read the exact saved UTF-8 source of one existing DATA_COMPOSITION_SCHEMA template: the designer XML of the schema (root DataCompositionSchema - data sources, data sets with their query, fields, parameters, resources and settings variants). Resolves common and nested templates through EDT's live model and returns path, text and sourceHash for edt_replace_dcs. Refuses an unresolved template, another template type, dirty editors and out-of-sync files.",
-      "descriptionRu": "Прочитать точный сохраненный UTF-8-текст существующего макета DATA_COMPOSITION_SCHEMA: XML схемы в формате конфигуратора (корень DataCompositionSchema - источники, наборы данных с запросом, поля, параметры, ресурсы, варианты настроек). Общий или вложенный макет определяется по живой модели EDT. Результат содержит path, text и sourceHash для edt_replace_dcs. Ненайденный макет, другой тип макета, несохраненный редактор и рассинхронизация файла дают отказ.",
+      "description": "Read the exact saved UTF-8 source of one existing DATA_COMPOSITION_SCHEMA template (root DataCompositionSchema) or a DynamicList attribute's ListSettings.dcss (root Settings, addressed as <formFqn>.Attribute.<attrName>). Resolves common/nested templates and DynamicList attributes through EDT's live model and returns path, text and sourceHash for edt_replace_dcs. Refuses an unresolved target, wrong type, dirty editors and out-of-sync files.",
+      "descriptionRu": "Прочитать точный сохраненный UTF-8-текст существующего макета DATA_COMPOSITION_SCHEMA (корень DataCompositionSchema) или файла ListSettings.dcss реквизита DynamicList (корень Settings, адрес <formFqn>.Attribute.<attrName>). Цель определяется по живой модели EDT. Результат содержит path, text и sourceHash для edt_replace_dcs. Ненайденная цель, неподходящий тип, несохраненный редактор и рассинхронизация файла дают отказ.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1114,7 +1190,7 @@
           },
           "templateFqn": {
             "type": "string",
-            "description": "Existing schema template, e.g. ExternalReport.Demo.Template.MainSchema or Report.Sales.Template.MainSchema."
+            "description": "Existing schema template (e.g. ExternalReport.Demo.Template.MainSchema, Report.Sales.Template.MainSchema) or DynamicList attribute ListSettings.dcss target (e.g. Catalog.Products.Form.ListForm.Attribute.Список)."
           }
         },
         "required": [
@@ -1128,8 +1204,8 @@
     },
     {
       "name": "edt_replace_dcs",
-      "description": "WRITE: replace the complete source of one existing DATA_COMPOSITION_SCHEMA template with designer XML of the schema; EDT reloads the schema from the file. Dry-run returns oldText/newText, sourceHash and resultHash. Apply requires the current expectedHash and force=true, writes only the schema file and rereads it. The dry-run and the write check the schema first: a text EDT cannot read is refused with the line and column where it stops (EDT would keep the previous schema and its problems), and problems lists a data set without a data source and a settings variant without structure. After the write, revalidated says whether EDT has taken the schema and checked it. The platform format beyond that is checked by the build (edt_dump_external_object). To change a part, edt_modify_dcs takes just the change. Create the template with edt_add_template; when its schema file is not on disk yet, the call waits for it up to 15 s. Requires a configured write token.",
-      "descriptionRu": "ЗАПИСЬ: заменить полный текст существующего макета DATA_COMPOSITION_SCHEMA на XML схемы в формате конфигуратора; EDT перечитывает схему из файла. Dry-run возвращает oldText/newText, sourceHash и resultHash. Для apply нужны актуальный expectedHash и force=true; записывается только файл схемы, результат перечитывается. Предпросмотр и запись сначала проверяют схему: текст, который EDT не прочитает, отклоняется со строкой и колонкой, где чтение останавливается (EDT оставил бы прежнюю схему и ее замечания), а problems называет набор данных без источника и вариант настроек без структуры. После записи revalidated говорит, принял ли EDT схему и проверил ли ее. Остальное в формате платформы проверяет сборка (edt_dump_external_object). Часть схемы меняет edt_modify_dcs без передачи всей схемы. Макет создает edt_add_template; если файла схемы еще нет на диске, вызов ждет его до 15 с. Нужен токен записи.",
+      "description": "WRITE: replace the complete source of one existing DATA_COMPOSITION_SCHEMA template (root DataCompositionSchema) or a DynamicList attribute's ListSettings.dcss (root Settings, addressed as <formFqn>.Attribute.<attrName>); EDT reloads it from the file. Dry-run returns oldText/newText, sourceHash and resultHash. Apply requires the current expectedHash and force=true, writes only the target file and rereads it. The dry-run and the write validate the XML structure and EDT's own DcsResource/DcssResource reader first: a text EDT cannot read is refused with the line and column where it stops. After the write, revalidated says whether EDT has taken and checked it. To change a part of a schema, edt_modify_dcs takes just the change; for DynamicList order/filter, edt_modify_form_attribute accepts structured listSettings. Requires a configured write token.",
+      "descriptionRu": "ЗАПИСЬ: заменить полный текст существующего макета DATA_COMPOSITION_SCHEMA (корень DataCompositionSchema) или файла ListSettings.dcss реквизита DynamicList (корень Settings, адрес <formFqn>.Attribute.<attrName>); EDT перечитывает его из файла. Dry-run возвращает oldText/newText, sourceHash и resultHash. Для apply нужны актуальный expectedHash и force=true; записывается только целевой файл, результат перечитывается. Предпросмотр и запись сначала проверяют структуру XML и чтение штатным DcsResource/DcssResource: текст, который EDT не прочитает, отклоняется со строкой и колонкой. После записи revalidated говорит, принял ли EDT изменения и проверил ли их. Часть схемы меняет edt_modify_dcs, а order/filter динамического списка – edt_modify_form_attribute. Нужен токен записи.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1139,11 +1215,11 @@
           },
           "templateFqn": {
             "type": "string",
-            "description": "Existing schema template, e.g. ExternalReport.Demo.Template.MainSchema or Report.Sales.Template.MainSchema."
+            "description": "Existing schema template (e.g. ExternalReport.Demo.Template.MainSchema, Report.Sales.Template.MainSchema) or DynamicList attribute ListSettings.dcss target (e.g. Catalog.Products.Form.ListForm.Attribute.Список)."
           },
           "text": {
             "type": "string",
-            "description": "Complete designer XML of the schema (root DataCompositionSchema, as in a designer dump), taken literally. Start from edt_read_dcs and edit it."
+            "description": "Complete designer XML of the schema (root DataCompositionSchema) or of DynamicList ListSettings.dcss (root Settings), taken literally. Start from edt_read_dcs and edit it."
           },
           "expectedHash": {
             "type": "string",
@@ -1181,7 +1257,7 @@
           },
           "templateFqn": {
             "type": "string",
-            "description": "Existing schema template, e.g. ExternalReport.Demo.Template.MainSchema or Report.Sales.Template.MainSchema."
+            "description": "Existing schema template (e.g. ExternalReport.Demo.Template.MainSchema, Report.Sales.Template.MainSchema) or DynamicList attribute ListSettings.dcss target (e.g. Catalog.Products.Form.ListForm.Attribute.Список)."
           },
           "edits": {
             "type": "array",
@@ -1418,8 +1494,8 @@
     },
     {
       "name": "edt_form_structure",
-      "description": "Structure of a managed form from the live EDT model: the visual items tree (fields, groups, tables, buttons, decorations) with their data bindings, plus the form's attributes (with value types and bounded dynamic-list customQuery/mainTable/queryText/useAlways), commands, parameters and event handlers (form event -> BSL handler, with callType on extension handlers). Items also carry their static visible/enabled/readOnly (DESIGN values from .form – runtime BSL e.g. ПриСозданииНаСервере may override them), per-item event handlers (e.g. a table column's Selection/Выбор handler), a cellHyperlink flag, for input fields the password/choice-button design props (passwordMode / choiceButton / choiceButtonPicture – the reveal-eye secret idiom), and for buttons the wired command + representation/placement (command -> button). The form's declarative conditional appearance (УсловноеОформление: fields + filter + appearance) is returned in conditionalAppearance when present. Cleaner than parsing the serialized .form.",
-      "descriptionRu": "Структура управляемой формы из живой модели EDT: дерево элементов (поля, группы, таблицы, кнопки, декорации) с их привязками к данным, а также реквизиты формы (с типами значений и настройками динамических списков customQuery/mainTable/queryText), команды, параметры и обработчики событий (событие формы -> процедура BSL, с полем callType у расширяющих обработчиков). У элементов также: обработчики уровня элемента (например, обработчик Выбор у колонки таблицы), флаг cellHyperlink, у полей ввода – design-свойства пароля/кнопки выбора (passwordMode / choiceButton / choiceButtonPicture – идиома \"глазика\" раскрытия секрета) и для кнопок – привязанная команда + представление/размещение (команда -> кнопка). Декларативное условное оформление (УсловноеОформление: поля + отбор + оформление) – в conditionalAppearance, если задано. Чище, чем разбор сериализованного файла .form.",
+      "description": "Structure of a managed form from the live EDT model: the visual items tree (fields, groups, tables, buttons, decorations) with their data bindings, plus the form's attributes (with value types and bounded dynamic-list customQuery/mainTable/queryText/autoSaveUserSettings/useAlways/listSettings), commands, parameters and event handlers (form event -> BSL handler, with callType on extension handlers). Items also carry their static visible/enabled/readOnly (DESIGN values from .form – runtime BSL e.g. ПриСозданииНаСервере may override them), per-item event handlers (e.g. a table column's Selection/Выбор handler), a cellHyperlink flag, for input fields the password/choice-button design props (passwordMode / choiceButton / choiceButtonPicture – the reveal-eye secret idiom), and for buttons the wired command + representation/placement (command -> button). The form's declarative conditional appearance (УсловноеОформление: fields + filter + appearance) is returned in conditionalAppearance when present. Cleaner than parsing the serialized .form.",
+      "descriptionRu": "Структура управляемой формы из живой модели EDT: дерево элементов (поля, группы, таблицы, кнопки, декорации) с их привязками к данным, а также реквизиты формы (с типами значений и настройками динамических списков customQuery/mainTable/queryText/autoSaveUserSettings/useAlways/listSettings), команды, параметры и обработчики событий (событие формы -> процедура BSL, с полем callType у расширяющих обработчиков). У элементов также: обработчики уровня элемента (например, обработчик Выбор у колонки таблицы), флаг cellHyperlink, у полей ввода – design-свойства пароля/кнопки выбора (passwordMode / choiceButton / choiceButtonPicture – идиома \"глазика\" раскрытия секрета) и для кнопок – привязанная команда + представление/размещение (команда -> кнопка). Декларативное условное оформление (УсловноеОформление: поля + отбор + оформление) – в conditionalAppearance, если задано. Чище, чем разбор сериализованного файла .form.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1624,6 +1700,26 @@
             "type": "string",
             "description": "Indexing mode for fields that support it. See edt_property_reference."
           },
+          "fullTextSearch": {
+            "type": "string",
+            "description": "Full-text search usage: Use or DontUse. Optional; rejected on fields that lack it.",
+            "enum": [
+              "Use",
+              "DontUse"
+            ]
+          },
+          "fillChecking": {
+            "type": "string",
+            "description": "Fill checking mode: DontCheck or ShowError. Optional.",
+            "enum": [
+              "DontCheck",
+              "ShowError"
+            ]
+          },
+          "denyIncompleteValues": {
+            "type": "boolean",
+            "description": "Deny incomplete values (register dimensions only). Optional."
+          },
           "format": {
             "type": "string",
             "description": "Russian display format. An empty string removes the format for Russian."
@@ -1635,6 +1731,14 @@
           "createOnInput": {
             "type": "string",
             "description": "Create on input mode for fields that support it. See edt_property_reference."
+          },
+          "choiceParameters": {
+            "type": "array",
+            "description": "Choice parameters: array of {name, value, valueType?}. Values can be boolean, number, string, enum/predefined reference (e.g. Enum.Status.EnumValue.Open) or an array of values. Replaces the list; empty array clears it."
+          },
+          "choiceParameterLinks": {
+            "type": "array",
+            "description": "Choice parameter links: array of {name, dataPath, valueChange?}. dataPath names a field of the owner (or parent for tabular sections); valueChange is Clear (default) or DontChange. Replaces the list; empty array clears it."
           },
           "apply": {
             "type": "boolean",
@@ -2328,8 +2432,8 @@
     },
     {
       "name": "edt_modify_form_attribute",
-      "description": "WRITE (Phase 2): change an existing form attribute - value type, title, main flag or DynamicList useAlways fields. Renaming is deliberately not offered: form items address an attribute by name, so a rename is a refactoring, not a property edit. Dry-run by default; pass at least one of type / titleRu / main / useAlways. Requires a configured token.",
-      "descriptionRu": "ЗАПИСЬ (Phase 2): изменить существующий реквизит формы – тип значения, заголовок, признак основного или список полей useAlways у DynamicList. Переименование намеренно не предлагается: элементы формы адресуют реквизит по имени, поэтому переименование – это рефакторинг, а не правка свойства. По умолчанию пробный запуск; задать нужно хотя бы одно из type / titleRu / main / useAlways. Требует токен.",
+      "description": "WRITE (Phase 2): change an existing form attribute - value type, title, main flag or DynamicList settings (mainTable, customQuery, queryText, autoSaveUserSettings, useAlways and structured listSettings order/filter in ListSettings.dcss). Renaming is deliberately not offered: form items address an attribute by name, so a rename is a refactoring, not a property edit. Dry-run by default; pass at least one property to change. Requires a configured token.",
+      "descriptionRu": "ЗАПИСЬ (Phase 2): изменить существующий реквизит формы – тип значения, заголовок, признак основного или настройки DynamicList (mainTable, customQuery, queryText, autoSaveUserSettings, useAlways и listSettings order/filter в ListSettings.dcss). Переименование намеренно не предлагается: элементы формы адресуют реквизит по имени, поэтому переименование – это рефакторинг, а не правка свойства. По умолчанию пробный запуск; нужно передать хотя бы одно изменяемое свойство. Требует токен.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2361,6 +2465,22 @@
             "type": "string",
             "description": "Work on a COLUMN of this value-table form attribute instead of a form attribute, e.g. columnOf=Курсы addresses the columns of the Курсы attribute. Optional."
           },
+          "mainTable": {
+            "type": "string",
+            "description": "Main table of a DynamicList attribute: metadata object FQN (English or Russian prefix, e.g. Document.Order, Catalog.Products, Документ.Заказ); an empty string clears mainTable. Optional; DynamicList only."
+          },
+          "customQuery": {
+            "type": "boolean",
+            "description": "Enable or disable custom query mode on a DynamicList attribute (false clears queryText). Optional; DynamicList only."
+          },
+          "queryText": {
+            "type": "string",
+            "description": "Custom query text for a DynamicList attribute; non-empty enables customQuery=true, an empty string clears queryText. Optional; DynamicList only."
+          },
+          "autoSaveUserSettings": {
+            "type": "boolean",
+            "description": "Automatically save user settings of a DynamicList attribute. Optional; DynamicList only."
+          },
           "useAlways": {
             "type": "array",
             "items": {
@@ -2368,9 +2488,29 @@
             },
             "description": "Replace notDefaultUseAlwaysAttributes of a DynamicList attribute (short field names such as Description or full paths such as Список.Description). An empty array clears the list. Optional; DynamicList only."
           },
+          "listSettings": {
+            "type": "object",
+            "description": "Update structured ListSettings.dcss sections of a DynamicList attribute: order (array of {field, direction: Asc|Desc, use?}) and/or filter (array of {field, comparison, value?, use?}). An empty array clears that section; omitted sections stay unchanged. For full ListSettings.dcss XML, use edt_read_dcs / edt_replace_dcs with <formFqn>.Attribute.<name>. Optional; DynamicList only.",
+            "properties": {
+              "order": {
+                "type": "array",
+                "description": "Sort order items: {field, direction?: \"Asc\"|\"Desc\", use?: true}.",
+                "items": {
+                  "type": "object"
+                }
+              },
+              "filter": {
+                "type": "array",
+                "description": "Filter items: {field, comparison (e.g. Equal, NotEqual, Contains, Filled, NotFilled, InList), value?, use?: true}.",
+                "items": {
+                  "type": "object"
+                }
+              }
+            }
+          },
           "apply": {
             "type": "boolean",
-            "description": "false (default) = dry-run: validate and return the plan, write nothing. true = apply the change and serialize Form.form."
+            "description": "false (default) = dry-run: validate and return the plan, write nothing. true = apply the change and serialize Form.form (and ListSettings.dcss when changed)."
           },
           "fqn": {
             "type": "string",
@@ -2880,8 +3020,8 @@
     },
     {
       "name": "edt_add_form_item",
-      "description": "WRITE (Phase 2): add a visual item to a managed form - field, table, button, group or decoration - through EDT's own IFormItemManagementService, the service the form editor itself calls. Naming, ids, a field's actual type and a table's auto-filled columns are decided by EDT, not assembled here. A table bound to a value-table attribute gets its columns filled in. Use decorationType to create a Label or Picture. index/beforeItem/afterItem select an exclusive insertion position. Typed group/field/table/button options and scalar choiceList are validated before writing. Dry-run by default. Additive - no force - but requires a token.",
-      "descriptionRu": "ЗАПИСЬ (Phase 2): добавить элемент управляемой формы - поле, таблицу, кнопку, группу или декорацию - через штатный IFormItemManagementService, тот самый, который вызывает редактор форм. Имена, идентификаторы, фактический вид поля и автозаполнение колонок таблицы определяет EDT, а не сборка здесь. Таблица, связанная с реквизитом типа ТаблицаЗначений, получает колонки автоматически. decorationType задает вид декорации Label или Picture. index/beforeItem/afterItem задают одно место вставки. Свойства групп, полей, таблиц и кнопок и scalar choiceList проверяются до записи. По умолчанию dry-run. Аддитивно - force не нужен - но требует токен.",
+      "description": "WRITE (Phase 2): add a visual item to a managed form - field, table, button, group or decoration - through EDT's own IFormItemManagementService, the service the form editor itself calls. Naming, ids, a field's actual type and a table's auto-filled columns are decided by EDT, not assembled here. A table bound to a value-table attribute gets its columns filled in. Use decorationType to create a Label or Picture. index/beforeItem/afterItem select an exclusive insertion position. Typed group/field/table/button options (including passwordMode, choiceParameters, choiceParameterLinks, editMode, showInHeader, showInFooter, autoCommandBarAutoFill, showRoot, toolTipRu and scalar choiceList) are validated before writing. Dry-run by default. Additive - no force - but requires a token.",
+      "descriptionRu": "ЗАПИСЬ (Phase 2): добавить элемент управляемой формы – поле, таблицу, кнопку, группу или декорацию – через штатный IFormItemManagementService, который вызывает редактор форм. Имена, идентификаторы, фактический вид поля и автозаполнение колонок таблицы определяет EDT. Таблица, связанная с реквизитом типа ТаблицаЗначений, получает колонки автоматически. decorationType задает вид декорации Label или Picture. index/beforeItem/afterItem задают одно место вставки. Свойства групп, полей, таблиц и кнопок (включая passwordMode, choiceParameters, choiceParameterLinks, editMode, showInHeader, showInFooter, autoCommandBarAutoFill, showRoot, toolTipRu и choiceList) проверяются до записи. По умолчанию пробный запуск. Аддитивно – force не нужен – но требует токен.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2993,12 +3133,12 @@
           "width": {
             "type": "integer",
             "minimum": 0,
-            "description": "Design-time width of a field or table. Optional; must exist on the target item."
+            "description": "Design-time width of a field (including CheckBoxField/RadioButtonField itemWidth/itemHeight) or table. Optional; must exist on the target item."
           },
           "height": {
             "type": "integer",
             "minimum": 0,
-            "description": "Design-time height of a field or table. Optional; must exist on the target item."
+            "description": "Design-time height of a field (including CheckBoxField/RadioButtonField itemWidth/itemHeight) or table. Optional; must exist on the target item."
           },
           "horizontalStretch": {
             "type": "boolean",
@@ -3063,6 +3203,44 @@
           "wrap": {
             "type": "boolean",
             "description": "Wrap the text of an input field to its width. Optional; InputField only."
+          },
+          "passwordMode": {
+            "type": "boolean",
+            "description": "Mask input characters as a password. Optional; InputField or LabelField."
+          },
+          "editMode": {
+            "type": "string",
+            "description": "Table column edit mode: Directly, Enter, EnterOnInput or Auto. Optional; form field only.",
+            "enum": [
+              "Directly",
+              "Enter",
+              "EnterOnInput",
+              "Auto"
+            ]
+          },
+          "showInHeader": {
+            "type": "boolean",
+            "description": "Show a table column or column group in the table header. Optional; form field or column group."
+          },
+          "showInFooter": {
+            "type": "boolean",
+            "description": "Show a table column in the table footer. Optional; form field only."
+          },
+          "autoFill": {
+            "type": "boolean",
+            "description": "Autofill standard commands in an AutoCommandBar (form or table command bar). Optional; AutoCommandBar only."
+          },
+          "autoCommandBarAutoFill": {
+            "type": "boolean",
+            "description": "Autofill standard commands in a table's autoCommandBar. Optional; table only."
+          },
+          "showRoot": {
+            "type": "boolean",
+            "description": "Show root folder in a hierarchical dynamic-list table. Optional; DynamicList table only."
+          },
+          "toolTipRu": {
+            "type": "string",
+            "description": "Russian tooltip text (toolTip, or extendedTooltip title on buttons and groups); an empty string clears the Russian value. Optional."
           },
           "picture": {
             "type": "string",
@@ -3196,6 +3374,62 @@
               ]
             }
           },
+          "choiceParameters": {
+            "type": "array",
+            "description": "Replace InputField choiceParameters. Entries have {name, value} where value is a scalar string/number/boolean or an array of scalars. An empty array clears the list. Optional; InputField only.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "Choice parameter name, e.g. Отбор.ПометкаУдаления."
+                },
+                "value": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "array"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "value"
+              ]
+            }
+          },
+          "choiceParameterLinks": {
+            "type": "array",
+            "description": "Replace InputField choiceParameterLinks. Entries have {name, dataPath, changeMode?} where changeMode is Clear (default) or DontChange. An empty array clears the list. Optional; InputField only.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "Choice parameter name, e.g. Отбор.Владелец."
+                },
+                "dataPath": {
+                  "type": "string",
+                  "description": "Bound form data path, e.g. Объект.Контрагент."
+                },
+                "changeMode": {
+                  "type": "string",
+                  "description": "Linked value change mode: Clear (default) or DontChange. Optional.",
+                  "enum": [
+                    "Clear",
+                    "DontChange"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "dataPath"
+              ]
+            }
+          },
           "apply": {
             "type": "boolean",
             "description": "false (default) = dry-run: validate (form resolves, parent exists, name free, data path and command resolve) and return the plan, add nothing. true = add the item and serialize Form.form."
@@ -3234,8 +3468,8 @@
     },
     {
       "name": "edt_modify_form_item",
-      "description": "WRITE (Phase 2): rename a form item or change its title, visibility, enabled state or typed group/field/table/button options (including defaultButton and buttonImportance on buttons in autoCommandBar, and selectionMode/initialTreeView on tables). Except for the name these are the DESIGN values stored in Form.form - runtime BSL (ПриСозданииНаСервере and friends) can still override them. Dry-run by default; pass at least one of newName/titleRu/visible/enabled or a typed option. Supports fieldType and scalar choiceList replacement. Requires a configured token.",
-      "descriptionRu": "ЗАПИСЬ (Phase 2): переименовать элемент формы или изменить его заголовок, видимость, доступность или типизированные свойства группы, поля, таблицы или кнопки (включая defaultButton и buttonImportance у кнопок в autoCommandBar, selectionMode и initialTreeView у таблиц). Кроме имени это ПРОЕКТНЫЕ значения, хранящиеся в Form.form, - код (ПриСозданииНаСервере и подобные) может переопределить их в рантайме. По умолчанию dry-run; задать нужно хотя бы одно из newName / titleRu / visible / enabled или типизированное свойство. Доступны fieldType и замена scalar choiceList. Требует токен.",
+      "description": "WRITE (Phase 2): rename a form item or change its title, visibility, enabled state or typed group/field/table/button/command-bar options (including passwordMode, choiceParameters, choiceParameterLinks, editMode, showInHeader, showInFooter, width on CheckBoxField, autoFill on AutoCommandBar, autoCommandBarAutoFill and showRoot on tables, toolTipRu, defaultButton and buttonImportance on buttons). Except for the name these are the DESIGN values stored in Form.form - runtime BSL (ПриСозданииНаСервере and friends) can still override them. Dry-run by default; pass at least one of newName/titleRu/visible/enabled or a typed option. Supports fieldType and scalar choiceList replacement. Requires a configured token.",
+      "descriptionRu": "ЗАПИСЬ (Phase 2): переименовать элемент формы или изменить его заголовок, видимость, доступность или типизированные свойства группы, поля, таблицы, кнопки или командной панели (включая passwordMode, choiceParameters, choiceParameterLinks, editMode, showInHeader, showInFooter, width у CheckBoxField, autoFill у AutoCommandBar, autoCommandBarAutoFill и showRoot у таблиц, toolTipRu, defaultButton и buttonImportance у кнопок). Кроме имени это ПРОЕКТНЫЕ значения, хранящиеся в Form.form – код (ПриСозданииНаСервере и подобные) может переопределить их во время выполнения. По умолчанию пробный запуск; задать нужно хотя бы одно из newName / titleRu / visible / enabled или типизированное свойство. Доступны fieldType и замена choiceList. Требует токен.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3318,12 +3552,12 @@
           "width": {
             "type": "integer",
             "minimum": 0,
-            "description": "Design-time width of a field or table. Optional; must exist on the target item."
+            "description": "Design-time width of a field (including CheckBoxField/RadioButtonField itemWidth/itemHeight) or table. Optional; must exist on the target item."
           },
           "height": {
             "type": "integer",
             "minimum": 0,
-            "description": "Design-time height of a field or table. Optional; must exist on the target item."
+            "description": "Design-time height of a field (including CheckBoxField/RadioButtonField itemWidth/itemHeight) or table. Optional; must exist on the target item."
           },
           "horizontalStretch": {
             "type": "boolean",
@@ -3388,6 +3622,44 @@
           "wrap": {
             "type": "boolean",
             "description": "Wrap the text of an input field to its width. Optional; InputField only."
+          },
+          "passwordMode": {
+            "type": "boolean",
+            "description": "Mask input characters as a password. Optional; InputField or LabelField."
+          },
+          "editMode": {
+            "type": "string",
+            "description": "Table column edit mode: Directly, Enter, EnterOnInput or Auto. Optional; form field only.",
+            "enum": [
+              "Directly",
+              "Enter",
+              "EnterOnInput",
+              "Auto"
+            ]
+          },
+          "showInHeader": {
+            "type": "boolean",
+            "description": "Show a table column or column group in the table header. Optional; form field or column group."
+          },
+          "showInFooter": {
+            "type": "boolean",
+            "description": "Show a table column in the table footer. Optional; form field only."
+          },
+          "autoFill": {
+            "type": "boolean",
+            "description": "Autofill standard commands in an AutoCommandBar (form or table command bar). Optional; AutoCommandBar only."
+          },
+          "autoCommandBarAutoFill": {
+            "type": "boolean",
+            "description": "Autofill standard commands in a table's autoCommandBar. Optional; table only."
+          },
+          "showRoot": {
+            "type": "boolean",
+            "description": "Show root folder in a hierarchical dynamic-list table. Optional; DynamicList table only."
+          },
+          "toolTipRu": {
+            "type": "string",
+            "description": "Russian tooltip text (toolTip, or extendedTooltip title on buttons and groups); an empty string clears the Russian value. Optional."
           },
           "picture": {
             "type": "string",
@@ -3518,6 +3790,62 @@
               },
               "required": [
                 "value"
+              ]
+            }
+          },
+          "choiceParameters": {
+            "type": "array",
+            "description": "Replace InputField choiceParameters. Entries have {name, value} where value is a scalar string/number/boolean or an array of scalars. An empty array clears the list. Optional; InputField only.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "Choice parameter name, e.g. Отбор.ПометкаУдаления."
+                },
+                "value": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "array"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "value"
+              ]
+            }
+          },
+          "choiceParameterLinks": {
+            "type": "array",
+            "description": "Replace InputField choiceParameterLinks. Entries have {name, dataPath, changeMode?} where changeMode is Clear (default) or DontChange. An empty array clears the list. Optional; InputField only.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "Choice parameter name, e.g. Отбор.Владелец."
+                },
+                "dataPath": {
+                  "type": "string",
+                  "description": "Bound form data path, e.g. Объект.Контрагент."
+                },
+                "changeMode": {
+                  "type": "string",
+                  "description": "Linked value change mode: Clear (default) or DontChange. Optional.",
+                  "enum": [
+                    "Clear",
+                    "DontChange"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "dataPath"
               ]
             }
           },
@@ -4064,6 +4392,26 @@
             "type": "string",
             "description": "Indexing mode for fields that support it. See edt_property_reference."
           },
+          "fullTextSearch": {
+            "type": "string",
+            "description": "Full-text search usage: Use or DontUse. Optional; rejected on fields that lack it.",
+            "enum": [
+              "Use",
+              "DontUse"
+            ]
+          },
+          "fillChecking": {
+            "type": "string",
+            "description": "Fill checking mode: DontCheck or ShowError. Optional.",
+            "enum": [
+              "DontCheck",
+              "ShowError"
+            ]
+          },
+          "denyIncompleteValues": {
+            "type": "boolean",
+            "description": "Deny incomplete values (register dimensions only). Optional."
+          },
           "format": {
             "type": "string",
             "description": "Russian display format. An empty string removes the format for Russian."
@@ -4075,6 +4423,14 @@
           "createOnInput": {
             "type": "string",
             "description": "Create on input mode for fields that support it. See edt_property_reference."
+          },
+          "choiceParameters": {
+            "type": "array",
+            "description": "Choice parameters: array of {name, value, valueType?}. Values can be boolean, number, string, enum/predefined reference (e.g. Enum.Status.EnumValue.Open) or an array of values. Replaces the list; empty array clears it."
+          },
+          "choiceParameterLinks": {
+            "type": "array",
+            "description": "Choice parameter links: array of {name, dataPath, valueChange?}. dataPath names a field of the owner (or parent for tabular sections); valueChange is Clear (default) or DontChange. Replaces the list; empty array clears it."
           },
           "apply": {
             "type": "boolean",
@@ -4142,8 +4498,8 @@
     },
     {
       "name": "edt_create_object",
-      "description": "WRITE: create a top-level metadata object, including HTTPService, Subsystem and ScheduledJob, registered in the Configuration. In an extension the object is the extension's own and its name gets the extension's prefix. A role gets its Rights.rights: in a configuration with the main window modes and the analytics system client on the configuration, as the designer creates a role, in an extension with no rights; set others with edt_modify_role_rights. Dry-run by default: validates and returns the plan WITHOUT creating. apply=true creates it (object .mdo + Configuration.mdo). Additive – no force needed – but requires a configured token. Verify edt_support_status EDITABLE before apply.",
-      "descriptionRu": "ЗАПИСЬ: создать объект метаданных, в том числе HTTP-сервис, подсистему или регламентное задание, и зарегистрировать его в Configuration. В расширении объект собственный, и к имени добавляется префикс расширения. Роль получает Rights.rights: в конфигурации с режимами основного окна и клиентом системы аналитики на конфигурацию, как роль создает конфигуратор, в расширении без прав; другие права задает edt_modify_role_rights. По умолчанию dry-run: проверяет и возвращает план БЕЗ создания. apply=true создаёт (object .mdo + Configuration.mdo). Аддитивно – force не нужен – но требует токен. Перед apply проверить edt_support_status = EDITABLE.",
+      "description": "WRITE: create a top-level metadata object, including HTTPService, Subsystem, ScheduledJob, EventSubscription, FunctionalOption, CommonForm and XDTOPackage, registered in the Configuration. In an extension the object is the extension's own and its name gets the extension's prefix. A role gets its Rights.rights: in a configuration with the main window modes and the analytics system client on the configuration, as the designer creates a role, in an extension with no rights; set others with edt_modify_role_rights. Dry-run by default: validates and returns the plan WITHOUT creating. apply=true creates it (object .mdo + Configuration.mdo). Additive – no force needed – but requires a configured token. Verify edt_support_status EDITABLE before apply.",
+      "descriptionRu": "ЗАПИСЬ: создать объект метаданных, в том числе HTTP-сервис, подсистему, регламентное задание, подписку на событие, функциональную опцию, общую форму или пакет XDTO, и зарегистрировать его в Configuration. В расширении объект собственный, и к имени добавляется префикс расширения. Роль получает Rights.rights: в конфигурации с режимами основного окна и клиентом системы аналитики на конфигурацию, как роль создает конфигуратор, в расширении без прав; другие права задает edt_modify_role_rights. По умолчанию пробный запуск: проверяет и возвращает план без создания. apply=true создает (object .mdo + Configuration.mdo). Аддитивно – force не нужен – но требует токен. Перед apply проверить edt_support_status = EDITABLE.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -4153,7 +4509,7 @@
           },
           "objectType": {
             "type": "string",
-            "description": "Object kind in Russian or the English metadata class name. Russian names: Справочник, Документ, Перечисление, РегистрСведений, РегистрНакопления, РегистрБухгалтерии, РегистрРасчета, Отчет, Обработка, ПланВидовХарактеристик, ПланСчетов, ПланВидовРасчета, БизнесПроцесс, Задача, ПланОбмена, Константа, ОбщийМодуль, Роль, HTTPСервис, Подсистема, РегламентноеЗадание"
+            "description": "Object kind in Russian or the English metadata class name. Russian names: Справочник, Документ, Перечисление, РегистрСведений, РегистрНакопления, РегистрБухгалтерии, РегистрРасчета, Отчет, Обработка, ПланВидовХарактеристик, ПланСчетов, ПланВидовРасчета, БизнесПроцесс, Задача, ПланОбмена, Константа, ОбщийМодуль, Роль, HTTPСервис, Подсистема, РегламентноеЗадание, ПодпискаНаСобытие, ФункциональнаяОпция, ОбщаяФорма, ПакетXDTO"
           },
           "name": {
             "type": "string",
@@ -4169,7 +4525,7 @@
           },
           "properties": {
             "type": "object",
-            "description": "Optional settings: rootURL for HTTPService, includeInCommandInterface for Subsystem, methodName for ScheduledJob (e.g. CommonModule.Jobs.Run), or execution flags and returnValuesReuse for CommonModule."
+            "description": "Optional settings: rootURL for HTTPService, includeInCommandInterface for Subsystem, methodName/predefined/use/description for ScheduledJob, source/event/handler for EventSubscription, location/privilegedGetMode/content for FunctionalOption, usePurposes for CommonForm, namespace for XDTOPackage, content for ExchangePlan, type/fillChecking/choiceParameters/choiceParameterLinks for Constant, or execution flags and returnValuesReuse for CommonModule."
           },
           "apply": {
             "type": "boolean",
@@ -4186,8 +4542,8 @@
     },
     {
       "name": "edt_modify_object",
-      "description": "WRITE: set properties of metadata objects and managed forms. Use edt_property_reference to see which properties a target supports. Use extendModule to extend the body of an adopted common module. Dry-run by default.",
-      "descriptionRu": "ЗАПИСЬ: изменить свойства объектов метаданных и управляемых форм. Доступные свойства показывает edt_property_reference. Для расширения тела заимствованного общего модуля передать extendModule. По умолчанию пробный запуск.",
+      "description": "WRITE: set properties of metadata objects and managed forms. Use edt_property_reference to see which properties a target supports. Use extendModule to extend the module of an adopted metadata object. Dry-run by default.",
+      "descriptionRu": "ЗАПИСЬ: изменить свойства объектов метаданных и управляемых форм. Доступные свойства показывает edt_property_reference. Для расширения модуля заимствованного объекта метаданных передать extendModule. По умолчанию пробный запуск.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -4201,11 +4557,15 @@
           },
           "properties": {
             "type": "object",
-            "description": "Typed settings listed by edt_property_reference for the target. Examples: interfaceCompatibilityMode, compatibilityMode and briefInformationRu on Configuration; default*Form and auxiliary*Form on objects with forms; type for a constant; codeType, codeLength and descriptionLength for a catalog; numberType, numberLength and posting for a document; dataLockControlMode and dataLockFields; Russian presentations; or form root settings such as showCommandBar, createButtonsGroupTitleRu, createButtonsGroupPicture and useInInterfaceCompatibilityMode."
+            "description": "Typed settings listed by edt_property_reference for the target. Examples: version, interfaceCompatibilityMode, compatibilityMode and briefInformationRu on Configuration; default*Form and auxiliary*Form on objects with forms; type, fillChecking, choiceParameters and choiceParameterLinks for a constant; methodName, predefined, use and description for a ScheduledJob; source, event and handler for an EventSubscription; location, privilegedGetMode and content/addContent/removeContent for a FunctionalOption; content/addContent/removeContent for an ExchangePlan; usePurposes and synonymRu for a CommonForm; namespace for an XDTOPackage; codeType, codeLength and descriptionLength for a catalog; numberType, numberLength and posting for a document; dataLockControlMode and dataLockFields; Russian presentations; or form root settings such as showCommandBar, createButtonsGroupTitleRu, createButtonsGroupPicture and useInInterfaceCompatibilityMode."
           },
           "extendModule": {
             "type": "boolean",
-            "description": "true sets the adopted common module control state to Extended; preserves its module body. Default false. CommonModule only."
+            "description": "true sets the adopted object's module extension control to Extended and creates an empty extension module file when absent; preserves existing module bodies. Works for CommonModule, HTTPService, WebService, Catalog, Document, registers, DataProcessor, Report, Constant, ExchangePlan, BusinessProcess, Task, charts, Enum, DocumentJournal and CommonCommand. Default false."
+          },
+          "moduleType": {
+            "type": "string",
+            "description": "Which module to extend when extendModule=true: Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule or all. Optional; omitted extends the object's primary module."
           },
           "apply": {
             "type": "boolean",
@@ -4275,8 +4635,8 @@
     },
     {
       "name": "edt_modify_extension",
-      "description": "WRITE: edit the synonym, comment, vendor, version, name prefix, purpose or keepMappingToExtendedConfigurationObjectsByIDs flag of an EDT configuration extension project. Preview by default; apply=true saves the project metadata.",
-      "descriptionRu": "ЗАПИСЬ: изменить синоним, комментарий, поставщика, версию, префикс имен, назначение или флаг keepMappingToExtendedConfigurationObjectsByIDs расширения конфигурации в проекте EDT. По умолчанию предпросмотр, apply=true сохраняет изменения.",
+      "description": "WRITE: edit metadata and extension control settings in Configuration.mdo of an EDT configuration extension project (synonym, comment, vendor, version, namePrefix, purpose, keepMappingToExtendedConfigurationObjectsByIDs, compatibilityMode, configurationExtensionCompatibilityMode, interfaceCompatibilityMode, defaultRunMode, compatibilityModeExtension, interfaceCompatibilityModeExtension, mainSectionCommandInterfaceExtension and defaultRunModeExtension). Preview by default; apply=true saves the project metadata.",
+      "descriptionRu": "ЗАПИСЬ: изменить свойства метаданных и флаги контроля в Configuration.mdo расширения конфигурации в проекте EDT (синоним, комментарий, поставщик, версия, префикс имен, назначение, keepMappingToExtendedConfigurationObjectsByIDs, compatibilityMode, configurationExtensionCompatibilityMode, interfaceCompatibilityMode, defaultRunMode, compatibilityModeExtension, interfaceCompatibilityModeExtension, mainSectionCommandInterfaceExtension и defaultRunModeExtension). По умолчанию предпросмотр, apply=true сохраняет изменения.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -4312,6 +4672,38 @@
             "type": "boolean",
             "description": "true links adopted objects to base objects by UUID; false links by name (required for detachable extensions)."
           },
+          "compatibilityMode": {
+            "type": "string",
+            "description": "Base configuration compatibility mode stored in Configuration.mdo (e.g. 8.3.24, 8.5.1, or DontUse to unset)."
+          },
+          "configurationExtensionCompatibilityMode": {
+            "type": "string",
+            "description": "Extension's own compatibility mode (e.g. 8.3.24, 8.5.1, or DontUse to unset)."
+          },
+          "interfaceCompatibilityMode": {
+            "type": "string",
+            "description": "Interface compatibility mode: Taxi, TaxiEnableVersion8_5, Version8_5EnableTaxi, Version8_5, Version8_2, Version8_2EnableTaxi or TaxiEnableVersion8_2."
+          },
+          "defaultRunMode": {
+            "type": "string",
+            "description": "Default client run mode: Auto, ManagedApplication or OrdinaryApplication."
+          },
+          "compatibilityModeExtension": {
+            "type": "string",
+            "description": "Extension control state for compatibilityMode in Configuration.mdo: None (alias DontUse), Checked, Extended or Notify."
+          },
+          "interfaceCompatibilityModeExtension": {
+            "type": "string",
+            "description": "Extension control state for interfaceCompatibilityMode in Configuration.mdo: None (alias DontUse), Checked, Extended or Notify."
+          },
+          "mainSectionCommandInterfaceExtension": {
+            "type": "string",
+            "description": "Extension control state for mainSectionCommandInterface in Configuration.mdo: None (alias DontUse), Checked, Extended or Notify."
+          },
+          "defaultRunModeExtension": {
+            "type": "string",
+            "description": "Extension control state for defaultRunMode in Configuration.mdo: None (alias DontUse), Checked, Extended or Notify."
+          },
           "apply": {
             "type": "boolean",
             "description": "false (default): show old and new values. true: save the changes."
@@ -4319,6 +4711,14 @@
           "keepMappingByIds": {
             "type": "boolean",
             "description": "Alias for keepMappingToExtendedConfigurationObjectsByIDs. Pass only one name."
+          },
+          "configurationExtensionPurpose": {
+            "type": "string",
+            "description": "Alias for purpose. Pass only one name."
+          },
+          "mainSectionCommandInterface": {
+            "type": "string",
+            "description": "Alias for mainSectionCommandInterfaceExtension. Pass only one name."
           }
         },
         "required": [
@@ -4376,8 +4776,8 @@
     },
     {
       "name": "edt_role_rights",
-      "description": "Read the rights of a role on one object through the live model: every right the object has, in the order EDT shows them, with the English and Russian name and the value. value is null when the role leaves the right to the base configuration (an adopted role in an extension); explicit tells whether the role states the value itself. A right with a data access restriction carries restricted=true and its conditions. Without object, lists the objects the role has rights on and the role's flags.",
-      "descriptionRu": "Права роли на один объект по живой модели: каждое право объекта в порядке EDT, английское и русское имя и значение. value равно null, когда право решает базовая конфигурация (заимствованная роль в расширении); explicit показывает, задано ли значение в самой роли. У права с ограничением доступа к данным restricted=true и тексты условий. Без object – перечень объектов, на которые у роли есть права, и флаги роли.",
+      "description": "Read the rights of a role on one object (top-level or child metadata object) through the live model: every right the object has, in the order EDT shows them, with the English and Russian name and the value. value is null when the role leaves the right to the base configuration (an adopted role in an extension); explicit tells whether the role states the value itself. A right with a data access restriction (RLS) carries restricted=true, conditions, and restrictions (condition with optional fields). Also returns the role's flags (setForNewObjects, setForAttributesByDefault, independentRightsOfChildObjects) and restrictionTemplates. Without object, lists the objects the role has rights on.",
+      "descriptionRu": "Права роли на один объект метаданных (верхнего уровня или дочерний) по живой модели: каждое право объекта в порядке EDT, английское и русское имя и значение. value равно null, когда право решает базовая конфигурация (заимствованная роль в расширении); explicit показывает, задано ли значение в самой роли. У права с ограничением доступа к данным (RLS) заданы restricted=true, conditions и restrictions (условие и необязательный список полей). Также возвращает флаги роли (setForNewObjects, setForAttributesByDefault, independentRightsOfChildObjects) и restrictionTemplates. Без object – перечень объектов, на которые у роли есть права.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -4391,7 +4791,7 @@
           },
           "object": {
             "type": "string",
-            "description": "Metadata FQN such as Catalog.Products, Configuration, HTTPService.Payments.URLTemplate.Status.Method.GET, or WebService.Exchange.Operation.ReadOrder. Omit it to list the objects the role has rights on."
+            "description": "Metadata FQN such as Catalog.Products, Configuration, Catalog.Products.Attribute.Price, Catalog.Products.TabularSection.Goods.Attribute.Qty, Catalog.Products.StandardAttribute.Description, HTTPService.Payments.URLTemplate.Status.Method.GET, or WebService.Exchange.Operation.ReadOrder. Omit it to list the objects the role has rights on."
           }
         },
         "required": [
@@ -4507,8 +4907,8 @@
     },
     {
       "name": "edt_modify_role_rights",
-      "description": "WRITE: set rights for one object in a role through the live EDT model. Setting a right to its default value removes the explicit entry. The response lists only the rights whose values change. An unknown right is rejected with the list of valid rights for the object. Rights with a data access restriction (RLS) are read-only. Dry-run by default.",
-      "descriptionRu": "ЗАПИСЬ: задать права роли на один объект через модель EDT. Установка значения по умолчанию удаляет явную запись о праве. Ответ содержит только права, значения которых меняются. При неизвестном праве инструмент возвращает список допустимых прав объекта. Права с ограничением доступа к данным (RLS) доступны только для чтения. По умолчанию dry-run.",
+      "description": "WRITE: set role rights on one object (top-level or child metadata object), role-level flags, data access restrictions (RLS), and restriction templates through the live EDT model. Setting a right without RLS to its default value removes the explicit entry. Changing a right's boolean value when it carries RLS is refused unless the right is also addressed in restrictions or clearRestrictions. The response lists only changed items. An unknown right, flag, or RLS field is rejected with the list of valid names. Dry-run by default.",
+      "descriptionRu": "ЗАПИСЬ: задать права роли на один объект метаданных (верхнего уровня или дочерний), флаги роли, ограничения доступа к данным (RLS) и шаблоны ограничений через модель EDT. Установка права без RLS в значение по умолчанию удаляет явную запись. Изменение булева значения права с RLS без указания его в restrictions или clearRestrictions отклоняется для защиты от случайной потери ограничений. Ответ содержит только изменившиеся элементы. Неизвестное право, флаг или поле RLS отклоняется со списком допустимых имен. По умолчанию dry-run.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -4522,13 +4922,75 @@
           },
           "object": {
             "type": "string",
-            "description": "Metadata FQN such as Catalog.Products, Configuration, HTTPService.Payments.URLTemplate.Status.Method.GET, or WebService.Exchange.Operation.ReadOrder. In an extension, the object must belong to the extension or be adopted."
+            "description": "Metadata FQN such as Catalog.Products, Configuration, Catalog.Products.Attribute.Price, Catalog.Products.TabularSection.Goods.Attribute.Qty, Catalog.Products.StandardAttribute.Description, HTTPService.Payments.URLTemplate.Status.Method.GET, or WebService.Exchange.Operation.ReadOrder. Required when setting rights, restrictions, or clearRestrictions; omit to change only role-level flags or restrictionTemplates. In an extension, the object must belong to the extension or be adopted."
           },
           "rights": {
             "type": "object",
-            "description": "Right name to true or false, such as {\"Read\": true, \"View\": true}. English or Russian names as edt_role_rights shows them; case does not matter.",
+            "description": "Right name to true or false, such as {\"Read\": true, \"View\": true}. English or Russian names as edt_role_rights shows them; case does not matter. Changing the boolean value of a right that has RLS requires also naming it in restrictions or clearRestrictions.",
             "additionalProperties": {
               "type": "boolean"
+            }
+          },
+          "flags": {
+            "type": "object",
+            "description": "Role-level boolean flags to change: setForNewObjects, setForAttributesByDefault, independentRightsOfChildObjects.",
+            "properties": {
+              "setForNewObjects": {
+                "type": "boolean",
+                "description": "Set rights for new objects"
+              },
+              "setForAttributesByDefault": {
+                "type": "boolean",
+                "description": "Set rights for attributes and tabular sections by default"
+              },
+              "independentRightsOfChildObjects": {
+                "type": "boolean",
+                "description": "Independent rights of child objects"
+              }
+            },
+            "additionalProperties": false
+          },
+          "restrictions": {
+            "type": "object",
+            "description": "Data access restrictions (RLS) by right name (English or Russian, case-insensitive). Each right maps to an array of {condition, fields?} entries replacing its RLS list; pass [] to clear RLS on that right.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "condition": {
+                    "type": "string",
+                    "description": "Non-empty RLS query condition, such as \"WHERE Owner = &CurrentUser\""
+                  },
+                  "fields": {
+                    "type": "array",
+                    "description": "Optional field names the restriction applies to (English or Russian, e.g. [\"Price\", \"Goods.Amount\"]). Omit or pass [] for all/other fields.",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "condition"
+                ]
+              }
+            }
+          },
+          "clearRestrictions": {
+            "type": "array",
+            "description": "Right names (English or Russian, case-insensitive) whose data access restrictions (RLS) should be removed.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "restrictionTemplates": {
+            "type": "object",
+            "description": "Role-level RLS restriction templates to add, update, or remove: template name (such as \"ByOrg(OrgField)\") to a non-empty condition string, or null to remove.",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "apply": {
@@ -4538,9 +5000,7 @@
         },
         "required": [
           "projectName",
-          "role",
-          "object",
-          "rights"
+          "role"
         ]
       },
       "toolsets": [
@@ -5457,11 +5917,15 @@
           },
           "fqn": {
             "type": "string",
-            "description": "Object of the BASE configuration to adopt, with an English type prefix, e.g. Catalog.Контрагенты, CommonModule.ОбщегоНазначения, Document.Заказ, or a member of one by kind and name: Document.Заказ.Form.ФормаДокумента (the form comes with its form model, so its module can intercept handlers), Document.Заказ.Attribute.ДатаОтгрузки, Document.Заказ.TabularSection.Товары"
+            "description": "Object of the BASE configuration to adopt, with an English type prefix, e.g. Catalog.Контрагенты, CommonModule.ОбщегоНазначения, HTTPService.Api, Document.Заказ, Language.English, or a member of one by kind and name: Document.Заказ.Form.ФормаДокумента (the form comes with its form model, so its module can intercept handlers), Document.Заказ.Attribute.ДатаОтгрузки, Document.Заказ.TabularSection.Товары"
           },
           "extendModule": {
             "type": "boolean",
-            "description": "true sets the adopted CommonModule extension.module control to Extended; optional, default false."
+            "description": "true sets the adopted object's module extension control to Extended and creates an empty extension module file when absent. Works for CommonModule, HTTPService, WebService, Catalog, Document, InformationRegister, AccumulationRegister, AccountingRegister, CalculationRegister, DataProcessor, Report, Constant, ExchangePlan, BusinessProcess, Task, ChartOfCharacteristicTypes, ChartOfAccounts, ChartOfCalculationTypes, Enum, DocumentJournal and CommonCommand. Optional, default false."
+          },
+          "moduleType": {
+            "type": "string",
+            "description": "Which module to extend when extendModule=true: Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule or all. Optional; omitted extends the object's primary module (Module, ObjectModule, RecordSetModule, ValueManagerModule, ManagerModule or CommandModule)."
           },
           "apply": {
             "type": "boolean",
@@ -5681,5 +6145,5 @@
       ]
     }
   ],
-  "version": "0.70.1"
+  "version": "0.71.0"
 }

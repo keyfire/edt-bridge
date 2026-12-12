@@ -1,6 +1,7 @@
 """An isolated Apache publication, form layout and Chromium screenshots."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import secrets
@@ -8,11 +9,12 @@ import shutil
 import socket
 import tempfile
 import time
+import weakref
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit, urlunsplit
 
-from . import highlights as form_highlights
+from . import highlights as form_highlights, native_scenario
 from ._file_copy import fast_copyfile
 
 
@@ -453,6 +455,34 @@ def client_url(port, client_id, navigation_link, language, user, interface=None)
     return f"http://127.0.0.1:{port}/test/{locale}/?{query}{fragment}"
 
 
+def validate_external_url(url):
+    """Validate an external published 1C web client URL (http/https, no embedded credentials)."""
+    if not isinstance(url, str) or not url.strip() or any(ch in url for ch in " \t\r\n\x00"):
+        raise ValueError("webUrl must be a valid http:// or https:// URL without whitespace.")
+    cleaned = url.strip()
+    parts = urlsplit(cleaned)
+    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+        raise ValueError("webUrl must start with http:// or https:// and include a host name.")
+    if parts.username is not None or parts.password is not None:
+        raise ValueError("Do not embed credentials in webUrl; pass user and passwordEnv instead.")
+    return cleaned
+
+
+def external_stand_url(base_url, navigation_link=None, *, interface=None):
+    """Build the target URL for an external published web stand without embedding secrets."""
+    cleaned = validate_external_url(base_url)
+    parts = urlsplit(cleaned)
+    query_items = [item for item in parts.query.split("&") if item]
+    if interface is not None:
+        if interface not in INTERFACE_FLAGS:
+            raise ValueError("interface must be taxi or v85.")
+        flag = INTERFACE_FLAGS[interface]
+        if flag not in query_items:
+            query_items.append(flag)
+    fragment = quote(navigation_link, safe="/.:?=&") if navigation_link else parts.fragment
+    return urlunsplit((parts.scheme, parts.netloc, parts.path or "/", "&".join(query_items), fragment))
+
+
 def mask_indexes(rows, flt):
     indexes = []
     for index, (element_id, value, control) in enumerate(rows):
@@ -730,6 +760,362 @@ def dismiss_extension_prompts(page, deadline):
     return dismissed
 
 
+_QUESTION_DIALOG_INSPECT_JS = r"""
+() => {
+    const clean = text => String(text || "").replace(/\s+/g, " ").trim();
+    const cleanMultiline = text => String(text || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+    const shown = node => {
+        if (!node || !node.isConnected) return false;
+        const style = getComputedStyle(node);
+        if (style.display === "none" || style.visibility !== "visible") return false;
+        if (Number(style.opacity || "1") === 0) return false;
+        const rects = node.getClientRects();
+        if (!rects.length) return false;
+        const box = node.getBoundingClientRect();
+        return box.width > 0 && box.height > 0;
+    };
+    for (const el of document.querySelectorAll("[data-edt-bridge-qdialog], [data-edt-bridge-qbtn], [data-edt-bridge-qclose]")) {
+        el.removeAttribute("data-edt-bridge-qdialog");
+        el.removeAttribute("data-edt-bridge-qbtn");
+        el.removeAttribute("data-edt-bridge-qclose");
+    }
+    const effectiveZ = node => {
+        let best = 0;
+        for (let cur = node; cur && cur !== document.body && cur !== document.documentElement; cur = cur.parentElement) {
+            const z = Number(getComputedStyle(cur).zIndex);
+            if (!Number.isNaN(z) && z > best) best = z;
+        }
+        return best;
+    };
+    const isShell = node => Boolean(node.querySelector(
+        "#themesCell, #captionbar, #openedCell, #sidebar, #sidebarCell, #openbar, #openbarCell, #mainWorkArea"
+    ));
+    const modalSurface = document.getElementById("modalSurface");
+    const taxiModalVisible = shown(modalSurface);
+    const modalSurfaceZ = taxiModalVisible ? effectiveZ(modalSurface) : 0;
+
+    const candidates = [];
+    const seen = new Set();
+    const addCandidate = (node, priority) => {
+        if (!node || seen.has(node) || !shown(node) || isShell(node)) return;
+        seen.add(node);
+        candidates.push({node, priority, z: effectiveZ(node), order: candidates.length});
+    };
+
+    // 1. Version 8.5 modal windows (.surfaceBlack backdrop containing a dialog card).
+    for (const win of document.querySelectorAll("[id^=ps][id$=win].surfaceBlack")) {
+        if (!shown(win)) continue;
+        const inner = win.querySelector(".messageBox, .msgBox, [role=dialog], [role=alertdialog], .cloud.modal, .box, [id$=formContent]");
+        if (inner && shown(inner)) {
+            addCandidate(inner, 3);
+        } else {
+            addCandidate(win, 2);
+        }
+    }
+    // 2. Explicit modal dialog classes and ARIA dialogs (Taxi and Version 8.5).
+    for (const node of document.querySelectorAll(".messageBox, .msgBox, .cloud.modal, [role=dialog], [role=alertdialog]")) {
+        addCandidate(node, 3);
+    }
+    // 3. Taxi floating windows over #modalSurface.
+    if (taxiModalVisible) {
+        for (const win of document.querySelectorAll("[id^=ps][id$=win]")) {
+            if (!shown(win)) continue;
+            if (effectiveZ(win) >= modalSurfaceZ) {
+                addCandidate(win, 2);
+            }
+        }
+    }
+    // 4. Generic .box overlays (must be positioned overlay or inside a modal wrapper).
+    for (const box of document.querySelectorAll(".box")) {
+        if (!shown(box)) continue;
+        const pos = getComputedStyle(box).position;
+        if (box.classList.contains("modal") || pos === "fixed" || pos === "absolute"
+                || box.closest("#modalSurface, .surfaceBlack, [id^=ps][id$=win]")) {
+            addCandidate(box, 1);
+        }
+    }
+
+    if (!candidates.length) return null;
+
+    // Prefer innermost dialog card when one candidate wraps another, then highest z-index, then priority and DOM order.
+    const leafCandidates = candidates.filter(entry =>
+        !candidates.some(other => other.node !== entry.node && entry.node.contains(other.node))
+    );
+    leafCandidates.sort((a, b) => (b.z - a.z) || (b.priority - a.priority) || (b.order - a.order));
+
+    const HEADER_SEL = "[id$=headerTopLine], .dialogHeader, .boxHeader, .winHeader, .modalHeader";
+    const CLOSE_SEL = [
+        "[id$=headerTopLine_close]", "[id$=captionClose]", "[id$=CloseButton]",
+        ".closeBtn", ".dialogClose", ".winClose", ".modalClose",
+        "[data-action=close]", "button[aria-label=Close]", "button[aria-label='Закрыть']",
+    ].join(", ");
+    const BUTTON_SEL = "a.press, .press, button, [role=button], input[type=button], input[type=submit]";
+    const MSG_SEL = [
+        "[id$=_ErrorInfo]", "[id$=_Message]", "[id$='_Message#text']", "[id$=_Message_div]",
+        ".messageBoxText", ".msgBoxText", ".dialogMessage", ".questionText", "[data-role=question-text]",
+    ].join(", ");
+
+    for (const {node: root} of leafCandidates) {
+        const isError = Boolean(root.matches(".errorWindow") || root.querySelector("[id$=_ErrorInfo], .errorWindow"));
+        const ownerWin = root.closest("[id^=ps][id$=win]");
+        const headerScope = (ownerWin && !isShell(ownerWin)) ? ownerWin : root;
+
+        // Find optional header close (X) button across the enclosing dialog window when root is formContent.
+        let closeBtn = null;
+        for (const candidate of headerScope.querySelectorAll(CLOSE_SEL)) {
+            if (!shown(candidate)) continue;
+            if (candidate.disabled || candidate.classList.contains("pressDisabled")
+                    || candidate.getAttribute("aria-disabled") === "true") continue;
+            closeBtn = candidate;
+            break;
+        }
+        if (!closeBtn) {
+            for (const header of headerScope.querySelectorAll(HEADER_SEL)) {
+                for (const btn of header.querySelectorAll("button, a, [role=button]")) {
+                    if (!shown(btn)) continue;
+                    if (btn.disabled || btn.classList.contains("pressDisabled")
+                            || btn.getAttribute("aria-disabled") === "true") continue;
+                    const txt = clean(btn.innerText);
+                    const ttl = clean(btn.getAttribute("title") || btn.getAttribute("aria-label") || "").toLowerCase();
+                    if (txt === "" || txt === "×" || txt === "✕" || txt === "✖" || txt.toLowerCase() === "x"
+                            || ttl === "close" || ttl === "закрыть") {
+                        closeBtn = btn;
+                        break;
+                    }
+                }
+                if (closeBtn) break;
+            }
+        }
+
+        // Collect visible answer buttons (excluding header controls and close button).
+        const rawButtons = [...root.querySelectorAll(BUTTON_SEL)].filter(el => shown(el));
+        const buttons = [];
+        for (const el of rawButtons) {
+            if (el === closeBtn || (closeBtn && closeBtn.contains(el))) continue;
+            if (el.closest(HEADER_SEL)) continue;
+            if (rawButtons.some(other => other !== el && other.contains(el))) continue;
+            let caption = "";
+            if (el.matches("input[type=button], input[type=submit]")) {
+                caption = clean(el.value);
+            } else {
+                caption = clean(el.innerText) || clean(el.getAttribute("title") || "")
+                    || clean(el.getAttribute("aria-label") || "");
+            }
+            if (!caption) continue;
+            const enabled = !el.disabled
+                && !el.classList.contains("pressDisabled")
+                && el.getAttribute("aria-disabled") !== "true";
+            buttons.push({el, caption, enabled});
+        }
+
+        // Extract dialog title.
+        const TITLE_SEL = "[id$=headerTopLine_title], [id$=captionText], .dialogTitle, .boxTitle, [role=heading]";
+        const titleNode = root.querySelector(TITLE_SEL) || headerScope.querySelector(TITLE_SEL);
+        const title = titleNode && shown(titleNode)
+            ? clean(titleNode.getAttribute("title") || titleNode.innerText)
+            : "";
+
+        // Extract question message text.
+        const extractLeafTexts = selector => {
+            const nodes = [...root.querySelectorAll(selector)].filter(el =>
+                shown(el)
+                && !el.closest(HEADER_SEL)
+                && !buttons.some(btn => btn.el === el || btn.el.contains(el))
+            );
+            const leaves = nodes.filter(el => !nodes.some(other => other !== el && el.contains(other)));
+            return leaves.map(el => cleanMultiline(el.innerText)).filter(Boolean);
+        };
+        let textParts = extractLeafTexts(MSG_SEL);
+        if (!textParts.length) {
+            textParts = extractLeafTexts(".staticText");
+        }
+        if (!textParts.length) {
+            textParts = extractLeafTexts("p, .message, .dialogBody, .boxBody, .content");
+        }
+        const text = textParts.join("\n").trim();
+
+        if (!buttons.length && !text) continue;
+
+        root.setAttribute("data-edt-bridge-qdialog", "1");
+        if (closeBtn) closeBtn.setAttribute("data-edt-bridge-qclose", "1");
+        const buttonList = buttons.map((btn, index) => {
+            btn.el.setAttribute("data-edt-bridge-qbtn", String(index));
+            return {index, caption: btn.caption, enabled: btn.enabled};
+        });
+        const kind = isError ? "error" : (buttonList.length > 1 ? "question" : "warning");
+        return {
+            kind,
+            title,
+            text,
+            buttons: buttonList,
+            hasClose: Boolean(closeBtn),
+        };
+    }
+    return null;
+}
+"""
+
+_QUESTION_DIALOG_OPEN_JS = r"""
+() => {
+    const el = document.querySelector("[data-edt-bridge-qdialog='1']");
+    if (!el || !el.isConnected) return false;
+    const style = getComputedStyle(el);
+    if (style.display === "none" || style.visibility !== "visible") return false;
+    if (Number(style.opacity || "1") === 0) return false;
+    const box = el.getBoundingClientRect();
+    return el.getClientRects().length > 0 && box.width > 0 && box.height > 0;
+}
+"""
+
+
+def find_question_dialog(page):
+    """Inspect the topmost visible modal question dialog in the web client DOM, or return None."""
+    return page.evaluate(_QUESTION_DIALOG_INSPECT_JS)
+
+
+def _wait_question_dialog_closed(page, wait_limit, deadline, failure):
+    end = min(deadline, time.monotonic() + wait_limit)
+    while time.monotonic() < end:
+        if not page.evaluate(_QUESTION_DIALOG_OPEN_JS):
+            return True
+        wait_for_browser(page, min(0.05, max(0.01, end - time.monotonic())), failure)
+    return not page.evaluate(_QUESTION_DIALOG_OPEN_JS)
+
+
+def answer_question_dialog(page, expectation, deadline, *, wait_seconds=5.0):
+    """Verify a web-client modal question dialog BEFORE clicking, then answer or close it.
+
+    If the dialog does not appear or its text does not match ``expectation`` (exact ``text`` or
+    substring ``contains``), this stops without clicking any button or closing the dialog so the
+    underlying form stays untouched and the mismatch is reported with the actual text and buttons.
+    """
+    from playwright.sync_api import Error
+
+    wait_end = min(deadline, time.monotonic() + max(0.1, float(wait_seconds)))
+    found = None
+    try:
+        while True:
+            found = find_question_dialog(page)
+            if found is not None or time.monotonic() >= wait_end:
+                break
+            wait_for_browser(page, min(0.05, max(0.01, wait_end - time.monotonic())), Error)
+    except Error as error:
+        return {
+            "ok": False, "status": "driver_failed", "stage": "expected_question",
+            "error": f"Chromium could not inspect the question dialog: {error}",
+            "expectedQuestion": dict(expectation), "dialogClosed": False,
+        }
+
+    if found is None:
+        return {
+            "ok": False, "status": "assertion_failed", "stage": "expected_question",
+            "error": "The expected question dialog did not appear.",
+            "expectedQuestion": dict(expectation), "dialogClosed": False,
+        }
+
+    actual_text = str(found.get("text") or "")
+    buttons = found.get("buttons") or []
+    button_captions = [str(btn.get("caption") or "") for btn in buttons]
+    described = {"kind": str(found.get("kind") or "question"), "text": actual_text, "buttons": button_captions}
+
+    if described["kind"] == "error":
+        return {
+            "ok": False, "status": "unexpected_dialog", "stage": "expected_question",
+            "error": "An error dialog appeared instead of the expected question dialog.",
+            "dialog": described, "dialogClosed": False,
+        }
+
+    if not native_scenario.match_question_text(actual_text, expectation):
+        return {
+            "ok": False, "status": "assertion_failed", "stage": "expected_question",
+            "error": native_scenario.question_mismatch_error(actual_text, expectation, button_captions),
+            "questionDialog": actual_text, "expectedQuestion": dict(expectation),
+            "questionButtons": button_captions, "dialog": described, "dialogClosed": False,
+        }
+
+    requested_answer = str(expectation["answer"]).strip()
+    answer_info = native_scenario.normalize_question_answer(requested_answer)
+    close_timeout = min(max(0.5, float(wait_seconds)), max(0.1, deadline - time.monotonic()))
+
+    try:
+        if answer_info["kind"] == "close":
+            closed = False
+            if found.get("hasClose"):
+                close_loc = page.locator("[data-edt-bridge-qclose='1']")
+                if close_loc.count() > 0:
+                    close_loc.first.click(timeout=min(3_000, _milliseconds(deadline)))
+                    closed = _wait_question_dialog_closed(page, min(1.5, close_timeout), deadline, Error)
+            if not closed:
+                page.keyboard.press("Escape")
+                closed = _wait_question_dialog_closed(page, min(1.5, close_timeout), deadline, Error)
+            if not closed:
+                close_matches = [btn for btn in buttons if native_scenario.match_question_button(btn["caption"], requested_answer)]
+                if len(close_matches) == 1 and close_matches[0].get("enabled"):
+                    page.locator(f"[data-edt-bridge-qbtn='{close_matches[0]['index']}']").first.click(
+                        timeout=min(3_000, _milliseconds(deadline))
+                    )
+                    closed = _wait_question_dialog_closed(page, close_timeout, deadline, Error)
+            if not closed:
+                return {
+                    "ok": False, "status": "scenario_error", "stage": "expected_question",
+                    "error": "The question dialog did not close.",
+                    "questionDialog": actual_text, "expectedQuestion": dict(expectation),
+                    "questionButtons": button_captions, "dialog": described, "dialogClosed": False,
+                }
+            return {
+                "ok": True, "status": "question_answered",
+                "questionDialog": actual_text, "questionButtons": button_captions,
+                "questionAnswer": "close", "questionAction": "close", "dialogClosed": True,
+            }
+
+        matched = [btn for btn in buttons if native_scenario.match_question_button(btn["caption"], requested_answer)]
+        if not matched:
+            return {
+                "ok": False, "status": "scenario_error", "stage": "expected_question",
+                "error": (f"The requested answer button was not found in the question dialog: "
+                          f"{requested_answer!r}. Available buttons: {', '.join(button_captions)}."),
+                "questionDialog": actual_text, "expectedQuestion": dict(expectation),
+                "questionButtons": button_captions, "dialog": described, "dialogClosed": False,
+            }
+        if len(matched) > 1:
+            return {
+                "ok": False, "status": "scenario_error", "stage": "expected_question",
+                "error": f"The requested answer matches several buttons in the question dialog: {requested_answer!r}.",
+                "questionDialog": actual_text, "expectedQuestion": dict(expectation),
+                "questionButtons": button_captions, "dialog": described, "dialogClosed": False,
+            }
+        chosen = matched[0]
+        if not chosen.get("enabled"):
+            return {
+                "ok": False, "status": "scenario_error", "stage": "expected_question",
+                "error": f"The requested answer button in the question dialog is unavailable: {chosen['caption']!r}.",
+                "questionDialog": actual_text, "expectedQuestion": dict(expectation),
+                "questionButtons": button_captions, "dialog": described, "dialogClosed": False,
+            }
+        page.locator(f"[data-edt-bridge-qbtn='{chosen['index']}']").first.click(
+            timeout=min(3_000, _milliseconds(deadline))
+        )
+        if not _wait_question_dialog_closed(page, close_timeout, deadline, Error):
+            return {
+                "ok": False, "status": "scenario_error", "stage": "expected_question",
+                "error": "The question dialog did not close after pressing the answer button.",
+                "questionDialog": actual_text, "expectedQuestion": dict(expectation),
+                "questionButtons": button_captions, "dialog": described, "dialogClosed": False,
+            }
+        return {
+            "ok": True, "status": "question_answered",
+            "questionDialog": actual_text, "questionButtons": button_captions,
+            "questionAnswer": str(chosen["caption"]), "questionAction": "button", "dialogClosed": True,
+        }
+    except Error as error:
+        return {
+            "ok": False, "status": "scenario_error", "stage": "expected_question",
+            "error": f"Chromium failed while answering the question dialog: {error}",
+            "questionDialog": actual_text, "expectedQuestion": dict(expectation),
+            "questionButtons": button_captions, "dialog": described, "dialogClosed": False,
+        }
+
+
 def _dismiss_known_start_dialogs(page, deadline, failure):
     """Best-effort dismissal of known platform/SSL start prompts when navigating directly without File - Open."""
     answered = []
@@ -932,8 +1318,18 @@ def start(stack, paths, platform, navigation_link, external, user, language, dea
     return process, page, client_id, answered
 
 
+_CDP_SESSIONS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
 def _set_script_execution(page, disabled):
-    page.context.new_cdp_session(page).send("Emulation.setScriptExecutionDisabled", {"value": disabled})
+    session = _CDP_SESSIONS.get(page)
+    if session is None:
+        session = page.context.new_cdp_session(page)
+        try:
+            _CDP_SESSIONS[page] = session
+        except TypeError:
+            pass
+    session.send("Emulation.setScriptExecutionDisabled", {"value": disabled})
 
 
 def _freeze(page):
@@ -1214,14 +1610,316 @@ _FORM_CROP_BOX = r"""
 
 _HIGHLIGHT_OVERLAY_ID = "edt-bridge-highlights-overlay"
 _REMOVE_HIGHLIGHTS = f'() => {{ const el = document.getElementById("{_HIGHLIGHT_OVERLAY_ID}"); if (el) el.remove(); }}'
+
+_WEB_RESOLVE_HELPERS_JS = r"""
+    const normText = text => clean(text).toLowerCase();
+    const captionOf = node => {
+        if (!node) return "";
+        const dc = node.querySelector && node.querySelector("[data-content]");
+        if (dc && dc.dataset && dc.dataset.content) return dc.dataset.content;
+        if (node.dataset && node.dataset.content) return node.dataset.content;
+        const inner = (node.innerText || "").trim();
+        if (inner) return inner;
+        return node.getAttribute("title") || node.getAttribute("aria-label") || "";
+    };
+    const specLabel = sel => {
+        if (typeof sel === "string") return sel;
+        if (sel.item && sel.row !== undefined) return `${sel.item}[row=${sel.row}]`;
+        if (sel.item && sel.text) return `${sel.item}[text=${sel.text}]`;
+        if (sel.item) return sel.item;
+        if (sel.row !== undefined) return `row:${sel.row}`;
+        if (sel.text) return `text:${sel.text}`;
+        return "target";
+    };
+    const resolveTargetWeb = (sel, target, items, pages, hiddenPageDivs, clipX, clipY, clipW, clipH) => {
+        const s = typeof sel === "string" ? {item: sel} : sel;
+        const inClip = node => {
+            const r = node.getBoundingClientRect();
+            return r.width > 0 && r.height > 0
+                && r.right > clipX && r.left < clipX + clipW
+                && r.bottom > clipY && r.top < clipY + clipH;
+        };
+        const resolveByName = name => {
+            if (pages.has(name)) {
+                const header = pages.get(name);
+                const content = document.getElementById(target.prefix + name + "_div");
+                if (shown(header)) return {box: header, onOtherPage: false};
+                if (shown(content)) return {box: content, onOtherPage: false};
+                return {box: null, onOtherPage: Boolean(content)};
+            }
+            const parts = items.get(name);
+            if (parts) {
+                const main = parts[""] || parts["#text"] || parts["#image"];
+                const input = parts["_i0"];
+                let box = [main, parts["_div"], parts["#text_div"], parts["#image_div"], input].find(shown);
+                if (main && main.classList.contains("grid")) {
+                    const grid = document.getElementById("grid_" + target.prefix + name);
+                    if (shown(grid)) box = grid;
+                }
+                if (box && box.getBoundingClientRect().width && box.getBoundingClientRect().height) {
+                    return {box, onOtherPage: false};
+                }
+                const probe = parts["_div"] || main || parts["#text_div"] || parts["#image_div"] || input;
+                const onOtherPage = Boolean(probe && hiddenPageDivs.some(div => div.contains(probe)));
+                return {box: null, onOtherPage};
+            }
+            const msgMatch = /^(?:\$?message):(\d+)$/.exec(name);
+            if (msgMatch) {
+                const panel = document.getElementById((target.floating ? target.floating.id.slice(0, -3) : "") + "messageCell");
+                if (shown(panel)) {
+                    const lines = [...panel.querySelectorAll(".gridBody .gridLine")].filter(shown);
+                    const line = lines[Number(msgMatch[1])];
+                    if (line) return {box: line, onOtherPage: false};
+                }
+            }
+            return {box: null, onOtherPage: false};
+        };
+
+        // 1. Table row selector (optional table item + row index or row text).
+        if (s.row !== undefined && s.row !== null) {
+            const grids = [];
+            if (s.item) {
+                const explicitGrid = document.getElementById("grid_" + target.prefix + s.item);
+                if (shown(explicitGrid)) {
+                    grids.push(explicitGrid);
+                } else {
+                    const named = resolveByName(s.item);
+                    if (!named.box) return named;
+                    grids.push(named.box);
+                }
+            } else {
+                const foundGrids = [];
+                for (const [name, parts] of items) {
+                    const main = parts[""];
+                    if (main && main.classList.contains("grid")) {
+                        const g = document.getElementById("grid_" + target.prefix + name) || main;
+                        if (shown(g)) foundGrids.push(g);
+                    }
+                }
+                if (!foundGrids.length) {
+                    for (const g of target.area.querySelectorAll(".grid, table")) {
+                        if (shown(g)) foundGrids.push(g);
+                    }
+                }
+                // Prefer the table that currently has a selected or focused row.
+                foundGrids.sort((a, b) => {
+                    const sa = a.querySelector(".gridBody .gridLine.select, tbody tr.select, tbody tr.cur") ? 1 : 0;
+                    const sb = b.querySelector(".gridBody .gridLine.select, tbody tr.select, tbody tr.cur") ? 1 : 0;
+                    return sb - sa;
+                });
+                grids.push(...foundGrids);
+            }
+            const getRows = grid => {
+                let rows = [...grid.querySelectorAll(".gridBody .gridLine")].filter(shown);
+                if (!rows.length) rows = [...grid.querySelectorAll("tbody tr, [role='row']")].filter(shown);
+                return rows;
+            };
+            if (typeof s.row === "number") {
+                for (const grid of grids) {
+                    const rows = getRows(grid);
+                    if (s.row >= 0 && s.row < rows.length) {
+                        return {box: rows[s.row], onOtherPage: false};
+                    }
+                }
+                return {box: null, onOtherPage: false};
+            }
+            const needle = normText(s.row);
+            for (const exact of [true, false]) {
+                for (const grid of grids) {
+                    const rows = getRows(grid);
+                    for (const rowEl of rows) {
+                        const cells = [...rowEl.querySelectorAll(".gridBox, td, th, [role='gridcell']")].filter(shown);
+                        const rowNorm = normText(rowEl.innerText);
+                        if (exact) {
+                            if (rowNorm === needle || cells.some(c => normText(c.innerText) === needle)) {
+                                return {box: rowEl, onOtherPage: false};
+                            }
+                        } else if (rowNorm.includes(needle)) {
+                            return {box: rowEl, onOtherPage: false};
+                        }
+                    }
+                }
+            }
+            return {box: null, onOtherPage: false};
+        }
+
+        // 2. Visible text selector (tabs, buttons, section switches, radio/tumbler items).
+        if (s.text) {
+            const needle = normText(s.text);
+            let scope = target.area;
+            if (s.item) {
+                const scoped = resolveByName(s.item);
+                if (!scoped.box) return scoped;
+                scope = scoped.box;
+            }
+            const searchLists = [];
+            // Tier 1: page tabs inside scope.
+            const tabNodes = [];
+            for (const header of pages.values()) {
+                if (shown(header) && scope.contains(header) && inClip(header)) tabNodes.push(header);
+            }
+            for (const tab of scope.querySelectorAll("[role='tab'], .tab, .stab")) {
+                if (shown(tab) && inClip(tab) && !tabNodes.includes(tab)) tabNodes.push(tab);
+            }
+            searchLists.push(tabNodes);
+            // Tier 2: interactive controls inside scope.
+            const controlNodes = [
+                ...scope.querySelectorAll(
+                    "a.press, .press, button, [role='button'], .tumblerItem, .radioItem, "
+                    + ".checkbox, .switch, .staticTextHyper, [role='menuitem'], [role='option']"
+                ),
+            ].filter(el => shown(el) && inClip(el));
+            searchLists.push(controlNodes);
+            // Tier 3: client shell section switches and open-bar tabs (when not scoped to a single item).
+            if (!s.item) {
+                const shellRoots = [
+                    ...document.querySelectorAll("#themesCell, #sidebar, #sidebarCell, #openbar, #openbarCell, #openedCell, #toolbar"),
+                ].filter(shown);
+                const shellNodes = [];
+                for (const root of shellRoots) {
+                    for (const el of root.querySelectorAll(
+                        "a, button, [role='tab'], [role='button'], [role='menuitem'], "
+                        + ".themeItem, .funcItem, .navItem, .press, li, div, span"
+                    )) {
+                        if (!shown(el) || !inClip(el)) continue;
+                        // Skip large container wrappers; prefer leaf or near-leaf clickable items.
+                        const r = el.getBoundingClientRect();
+                        if (r.height > 80 || r.width > 420) continue;
+                        if (el.children.length > 0 && [...el.children].some(ch => shown(ch) && normText(captionOf(ch)) === normText(captionOf(el)))) {
+                            continue;
+                        }
+                        shellNodes.push(el);
+                    }
+                }
+                searchLists.push(shellNodes);
+            }
+            for (const exact of [true, false]) {
+                for (const list of searchLists) {
+                    for (const el of list) {
+                        const txt = normText(captionOf(el));
+                        if (!txt) continue;
+                        if (exact ? (txt === needle) : txt.includes(needle)) {
+                            return {box: el, onOtherPage: false};
+                        }
+                    }
+                }
+            }
+            return {box: null, onOtherPage: false};
+        }
+
+        return resolveByName(s.item);
+    };
+
+    const collectWebObstacles = (target, items, pages, clipX, clipY, clipW, clipH) => {
+        const obs = [];
+        const pushNode = node => {
+            if (!shown(node)) return;
+            const r = node.getBoundingClientRect();
+            const l = Math.max(clipX, r.left), t = Math.max(clipY, r.top);
+            const rr = Math.min(clipX + clipW, r.right), bb = Math.min(clipY + clipH, r.bottom);
+            const w = Math.round(rr - l), h = Math.round(bb - t);
+            if (w > 2 && h > 2) obs.push({x: Math.round(l - clipX), y: Math.round(t - clipY), width: w, height: h});
+        };
+        for (const header of pages.values()) pushNode(header);
+        for (const parts of items.values()) {
+            const main = parts[""] || parts["#text"] || parts["#image"];
+            const input = parts["_i0"];
+            const box = [main, parts["_div"], parts["#text_div"], parts["#image_div"], input].find(shown);
+            if (box) pushNode(box);
+            if (parts["#title_text"]) pushNode(parts["#title_text"]);
+        }
+        for (const el of target.area.querySelectorAll(".gridHead, .gridBody .gridLine, [id$=headerTopLine_title]")) {
+            pushNode(el);
+        }
+        return obs;
+    };
+
+    const measureWebSpecs = (specs, target, items, pages, hiddenPageDivs, clipX, clipY, clipW, clipH) => {
+        const entries = [], missing = [], otherPage = [];
+        const toBounds = (rect, pad) => {
+            const left = Math.max(clipX, rect.left - pad);
+            const top = Math.max(clipY, rect.top - pad);
+            const right = Math.min(clipX + clipW, rect.right + pad);
+            const bottom = Math.min(clipY + clipH, rect.bottom + pad);
+            if (right <= left || bottom <= top) return null;
+            return {
+                x: Math.round(left - clipX),
+                y: Math.round(top - clipY),
+                width: Math.max(1, Math.round(right - left)),
+                height: Math.max(1, Math.round(bottom - top)),
+            };
+        };
+        for (const spec of specs) {
+            const pad = spec.padding ?? 4;
+            if (Array.isArray(spec.items)) {
+                let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+                const foundLabels = [], missingLabels = [];
+                for (const member of spec.items) {
+                    const label = specLabel(member);
+                    const res = resolveTargetWeb(member, target, items, pages, hiddenPageDivs, clipX, clipY, clipW, clipH);
+                    if (!res.box) {
+                        missingLabels.push(label);
+                        missing.push(label);
+                        if (res.onOtherPage) otherPage.push(label);
+                        continue;
+                    }
+                    const r = res.box.getBoundingClientRect();
+                    foundLabels.push(label);
+                    left = Math.min(left, r.left);
+                    top = Math.min(top, r.top);
+                    right = Math.max(right, r.right);
+                    bottom = Math.max(bottom, r.bottom);
+                }
+                if (!foundLabels.length) continue;
+                const bounds = toBounds({left, top, right, bottom}, pad);
+                if (!bounds) {
+                    for (const lbl of foundLabels) missing.push(lbl);
+                    continue;
+                }
+                const report = {items: foundLabels, bounds};
+                if (missingLabels.length) report.missingItems = missingLabels;
+                entries.push({bounds, spec, report});
+                continue;
+            }
+            const label = specLabel(spec);
+            const resolved = resolveTargetWeb(spec, target, items, pages, hiddenPageDivs, clipX, clipY, clipW, clipH);
+            if (!resolved.box) {
+                missing.push(label);
+                if (resolved.onOtherPage) otherPage.push(label);
+                continue;
+            }
+            const bounds = toBounds(resolved.box.getBoundingClientRect(), pad);
+            if (!bounds) {
+                missing.push(label);
+                continue;
+            }
+            const report = {bounds};
+            if (spec.item && spec.row === undefined && !spec.text) {
+                report.item = spec.item;
+            } else {
+                report.item = label;
+                if (spec.text) report.text = spec.text;
+                if (spec.row !== undefined) report.row = spec.row;
+            }
+            entries.push({bounds, spec, report});
+        }
+        return {entries, missing, otherPage};
+    };
+"""
+
 _HIGHLIGHT_WEB = r"""
-({specs, title: wanted, clip = null}) => {
-""" + _TARGET_HELPERS_JS + form_highlights.OVERLAY_HELPER_JS + r"""
+({specs, title: wanted, clip = null, autoNumber = false}) => {
+""" + _TARGET_HELPERS_JS + form_highlights.OVERLAY_HELPER_JS + _WEB_RESOLVE_HELPERS_JS + r"""
     const old = document.getElementById("edt-bridge-highlights-overlay");
     if (old) old.remove();
     const found = findTarget(wanted);
     if (!found) {
-        return {matched: [], missing: specs.map(s => s.item), otherPage: []};
+        const missing = [];
+        for (const s of specs) {
+            if (Array.isArray(s.items)) missing.push(...s.items.map(specLabel));
+            else missing.push(specLabel(s));
+        }
+        return {matched: [], missing, otherPage: []};
     }
     const {target} = found;
     const {items, pages} = collectElements(target);
@@ -1230,41 +1928,6 @@ _HIGHLIGHT_WEB = r"""
         const content = document.getElementById(target.prefix + pageName + "_div");
         if (content && !shown(content)) hiddenPageDivs.push(content);
     }
-    const resolveNode = name => {
-        if (pages.has(name)) {
-            const header = pages.get(name);
-            const content = document.getElementById(target.prefix + name + "_div");
-            if (shown(header)) return {box: header, onOtherPage: false};
-            if (shown(content)) return {box: content, onOtherPage: false};
-            return {box: null, onOtherPage: Boolean(content)};
-        }
-        const parts = items.get(name);
-        if (parts) {
-            const main = parts[""] || parts["#text"] || parts["#image"];
-            const input = parts["_i0"];
-            let box = [main, parts["_div"], parts["#text_div"], parts["#image_div"], input].find(shown);
-            if (main && main.classList.contains("grid")) {
-                const grid = document.getElementById("grid_" + target.prefix + name);
-                if (shown(grid)) box = grid;
-            }
-            if (box && box.getBoundingClientRect().width && box.getBoundingClientRect().height) {
-                return {box, onOtherPage: false};
-            }
-            const probe = parts["_div"] || main || parts["#text_div"] || parts["#image_div"] || input;
-            const onOtherPage = Boolean(probe && hiddenPageDivs.some(div => div.contains(probe)));
-            return {box: null, onOtherPage};
-        }
-        const msgMatch = /^(?:\$?message):(\d+)$/.exec(name);
-        if (msgMatch) {
-            const panel = document.getElementById((target.floating ? target.floating.id.slice(0, -3) : "") + "messageCell");
-            if (shown(panel)) {
-                const lines = [...panel.querySelectorAll(".gridBody .gridLine")].filter(shown);
-                const line = lines[Number(msgMatch[1])];
-                if (line) return {box: line, onOtherPage: false};
-            }
-        }
-        return {box: null, onOtherPage: false};
-    };
     const clipX = clip ? clip.x : 0;
     const clipY = clip ? clip.y : 0;
     const clipW = clip ? clip.width : innerWidth;
@@ -1276,34 +1939,44 @@ _HIGHLIGHT_WEB = r"""
         + "overflow:hidden;pointer-events:none;z-index:2147483647;"
     );
     document.body.appendChild(container);
-    const matched = [], missing = [], otherPage = [];
-    for (const spec of specs) {
-        const resolved = resolveNode(spec.item);
-        if (!resolved.box) {
-            missing.push(spec.item);
-            if (resolved.onOtherPage) otherPage.push(spec.item);
-            continue;
-        }
-        const rect = resolved.box.getBoundingClientRect();
-        const pad = spec.padding ?? 4;
-        const left = Math.max(clipX, rect.left - pad);
-        const top = Math.max(clipY, rect.top - pad);
-        const right = Math.min(clipX + clipW, rect.right + pad);
-        const bottom = Math.min(clipY + clipH, rect.bottom + pad);
-        if (right <= left || bottom <= top) {
-            missing.push(spec.item);
-            continue;
-        }
-        const bounds = {
-            x: Math.round(left - clipX),
-            y: Math.round(top - clipY),
-            width: Math.max(1, Math.round(right - left)),
-            height: Math.max(1, Math.round(bottom - top)),
-        };
-        appendHighlightBox(container, bounds, spec);
-        matched.push({item: spec.item, bounds});
-    }
+    const {entries, missing, otherPage} = measureWebSpecs(
+        specs, target, items, pages, hiddenPageDivs, clipX, clipY, clipW, clipH
+    );
+    const obstacles = collectWebObstacles(target, items, pages, clipX, clipY, clipW, clipH);
+    const matched = layoutAndRenderHighlights(container, clipW, clipH, entries, obstacles, Boolean(autoNumber));
     return {matched, missing, otherPage};
+}
+"""
+
+_MEASURE_HIGHLIGHTS_WEB = r"""
+({specs, title: wanted, clip = null}) => {
+""" + _TARGET_HELPERS_JS + _WEB_RESOLVE_HELPERS_JS + r"""
+    const found = findTarget(wanted);
+    const clipX = clip ? clip.x : 0;
+    const clipY = clip ? clip.y : 0;
+    const clipW = clip ? clip.width : innerWidth;
+    const clipH = clip ? clip.height : innerHeight;
+    if (!found) {
+        const missing = [];
+        for (const s of specs) {
+            if (Array.isArray(s.items)) missing.push(...s.items.map(specLabel));
+            else missing.push(specLabel(s));
+        }
+        return {matched: [], missing, otherPage: [], obstacles: [], canvasWidth: clipW, canvasHeight: clipH};
+    }
+    const {target} = found;
+    const {items, pages} = collectElements(target);
+    const hiddenPageDivs = [];
+    for (const pageName of pages.keys()) {
+        const content = document.getElementById(target.prefix + pageName + "_div");
+        if (content && !shown(content)) hiddenPageDivs.push(content);
+    }
+    const {entries, missing, otherPage} = measureWebSpecs(
+        specs, target, items, pages, hiddenPageDivs, clipX, clipY, clipW, clipH
+    );
+    const obstacles = collectWebObstacles(target, items, pages, clipX, clipY, clipW, clipH);
+    const matched = entries.map(e => Object.assign({}, e.report, {spec: e.spec}));
+    return {matched, missing, otherPage, obstacles, canvasWidth: clipW, canvasHeight: clipH};
 }
 """
 
@@ -1323,16 +1996,20 @@ def _normalize_clip(raw):
     return {"x": x, "y": y, "width": width, "height": height}
 
 
-def capture(page, output, flt, deadline, *, highlights=None, title="", crop_to_form=False):
+def capture(page, output, flt, deadline, *, highlights=None, title="", crop_to_form=False,
+            auto_number=False, collapse_empty=None):
     """Save the Chromium capture: with the field masks applied when the personal data filter is on.
 
     When ``crop_to_form`` is true, clips the capture to the active form container in the DOM while
     preserving ``EDT_BRIDGE_PII`` masking and recalculating ``highlights`` frames and reported
-    bounds relative to the cropped frame.
+    bounds relative to the cropped frame. When ``collapse_empty`` is enabled, collapses tall
+    homogeneous empty vertical bands with a double wavy break line and recalculates highlight
+    and obstacle coordinates before drawing frames and callouts.
     """
     from playwright.sync_api import Error
 
     highlight_raw = None
+    collapsed_bands = None
     clip = None
     warnings = []
     try:
@@ -1349,19 +2026,70 @@ def capture(page, output, flt, deadline, *, highlights=None, title="", crop_to_f
             if not rows:
                 raise WebError("screenshot_failed", "No visible DOM content was available for filtering.")
             options["style"] = _build_mask_style(mask_indexes(rows, flt))
-        if highlights is not None:
-            payload = {"specs": highlights, "title": title or ""}
-            if clip is not None:
-                payload["clip"] = clip
-            highlight_raw = page.evaluate(_HIGHLIGHT_WEB, payload)
-        try:
-            png = page.screenshot(**options)
-        finally:
+
+        if collapse_empty is not None:
+            measured = None
             if highlights is not None:
-                try:
-                    page.evaluate(_REMOVE_HIGHLIGHTS)
-                except Error:
-                    pass
+                payload = {"specs": highlights, "title": title or ""}
+                if clip is not None:
+                    payload["clip"] = clip
+                measured = page.evaluate(_MEASURE_HIGHLIGHTS_WEB, payload)
+            raw_png = page.screenshot(**options)
+            collapsed = form_highlights.collapse_empty_png(
+                raw_png,
+                collapse_empty,
+                scale_factor=1.0,
+                boxes=(measured.get("matched") if isinstance(measured, dict) else []),
+                obstacles=(measured.get("obstacles") if isinstance(measured, dict) else []),
+            )
+            collapsed_bands = collapsed["collapsedBands"]
+            png = collapsed["pngBytes"]
+            if highlights is not None and isinstance(measured, dict):
+                planned = form_highlights.layout_callouts(
+                    collapsed["cssWidth"],
+                    collapsed["cssHeight"],
+                    collapsed["boxes"],
+                    obstacles=collapsed["obstacles"],
+                    break_strips=collapsed["breakStrips"],
+                    auto_number=auto_number,
+                )
+                if planned:
+                    def _new_overlay_page(w, h):
+                        browser_obj = getattr(page.context, "browser", None)
+                        if browser_obj is not None:
+                            return browser_obj.new_page(viewport={"width": max(1, w), "height": max(1, h)})
+                        overlay_page = page.context.new_page()
+                        overlay_page.set_viewport_size({"width": max(1, w), "height": max(1, h)})
+                        return overlay_page
+
+                    png = form_highlights.composite_overlay_png(
+                        _new_overlay_page,
+                        png,
+                        collapsed["cssWidth"],
+                        collapsed["cssHeight"],
+                        planned,
+                    )
+                highlight_raw = {
+                    "matched": form_highlights.build_matched_report(planned),
+                    "missing": measured.get("missing") or [],
+                    "otherPage": measured.get("otherPage") or [],
+                }
+        else:
+            if highlights is not None:
+                payload = {"specs": highlights, "title": title or ""}
+                if clip is not None:
+                    payload["clip"] = clip
+                if auto_number:
+                    payload["autoNumber"] = True
+                highlight_raw = page.evaluate(_HIGHLIGHT_WEB, payload)
+            try:
+                png = page.screenshot(**options)
+            finally:
+                if highlights is not None:
+                    try:
+                        page.evaluate(_REMOVE_HIGHLIGHTS)
+                    except Error:
+                        pass
     except Error as error:
         raise WebError("screenshot_failed", "Chromium could not capture the masked DOM.") from error
     destination = output / "screenshot.png"
@@ -1371,6 +2099,8 @@ def capture(page, output, flt, deadline, *, highlights=None, title="", crop_to_f
         result["screenshotCropped"] = clip is not None
         if clip is not None:
             result["screenshotCrop"] = clip
+    if collapsed_bands is not None:
+        result["collapsedBands"] = collapsed_bands
     if highlights is not None:
         summary, highlight_warnings = form_highlights.summarize(highlight_raw)
         result["highlights"] = summary
@@ -1378,3 +2108,569 @@ def capture(page, output, flt, deadline, *, highlights=None, title="", crop_to_f
     if warnings:
         result["warnings"] = warnings
     return result
+
+
+_LOGIN_USER_SELECTORS = (
+    "#userName",
+    'input[name="user"]',
+    'input[name="username"]',
+    'input[autocomplete="username"]',
+)
+_LOGIN_PASSWORD_SELECTORS = (
+    "#userPassword",
+    'input[name="password"]',
+    'input[type="password"]',
+)
+_LOGIN_SUBMIT_SELECTORS = (
+    "#okButton",
+    'button[type="submit"]',
+    'input[type="submit"]',
+)
+_LOGIN_SUBMIT_CAPTIONS = ("Войти", "ОК", "OK", "Log in", "Sign in")
+
+
+def _first_visible(page, selectors):
+    for selector in selectors:
+        locator = page.locator(selector)
+        if locator.count():
+            first = getattr(locator, "first", locator)
+            try:
+                if first.is_visible():
+                    return first
+            except Exception:
+                continue
+    return None
+
+
+def _has_open_form(page):
+    try:
+        return bool(page.evaluate(
+            '() => [...document.querySelectorAll("[id^=form][id$=_mainGroup]")]'
+            '.some(n => getComputedStyle(n).display !== "none" && getComputedStyle(n).visibility === "visible" '
+            '&& n.getClientRects().length > 0)'
+        ))
+    except Exception:
+        return False
+
+
+def _authenticate_web_login(page, user, password, deadline, failure):
+    """Detect and submit a 1C web client / HTML login form when shown on an external stand."""
+    user_field = _first_visible(page, _LOGIN_USER_SELECTORS)
+    pass_field = _first_visible(page, _LOGIN_PASSWORD_SELECTORS)
+    if user_field is None and pass_field is None:
+        return False
+    if not user and not password:
+        raise WebError(
+            "access_denied",
+            "The external web stand shows a login form; pass user and passwordEnv.",
+        )
+    timeout_ms = min(10_000, _milliseconds(deadline))
+    try:
+        if user_field is not None and user:
+            user_field.fill(user, timeout=timeout_ms)
+        if pass_field is not None and password is not None:
+            pass_field.fill(password, timeout=timeout_ms)
+        submit = _first_visible(page, _LOGIN_SUBMIT_SELECTORS)
+        if submit is None:
+            submit = _find_button_by_captions(page, _LOGIN_SUBMIT_CAPTIONS)
+            if submit is not None:
+                submit = getattr(submit, "first", submit)
+        if submit is not None:
+            submit.click(timeout=timeout_ms)
+        elif pass_field is not None:
+            pass_field.press("Enter", timeout=timeout_ms)
+        elif user_field is not None:
+            user_field.press("Enter", timeout=timeout_ms)
+    except failure as error:
+        raise WebError("access_denied", "Could not submit the external web stand login form.") from error
+
+    wait_until = min(deadline, time.monotonic() + 10)
+    while time.monotonic() < wait_until:
+        if _has_open_form(page):
+            return True
+        if _first_visible(page, _LOGIN_USER_SELECTORS) is None and _first_visible(page, _LOGIN_PASSWORD_SELECTORS) is None:
+            return True
+        wait_for_browser(page, min(0.25, max(0.05, wait_until - time.monotonic())), failure)
+    if _first_visible(page, _LOGIN_PASSWORD_SELECTORS) is not None and not _has_open_form(page):
+        raise WebError("access_denied", "Authentication failed on the external web stand.")
+    return True
+
+
+_DEFAULT_PORTS = {"http": 80, "ws": 80, "https": 443, "wss": 443}
+
+
+def _normalized_origin(url):
+    """Return (scheme, hostname, effective_port) for http/https/ws/wss URLs, or None."""
+    try:
+        parts = urlsplit(str(url))
+        scheme = parts.scheme.lower()
+        host = (parts.hostname or "").lower()
+        port = parts.port
+    except ValueError:
+        return None
+    default_port = _DEFAULT_PORTS.get(scheme)
+    if default_port is None or not host:
+        return None
+    return scheme, host, port or default_port
+
+
+def _external_origins(url):
+    """Return (http_origin, ws_origin) normalized tuples for routing an external stand."""
+    http_origin = _normalized_origin(url)
+    if http_origin is None:
+        raise ValueError("webUrl must start with http:// or https:// and include a host name.")
+    scheme, host, port = http_origin
+    ws_scheme = "wss" if scheme == "https" else "ws"
+    return http_origin, (ws_scheme, host, port)
+
+
+def connect_external(
+    stack,
+    web_url,
+    navigation_link,
+    *,
+    user=None,
+    password=None,
+    interface=None,
+    viewport=None,
+    deadline=None,
+):
+    """Open an already published external 1C web stand in Chromium without local Apache."""
+    if deadline is None:
+        deadline = time.monotonic() + 120
+    try:
+        from playwright.sync_api import Error, sync_playwright
+    except ImportError as error:
+        raise WebError("dependency_missing", "The web client requires Playwright and its Chromium browser.") from error
+
+    target_url = external_stand_url(web_url, navigation_link, interface=interface)
+    http_origin, ws_origin = _external_origins(target_url)
+    vp_width, vp_height = viewport if viewport is not None else DEFAULT_VIEWPORT
+
+    try:
+        playwright = stack.enter_context(sync_playwright())
+        browser = playwright.chromium.launch(timeout=_milliseconds(deadline))
+        stack.callback(browser.close)
+        context_kwargs = {
+            "viewport": {"width": vp_width, "height": vp_height},
+            "accept_downloads": False,
+            "service_workers": "block",
+        }
+        if user:
+            context_kwargs["http_credentials"] = {"username": user, "password": password or ""}
+        context = browser.new_context(**context_kwargs)
+        stack.callback(context.close)
+        page = context.new_page()
+        page.route(
+            "**/*",
+            lambda route: route.continue_()
+            if _normalized_origin(route.request.url) == http_origin
+            else route.abort(),
+        )
+        page.route_web_socket(
+            "**/*",
+            lambda route: route.connect_to_server()
+            if _normalized_origin(route.url) == ws_origin
+            else route.close(),
+        )
+        response = page.goto(target_url, wait_until="domcontentloaded", timeout=_milliseconds(deadline))
+    except Error as error:
+        raise WebError("web_publication_failed", "Chromium could not open the external web stand.") from error
+
+    if response is None:
+        raise WebError("web_publication_failed", "The external web stand returned no HTTP response.")
+    if response.status in (401, 403):
+        raise WebError("access_denied", f"The external web stand refused access (HTTP {response.status}).")
+    if not response.ok:
+        raise WebError("web_publication_failed", f"The external web stand returned HTTP {response.status}.")
+
+    _authenticate_web_login(page, user, password, deadline, Error)
+    answered = _dismiss_known_start_dialogs(page, deadline, Error)
+    wait_until = min(deadline, time.monotonic() + 15.0)
+    while not _has_open_form(page) and time.monotonic() < wait_until:
+        answered.extend(_dismiss_known_start_dialogs(page, deadline, Error))
+        if _has_open_form(page):
+            break
+        wait_for_browser(page, min(0.25, max(0.05, wait_until - time.monotonic())), Error)
+    return page, answered
+
+
+_WEB_FORM_ACTION_JS = r"""
+({title: wanted, op, field, button, buttonName, cell, maxRows, maxColumns, maxItems}) => {
+""" + _TARGET_HELPERS_JS + r"""
+    const found = findTarget(wanted);
+    if (!found) return {ok: false, status: "form_not_found", titles: []};
+    const {target, forms} = found;
+    const {items} = collectElements(target);
+    const panel = document.getElementById((target.floating ? target.floating.id.slice(0, -3) : "") + "messageCell");
+    const readMessages = () => shown(panel)
+        ? [...panel.querySelectorAll(".gridBody .gridLine")].filter(shown).map(n => clean(n.innerText)).filter(Boolean)
+        : [];
+    const selected = node => Boolean(node) && (node.classList.contains("select") || node.classList.contains("checked")
+                                               || node.getAttribute("aria-checked") === "true");
+    const observedFields = () => {
+        const out = {};
+        for (const [name, parts] of items) {
+            const main = parts[""] || parts["#text"] || parts["#image"];
+            const caption = parts["#title_text"];
+            if (main && shown(main)) {
+                out[name] = caption && shown(caption) ? clean(caption.innerText) : name;
+            }
+        }
+        return out;
+    };
+    const readFieldValue = parts => {
+        const main = parts[""] || parts["#text"] || parts["#image"];
+        const input = parts["_i0"] || (main && main.querySelector("input, textarea, select"));
+        if (input) {
+            if (input.type === "checkbox") return input.checked ? "on" : "off";
+            if (input.tagName === "SELECT") return [...input.selectedOptions].map(o => o.label).join(", ");
+            return String(input.value ?? "");
+        }
+        if (main && (main.classList.contains("checkbox") || main.classList.contains("switch"))) {
+            return selected(main) ? "on" : "off";
+        }
+        if (main && (main.classList.contains("frameTumbler") || main.classList.contains("frameRadio"))) {
+            const nodes = [...main.querySelectorAll(".tumblerItem, .radioItem")].filter(shown);
+            return nodes.filter(selected).map(o => clean(o.innerText)).join(", ");
+        }
+        return main ? clean(main.innerText) : "";
+    };
+    const readTableData = (name, parts) => {
+        const main = parts[""] || parts["#text"];
+        const grid = document.getElementById("grid_" + target.prefix + name) || main;
+        if (!grid) return null;
+        const indexed = cells => new Map([...cells].filter(shown).map(
+            (c, pos) => [Number(c.getAttribute("colindex") ?? pos), clean(c.innerText)]));
+        const headCells = grid.querySelectorAll(".gridHead:not(.gridFoot) .gridBox");
+        const bodyRows = [...grid.querySelectorAll(".gridBody .gridLine")].filter(shown);
+        if (headCells.length || bodyRows.length) {
+            const headers = indexed(headCells);
+            const sample = bodyRows.slice(0, maxRows);
+            const cells = sample.map(r => indexed(r.querySelectorAll(".gridBox")));
+            const indexes = new Set(headers.keys());
+            for (const row of cells) for (const k of row.keys()) indexes.add(k);
+            const colIds = [...indexes].sort((a, b) => a - b).slice(0, maxColumns);
+            const columns = colIds.map((idx, pos) => ({
+                name: `Column${pos + 1}`,
+                title: headers.get(idx) || `Column${pos + 1}`,
+            }));
+            const rows = cells.map(row => colIds.map(idx => row.get(idx) || ""));
+            return {columns, rows, totalRows: bodyRows.length, totalColumns: indexes.size,
+                    truncated: bodyRows.length > maxRows || indexes.size > maxColumns};
+        }
+        const trs = [...grid.querySelectorAll("tr")].filter(shown);
+        if (trs.length) {
+            const rows = trs.slice(0, maxRows).map(tr =>
+                [...tr.querySelectorAll("th, td")].slice(0, maxColumns).map(td => clean(td.innerText)));
+            const colCount = rows.reduce((m, r) => Math.max(m, r.length), 0);
+            const padded = rows.map(r => r.concat(Array(Math.max(0, colCount - r.length)).fill("")));
+            return {columns: null, rows: padded, totalRows: trs.length, totalColumns: colCount,
+                    truncated: trs.length > maxRows};
+        }
+        return {columns: [], rows: [], totalRows: 0, totalColumns: 0, truncated: false};
+    };
+    const readSheetCell = (main, rowIdx, colIdx) => {
+        const docs = [document];
+        for (const frame of main.querySelectorAll("iframe")) {
+            try { if (frame.contentDocument) docs.push(frame.contentDocument); } catch (e) {}
+        }
+        for (const doc of docs) {
+            const scope = doc === document ? main : doc.body;
+            if (!scope) continue;
+            const node = scope.querySelector(`div[y="${rowIdx}"] > div[x="${colIdx}"]`);
+            if (node) return clean(node.innerText);
+            const tr = scope.querySelectorAll("tr")[rowIdx];
+            if (tr) {
+                const td = tr.querySelectorAll("th, td")[colIdx];
+                if (td) return clean(td.innerText);
+            }
+        }
+        return "";
+    };
+    if (op === "messages") {
+        return {ok: true, title: target.title, messages: readMessages()};
+    }
+    if (op === "locate_input") {
+        const parts = items.get(field);
+        if (!parts) return {ok: false, status: "field_not_found", observedFields: observedFields()};
+        const main = parts[""] || parts["#text"];
+        const input = parts["_i0"] || (main && main.querySelector("input, textarea, select"));
+        if (!input || !shown(input)) return {ok: false, status: "field_not_found", observedFields: observedFields()};
+        if (!input.id) input.id = "edt_bridge_tmp_input_" + Math.random().toString(36).slice(2);
+        return {ok: true, id: input.id, title: target.title};
+    }
+    if (op === "locate_button") {
+        const allButtons = [];
+        const seenNodes = new Set();
+        for (const [name, parts] of items) {
+            const main = parts[""];
+            if (!main || !shown(main)) continue;
+            const press = main.classList.contains("press") ? main
+                : (main.tagName === "BUTTON" ? main : main.querySelector(":scope > a.press, :scope > button"));
+            if (!press || !shown(press) || seenNodes.has(press)) continue;
+            seenNodes.add(press);
+            const caption = clean(press.innerText) || clean(press.getAttribute("title")) || clean(main.getAttribute("title"));
+            allButtons.push({name, caption, node: press});
+        }
+        const matched = buttonName
+            ? allButtons.filter(b => b.name === buttonName)
+            : allButtons.filter(b => b.caption === button);
+        if (matched.length === 0) {
+            return {ok: false, status: "button_not_found",
+                    observedButtons: allButtons.map(b => ({name: b.name, title: b.caption}))};
+        }
+        if (matched.length > 1) {
+            return {ok: false, status: "ambiguous_button",
+                    matchedButtons: matched.map(b => ({name: b.name, title: b.caption}))};
+        }
+        const node = matched[0].node;
+        if (!node.id) node.id = "edt_bridge_tmp_btn_" + Math.random().toString(36).slice(2);
+        return {ok: true, id: node.id, title: target.title};
+    }
+    if (op === "read_field") {
+        const parts = items.get(field);
+        if (!parts) return {ok: false, status: "field_not_found", observedFields: observedFields()};
+        return {ok: true, value: readFieldValue(parts), title: target.title};
+    }
+    if (op === "read_cell") {
+        const parts = items.get(field);
+        const main = parts && (parts[""] || parts["#text"]);
+        if (!main) return {ok: false, status: "field_not_found", observedFields: observedFields()};
+        const m = /^R(\d+)C(\d+)$/.exec(cell || "");
+        if (!m) return {ok: false, status: "invalid_input"};
+        return {ok: true, value: readSheetCell(main, Number(m[1]) - 1, Number(m[2]) - 1), title: target.title};
+    }
+    if (op === "read_table") {
+        const parts = items.get(field);
+        if (!parts) return {ok: false, status: "field_not_found", observedFields: observedFields()};
+        const data = readTableData(field, parts);
+        return {ok: true, ...data, title: target.title};
+    }
+    if (op === "read_form") {
+        const fields = [], tables = [], spreadsheets = [];
+        let truncated = false;
+        for (const [name, parts] of items) {
+            if (fields.length + tables.length + spreadsheets.length >= maxItems) {
+                truncated = true;
+                break;
+            }
+            const main = parts[""] || parts["#text"] || parts["#image"];
+            const caption = parts["#title_text"];
+            const titleText = caption && shown(caption) ? clean(caption.innerText) : name;
+            const input = parts["_i0"] || (main && main.querySelector("input, textarea, select"));
+            const box = [main, parts["_div"], input].find(shown);
+            if (!box) continue;
+            if (main && main.classList.contains("grid")) {
+                const td = readTableData(name, parts);
+                tables.push({name, title: titleText, columns: td.columns || [], rows: td.rows, truncated: td.truncated});
+            } else if (input || (main && (main.classList.contains("field") || main.classList.contains("checkbox")
+                       || main.classList.contains("switch") || main.classList.contains("staticText")
+                       || main.classList.contains("frameTumbler") || main.classList.contains("frameRadio")))) {
+                fields.push({name, title: titleText, presentation: readFieldValue(parts)});
+            }
+        }
+        return {ok: true, actual: {fields, tables, spreadsheets, truncated}, title: target.title};
+    }
+    if (op === "top_dialog") {
+        const over = forms.filter(f => f.z > target.z).sort((a, b) => b.z - a.z);
+        if (!over.length) return {ok: true, dialog: null, title: target.title};
+        return {ok: true, dialog: {title: over[0].title, text: clean(over[0].group.innerText)}, title: target.title};
+    }
+    return {ok: false, status: "driver_failed"};
+}
+"""
+
+
+def execute_web_steps(page, steps, form_title, deadline):
+    """Execute bounded native_scenario steps directly against the 1C web client DOM via Playwright."""
+    from playwright.sync_api import Error
+
+    from . import native_scenario
+
+    observations = []
+    observed_title = form_title or ""
+    baseline_messages = []
+
+    def _run_op(op, **extra):
+        payload = {
+            "title": form_title or "",
+            "op": op,
+            "maxRows": native_scenario.MAX_ROWS,
+            "maxColumns": native_scenario.MAX_COLUMNS,
+            "maxItems": native_scenario.MAX_ITEMS,
+            **extra,
+        }
+        return page.evaluate(_WEB_FORM_ACTION_JS, payload)
+
+    try:
+        probe = _run_op("messages")
+        if not probe.get("ok"):
+            return {
+                "status": "form_not_found",
+                "stage": "form_lookup",
+                "error": "Target form was not found in the external web client DOM.",
+                "observedTitles": _window_titles(page),
+            }
+        observed_title = probe.get("title") or observed_title
+        baseline_messages = list(probe.get("messages") or [])
+
+        for index, step in enumerate(steps):
+            action = step["action"]
+            if action == "input":
+                res = _run_op("locate_input", field=step["field"])
+                if not res.get("ok"):
+                    return {
+                        "status": res.get("status", "field_not_found"),
+                        "stage": "step",
+                        "step": index + 1,
+                        "error": f"Field {step['field']!r} not found on form.",
+                        "observedFields": res.get("observedFields") or {},
+                        "observedTitle": observed_title,
+                        "observations": observations,
+                    }
+                loc = page.locator(f"[id={json.dumps(res['id'])}]")
+                loc.fill(step["text"], timeout=min(10_000, _milliseconds(deadline)))
+                loc.dispatch_event("change")
+                loc.blur()
+                wait_for_browser(page, min(0.1, max(0.02, deadline - time.monotonic())), Error)
+                observations.append({"action": "input", "completed": True})
+            elif action == "click":
+                msg_probe = _run_op("messages")
+                if msg_probe.get("ok"):
+                    baseline_messages = list(msg_probe.get("messages") or [])
+                res = _run_op(
+                    "locate_button",
+                    button=step.get("button"),
+                    buttonName=step.get("button_name"),
+                )
+                if not res.get("ok"):
+                    out = {
+                        "status": res.get("status", "button_not_found"),
+                        "stage": "step",
+                        "step": index + 1,
+                        "error": f"Button {step.get('button') or step.get('button_name')!r} not found on form.",
+                        "observedTitle": observed_title,
+                        "observations": observations,
+                    }
+                    if "observedButtons" in res:
+                        out["observedButtons"] = res["observedButtons"]
+                    if "matchedButtons" in res:
+                        out["matchedButtons"] = res["matchedButtons"]
+                    return out
+                page.locator(f"[id={json.dumps(res['id'])}]").click(timeout=min(10_000, _milliseconds(deadline)))
+                wait_for_browser(page, min(0.25, max(0.05, deadline - time.monotonic())), Error)
+                obs = {"action": "click", "completed": True}
+                if "expect_error_dialog" in step or "expect_warning" in step:
+                    dlg_res = _run_op("top_dialog")
+                    dialog = dlg_res.get("dialog") if dlg_res.get("ok") else None
+                    if dialog is not None:
+                        text = dialog.get("text") or dialog.get("title") or ""
+                        page.keyboard.press("Escape")
+                        wait_for_browser(page, min(0.15, max(0.02, deadline - time.monotonic())), Error)
+                        if "expect_error_dialog" in step:
+                            obs.update(errorDialog=text, dialogClosed=True)
+                        else:
+                            obs.update(warningDialog=text, dialogClosed=True)
+                    elif "expect_error_dialog" in step:
+                        return {
+                            "status": "expected_error_dialog_missing",
+                            "stage": "step",
+                            "step": index + 1,
+                            "error": "Expected error dialog did not appear after click.",
+                            "expectedErrorDialog": step["expect_error_dialog"],
+                            "observedTitle": observed_title,
+                            "observations": observations,
+                        }
+                    else:
+                        after_probe = _run_op("messages")
+                        after_msgs = list(after_probe.get("messages") or []) if after_probe.get("ok") else []
+                        obs["warningPanel"] = {"before": list(baseline_messages), "actual": after_msgs}
+                observations.append(obs)
+            elif action == "assert_field":
+                res = _run_op("read_field", field=step["field"])
+                if not res.get("ok"):
+                    return {
+                        "status": res.get("status", "field_not_found"),
+                        "stage": "step",
+                        "step": index + 1,
+                        "error": f"Field {step['field']!r} not found on form.",
+                        "observedFields": res.get("observedFields") or {},
+                        "observedTitle": observed_title,
+                        "observations": observations,
+                    }
+                observations.append({"action": "assert_field", "actual": res.get("value", "")})
+            elif action == "assert_cell":
+                res = _run_op("read_cell", field=step["field"], cell=step["cell"])
+                if not res.get("ok"):
+                    return {
+                        "status": res.get("status", "field_not_found"),
+                        "stage": "step",
+                        "step": index + 1,
+                        "error": f"Spreadsheet field {step['field']!r} not found on form.",
+                        "observedFields": res.get("observedFields") or {},
+                        "observedTitle": observed_title,
+                        "observations": observations,
+                    }
+                observations.append({"action": "assert_cell", "actual": res.get("value", "")})
+            elif action in ("assert_table", "read_table"):
+                res = _run_op("read_table", field=step["field"])
+                if not res.get("ok"):
+                    return {
+                        "status": res.get("status", "field_not_found"),
+                        "stage": "step",
+                        "step": index + 1,
+                        "error": f"Table field {step['field']!r} not found on form.",
+                        "observedFields": res.get("observedFields") or {},
+                        "observedTitle": observed_title,
+                        "observations": observations,
+                    }
+                entry = {"action": action, "actual": res.get("rows") or [], "truncated": bool(res.get("truncated"))}
+                if res.get("columns") is not None:
+                    entry["columns"] = res["columns"]
+                observations.append(entry)
+            elif action == "assert_table_size":
+                res = _run_op("read_table", field=step["field"])
+                if not res.get("ok"):
+                    return {
+                        "status": res.get("status", "field_not_found"),
+                        "stage": "step",
+                        "step": index + 1,
+                        "error": f"Table field {step['field']!r} not found on form.",
+                        "observedFields": res.get("observedFields") or {},
+                        "observedTitle": observed_title,
+                        "observations": observations,
+                    }
+                observations.append({
+                    "action": "assert_table_size",
+                    "actual": {"rows": int(res.get("totalRows", 0)), "columns": int(res.get("totalColumns", 0))},
+                })
+            elif action == "assert_messages":
+                res = _run_op("messages")
+                after_msgs = list(res.get("messages") or []) if res.get("ok") else []
+                observations.append({
+                    "action": "assert_messages",
+                    "before": list(baseline_messages),
+                    "actual": after_msgs,
+                })
+            elif action == "read_form":
+                res = _run_op("read_form")
+                if not res.get("ok"):
+                    return {
+                        "status": res.get("status", "form_not_found"),
+                        "stage": "step",
+                        "step": index + 1,
+                        "error": "Could not read form fields from DOM.",
+                        "observedTitle": observed_title,
+                        "observations": observations,
+                    }
+                observations.append({"action": "read_form", "actual": res["actual"]})
+        final_msgs = _run_op("messages")
+        return {
+            "status": "scenario_observed",
+            "observations": observations,
+            "observedTitle": observed_title,
+            "messages": list(final_msgs.get("messages") or []) if final_msgs.get("ok") else [],
+        }
+    except Error as error:
+        raise WebError("session_exited", f"Browser interaction failed on external web stand: {error}") from error

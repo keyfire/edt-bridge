@@ -132,6 +132,8 @@ import io.github.keyfire.edtbridge.tools.PredefinedTool;
 import io.github.keyfire.edtbridge.tools.AddPredefinedTool;
 import io.github.keyfire.edtbridge.tools.ModifyPredefinedTool;
 import io.github.keyfire.edtbridge.tools.ReplaceHtmlTemplateTool;
+import io.github.keyfire.edtbridge.tools.AddHtmlTemplateLanguageTool;
+import io.github.keyfire.edtbridge.tools.RemoveHtmlTemplateLanguageTool;
 import io.github.keyfire.edtbridge.tools.ApplicationsTool;
 import io.github.keyfire.edtbridge.tools.MetadataDetailsTool;
 import io.github.keyfire.edtbridge.tools.MetadataObjectsTool;
@@ -319,7 +321,7 @@ function renderStatus(){var g=document.getElementById('status');g.textContent=''
 function loadStatus(){fetch('/status').then(function(r){return r.json();}).then(function(s){STATUS=s;renderStatus();if(s.tokenRequired){var bar=document.getElementById('tokbar');bar.className='panel';bar.textContent='';bar.appendChild(el('span',null,t('needtok')));var inp=el('input','tok');inp.oninput=function(){TOKEN=inp.value.trim();clearTimeout(TOKTIMER);TOKTIMER=setTimeout(loadTools,400);};bar.appendChild(inp);}}).catch(function(e){STATUS=null;document.getElementById('status').textContent='status error: '+e;});}
 function template(td){var req=(td.inputSchema&&td.inputSchema.required)||[];var o={};req.forEach(function(k){o[k]='';});return JSON.stringify(o,null,2);}
 // Keep in sync with the token-gated write tools - anything missing here is shown as a read tool.
-var WRITE_TOOLS=['edt_add_attribute','edt_add_predefined','edt_modify_predefined','edt_replace_module_fragment','edt_add_template','edt_replace_dcs','edt_add_form','edt_add_form_attribute','edt_add_form_command','edt_add_form_handler','edt_add_form_item','edt_add_method','edt_add_route','edt_build_extension','edt_infobase_dump','edt_clean_project','edt_create_extension','edt_modify_extension','edt_create_external_object','edt_modify_external_object','edt_create_infobase','edt_create_object','edt_delete_method','edt_delete_object','edt_delete_project','edt_designer_agent','edt_dump_external_object','edt_modify_attribute','edt_modify_form_attribute','edt_modify_form_command','edt_modify_form_item','edt_register_platform','edt_platform_build_readiness','edt_remove_attribute','edt_remove_form_attribute','edt_remove_form_command','edt_remove_form_handler','edt_remove_form_item','edt_rename','edt_update_infobase','edt_modify_role_rights','edt_modify_command_interface','edt_modify_configuration_support'];
+var WRITE_TOOLS=['edt_add_attribute','edt_add_predefined','edt_modify_predefined','edt_replace_module_fragment','edt_add_template','edt_replace_dcs','edt_replace_html_template','edt_add_html_template_language','edt_remove_html_template_language','edt_add_form','edt_add_form_attribute','edt_add_form_command','edt_add_form_handler','edt_add_form_item','edt_add_method','edt_add_route','edt_build_extension','edt_infobase_dump','edt_clean_project','edt_create_extension','edt_modify_extension','edt_create_external_object','edt_modify_external_object','edt_create_infobase','edt_create_object','edt_delete_method','edt_delete_object','edt_delete_project','edt_designer_agent','edt_dump_external_object','edt_modify_attribute','edt_modify_form_attribute','edt_modify_form_command','edt_modify_form_item','edt_register_platform','edt_platform_build_readiness','edt_remove_attribute','edt_remove_form_attribute','edt_remove_form_command','edt_remove_form_handler','edt_remove_form_item','edt_rename','edt_update_infobase','edt_modify_role_rights','edt_modify_command_interface','edt_modify_configuration_support'];
 function groupOf(n,tl){if(n.indexOf('edt_debug_')===0||n==='edt_evaluate'){return 'debug';}if(WRITE_TOOLS.indexOf(n)>=0){return 'write';}
 // Fallback so a write tool nobody remembered to list still lands in the right group: every write
 // tool is dry-run by default, so it takes an "apply". Only edt_register_platform does not, hence the list.
@@ -362,6 +364,8 @@ applyI18n();loadStatus();loadTools();
     private final PropertyReferenceTool propertyReference = new PropertyReferenceTool();
     private final ReadHtmlTemplateTool readHtmlTemplate = new ReadHtmlTemplateTool();
     private final ReplaceHtmlTemplateTool replaceHtmlTemplate = new ReplaceHtmlTemplateTool();
+    private final AddHtmlTemplateLanguageTool addHtmlTemplateLanguage = new AddHtmlTemplateLanguageTool();
+    private final RemoveHtmlTemplateLanguageTool removeHtmlTemplateLanguage = new RemoveHtmlTemplateLanguageTool();
     private final ReadDcsTool readDcs = new ReadDcsTool();
     private final CompareConfigurationsTool compareConfigurations = new CompareConfigurationsTool();
     private final ComparisonDetailsTool comparisonDetails = new ComparisonDetailsTool(compareConfigurations);
@@ -942,6 +946,8 @@ applyI18n();loadStatus();loadTools();
         tools.add(propertyReference.descriptor());
         tools.add(readHtmlTemplate.descriptor());
         tools.add(replaceHtmlTemplate.descriptor());
+        tools.add(addHtmlTemplateLanguage.descriptor());
+        tools.add(removeHtmlTemplateLanguage.descriptor());
         tools.add(addTemplate.descriptor());
         tools.add(readDcs.descriptor());
         tools.add(replaceDcs.descriptor());
@@ -1305,6 +1311,14 @@ applyI18n();loadStatus();loadTools();
         if (replaceHtmlTemplate.name().equals(name)) {
             JsonObject denied = writeTokenGate(replaceHtmlTemplate.isWrite(), name);
             return denied != null ? denied : replaceHtmlTemplate.call(args);
+        }
+        if (addHtmlTemplateLanguage.name().equals(name)) {
+            JsonObject denied = writeTokenGate(addHtmlTemplateLanguage.isWrite(), name);
+            return denied != null ? denied : addHtmlTemplateLanguage.call(args);
+        }
+        if (removeHtmlTemplateLanguage.name().equals(name)) {
+            JsonObject denied = writeTokenGate(removeHtmlTemplateLanguage.isWrite(), name);
+            return denied != null ? denied : removeHtmlTemplateLanguage.call(args);
         }
         if (applications.name().equals(name)) {
             JsonObject denied = writeTokenGate(applications.isWrite(args), name);

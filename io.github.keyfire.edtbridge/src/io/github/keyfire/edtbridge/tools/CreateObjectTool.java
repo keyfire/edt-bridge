@@ -49,15 +49,18 @@ public final class CreateObjectTool {
         props.add("objectType", strProp("Object kind in Russian or the English metadata class name. Russian names: Справочник, Документ, Перечисление, "
                 + "РегистрСведений, РегистрНакопления, РегистрБухгалтерии, РегистрРасчета, Отчет, Обработка, "
                 + "ПланВидовХарактеристик, ПланСчетов, ПланВидовРасчета, БизнесПроцесс, Задача, ПланОбмена, "
-                + "Константа, ОбщийМодуль, Роль, HTTPСервис, Подсистема, РегламентноеЗадание"));
+                + "Константа, ОбщийМодуль, Роль, HTTPСервис, Подсистема, РегламентноеЗадание, "
+                + "ПодпискаНаСобытие, ФункциональнаяОпция, ОбщаяФорма, ПакетXDTO"));
         props.add("name", strProp("New object name (a valid 1C identifier, Cyrillic allowed). In an extension "
                 + "the extension's name prefix is added unless the name starts with it."));
         props.add("synonymRu", strProp("Russian synonym. Optional."));
         props.add("comment", strProp("Comment. Optional."));
         JsonObject properties = new JsonObject(); properties.addProperty("type", "object");
         properties.addProperty("description", "Optional settings: rootURL for HTTPService, includeInCommandInterface "
-                + "for Subsystem, methodName for ScheduledJob (e.g. CommonModule.Jobs.Run), or execution flags and "
-                + "returnValuesReuse for CommonModule.");
+                + "for Subsystem, methodName/predefined/use/description for ScheduledJob, source/event/handler for "
+                + "EventSubscription, location/privilegedGetMode/content for FunctionalOption, usePurposes for CommonForm, "
+                + "namespace for XDTOPackage, content for ExchangePlan, type/fillChecking/choiceParameters/choiceParameterLinks "
+                + "for Constant, or execution flags and returnValuesReuse for CommonModule.");
         props.add("properties", properties);
         props.add("apply", boolProp("false (default) = dry-run: validate (type, name free, config feature) "
                 + "and return the plan, create nothing. true = create the object (factory + attach + link + "
@@ -76,7 +79,8 @@ public final class CreateObjectTool {
         JsonObject t = new JsonObject();
         t.addProperty("name", name());
         t.addProperty("description",
-                "WRITE: create a top-level metadata object, including HTTPService, Subsystem and ScheduledJob, registered in the "
+                "WRITE: create a top-level metadata object, including HTTPService, Subsystem, ScheduledJob, "
+                + "EventSubscription, FunctionalOption, CommonForm and XDTOPackage, registered in the "
                 + "Configuration. In an extension the object is the extension's own and its name gets the "
                 + "extension's prefix. A role gets its Rights.rights: in a configuration with the main window "
                 + "modes and the analytics system client on the configuration, as the designer creates a role, "
@@ -85,12 +89,13 @@ public final class CreateObjectTool {
                 + "Configuration.mdo). Additive – no force needed – but requires a configured token. Verify "
                 + "edt_support_status EDITABLE before apply.");
         t.addProperty("descriptionRu",
-                "ЗАПИСЬ: создать объект метаданных, в том числе HTTP-сервис, подсистему или регламентное задание, и зарегистрировать его в "
+                "ЗАПИСЬ: создать объект метаданных, в том числе HTTP-сервис, подсистему, регламентное задание, "
+                + "подписку на событие, функциональную опцию, общую форму или пакет XDTO, и зарегистрировать его в "
                 + "Configuration. В расширении объект собственный, и к имени добавляется префикс расширения. "
                 + "Роль получает Rights.rights: в конфигурации с режимами основного окна и клиентом системы "
                 + "аналитики на конфигурацию, как роль создает конфигуратор, в расширении без прав; другие права "
-                + "задает edt_modify_role_rights. По умолчанию dry-run: проверяет и возвращает план БЕЗ "
-                + "создания. apply=true создаёт (object .mdo + Configuration.mdo). Аддитивно – force не нужен – "
+                + "задает edt_modify_role_rights. По умолчанию пробный запуск: проверяет и возвращает план без "
+                + "создания. apply=true создает (object .mdo + Configuration.mdo). Аддитивно – force не нужен – "
                 + "но требует токен. Перед apply проверить edt_support_status = EDITABLE.");
         t.add("inputSchema", schema);
         return t;
@@ -144,6 +149,15 @@ public final class CreateObjectTool {
             }
             if (res.rightsFqn != null) {
                 o.addProperty("rightsFqn", res.rightsFqn);
+            }
+            if (res.formFqn != null) {
+                o.addProperty("formFqn", res.formFqn);
+            }
+            if (res.modulePath != null) {
+                o.addProperty("modulePath", res.modulePath);
+            }
+            if (res.packageFqn != null) {
+                o.addProperty("packageFqn", res.packageFqn);
             }
             if (res.plan != null) {
                 o.addProperty("plan", res.plan);

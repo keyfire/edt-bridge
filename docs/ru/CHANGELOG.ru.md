@@ -11,6 +11,49 @@
 Записи о выпущенных версиях заканчиваются ссылкой на пул-реквест, в котором внесли изменение –
 `([#12](https://github.com/keyfire/edt-bridge/pull/12))`. В пул-реквесте можно найти код и причину изменения.
 
+## 12.12.2026 – 0.71.0
+
+### Добавлено
+
+- Команда `edt-bridge-mcp validate --project-path` теперь сама создает временную рабочую папку,
+  если флаг `--workspace` не задан, и удаляет ее после проверки.
+- Появились команды `edt-bridge-mcp check` для запуска `ibcmd config check` и
+  `edt-bridge-mcp run-update` для запуска обработок обновления и сбора журнала. Команда
+  `edt-bridge-mcp call` теперь принимает `--project-path` и `--ephemeral`, чтобы поднять headless
+  EDT на один вызов и сразу остановить ее.
+- `edt_test_form` и `edt-bridge-mcp test-form` теперь работают с уже опубликованным внешним
+  веб-стендом через `webUrl` и явное согласие `allowExternalStand=true`. Авторизация берет `user`
+  и переменную `passwordEnv`, без копирования локальной базы и запуска Apache.
+- `edt_form_render` и `edt_test_form` получили нумерованные выноски (`autoNumber`), автоматический
+  развод пересекающихся подписей, рамки групп и сжатие пустых полос (`collapseEmpty`) с двойной
+  волнистой линией разрыва. `edt_form_render` также принимает `items` и `cropToForm`, а подсветка в
+  `edt_test_form` понимает селекторы `text` и `row`.
+- Шаги `click` в `edt_test_form` теперь принимают `expect_question` для проверки модального окна
+  вопроса в тонком и веб-клиенте до выбора ответа или закрытия окна. Если текст не совпал, сценарий
+  останавливается до нажатия кнопки и возвращает фактический текст и список кнопок.
+- Добавлены инструменты `edt_add_html_template_language` и `edt_remove_html_template_language`. Они
+  добавляют и удаляют языковую страницу HTML-макета, сохраняя согласованность модели EDT и файлов.
+- `edt_role_rights` и `edt_modify_role_rights` теперь работают с флагами роли (`setForNewObjects`,
+  `setForAttributesByDefault`, `independentRightsOfChildObjects`), ограничениями доступа к данным
+  (`restrictions`, `clearRestrictions`), шаблонами ограничений (`restrictionTemplates`) и дочерними
+  объектами метаданных.
+- `edt_modify_form_attribute` теперь меняет настройки `DynamicList` (`mainTable`, `customQuery`,
+  `queryText`, `autoSaveUserSettings`, `useAlways`, `listSettings`), а `edt_read_dcs` и
+  `edt_replace_dcs` читают и обновляют `ListSettings.dcss`. `edt_add_form_item` и
+  `edt_modify_form_item` получили свойства `passwordMode`, `choiceParameters`,
+  `choiceParameterLinks`, `editMode`, `showInHeader`, `showInFooter`, `autoFill`,
+  `autoCommandBarAutoFill`, `showRoot` и `toolTipRu`.
+- `edt_adopt_object` и `edt_modify_object` теперь поддерживают `extendModule=true` с необязательным
+  `moduleType` для объектов метаданных с модулями BSL, включая `HTTPService`, `WebService`,
+  справочники, документы и регистры, и сами создают отсутствующий файл модуля расширения.
+  `edt_modify_extension` и `edt_extension_properties` работают со свойствами корня `Configuration`
+  расширения, а инструменты форм проверяют и очищают ссылки `StdPicture`.
+- `edt_create_object` и `edt_modify_object` теперь поддерживают `EventSubscription`,
+  `FunctionalOption`, `CommonForm`, `XDTOPackage`, настройки `ScheduledJob`, свойство
+  `Configuration.version`, а также состав `FunctionalOption` и `ExchangePlan`. `edt_add_attribute`,
+  `edt_modify_attribute` и `edt_modify_object` дополнительно поддерживают `fullTextSearch`,
+  `fillChecking`, `denyIncompleteValues`, `choiceParameters` и `choiceParameterLinks`.
+
 ## 09.12.2026 – 0.69.0, 0.69.1, 0.70.0, 0.70.1
 
 ### Добавлено

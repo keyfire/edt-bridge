@@ -51,7 +51,7 @@ final class FormItemToolOptions {
         JsonArray types = new JsonArray(); types.add("InputField"); types.add("LabelField"); types.add("RadioButtonField"); types.add("CheckBoxField"); types.add("HTMLDocumentField"); type.add("enum", types); props.add("fieldType", type);
         for (String key : List.of("width", "height")) {
             JsonObject size = new JsonObject(); size.addProperty("type", "integer"); size.addProperty("minimum", 0);
-            size.addProperty("description", "Design-time " + key + " of a field or table. Optional; must exist on the target item.");
+            size.addProperty("description", "Design-time " + key + " of a field (including CheckBoxField/RadioButtonField itemWidth/itemHeight) or table. Optional; must exist on the target item.");
             props.add(key, size);
         }
         props.add("horizontalStretch", ToolJson.boolProp("Horizontal stretch of a field, group or table, where supported. Optional."));
@@ -71,6 +71,16 @@ final class FormItemToolOptions {
         props.add("listChoiceMode", ToolJson.boolProp("Restrict an input field to its choice list. Optional."));
         props.add("multiLine", ToolJson.boolProp("Multi-line input field; give it a height of 2 or more lines as well. Optional; InputField only."));
         props.add("wrap", ToolJson.boolProp("Wrap the text of an input field to its width. Optional; InputField only."));
+        props.add("passwordMode", ToolJson.boolProp("Mask input characters as a password. Optional; InputField or LabelField."));
+        JsonObject editMode = ToolJson.strProp("Table column edit mode: Directly, Enter, EnterOnInput or Auto. Optional; form field only.");
+        JsonArray editModes = new JsonArray(); editModes.add("Directly"); editModes.add("Enter"); editModes.add("EnterOnInput"); editModes.add("Auto");
+        editMode.add("enum", editModes); props.add("editMode", editMode);
+        props.add("showInHeader", ToolJson.boolProp("Show a table column or column group in the table header. Optional; form field or column group."));
+        props.add("showInFooter", ToolJson.boolProp("Show a table column in the table footer. Optional; form field only."));
+        props.add("autoFill", ToolJson.boolProp("Autofill standard commands in an AutoCommandBar (form or table command bar). Optional; AutoCommandBar only."));
+        props.add("autoCommandBarAutoFill", ToolJson.boolProp("Autofill standard commands in a table's autoCommandBar. Optional; table only."));
+        props.add("showRoot", ToolJson.boolProp("Show root folder in a hierarchical dynamic-list table. Optional; DynamicList table only."));
+        props.add("toolTipRu", ToolJson.strProp("Russian tooltip text (toolTip, or extendedTooltip title on buttons and groups); an empty string clears the Russian value. Optional."));
         props.add("picture", ToolJson.strProp("Picture of a picture decoration or embedded picture of an InputField: StdPicture.<Name> of the platform, CommonPicture.<Name> of the configuration or БиблиотекаКартинок.<Name>; an empty string removes it. Optional."));
         props.add("pictureColor", ToolJson.strProp("Picture color of a picture decoration or picture field: #RRGGBB, rgb(r, g, b), Auto, StyleColor.<Name>, StyleItem.<Name>, WebColor.<Name> or WindowsColor.<Name>; an empty string clears it. Optional."));
         JsonObject bgDisplay = ToolJson.strProp("Picture background display mode (backgroundShowMode): Auto, DontShow, ShowAndIncreaseSize or ShowAndDontIncreaseSize. Optional; picture decoration or picture field only.");
@@ -117,6 +127,30 @@ final class FormItemToolOptions {
         scalarTypes.add("string"); scalarTypes.add("number"); scalarTypes.add("boolean"); value.add("type", scalarTypes);
         fields.add("value", value); fields.add("titleRu", ToolJson.strProp("Russian choice presentation. Optional.")); entry.add("properties", fields);
         JsonArray required = new JsonArray(); required.add("value"); entry.add("required", required); choices.add("items", entry); props.add("choiceList", choices);
+        JsonObject choiceParams = new JsonObject(); choiceParams.addProperty("type", "array");
+        choiceParams.addProperty("description", "Replace InputField choiceParameters. Entries have {name, value} where value is a scalar string/number/boolean or an array of scalars. An empty array clears the list. Optional; InputField only.");
+        JsonObject cpEntry = new JsonObject(); cpEntry.addProperty("type", "object"); cpEntry.addProperty("additionalProperties", false);
+        JsonObject cpFields = new JsonObject();
+        cpFields.add("name", ToolJson.strProp("Choice parameter name, e.g. Отбор.ПометкаУдаления."));
+        JsonObject cpValue = new JsonObject(); JsonArray cpTypes = new JsonArray();
+        cpTypes.add("string"); cpTypes.add("number"); cpTypes.add("boolean"); cpTypes.add("array"); cpValue.add("type", cpTypes);
+        cpFields.add("value", cpValue);
+        cpEntry.add("properties", cpFields);
+        JsonArray cpReq = new JsonArray(); cpReq.add("name"); cpReq.add("value"); cpEntry.add("required", cpReq);
+        choiceParams.add("items", cpEntry); props.add("choiceParameters", choiceParams);
+
+        JsonObject choiceLinks = new JsonObject(); choiceLinks.addProperty("type", "array");
+        choiceLinks.addProperty("description", "Replace InputField choiceParameterLinks. Entries have {name, dataPath, changeMode?} where changeMode is Clear (default) or DontChange. An empty array clears the list. Optional; InputField only.");
+        JsonObject clEntry = new JsonObject(); clEntry.addProperty("type", "object"); clEntry.addProperty("additionalProperties", false);
+        JsonObject clFields = new JsonObject();
+        clFields.add("name", ToolJson.strProp("Choice parameter name, e.g. Отбор.Владелец."));
+        clFields.add("dataPath", ToolJson.strProp("Bound form data path, e.g. Объект.Контрагент."));
+        JsonObject clMode = ToolJson.strProp("Linked value change mode: Clear (default) or DontChange. Optional.");
+        JsonArray clModes = new JsonArray(); clModes.add("Clear"); clModes.add("DontChange"); clMode.add("enum", clModes);
+        clFields.add("changeMode", clMode);
+        clEntry.add("properties", clFields);
+        JsonArray clReq = new JsonArray(); clReq.add("name"); clReq.add("dataPath"); clEntry.add("required", clReq);
+        choiceLinks.add("items", clEntry); props.add("choiceParameterLinks", choiceLinks);
     }
     static Integer index(JsonObject args) {
         if (!args.has("index") || args.get("index").isJsonNull()) { return null; }
@@ -128,8 +162,8 @@ final class FormItemToolOptions {
     static Map<String, Object> settings(JsonObject args) {
         Map<String, Object> result = new LinkedHashMap<>();
         if (args.has("group") && args.has("groupDirection")) { throw new IllegalArgumentException("group and groupDirection are aliases; pass one"); }
-        for (String key : List.of("groupDirection", "group", "scrollOnCompress", "representation", "showTitle", "united", "titleLocation", "maxHeight", "verticalStretch", "fieldType", "choiceList", "width", "height", "horizontalStretch", "autoMaxWidth", "format", "editFormat", "hyperlink", "checkBoxType", "tableAutoWidth", "choiceButton",
-                "clearButton", "textEdit", "listChoiceMode", "choiceFoldersAndItems", "readOnly", "changeRowSet", "autoInsertNewRow", "changeRowOrder", "selectionMode", "initialTreeView", "initialRowActivation", "cellHyperlinksRepresentation", "header", "showCommandBar", "showAsCard", "defaultButton", "buttonImportance", "multiLine", "wrap", "picture", "pictureColor", "backgroundDisplay")) {
+        for (String key : List.of("groupDirection", "group", "scrollOnCompress", "representation", "showTitle", "united", "titleLocation", "maxHeight", "verticalStretch", "fieldType", "choiceList", "choiceParameters", "choiceParameterLinks", "width", "height", "horizontalStretch", "autoMaxWidth", "format", "editFormat", "hyperlink", "checkBoxType", "tableAutoWidth", "choiceButton",
+                "clearButton", "textEdit", "listChoiceMode", "choiceFoldersAndItems", "readOnly", "passwordMode", "editMode", "showInHeader", "showInFooter", "changeRowSet", "autoInsertNewRow", "changeRowOrder", "selectionMode", "initialTreeView", "initialRowActivation", "cellHyperlinksRepresentation", "header", "showCommandBar", "autoFill", "autoCommandBarAutoFill", "showRoot", "toolTipRu", "showAsCard", "defaultButton", "buttonImportance", "multiLine", "wrap", "picture", "pictureColor", "backgroundDisplay")) {
             if (args.has(key)) {
                 result.put("group".equals(key) ? "groupDirection" : key, value(args.get(key)));
             }

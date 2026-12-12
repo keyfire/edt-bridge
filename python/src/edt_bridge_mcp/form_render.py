@@ -35,12 +35,17 @@ DESCRIPTOR = {
         "in the configuration language including the standard commands, the command bars the platform "
         "fills (autoCommandBar), sample values and table rows from data. Icons and fonts are read from the "
         "Chromium makes the PNG (pip extra edt-bridge-mcp[web], then playwright install chromium). "
-        "Pass highlights to draw non-shifting rectangular frames around named form items on the PNG. "
+        "Pass highlights to draw non-shifting rectangular frames and optional numbered callouts around named "
+        "form items or item groups on the PNG (use autoNumber=true for sequential 1..N callout badges). "
+        "Pass cropToForm=true to crop to the form window card without the outer stage margin. "
+        "Pass collapseEmpty=true (or a threshold object) to collapse tall empty vertical areas into a double "
+        "wavy break line and recalculate highlight coordinates before drawing. "
         "Pass screen (e.g. \"1920x1080\") or explicit width/height to evaluate the form inside fixed desktop "
         "bounds with the 8.5/Taxi main-window chrome accounted for. "
         "Returns the PNG and HTML paths, the pages of the form, layout scroll/table metrics "
         "(formVerticalScroll, formHorizontalScroll, content and viewport sizes, per-table horizontalScroll "
-        "and visibleRows), highlight match bounds when requested, and warnings about anything left out. "
+        "and visibleRows), highlight match bounds and numbers when requested, collapsedBands when requested, "
+        "and warnings about anything left out. "
         "engine \"edt\": EDT's form editor preview, as before (variant, density, ratio, width, height apply to it)."
     ),
     "descriptionRu": (
@@ -51,11 +56,16 @@ DESCRIPTOR = {
         "(autoCommandBar), значения и строки таблиц примера из data. Значки и шрифты берутся из платформы "
         "1С:Предприятие 8.5, установленной на этой машине; PNG делает Chromium (дополнение "
         "edt-bridge-mcp[web], затем playwright install chromium). Параметр highlights рисует на PNG "
-        "прямоугольные рамки вокруг указанных элементов формы без смещения верстки. Параметр screen "
+        "прямоугольные рамки вокруг указанных элементов или групп элементов формы без смещения верстки, "
+        "поддерживает нумерованные выноски (number или autoNumber=true) и раскладку плашек с обходом "
+        "наложений (labelPosition). Параметр cropToForm=true обрезает снимок до карточки окна формы без "
+        "внешнего поля. Параметр collapseEmpty схлопывает высокие пустые вертикальные области двойной "
+        "волнистой линией разрыва и пересчитывает координаты выносок до отрисовки. Параметр screen "
         "(например \"1920x1080\") или явные width/height задают размер окна с учетом обрамления основного окна. "
         "Возвращает пути PNG и HTML, страницы формы, метрики раскладки и полос прокрутки (formVerticalScroll, "
         "formHorizontalScroll, размеры содержимого и видимой области, по каждой таблице horizontalScroll и "
-        "visibleRows), сводку выделений (если заданы) и предупреждения о том, что не нарисовано. "
+        "visibleRows), сводку выделений с координатами и номерами (если заданы), collapsedBands (при сжатии "
+        "пустых областей) и предупреждения о том, что не нарисовано. "
         "engine \"edt\": снимок редактора форм EDT, как раньше (параметры variant, density, ratio, width, height)."
     ),
     "inputSchema": {
@@ -88,7 +98,17 @@ DESCRIPTOR = {
                     "error, group, optional title, optional name}] important messages the form code puts in a "
                     "group (none: under the header)"),
             },
-            "highlights": form_highlights.schema(),
+            "highlights": form_highlights.schema(allow_web_selectors=False),
+            "autoNumber": form_highlights.auto_number_schema(),
+            "cropToForm": {
+                "type": "boolean",
+                "description": (
+                    "client engine: crop the PNG to the active form window card without the outer stage "
+                    "margin and shadow, recalculating highlight bounds relative to the cropped image "
+                    "(default false)"
+                ),
+            },
+            "collapseEmpty": form_highlights.collapse_empty_schema(),
             "density": {"type": "string",
                         "description": "client engine: auto (default, the form's own scale variant), normal or "
                                        "compact; edt engine: NORMAL or COMPACT"},
@@ -249,94 +269,170 @@ def _taxi_project_picture(bridge: Callable[[str, dict], Any], project: str, name
     return _project_picture(bridge, project, name, interface="taxi", theme="light")
 
 
-_HIGHLIGHT_STAGE_JS = f"""
-specs => {{
-    {form_highlights.OVERLAY_HELPER_JS}
+_MEASURE_CROP_JS = r"""
+() => {
     const stage = document.querySelector(".stage");
-    if (!stage) {{
-        return {{matched: [], missing: specs.map(s => s.item), otherPage: []}};
-    }}
-    if (getComputedStyle(stage).position === "static") {{
-        stage.style.position = "relative";
-    }}
-    for (const old of stage.querySelectorAll(":scope > .edt-bridge-highlights")) {{
-        old.remove();
-    }}
-    const container = document.createElement("div");
-    container.className = "edt-bridge-highlights";
-    container.style.cssText = "position:absolute;inset:0;pointer-events:none;z-index:9999;";
-    stage.appendChild(container);
-    const stageRect = stage.getBoundingClientRect();
-    const collectRects = (node) => {{
+    const win = document.querySelector(".win");
+    if (!stage || !win) return null;
+    const sr = stage.getBoundingClientRect();
+    const wr = win.getBoundingClientRect();
+    if (wr.width <= 0 || wr.height <= 0) return null;
+    return {
+        x: Math.max(0, Math.round(wr.left - sr.left)),
+        y: Math.max(0, Math.round(wr.top - sr.top)),
+        width: Math.max(1, Math.round(wr.width)),
+        height: Math.max(1, Math.round(wr.height)),
+    };
+}
+"""
+
+
+_MEASURE_STAGE_HIGHLIGHTS_JS = r"""
+({specs, selector = ".stage"}) => {
+    const host = document.querySelector(selector) || document.querySelector(".stage");
+    if (!host) {
+        const missing = [];
+        for (const s of specs) {
+            if (Array.isArray(s.items)) missing.push(...s.items);
+            else if (s.item) missing.push(s.item);
+        }
+        return {matched: [], missing, otherPage: [], obstacles: [], canvasWidth: 1, canvasHeight: 1};
+    }
+    const hostRect = host.getBoundingClientRect();
+    const collectRects = (node) => {
         const st = getComputedStyle(node);
         if (st.display === "none" || st.visibility === "hidden") return [];
-        if (st.display === "contents") {{
+        if (st.display === "contents") {
             const out = [];
             for (const child of node.children) out.push(...collectRects(child));
             return out;
-        }}
+        }
         const r = node.getBoundingClientRect();
         return (r.width > 0 && r.height > 0) ? [r] : [];
-    }};
-    const measureItem = (el) => {{
-        if (el.closest(".ghost")) return {{status: "other_page"}};
-        for (let cur = el; cur && cur !== stage; cur = cur.parentElement) {{
+    };
+    const measureItem = (el) => {
+        if (el.closest(".ghost")) return {status: "other_page"};
+        for (let cur = el; cur && cur !== host && cur !== document.body; cur = cur.parentElement) {
             const st = getComputedStyle(cur);
-            if (st.display === "none" || st.visibility === "hidden") return {{status: "hidden"}};
-        }}
+            if (st.display === "none" || st.visibility === "hidden") return {status: "hidden"};
+        }
         const rects = collectRects(el);
-        if (!rects.length) return {{status: "hidden"}};
+        if (!rects.length) return {status: "hidden"};
         let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
-        for (const r of rects) {{
+        for (const r of rects) {
             left = Math.min(left, r.left);
             top = Math.min(top, r.top);
             right = Math.max(right, r.right);
             bottom = Math.max(bottom, r.bottom);
-        }}
-        return {{status: "visible", rect: {{left, top, right, bottom}}}};
-    }};
-    const allItems = [...stage.querySelectorAll("[data-form-item]")];
-    const allMessages = [...stage.querySelectorAll("[data-form-message]")];
-    const matched = [], missing = [], otherPage = [];
-    for (const spec of specs) {{
-        let candidates = allItems.filter(el => el.getAttribute("data-form-item") === spec.item);
-        if (!candidates.length) {{
-            const msgMatch = /^(?:\\$?message):(\\d+)$/.exec(spec.item);
-            if (msgMatch) {{
+        }
+        return {status: "visible", rect: {left, top, right, bottom}};
+    };
+    const allItems = [...host.querySelectorAll("[data-form-item]")];
+    const allMessages = [...host.querySelectorAll("[data-form-message]")];
+    const resolveSingle = (name) => {
+        let candidates = allItems.filter(el => el.getAttribute("data-form-item") === name);
+        if (!candidates.length) {
+            const msgMatch = /^(?:\$?message):(\d+)$/.exec(name);
+            if (msgMatch) {
                 candidates = allMessages.filter(el => el.getAttribute("data-form-message") === msgMatch[1]);
-            }}
-        }}
+            }
+        }
         let chosen = null;
         let onOtherPage = false;
-        for (const el of candidates) {{
+        for (const el of candidates) {
             const res = measureItem(el);
-            if (res.status === "visible") {{
+            if (res.status === "visible") {
                 chosen = res;
                 break;
-            }}
+            }
             if (res.status === "other_page") onOtherPage = true;
-        }}
-        if (!chosen) {{
-            missing.push(spec.item);
-            if (onOtherPage) otherPage.push(spec.item);
-            continue;
-        }}
-        const pad = spec.padding ?? 4;
-        const left = Math.max(0, chosen.rect.left - stageRect.left - pad);
-        const top = Math.max(0, chosen.rect.top - stageRect.top - pad);
-        const right = Math.min(stageRect.width, chosen.rect.right - stageRect.left + pad);
-        const bottom = Math.min(stageRect.height, chosen.rect.bottom - stageRect.top + pad);
-        const bounds = {{
+        }
+        return {chosen, onOtherPage};
+    };
+    const toBounds = (rect, pad) => {
+        const left = Math.max(0, rect.left - hostRect.left - pad);
+        const top = Math.max(0, rect.top - hostRect.top - pad);
+        const right = Math.min(hostRect.width, rect.right - hostRect.left + pad);
+        const bottom = Math.min(hostRect.height, rect.bottom - hostRect.top + pad);
+        if (right <= left || bottom <= top) return null;
+        return {
             x: Math.round(left),
             y: Math.round(top),
             width: Math.max(1, Math.round(right - left)),
             height: Math.max(1, Math.round(bottom - top)),
-        }};
-        appendHighlightBox(container, bounds, spec);
-        matched.push({{item: spec.item, bounds}});
-    }}
-    return {{matched, missing, otherPage}};
-}}
+        };
+    };
+    const matched = [], missing = [], otherPage = [];
+    for (const spec of specs) {
+        const pad = spec.padding ?? 4;
+        if (Array.isArray(spec.items)) {
+            let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+            const foundNames = [];
+            const missingNames = [];
+            for (const member of spec.items) {
+                const {chosen, onOtherPage} = resolveSingle(member);
+                if (!chosen) {
+                    missingNames.push(member);
+                    missing.push(member);
+                    if (onOtherPage) otherPage.push(member);
+                    continue;
+                }
+                foundNames.push(member);
+                left = Math.min(left, chosen.rect.left);
+                top = Math.min(top, chosen.rect.top);
+                right = Math.max(right, chosen.rect.right);
+                bottom = Math.max(bottom, chosen.rect.bottom);
+            }
+            if (!foundNames.length) continue;
+            const bounds = toBounds({left, top, right, bottom}, pad);
+            if (!bounds) {
+                for (const name of foundNames) missing.push(name);
+                continue;
+            }
+            const entry = {items: foundNames, bounds, spec};
+            if (missingNames.length) entry.missingItems = missingNames;
+            matched.push(entry);
+            continue;
+        }
+        const {chosen, onOtherPage} = resolveSingle(spec.item);
+        if (!chosen) {
+            missing.push(spec.item);
+            if (onOtherPage) otherPage.push(spec.item);
+            continue;
+        }
+        const bounds = toBounds(chosen.rect, pad);
+        if (!bounds) {
+            missing.push(spec.item);
+            continue;
+        }
+        matched.push({item: spec.item, bounds, spec});
+    }
+    const obstacles = [];
+    const obsSelector = [
+        ".fld", ".lbl", ".inp", ".chkrow", ".btn", ".tbtn", ".pill", ".create-action",
+        ".tab", ".stab", ".head .title", ".nav .ntitle", ".card > .ctitle", ".gtitle",
+        ".msg", ".form-status", ".circ", ".more", "table.grid thead", "table.grid tbody > tr:not(.fill)",
+        "[data-form-item]",
+    ].join(",");
+    for (const el of host.querySelectorAll(obsSelector)) {
+        const res = measureItem(el);
+        if (res.status !== "visible") continue;
+        const r = res.rect;
+        const x = Math.max(0, Math.round(r.left - hostRect.left));
+        const y = Math.max(0, Math.round(r.top - hostRect.top));
+        const w = Math.round(Math.min(hostRect.right, r.right) - Math.max(hostRect.left, r.left));
+        const h = Math.round(Math.min(hostRect.bottom, r.bottom) - Math.max(hostRect.top, r.top));
+        if (w > 2 && h > 2) obstacles.push({x, y, width: w, height: h});
+    }
+    return {
+        matched,
+        missing,
+        otherPage,
+        obstacles,
+        canvasWidth: Math.max(1, Math.round(hostRect.width)),
+        canvasHeight: Math.max(1, Math.round(hostRect.height)),
+    };
+}
 """
 
 
@@ -447,7 +543,12 @@ target => {
 def shoot(html_path: Path, png_path: Path, scale: int, highlights: list[dict[str, Any]] | None = None,
           highlight_report: dict[str, Any] | None = None,
           layout_report: dict[str, Any] | None = None,
-          window_size: tuple[int | None, int | None] | None = None) -> tuple[int, int]:
+          window_size: tuple[int | None, int | None] | None = None,
+          *,
+          crop_to_form: bool = False,
+          auto_number: bool = False,
+          collapse_empty: dict[str, int] | None = None,
+          capture_meta: dict[str, Any] | None = None) -> tuple[int, int]:
     """PNG of the window on the page, at `scale` percent. Returns its size in pixels."""
     try:
         from playwright.sync_api import Error, sync_playwright
@@ -479,11 +580,87 @@ def shoot(html_path: Path, png_path: Path, scale: int, highlights: list[dict[str
                 measured = page.evaluate(_MEASURE_LAYOUT_JS, {"windowWidth": target_w, "windowHeight": target_h})
                 if isinstance(measured, dict):
                     layout_report.update(measured)
+            target_selector = ".stage"
+            if crop_to_form:
+                crop_box = page.evaluate(_MEASURE_CROP_JS)
+                if isinstance(crop_box, dict):
+                    target_selector = ".win"
+                    if capture_meta is not None:
+                        capture_meta["screenshotCropped"] = True
+                        capture_meta["screenshotCrop"] = crop_box
+                elif capture_meta is not None:
+                    capture_meta["screenshotCropped"] = False
+            window = page.locator(target_selector)
+
+            measured_hi: dict[str, Any] | None = None
             if highlights is not None:
-                outcome = page.evaluate(_HIGHLIGHT_STAGE_JS, highlights)
-                if highlight_report is not None and isinstance(outcome, dict):
-                    highlight_report.update(outcome)
-            window = page.locator(".stage")
+                outcome = page.evaluate(
+                    _MEASURE_STAGE_HIGHLIGHTS_JS,
+                    {"specs": highlights, "selector": target_selector},
+                )
+                if isinstance(outcome, dict):
+                    measured_hi = outcome
+
+            if collapse_empty is not None:
+                raw_png = window.screenshot()
+                collapsed = form_highlights.collapse_empty_png(
+                    raw_png,
+                    collapse_empty,
+                    scale_factor=factor,
+                    boxes=measured_hi.get("matched") if measured_hi else [],
+                    obstacles=measured_hi.get("obstacles") if measured_hi else [],
+                )
+                if capture_meta is not None:
+                    capture_meta["collapsedBands"] = collapsed["collapsedBands"]
+                final_png = collapsed["pngBytes"]
+                if measured_hi is not None:
+                    planned = form_highlights.layout_callouts(
+                        collapsed["cssWidth"],
+                        collapsed["cssHeight"],
+                        collapsed["boxes"],
+                        obstacles=collapsed["obstacles"],
+                        break_strips=collapsed["breakStrips"],
+                        auto_number=auto_number,
+                    )
+                    if planned:
+                        final_png = form_highlights.composite_overlay_png(
+                            lambda w, h: browser.new_page(
+                                viewport={"width": max(1, w), "height": max(1, h)},
+                                device_scale_factor=factor,
+                            ),
+                            final_png,
+                            collapsed["cssWidth"],
+                            collapsed["cssHeight"],
+                            planned,
+                        )
+                    if highlight_report is not None:
+                        highlight_report.update({
+                            "matched": form_highlights.build_matched_report(planned),
+                            "missing": measured_hi.get("missing") or [],
+                            "otherPage": measured_hi.get("otherPage") or [],
+                        })
+                png_path.write_bytes(final_png)
+                return collapsed["width"], collapsed["height"]
+
+            if measured_hi is not None:
+                planned = form_highlights.layout_callouts(
+                    measured_hi.get("canvasWidth") or 1,
+                    measured_hi.get("canvasHeight") or 1,
+                    measured_hi.get("matched") or [],
+                    obstacles=measured_hi.get("obstacles") or [],
+                    auto_number=auto_number,
+                )
+                if planned:
+                    page.evaluate(
+                        form_highlights.RENDER_PLANNED_OVERLAY_JS,
+                        {"selector": target_selector, "items": planned},
+                    )
+                if highlight_report is not None:
+                    highlight_report.update({
+                        "matched": form_highlights.build_matched_report(planned),
+                        "missing": measured_hi.get("missing") or [],
+                        "otherPage": measured_hi.get("otherPage") or [],
+                    })
             window.screenshot(path=str(png_path))
             box = window.bounding_box() or {"width": 0, "height": 0}
         finally:
@@ -497,13 +674,25 @@ def run(arguments: dict, bridge: Callable[[str, dict], Any]) -> dict:
     if engine not in ENGINES:
         raise RenderError(f"engine must be one of {', '.join(ENGINES)}")
     try:
-        highlight_specs = form_highlights.normalize(arguments.get("highlights"))
+        highlight_specs = form_highlights.normalize(arguments.get("highlights"), allow_web_selectors=False)
+        auto_number = form_highlights.normalize_auto_number(arguments.get("autoNumber"))
+        collapse_empty = form_highlights.normalize_collapse_empty(arguments.get("collapseEmpty"))
     except form_highlights.HighlightError as error:
         raise RenderError(str(error)) from error
+    raw_crop = arguments.get("cropToForm")
+    if raw_crop is not None and not isinstance(raw_crop, bool):
+        raise RenderError("cropToForm must be a boolean")
+    crop_to_form = raw_crop is True
     default_interface = (os.environ.get(ENV_INTERFACE) or "").strip()
     if engine == "edt":
         if highlight_specs is not None:
             raise RenderError("highlights are only supported with engine \"client\"")
+        if auto_number:
+            raise RenderError("autoNumber is only supported with engine \"client\"")
+        if crop_to_form:
+            raise RenderError("cropToForm is only supported with engine \"client\"")
+        if collapse_empty is not None:
+            raise RenderError("collapseEmpty is only supported with engine \"client\"")
         if arguments.get("screen") is not None:
             raise RenderError("screen is only supported with engine \"client\"")
         forwarded = {k: v for k, v in arguments.items() if k in _BRIDGE_ARGUMENTS}
@@ -577,15 +766,21 @@ def run(arguments: dict, bridge: Callable[[str, dict], Any]) -> dict:
     scale = int(arguments.get("scale") or 150)
     highlight_report: dict[str, Any] = {}
     layout_report: dict[str, Any] = {}
-    shoot_kwargs: dict[str, Any] = {}
+    capture_meta: dict[str, Any] = {}
+    shoot_kwargs: dict[str, Any] = {"layout_report": layout_report}
     if highlight_specs is not None:
         shoot_kwargs["highlights"] = highlight_specs
         shoot_kwargs["highlight_report"] = highlight_report
     if effective_width is not None or effective_height is not None:
-        shoot_kwargs["layout_report"] = layout_report
         shoot_kwargs["window_size"] = (effective_width, effective_height)
-    else:
-        shoot_kwargs["layout_report"] = layout_report
+    if crop_to_form:
+        shoot_kwargs["crop_to_form"] = True
+        shoot_kwargs["capture_meta"] = capture_meta
+    if auto_number:
+        shoot_kwargs["auto_number"] = True
+    if collapse_empty is not None:
+        shoot_kwargs["collapse_empty"] = collapse_empty
+        shoot_kwargs["capture_meta"] = capture_meta
     try:
         width, height = shoot(html_path, out, scale, **shoot_kwargs)
     except TypeError:
@@ -600,6 +795,12 @@ def run(arguments: dict, bridge: Callable[[str, dict], Any]) -> dict:
         "pngPath": str(out), "htmlPath": str(html_path), "width": width, "height": height, "scale": scale,
         "assets": assets.source,
     }
+    if crop_to_form and "screenshotCropped" in capture_meta:
+        report["screenshotCropped"] = capture_meta["screenshotCropped"]
+        if "screenshotCrop" in capture_meta:
+            report["screenshotCrop"] = capture_meta["screenshotCrop"]
+    if collapse_empty is not None and "collapsedBands" in capture_meta:
+        report["collapsedBands"] = capture_meta["collapsedBands"]
     if layout_report:
         if screen_label is not None and screen_size is not None:
             layout_report["screen"] = screen_label

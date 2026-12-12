@@ -5,6 +5,7 @@
 package io.github.keyfire.edtbridge.edt;
 
 import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -23,7 +24,9 @@ import java.util.function.Consumer;
 import org.eclipse.core.filebuffers.FileBuffers;
 import org.eclipse.core.filebuffers.ITextFileBuffer;
 import org.eclipse.core.filebuffers.LocationKind;
+import org.eclipse.core.resources.IContainer;
 import org.eclipse.core.resources.IFile;
+import org.eclipse.core.resources.IFolder;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
 import org.eclipse.core.resources.ResourcesPlugin;
@@ -37,24 +40,37 @@ import org.eclipse.ui.IFileEditorInput;
 import org.eclipse.ui.PlatformUI;
 import org.eclipse.ui.part.MultiPageEditorPart;
 import org.eclipse.ui.texteditor.ITextEditor;
+import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.bm.integration.AbstractBmTask;
 import com._1c.g5.v8.dt.core.operations.IProjectOperationApi;
 import com._1c.g5.v8.dt.core.operations.ProjectPipelineJob;
 import com._1c.g5.v8.dt.core.operations.model.IEditingContext;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
+import com._1c.g5.v8.dt.core.platform.IDtProject;
 import com._1c.g5.v8.dt.core.platform.IResourceLookup;
+import com._1c.g5.v8.dt.core.platform.IV8Project;
+import com._1c.g5.v8.dt.core.platform.IV8ProjectManager;
 import com._1c.g5.v8.dt.core.platform.IDerivedDataManagerProvider;
 import com._1c.g5.v8.derived.IDerivedDataManager;
+import com._1c.g5.v8.dt.dcs.model.settings.DataCompositionSettings;
+import com._1c.g5.v8.dt.form.model.DynamicListExtInfo;
+import com._1c.g5.v8.dt.form.model.Form;
+import com._1c.g5.v8.dt.form.model.FormAttribute;
 import com._1c.g5.v8.dt.htmldocument.model.HtmlDocument;
+import com._1c.g5.v8.dt.htmldocument.model.HtmlDocumentFactory;
 import com._1c.g5.v8.dt.htmldocument.model.HtmlDocumentPage;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicTemplate;
+import com._1c.g5.v8.dt.metadata.mdclass.Language;
+import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.TemplateType;
 import com._1c.g5.v8.dt.ui.editor.IDtEditor;
 import com._1c.g5.v8.dt.ui.editor.IDtGranularEditorEmbeddedEditorPage;
 import com._1c.g5.wiring.ServiceAccess;
 import io.github.keyfire.edtbridge.core.DcsCheck;
 import io.github.keyfire.edtbridge.core.ExactTextReplacement;
+import io.github.keyfire.edtbridge.core.FormPropertyValues;
+import io.github.keyfire.edtbridge.core.HtmlTemplatePagePlan;
 
 /** Resolve one existing HTML locale through EDT and replace only its exact UTF-8 source. */
 public final class HtmlTemplateGateway {
@@ -71,6 +87,9 @@ public final class HtmlTemplateGateway {
 
     /** The language slot of a spreadsheet template: one Template.mxlx file, like the schema. */
     static final String SPREADSHEET = "spreadsheet";
+
+    /** The language slot of a DynamicList's ListSettings.dcss file. */
+    static final String LIST_SETTINGS = "listSettings";
 
     /**
      * How long the first resolve waits for the files of a template EDT has just created.
@@ -119,10 +138,26 @@ public final class HtmlTemplateGateway {
 
     record Target(String projectName, String templateFqn, String templateUuid, String templateType,
             String language, List<String> languages, Map<String, String> pagePaths, IFile file,
-            IFile metadataFile, IFile documentFile) {
+            IFile metadataFile, IFile documentFile, String documentPath, String documentFqn,
+            List<String> projectLanguages) {
         Target {
             languages = List.copyOf(languages);
             pagePaths = Collections.unmodifiableMap(new LinkedHashMap<>(pagePaths));
+            projectLanguages = projectLanguages == null ? List.of() : List.copyOf(projectLanguages);
+        }
+        Target(String projectName, String templateFqn, String templateUuid, String templateType,
+                String language, List<String> languages, Map<String, String> pagePaths, IFile file,
+                IFile metadataFile, IFile documentFile, String documentPath, String documentFqn) {
+            this(projectName, templateFqn, templateUuid, templateType, language, languages, pagePaths,
+                    file, metadataFile, documentFile, documentPath, documentFqn, List.of());
+        }
+        Target(String projectName, String templateFqn, String templateUuid, String templateType,
+                String language, List<String> languages, Map<String, String> pagePaths, IFile file,
+                IFile metadataFile, IFile documentFile) {
+            this(projectName, templateFqn, templateUuid, templateType, language, languages, pagePaths,
+                    file, metadataFile, documentFile,
+                    documentFile == null ? null : documentFile.getProjectRelativePath().toPortableString(),
+                    null, List.of());
         }
         String path() { return pagePaths.get(language); }
     }
@@ -130,11 +165,35 @@ public final class HtmlTemplateGateway {
 
     interface Access {
         Target resolve(String projectName, String fqn, String language) throws Exception;
+        /** Resolve an HTML_DOCUMENT template without matching special schema/spreadsheet slot names. */
+        default Target resolveHtml(String projectName, String fqn, String language) throws Exception {
+            return resolve(projectName, fqn, language);
+        }
         Source read(Target target) throws Exception;
         void requireSaved(Target target, String source) throws Exception;
         void requireWritable(Target target) throws Exception;
+        /** Check writability of both the target language page file and Template.htmldoc before removal. */
+        default void requireWritableForRemove(Target target) throws Exception {
+            requireWritable(target);
+        }
+        /** Check writability of Template.htmldoc and verify the planned page file does not already exist. */
+        default void requireWritableForAdd(Target target, String plannedPagePath) throws Exception {}
         void exclusive(Target target, Runnable operation) throws Exception;
         void write(Target target, byte[] bytes) throws Exception;
+        /** Add the requested language page to the live BM HtmlDocument and create its UTF-8 file. */
+        default String addLanguageInModelAndWorkspace(Target target, byte[] bytes) throws Exception {
+            throw new UnsupportedOperationException("HTML language addition is unavailable");
+        }
+        /** Remove the selected language page from the live BM HtmlDocument and delete its workspace file. */
+        default void removeLanguageInModelAndWorkspace(Target target) throws Exception {
+            throw new UnsupportedOperationException("HTML language removal is unavailable");
+        }
+        /** Export the updated HtmlDocument (Template.htmldoc) to disk and wait for the export context. */
+        default boolean exportHtmlDocument(Target target) throws Exception { return true; }
+        /** Verify the deleted file is gone, Template.htmldoc exists, and return live remaining languages. */
+        default List<String> verifyLanguageRemoved(Target target, List<String> expectedRemainingLanguages) throws Exception {
+            return expectedRemainingLanguages;
+        }
         /** Make a content file that is already on disk visible to the workspace; {@code file} may be null. */
         default void refresh(IFile file) throws Exception {}
         /**
@@ -144,6 +203,29 @@ public final class HtmlTemplateGateway {
         default DcsCheck.Problem unreadableSchema(Target target, String text) { return null; }
         /** Wait until EDT has taken a written content file into its model and checked it; true when it has. */
         default boolean awaitTaken(Target target, long timeoutMs) { return true; }
+    }
+
+    public static final class AddResult {
+        public boolean ok, found, applied, verified, applyPending, valid, writeAttempted, busy;
+        public String projectName, templateFqn, templateUuid, templateType, language, path, documentPath, charset;
+        public String hashPolicy = "sha256-utf8-exact";
+        public String resultHash, sourceHash, message;
+        public List<String> availableLanguages = new ArrayList<>();
+        public List<String> projectLanguages = new ArrayList<>();
+        public List<String> resultingLanguages = new ArrayList<>();
+        public List<String> changes = new ArrayList<>();
+        public Boolean exported, revalidated;
+    }
+
+    public static final class RemoveResult {
+        public boolean ok, found, applied, verified, applyPending, valid, force, writeAttempted, busy;
+        public String projectName, templateFqn, templateUuid, templateType, language, path, documentPath, charset;
+        public String hashPolicy = "sha256-utf8-exact";
+        public String sourceHash, message;
+        public List<String> availableLanguages = new ArrayList<>();
+        public List<String> remainingLanguages = new ArrayList<>();
+        public List<String> changes = new ArrayList<>();
+        public Boolean exported, revalidated;
     }
 
     public static final class Result {
@@ -212,16 +294,21 @@ public final class HtmlTemplateGateway {
             result.sourceHash = plan.sourceHash(); result.resultHash = plan.resultHash();
             result.unchanged = plan.unchanged(); result.valid = true;
             String unreadable = null;
-            if (SCHEMA.equals(language)) {
-                // The schema is checked as the build and EDT will read it, before anything is written: a text EDT
-                // cannot read leaves the template on its previous schema, its previous problems and its previous
-                // build, and nothing says so until the report runs.
-                var inspection = DcsCheck.inspect(plan.newText());
+            if (SCHEMA.equals(language) || LIST_SETTINGS.equals(language)) {
+                // Checked as the build and EDT will read it, before anything is written: a text EDT
+                // cannot read leaves the model on its previous state and problems.
+                var inspection = LIST_SETTINGS.equals(language)
+                        ? DcsCheck.inspectSettings(plan.newText())
+                        : DcsCheck.inspect(plan.newText());
                 result.problems = new ArrayList<>(inspection.problems());
                 DcsCheck.Problem blocking;
                 if (inspection.schemaXml()) {
                     blocking = access.unreadableSchema(target, plan.newText());
-                    if (blocking != null) result.problems.add(0, blocking);
+                    if (blocking != null) {
+                        result.problems.add(0, blocking);
+                    } else if (LIST_SETTINGS.equals(language)) {
+                        blocking = result.problems.stream().filter(DcsCheck.Problem::error).findFirst().orElse(null);
+                    }
                 } else {
                     blocking = result.problems.get(0);
                 }
@@ -237,8 +324,9 @@ public final class HtmlTemplateGateway {
                 return result;
             }
             if (unreadable != null) {
-                throw new IllegalArgumentException("EDT would not read this schema and would keep the previous one: "
-                        + unreadable + "; nothing was written");
+                String subject = LIST_SETTINGS.equals(language) ? "list settings" : "schema";
+                throw new IllegalArgumentException("EDT would not read this " + subject
+                        + " and would keep the previous one: " + unreadable + "; nothing was written");
             }
             Exception[] callbackFailure = {null};
             access.exclusive(target, () -> {
@@ -267,9 +355,9 @@ public final class HtmlTemplateGateway {
                 throw new IllegalStateException("exclusive " + kind(language) + " replacement did not complete and verify");
             }
             result.ok = true;
-            if (SCHEMA.equals(language)) {
+            if (SCHEMA.equals(language) || LIST_SETTINGS.equals(language)) {
                 // EDT takes the file into its model and checks it again in the background: a report of problems
-                // asked for right after the write sees the new schema only once that is done.
+                // asked for right after the write sees the new schema/settings only once that is done.
                 result.revalidated = access.awaitTaken(target, SCHEMA_TAKE_WAIT_MS);
                 if (Boolean.TRUE.equals(result.revalidated)) {
                     // A marker older than this write that the check just finished did not renew is a leftover.
@@ -280,6 +368,10 @@ public final class HtmlTemplateGateway {
                     ? "exact schema source replaced and reread; " + (Boolean.TRUE.equals(result.revalidated)
                             ? "EDT has taken the new schema and checked it" : "EDT takes the new schema in the background")
                             + ", template metadata was not written" + problemSummary(result.problems)
+                    : LIST_SETTINGS.equals(language)
+                    ? "exact list settings source replaced and reread; " + (Boolean.TRUE.equals(result.revalidated)
+                            ? "EDT has taken the new ListSettings.dcss and checked it" : "EDT takes the new ListSettings.dcss in the background")
+                            + ", Form.form was not written" + problemSummary(result.problems)
                     : SPREADSHEET.equals(language)
                     ? "exact spreadsheet source replaced and reread; EDT reloads the template from the file, template metadata was not written"
                     : "exact HTML locale source replaced and reread; other locales and metadata were not written";
@@ -289,6 +381,180 @@ public final class HtmlTemplateGateway {
             result.message = (result.applied ? kind(language) + " source was written but verification failed: "
                     : result.writeAttempted ? kind(language) + " write failed; reread the template before retrying: "
                     : kind(language) + " template replacement refused or failed: ") + cause(exception);
+        }
+        return result;
+    }
+
+    /** Add one new language page to an existing HTML_DOCUMENT template and its entry in Template.htmldoc. */
+    public AddResult addLanguage(String projectName, String fqn, String language, String text, boolean apply) {
+        AddResult result = new AddResult();
+        try {
+            requireArguments(projectName, fqn, language);
+            String effectiveText = text == null ? "" : text;
+            byte[] encoded = ExactTextReplacement.encode(effectiveText);
+            String plannedHash = ExactTextReplacement.hash(effectiveText);
+            Target target = resolveFirstHtml(projectName, fqn, language);
+            describeAdd(result, target);
+            String plannedPath = HtmlTemplatePagePlan.predictPagePath(target.documentPath(), target.pagePaths(), language);
+            result.path = plannedPath;
+            var plan = HtmlTemplatePagePlan.planAdd(target.languages(), target.projectLanguages(),
+                    language, plannedPath, target.documentPath(), plannedHash);
+            access.requireSaved(target, null);
+            access.requireWritableForAdd(target, plannedPath);
+            result.charset = "UTF-8";
+            result.resultHash = plan.resultHash();
+            result.resultingLanguages = new ArrayList<>(plan.resultingLanguages());
+            result.changes = new ArrayList<>(plan.plannedChanges());
+            result.valid = true;
+            if (!apply) {
+                result.ok = true;
+                result.applyPending = true;
+                result.message = "dry-run: addition of HTML language page '" + language + "' validated; resulting languages: "
+                        + plan.resultingLanguages();
+                return result;
+            }
+            Exception[] callbackFailure = {null};
+            String[] createdPath = {null};
+            access.exclusive(target, () -> {
+                try {
+                    Target current = access.resolveHtml(projectName, fqn, language);
+                    requireSameTarget(target, current);
+                    access.requireSaved(current, null);
+                    access.requireWritableForAdd(current, plannedPath);
+                    HtmlTemplatePagePlan.planAdd(current.languages(), current.projectLanguages(),
+                            language, plannedPath, current.documentPath(), plannedHash);
+                    result.writeAttempted = true;
+                    createdPath[0] = access.addLanguageInModelAndWorkspace(current, encoded);
+                    result.applied = true;
+                } catch (Exception exception) {
+                    callbackFailure[0] = exception;
+                }
+            });
+            if (callbackFailure[0] != null) throw callbackFailure[0];
+            if (!result.applied) {
+                throw new IllegalStateException("exclusive HTML language page addition did not complete");
+            }
+            if (createdPath[0] != null && !createdPath[0].isBlank()) {
+                result.path = createdPath[0];
+            }
+            result.exported = access.exportHtmlDocument(target);
+            if (!Boolean.TRUE.equals(result.exported)) {
+                throw new IllegalStateException("HTML document export (Template.htmldoc) did not complete");
+            }
+            Target added = access.resolveHtml(projectName, fqn, language);
+            if (!plan.resultingLanguages().equals(added.languages())) {
+                throw new IllegalStateException("HTML languages after addition (" + added.languages()
+                        + ") differ from expected (" + plan.resultingLanguages() + ")");
+            }
+            Source saved = access.read(added);
+            String savedHash = ExactTextReplacement.hash(saved.text());
+            if (!effectiveText.equals(saved.text()) || !plannedHash.equals(savedHash)) {
+                throw new IllegalStateException("created HTML language page source differs from the planned exact text");
+            }
+            result.charset = saved.charset();
+            result.sourceHash = savedHash;
+            result.path = added.path();
+            result.availableLanguages = new ArrayList<>(added.languages());
+            result.resultingLanguages = new ArrayList<>(added.languages());
+            result.verified = true;
+            result.revalidated = access.awaitTaken(added, SCHEMA_TAKE_WAIT_MS);
+            var appliedPlan = HtmlTemplatePagePlan.planAdd(target.languages(), target.projectLanguages(),
+                    language, added.path(), target.documentPath(), plannedHash);
+            result.changes = new ArrayList<>(appliedPlan.appliedChanges());
+            result.ok = true;
+            result.message = "HTML language page '" + language + "' added and verified; available languages: "
+                    + added.languages() + "; other language files and template metadata were not written";
+        } catch (Exception exception) {
+            result.ok = false;
+            result.busy = !result.writeAttempted && rootCause(exception) instanceof BusyException;
+            result.message = (result.applied
+                    ? "HTML language page was added in EDT, but export or verification failed: "
+                    : result.writeAttempted
+                            ? "HTML language page addition failed; reread the template before retrying: "
+                            : "HTML language page addition refused or failed: ") + cause(exception);
+        }
+        return result;
+    }
+
+    /** Remove one existing language page of an HTML_DOCUMENT template and its entry in Template.htmldoc. */
+    public RemoveResult removeLanguage(String projectName, String fqn, String language, String expectedHash,
+            boolean apply, boolean force) {
+        RemoveResult result = new RemoveResult();
+        result.force = force;
+        try {
+            requireArguments(projectName, fqn, language);
+            Target target = resolveFirstHtml(projectName, fqn, language);
+            describeRemove(result, target);
+            var basePlan = HtmlTemplatePagePlan.plan(target.languages(), language, target.path(), target.documentPath());
+            Source source = access.read(target);
+            access.requireSaved(target, source.text());
+            requireSameSource(source, access.read(target));
+            access.requireWritableForRemove(target);
+            String sourceHash = ExactTextReplacement.hash(source.text());
+            var plan = HtmlTemplatePagePlan.withVerifiedHash(basePlan, sourceHash, expectedHash);
+            result.charset = source.charset();
+            result.sourceHash = plan.sourceHash();
+            result.remainingLanguages = new ArrayList<>(plan.remainingLanguages());
+            result.changes = new ArrayList<>(plan.plannedChanges());
+            result.valid = true;
+            if (!apply) {
+                result.ok = true;
+                result.applyPending = true;
+                result.message = "dry-run: removal of HTML language page '" + language + "' validated; remaining languages: "
+                        + plan.remainingLanguages() + "; apply requires force=true";
+                return result;
+            }
+            if (!force) {
+                throw new IllegalArgumentException("apply requires force=true");
+            }
+            Exception[] callbackFailure = {null};
+            access.exclusive(target, () -> {
+                try {
+                    Target current = access.resolveHtml(projectName, fqn, language);
+                    requireSameTarget(target, current);
+                    Source beforeDelete = access.read(current);
+                    access.requireSaved(current, beforeDelete.text());
+                    access.requireWritableForRemove(current);
+                    requireSameSource(source, access.read(current));
+                    var currentPlan = HtmlTemplatePagePlan.plan(current.languages(), language,
+                            current.path(), current.documentPath());
+                    HtmlTemplatePagePlan.withVerifiedHash(currentPlan,
+                            ExactTextReplacement.hash(beforeDelete.text()), expectedHash);
+                    result.writeAttempted = true;
+                    access.removeLanguageInModelAndWorkspace(current);
+                    result.applied = true;
+                } catch (Exception exception) {
+                    callbackFailure[0] = exception;
+                }
+            });
+            if (callbackFailure[0] != null) throw callbackFailure[0];
+            if (!result.applied) {
+                throw new IllegalStateException("exclusive HTML language page removal did not complete");
+            }
+            result.exported = access.exportHtmlDocument(target);
+            if (!Boolean.TRUE.equals(result.exported)) {
+                throw new IllegalStateException("HTML document export (Template.htmldoc) did not complete");
+            }
+            List<String> actualRemaining = access.verifyLanguageRemoved(target, plan.remainingLanguages());
+            if (!plan.remainingLanguages().equals(actualRemaining)) {
+                throw new IllegalStateException("remaining HTML languages after removal (" + actualRemaining
+                        + ") differ from expected (" + plan.remainingLanguages() + ")");
+            }
+            result.verified = true;
+            result.revalidated = access.awaitTaken(target, SCHEMA_TAKE_WAIT_MS);
+            result.remainingLanguages = new ArrayList<>(actualRemaining);
+            result.changes = new ArrayList<>(plan.appliedChanges());
+            result.ok = true;
+            result.message = "HTML language page '" + language + "' removed and verified; remaining languages: "
+                    + actualRemaining + "; other language files and template metadata were not written";
+        } catch (Exception exception) {
+            result.ok = false;
+            result.busy = !result.writeAttempted && rootCause(exception) instanceof BusyException;
+            result.message = (result.applied
+                    ? "HTML language page was removed in EDT, but export or verification failed: "
+                    : result.writeAttempted
+                            ? "HTML language page removal failed; reread the template before retrying: "
+                            : "HTML language page removal refused or failed: ") + cause(exception);
         }
         return result;
     }
@@ -313,14 +579,22 @@ public final class HtmlTemplateGateway {
         return sb.toString();
     }
 
-    /** The schema calls: the same exact read and replacement, addressed to the one schema file. */
+    /** The schema calls: the same exact read and replacement, addressed to the one schema file or ListSettings.dcss. */
     public Result readSchema(String projectName, String fqn) {
-        return read(projectName, fqn, SCHEMA);
+        return read(projectName, fqn, listSettingsLanguageOr(fqn, SCHEMA));
     }
 
     public Result replaceSchema(String projectName, String fqn, String text, String expectedHash,
             boolean apply, boolean force) {
-        return replace(projectName, fqn, SCHEMA, text, expectedHash, apply, force);
+        return replace(projectName, fqn, listSettingsLanguageOr(fqn, SCHEMA), text, expectedHash, apply, force);
+    }
+
+    private static String listSettingsLanguageOr(String fqn, String fallback) {
+        try {
+            return FormPropertyValues.parseListSettingsTarget(fqn) != null ? LIST_SETTINGS : fallback;
+        } catch (IllegalArgumentException invalid) {
+            return LIST_SETTINGS;
+        }
     }
 
     /** {@link #replaceSchema} with the additions applied to the saved schema, plus what they were. */
@@ -407,6 +681,31 @@ public final class HtmlTemplateGateway {
         }
     }
 
+    private Target resolveFirstHtml(String projectName, String fqn, String language) throws Exception {
+        boolean content = recentlyCreated(projectName, fqn);
+        long started = System.nanoTime();
+        while (true) {
+            try {
+                return access.resolveHtml(projectName, fqn, language);
+            } catch (Exception exception) {
+                ContentFileMissingException missing = missingContent(exception);
+                if (!content || missing == null) throw exception;
+                long waited = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+                if (waited >= contentFileWaitMs) {
+                    throw new ContentFileMissingException(missing.getMessage() + " (waited " + waited
+                            + " ms for EDT to write it)", missing.file);
+                }
+                access.refresh(missing.file);
+                try {
+                    Thread.sleep(Math.min(CONTENT_FILE_POLL_MS, Math.max(1, contentFileWaitMs - waited)));
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw interrupted;
+                }
+            }
+        }
+    }
+
     private static ContentFileMissingException missingContent(Throwable exception) {
         for (Throwable cause = exception; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
             if (cause instanceof ContentFileMissingException missing) return missing;
@@ -415,7 +714,9 @@ public final class HtmlTemplateGateway {
     }
 
     private static String kind(String language) {
-        return SCHEMA.equals(language) ? "schema" : SPREADSHEET.equals(language) ? "spreadsheet" : "HTML";
+        return SCHEMA.equals(language) ? "schema"
+                : LIST_SETTINGS.equals(language) ? "list settings"
+                : SPREADSHEET.equals(language) ? "spreadsheet" : "HTML";
     }
 
     private static void requireArguments(String projectName, String fqn, String language) {
@@ -433,6 +734,26 @@ public final class HtmlTemplateGateway {
         result.projectName = target.projectName(); result.templateFqn = target.templateFqn();
         result.templateUuid = target.templateUuid(); result.templateType = target.templateType();
         result.language = target.language(); result.availableLanguages = target.languages(); result.path = target.path();
+    }
+
+    private static void describeAdd(AddResult result, Target target) {
+        result.found = true;
+        result.projectName = target.projectName(); result.templateFqn = target.templateFqn();
+        result.templateUuid = target.templateUuid(); result.templateType = target.templateType();
+        result.language = target.language();
+        result.availableLanguages = new ArrayList<>(target.languages());
+        result.projectLanguages = new ArrayList<>(target.projectLanguages());
+        result.documentPath = target.documentPath();
+    }
+
+    private static void describeRemove(RemoveResult result, Target target) {
+        result.found = true;
+        result.projectName = target.projectName(); result.templateFqn = target.templateFqn();
+        result.templateUuid = target.templateUuid(); result.templateType = target.templateType();
+        result.language = target.language();
+        result.availableLanguages = new ArrayList<>(target.languages());
+        result.path = target.path();
+        result.documentPath = target.documentPath();
     }
 
     private static void requireSameTarget(Target planned, Target current) {
@@ -496,6 +817,90 @@ public final class HtmlTemplateGateway {
         return null;
     }
 
+    static void rollbackAddedPage(HtmlDocument document, String language) {
+        if (document == null || language == null) return;
+        document.getPages().removeIf(page -> language.equals(page.getLang()));
+    }
+
+    static void restoreRemovedPage(HtmlDocument document, String language, int index) {
+        if (document == null || language == null) return;
+        for (var existing : document.getPages()) {
+            if (language.equalsIgnoreCase(existing.getLang())) {
+                return;
+            }
+        }
+        HtmlDocumentPage restored = HtmlDocumentFactory.eINSTANCE.createHtmlDocumentPage();
+        restored.setLang(language);
+        int position = Math.min(Math.max(0, index), document.getPages().size());
+        document.getPages().add(position, restored);
+    }
+
+    static String createPageFileWithRollback(IFile pageFile, byte[] bytes, Runnable rollbackModel) throws Exception {
+        boolean fileCreated = false;
+        try {
+            createFolders(pageFile.getParent());
+            pageFile.refreshLocal(IResource.DEPTH_ZERO, new NullProgressMonitor());
+            boolean existsOnDisk = pageFile.getLocation() != null && pageFile.getLocation().toFile().exists();
+            if (pageFile.exists() || existsOnDisk) {
+                throw new IllegalStateException("HTML language page file already exists on disk: "
+                        + pageFile.getProjectRelativePath().toPortableString());
+            }
+            pageFile.create(new ByteArrayInputStream(bytes), false, new NullProgressMonitor());
+            fileCreated = true;
+            if (!StandardCharsets.UTF_8.name().equalsIgnoreCase(pageFile.getCharset())) {
+                pageFile.setCharset(StandardCharsets.UTF_8.name(), new NullProgressMonitor());
+            }
+            return pageFile.getProjectRelativePath().toPortableString();
+        } catch (Exception | Error failure) {
+            if (fileCreated) {
+                try {
+                    pageFile.delete(true, false, new NullProgressMonitor());
+                } catch (Exception | Error cleanup) {
+                    failure.addSuppressed(cleanup);
+                }
+            }
+            if (rollbackModel != null) {
+                try {
+                    rollbackModel.run();
+                } catch (Exception | Error rollbackFailure) {
+                    failure.addSuppressed(rollbackFailure);
+                }
+            }
+            throw failure;
+        }
+    }
+
+    static void deletePageFileWithRollback(IFile pageFile, IFile documentFile, Runnable rollbackModel) throws Exception {
+        try {
+            pageFile.delete(false, true, new NullProgressMonitor());
+        } catch (Exception | Error failure) {
+            if (rollbackModel != null) {
+                try {
+                    rollbackModel.run();
+                } catch (Exception | Error rollbackFailure) {
+                    failure.addSuppressed(rollbackFailure);
+                }
+            }
+            throw failure;
+        }
+        // When pages live in per-language subfolders (distinct from Template.htmldoc's folder), remove an empty subfolder.
+        if (pageFile.getParent() instanceof IFolder folder
+                && documentFile != null
+                && !folder.equals(documentFile.getParent())
+                && folder.exists()
+                && folder.members().length == 0) {
+            folder.delete(false, true, new NullProgressMonitor());
+        }
+    }
+
+    private static void createFolders(IContainer container) throws Exception {
+        if (container instanceof IFolder folder && !folder.exists()) {
+            createFolders(folder.getParent());
+            folder.refreshLocal(IResource.DEPTH_ZERO, new NullProgressMonitor());
+            if (!folder.exists()) folder.create(IResource.FORCE, true, new NullProgressMonitor());
+        }
+    }
+
     static void requireContextSaved(IEditingContext context) {
         if (context != null && (context.isDisposed() || context.isDirty())) {
             throw new IllegalArgumentException("save the template metadata/editor context before replacement");
@@ -504,6 +909,16 @@ public final class HtmlTemplateGateway {
 
     private static final class EdtAccess implements Access {
         public Target resolve(String projectName, String fqn, String language) {
+            return resolveInternal(projectName, fqn, language, true, true);
+        }
+
+        @Override
+        public Target resolveHtml(String projectName, String fqn, String language) {
+            return resolveInternal(projectName, fqn, language, false, false);
+        }
+
+        private static Target resolveInternal(String projectName, String fqn, String language,
+                boolean allowSpecialSlots, boolean requireMatchedLanguage) {
             IProject project = project(projectName);
             IBmModelManager models = ServiceAccess.get(IBmModelManager.class);
             var model = models == null ? null : models.getModel(project);
@@ -513,26 +928,44 @@ public final class HtmlTemplateGateway {
             if (lookup == null) throw new IllegalStateException("EDT resource lookup is unavailable");
             return model.executeReadonlyTask(new AbstractBmTask<Target>("edt-bridge.htmlTemplate.resolve") {
                 @Override public Target execute(IBmTransaction transaction, IProgressMonitor monitor) {
+                    if (LIST_SETTINGS.equals(language)) {
+                        return listSettingsTarget(projectName, fqn, transaction, project, operations, lookup);
+                    }
                     BasicTemplate template = resolveTemplate(transaction, fqn);
-                    if (SCHEMA.equals(language) || SPREADSHEET.equals(language)) {
+                    if (allowSpecialSlots && (SCHEMA.equals(language) || SPREADSHEET.equals(language))) {
                         return contentTarget(projectName, fqn, template, project, operations, lookup, language);
                     }
-                    HtmlDocumentPage selected = selectPage(template, language);
+                    if (template == null || template.getTemplateType() != TemplateType.HTML_DOCUMENT
+                            || !(template.getTemplate() instanceof HtmlDocument document) || document.eIsProxy()) {
+                        throw new IllegalArgumentException("template must be an existing resolved HTML_DOCUMENT");
+                    }
+                    HtmlDocumentPage selected = null;
+                    if (requireMatchedLanguage) {
+                        selected = selectPage(template, language);
+                    }
                     if (template.getUuid() == null) throw new IllegalArgumentException("template UUID is unavailable");
                     requireContextSaved(operations.getExistingContext(template));
-                    var document = (HtmlDocument) template.getTemplate();
                     requireContextSaved(operations.getExistingContext(document));
                     List<String> languages = new ArrayList<>();
                     List<IFile> pageFiles = new ArrayList<>();
                     Map<String, String> paths = new LinkedHashMap<>();
                     for (var page : document.getPages()) {
+                        String lang = page.getLang();
+                        if (page.eIsProxy() || lang == null || lang.isBlank()
+                                || languages.stream().anyMatch(existing -> existing.equalsIgnoreCase(lang))) {
+                            throw new IllegalArgumentException("template has an unresolved, empty or duplicate locale");
+                        }
                         IFile file = page.getFile();
                         requireFile(projectName, file);
                         if (pageFiles.contains(file)) throw new IllegalArgumentException("template locales share one source file");
                         pageFiles.add(file);
-                        languages.add(page.getLang()); paths.put(page.getLang(), file.getProjectRelativePath().toPortableString());
+                        languages.add(lang);
+                        paths.put(lang, file.getProjectRelativePath().toPortableString());
+                        if (selected == null && language.equals(lang)) {
+                            selected = page;
+                        }
                     }
-                    IFile file = selected.getFile();
+                    IFile file = selected == null ? null : selected.getFile();
                     IFile metadata = lookup.getPlatformResource(template);
                     if (metadata == null || !project.equals(metadata.getProject())) {
                         throw new IllegalStateException("template metadata resource does not belong to the requested project");
@@ -540,10 +973,40 @@ public final class HtmlTemplateGateway {
                     requireFile(projectName, metadata);
                     IFile documentFile = lookup.getPlatformResource(document);
                     if (documentFile != null) requireFile(projectName, documentFile);
+                    String documentPath = documentFile == null ? null : documentFile.getProjectRelativePath().toPortableString();
+                    String documentFqn = (document instanceof IBmObject bm) ? bm.bmGetFqn() : null;
+                    if (documentFqn == null || documentFqn.isBlank()) {
+                        var fqnGenerator = FormWriteGateway.topObjectFqnGenerator();
+                        if (fqnGenerator != null) {
+                            documentFqn = fqnGenerator.generateExternalPropertyFqn(template,
+                                    MdClassPackage.Literals.BASIC_TEMPLATE__TEMPLATE);
+                        }
+                    }
+                    List<String> configuredLanguages = projectLanguages(project);
                     return new Target(projectName, fqn, template.getUuid().toString(), template.getTemplateType().getLiteral(),
-                            language, languages, paths, file, metadata, documentFile);
+                            language, languages, paths, file, metadata, documentFile, documentPath, documentFqn,
+                            configuredLanguages);
                 }
             });
+        }
+
+        private static List<String> projectLanguages(IProject project) {
+            List<String> codes = new ArrayList<>();
+            try {
+                IV8ProjectManager manager = FormWriteGateway.coreService(IV8ProjectManager.class);
+                IV8Project v8Project = manager == null ? null : manager.getProject(project);
+                if (v8Project != null && v8Project.getLanguages() != null) {
+                    for (Language lang : v8Project.getLanguages()) {
+                        String code = lang == null ? null : lang.getLanguageCode();
+                        if (code != null && !code.isBlank() && !codes.contains(code)) {
+                            codes.add(code);
+                        }
+                    }
+                }
+            } catch (RuntimeException ignored) {
+                // Fall back to empty list when V8 project metadata is unavailable.
+            }
+            return codes;
         }
 
         /**
@@ -579,6 +1042,53 @@ public final class HtmlTemplateGateway {
                     language, List.of(language), Map.of(language, path), file, metadata, null);
         }
 
+        private static Target listSettingsTarget(String projectName, String fqn, IBmTransaction transaction,
+                IProject project, IProjectOperationApi operations, IResourceLookup lookup) {
+            String[] parsed = FormPropertyValues.parseListSettingsTarget(fqn);
+            if (parsed == null) {
+                throw new IllegalArgumentException("invalid dynamic-list settings target: " + fqn);
+            }
+            String formFqn = parsed[0];
+            String attrName = parsed[1];
+            Form form = FormWriteGateway.resolveForm(transaction, formFqn);
+            if (form == null) {
+                throw new IllegalArgumentException("form not found: " + formFqn);
+            }
+            FormAttribute attr = null;
+            for (FormAttribute candidate : form.getAttributes()) {
+                if (attrName.equalsIgnoreCase(candidate.getName())) {
+                    attr = candidate;
+                    break;
+                }
+            }
+            if (attr == null) {
+                throw new IllegalArgumentException("form attribute not found: " + attrName + " on " + formFqn);
+            }
+            if (!(attr.getExtInfo() instanceof DynamicListExtInfo extInfo)) {
+                throw new IllegalArgumentException("attribute \"" + attr.getName() + "\" is not a DynamicList");
+            }
+            DataCompositionSettings settings = extInfo.getListSettings();
+            if (settings == null || settings.eIsProxy()) {
+                throw new IllegalArgumentException("DynamicList attribute \"" + attr.getName()
+                        + "\" has no ListSettings.dcss loaded in EDT; modify or save the form first");
+            }
+            requireContextSaved(operations.getExistingContext(form));
+            requireContextSaved(operations.getExistingContext(settings));
+            IFile file = lookup.getPlatformResource(settings);
+            requireFile(projectName, file);
+            IFile formFile = lookup.getPlatformResource(form);
+            if (formFile != null && project.equals(formFile.getProject())) {
+                requireFile(projectName, formFile);
+            } else {
+                formFile = file;
+            }
+            String uuid = form.getMdForm() != null && form.getMdForm().getUuid() != null
+                    ? form.getMdForm().getUuid().toString() : "";
+            String path = file.getProjectRelativePath().toPortableString();
+            return new Target(projectName, fqn, uuid, "LIST_SETTINGS", LIST_SETTINGS,
+                    List.of(LIST_SETTINGS), Map.of(LIST_SETTINGS, path), file, formFile, null);
+        }
+
         public Source read(Target target) throws Exception {
             IFile file = target.file();
             requireFile(target.projectName(), file);
@@ -593,7 +1103,10 @@ public final class HtmlTemplateGateway {
 
         public void requireSaved(Target target, String source) {
             onWorkbench(() -> {
-                requireSameTarget(target, resolve(target.projectName(), target.templateFqn(), target.language()));
+                Target current = TemplateType.HTML_DOCUMENT.getLiteral().equals(target.templateType())
+                        ? resolveHtml(target.projectName(), target.templateFqn(), target.language())
+                        : resolve(target.projectName(), target.templateFqn(), target.language());
+                requireSameTarget(target, current);
                 for (IFile file : files(target)) {
                     requireBuffersSaved(file, file.equals(target.file()) ? source : null);
                 }
@@ -643,9 +1156,190 @@ public final class HtmlTemplateGateway {
             if (attributes != null && attributes.isReadOnly()) throw new IllegalArgumentException("template file is read-only");
         }
 
+        @Override
+        public void requireWritableForRemove(Target target) {
+            requireWritable(target);
+            if (target.documentFile() == null) {
+                throw new IllegalArgumentException("HTML document resource (Template.htmldoc) is unavailable");
+            }
+            requireFile(target.projectName(), target.documentFile());
+            var docAttributes = target.documentFile().getResourceAttributes();
+            if (docAttributes != null && docAttributes.isReadOnly()) {
+                throw new IllegalArgumentException("HTML document file (Template.htmldoc) is read-only");
+            }
+        }
+
+        @Override
+        public void requireWritableForAdd(Target target, String plannedPagePath) throws Exception {
+            if (target.documentFile() == null) {
+                throw new IllegalArgumentException("HTML document resource (Template.htmldoc) is unavailable");
+            }
+            requireFile(target.projectName(), target.documentFile());
+            var docAttributes = target.documentFile().getResourceAttributes();
+            if (docAttributes != null && docAttributes.isReadOnly()) {
+                throw new IllegalArgumentException("HTML document file (Template.htmldoc) is read-only");
+            }
+            if (plannedPagePath != null && !plannedPagePath.isBlank()) {
+                IProject project = project(target.projectName());
+                IFile planned = project.getFile(plannedPagePath);
+                planned.refreshLocal(IResource.DEPTH_ZERO, new NullProgressMonitor());
+                boolean existsOnDisk = planned.getLocation() != null && planned.getLocation().toFile().exists();
+                if (planned.exists() || existsOnDisk) {
+                    throw new IllegalArgumentException("HTML language page file already exists on disk: " + plannedPagePath);
+                }
+            }
+        }
+
         public void write(Target target, byte[] bytes) throws Exception {
             // As in BSL method replacement: workspace API preserves exact source and refreshes clean editors.
             target.file().setContents(new ByteArrayInputStream(bytes), false, true, new NullProgressMonitor());
+        }
+
+        private record RemovedPage(IFile file, int index) {}
+
+        @Override
+        public String addLanguageInModelAndWorkspace(Target target, byte[] bytes) throws Exception {
+            IProject project = project(target.projectName());
+            IBmModelManager models = ServiceAccess.get(IBmModelManager.class);
+            var model = models == null ? null : models.getModel(project);
+            if (model == null) throw new IllegalStateException("EDT model is not loaded: " + target.projectName());
+            IFile pageFile = model.execute(new AbstractBmTask<IFile>("edt-bridge.htmlTemplate.addLanguage") {
+                @Override
+                public IFile execute(IBmTransaction transaction, IProgressMonitor monitor) {
+                    BasicTemplate template = resolveTemplate(transaction, target.templateFqn());
+                    if (template.getTemplateType() != TemplateType.HTML_DOCUMENT
+                            || !(template.getTemplate() instanceof HtmlDocument document) || document.eIsProxy()) {
+                        throw new IllegalArgumentException("template must be an existing resolved HTML_DOCUMENT");
+                    }
+                    for (var existing : document.getPages()) {
+                        String lang = existing.getLang();
+                        if (lang != null && lang.equalsIgnoreCase(target.language())) {
+                            throw new IllegalArgumentException("language already exists in HTML template: " + lang
+                                    + "; use edt_replace_html_template to update it");
+                        }
+                    }
+                    HtmlDocumentPage created = HtmlDocumentFactory.eINSTANCE.createHtmlDocumentPage();
+                    created.setLang(target.language());
+                    document.getPages().add(created);
+                    IFile resolvedFile = created.getFile();
+                    if (resolvedFile == null || !project.equals(resolvedFile.getProject())) {
+                        throw new IllegalStateException("EDT could not resolve a project file for HTML language page: "
+                                + target.language());
+                    }
+                    return resolvedFile;
+                }
+            });
+            return createPageFileWithRollback(pageFile, bytes, () -> model.execute(
+                    new AbstractBmTask<Object>("edt-bridge.htmlTemplate.addLanguage.rollback") {
+                        @Override
+                        public Object execute(IBmTransaction transaction, IProgressMonitor monitor) {
+                            BasicTemplate template = resolveTemplate(transaction, target.templateFqn());
+                            if (template.getTemplate() instanceof HtmlDocument document && !document.eIsProxy()) {
+                                rollbackAddedPage(document, target.language());
+                            }
+                            return null;
+                        }
+                    }));
+        }
+
+        @Override
+        public void removeLanguageInModelAndWorkspace(Target target) throws Exception {
+            IProject project = project(target.projectName());
+            IBmModelManager models = ServiceAccess.get(IBmModelManager.class);
+            var model = models == null ? null : models.getModel(project);
+            if (model == null) throw new IllegalStateException("EDT model is not loaded: " + target.projectName());
+            RemovedPage removed = model.execute(new AbstractBmTask<RemovedPage>("edt-bridge.htmlTemplate.removeLanguage") {
+                @Override
+                public RemovedPage execute(IBmTransaction transaction, IProgressMonitor monitor) {
+                    BasicTemplate template = resolveTemplate(transaction, target.templateFqn());
+                    HtmlDocumentPage selected = selectPage(template, target.language());
+                    HtmlDocument document = (HtmlDocument) template.getTemplate();
+                    if (document.getPages().size() <= 1) {
+                        throw new IllegalArgumentException("cannot remove the last remaining language page of an HTML template: "
+                                + target.language());
+                    }
+                    IFile resolvedFile = selected.getFile();
+                    if (resolvedFile == null || !resolvedFile.equals(target.file())) {
+                        throw new IllegalArgumentException("HTML language page resource mapping changed; repeat the dry-run");
+                    }
+                    int index = document.getPages().indexOf(selected);
+                    document.getPages().remove(selected);
+                    return new RemovedPage(resolvedFile, index);
+                }
+            });
+            deletePageFileWithRollback(removed.file(), target.documentFile(), () -> model.execute(
+                    new AbstractBmTask<Object>("edt-bridge.htmlTemplate.removeLanguage.rollback") {
+                        @Override
+                        public Object execute(IBmTransaction transaction, IProgressMonitor monitor) {
+                            BasicTemplate template = resolveTemplate(transaction, target.templateFqn());
+                            if (template.getTemplate() instanceof HtmlDocument document && !document.eIsProxy()) {
+                                restoreRemovedPage(document, target.language(), removed.index());
+                            }
+                            return null;
+                        }
+                    }));
+        }
+
+        @Override
+        public boolean exportHtmlDocument(Target target) throws Exception {
+            IProject project = project(target.projectName());
+            IBmModelManager models = ServiceAccess.get(IBmModelManager.class);
+            var model = models == null ? null : models.getModel(project);
+            if (model == null) throw new IllegalStateException("EDT model is not loaded: " + target.projectName());
+            String documentFqn = target.documentFqn();
+            if (documentFqn == null || documentFqn.isBlank()) {
+                throw new IllegalStateException("HTML document BM FQN is unavailable for export");
+            }
+            models.waitAllEnqueuedEventsSent();
+            IDtProject dtProject = models.getDtProject(model);
+            boolean accepted = dtProject != null && models.forceExport(dtProject, documentFqn);
+            models.waitAllEnqueuedEventsSent();
+            if (!accepted) {
+                return false;
+            }
+            DeleteExportSynchronization.Result sync = DeleteExportSynchronization.await(project, List.of(documentFqn));
+            if (target.documentFile() != null) {
+                target.documentFile().refreshLocal(IResource.DEPTH_ZERO, new NullProgressMonitor());
+            }
+            return sync.completed;
+        }
+
+        @Override
+        public List<String> verifyLanguageRemoved(Target target, List<String> expectedRemainingLanguages) throws Exception {
+            IProject project = project(target.projectName());
+            IBmModelManager models = ServiceAccess.get(IBmModelManager.class);
+            var model = models == null ? null : models.getModel(project);
+            if (model == null) throw new IllegalStateException("EDT model is not loaded: " + target.projectName());
+            if (target.file() != null) {
+                target.file().refreshLocal(IResource.DEPTH_ZERO, new NullProgressMonitor());
+                boolean existsOnDisk = target.file().getLocation() != null && target.file().getLocation().toFile().exists();
+                if (target.file().exists() || existsOnDisk) {
+                    throw new IllegalStateException("deleted HTML language page file still exists: " + target.path());
+                }
+            }
+            if (target.documentFile() == null || !target.documentFile().exists()) {
+                throw new IllegalStateException("HTML document file (Template.htmldoc) is missing after export");
+            }
+            requireFile(target.projectName(), target.documentFile());
+            return model.executeReadonlyTask(new AbstractBmTask<List<String>>("edt-bridge.htmlTemplate.verifyRemove") {
+                @Override
+                public List<String> execute(IBmTransaction transaction, IProgressMonitor monitor) {
+                    BasicTemplate template = resolveTemplate(transaction, target.templateFqn());
+                    if (template.getTemplateType() != TemplateType.HTML_DOCUMENT
+                            || !(template.getTemplate() instanceof HtmlDocument document) || document.eIsProxy()) {
+                        throw new IllegalStateException("HTML template is no longer resolved after language removal");
+                    }
+                    List<String> actual = new ArrayList<>();
+                    for (var page : document.getPages()) {
+                        if (page.eIsProxy() || page.getLang() == null || page.getLang().isBlank()) {
+                            throw new IllegalStateException("HTML template has an unresolved or empty locale after removal");
+                        }
+                        requireFile(target.projectName(), page.getFile());
+                        actual.add(page.getLang());
+                    }
+                    return actual;
+                }
+            });
         }
 
         @Override
@@ -656,11 +1350,13 @@ public final class HtmlTemplateGateway {
             IResourceLookup lookup = FormWriteGateway.coreService(IResourceLookup.class);
             var dtProject = file == null || projects == null ? null : projects.getDtProject(file.getProject());
             if (dtProject == null || lookup == null) return null;
-            // The resource EDT loads a .dcs file with, on the text instead of the file: the same reader, the same
-            // refusal, the same place in the text.
-            var resource = new com._1c.g5.v8.dt.dcs.resource.DcsResource(
-                    org.eclipse.emf.common.util.URI.createPlatformResourceURI(file.getFullPath().toString(), true),
-                    dtProject, lookup);
+            // The resource EDT loads a .dcs / .dcss file with, on the text instead of the file: the same reader,
+            // the same refusal, the same place in the text.
+            var uri = org.eclipse.emf.common.util.URI.createPlatformResourceURI(file.getFullPath().toString(), true);
+            org.eclipse.emf.ecore.resource.Resource resource = LIST_SETTINGS.equals(target.language())
+                    ? new com._1c.g5.v8.dt.dcs.resource.DcssResource(uri, dtProject, lookup)
+                    : new com._1c.g5.v8.dt.dcs.resource.DcsResource(uri, dtProject, lookup);
+            String what = LIST_SETTINGS.equals(target.language()) ? "list settings" : "schema";
             try {
                 resource.load(new ByteArrayInputStream(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)), Map.of());
                 return null;
@@ -675,11 +1371,11 @@ public final class HtmlTemplateGateway {
                             line = DcsCheck.numberAfter(String.valueOf(stream.getMessage()), "Line number = ");
                             column = DcsCheck.numberAfter(String.valueOf(stream.getMessage()), "Column number = ");
                         }
-                        return new DcsCheck.Problem("error", "EDT cannot read the schema: " + readerMessage(stream),
+                        return new DcsCheck.Problem("error", "EDT cannot read the " + what + ": " + readerMessage(stream),
                                 line, column);
                     }
                     if ("ExportException".equals(cause.getClass().getSimpleName())) {
-                        return new DcsCheck.Problem("error", "EDT cannot read the schema: " + cause.getMessage(), 0, 0);
+                        return new DcsCheck.Problem("error", "EDT cannot read the " + what + ": " + cause.getMessage(), 0, 0);
                     }
                 }
                 // Not a refusal of the reader: the check itself could not run, which says nothing of the text.
@@ -701,7 +1397,9 @@ public final class HtmlTemplateGateway {
         public boolean awaitTaken(Target target, long timeoutMs) {
             try {
                 IDerivedDataManagerProvider provider = FormWriteGateway.coreService(IDerivedDataManagerProvider.class);
-                IDerivedDataManager derived = provider == null ? null : provider.get(target.file().getProject());
+                IProject project = target.metadataFile() != null ? target.metadataFile().getProject()
+                        : target.file() != null ? target.file().getProject() : project(target.projectName());
+                IDerivedDataManager derived = provider == null ? null : provider.get(project);
                 if (derived == null) return false;
                 // The workspace delta of the write reaches EDT as the write ends; give its import a moment to queue.
                 Thread.sleep(300L);
@@ -716,9 +1414,10 @@ public final class HtmlTemplateGateway {
 
         private static List<IFile> files(Target target) {
             List<IFile> files = new ArrayList<>();
-            IProject project = target.file().getProject();
+            IProject project = target.metadataFile() != null ? target.metadataFile().getProject()
+                    : target.file() != null ? target.file().getProject() : project(target.projectName());
             for (String path : target.pagePaths().values()) files.add(project.getFile(path));
-            files.add(target.metadataFile());
+            if (target.metadataFile() != null) files.add(target.metadataFile());
             if (target.documentFile() != null && !files.contains(target.documentFile())) files.add(target.documentFile());
             return files;
         }

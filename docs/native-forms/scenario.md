@@ -20,7 +20,8 @@ Each step contains the required fields listed below. Use `field` for the interna
 name of a visible form element. A `click` takes either `button` with the exact visible
 title or `button_name` with the internal name of the button element. Use `button_name`
 when several buttons share a title. A selector must match exactly one element.
-Wildcards are rejected. A `click` can also include `expect_error_dialog` or `expect_warning`.
+Wildcards are rejected. A `click` can also include one of `expect_error_dialog`,
+`expect_warning`, or `expect_question`.
 A caption that matches several buttons is refused with `matchedButtons`, each with `name` and
 `title`, so the next run presses one by `button_name`; a caption that matches none lists the
 buttons of the form in `observedButtons`. `edt_test_form` checks the steps before it copies the
@@ -29,7 +30,7 @@ infobase, so a refused step costs no run.
 | `action` | Other required fields | Operation |
 | --- | --- | --- |
 | `input` | `field`, `text` | Replaces the input field text and moves to the next form element. Empty text invokes the field's `Clear()` action. |
-| `click` | `button` or `button_name` | Clicks an available button. Reads the message panel before and after the click when a following `assert_messages` checks it. |
+| `click` | `button` or `button_name` | Clicks an available button. Optional `expect_error_dialog`, `expect_warning`, or `expect_question` checks and handles a native dialog raised by the click. Reads the message panel before and after the click when a following `assert_messages` checks it. |
 | `assert_field` | `field`, `equals` | Reads `GetDataPresentation()` and compares the returned string. |
 | `assert_cell` | `field`, `cell`, `equals` | Reads one spreadsheet cell, for example `"cell": "R3C6"`, and compares its text. |
 | `assert_table` | `field`, `equals` | Reads the spreadsheet rectangle from `R1C1` to its last populated row and column, or every row of a form table; compares the complete array of row arrays. For a form table the result also names the columns. |

@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 
 from . import (form_view, highlights as form_highlights, jobs, native_extensions,
-               native_form, native_reports, native_scenario, pii)
+               native_form, native_reports, native_scenario, native_web, pii)
 from ._file_copy import fast_copyfile
 
 ENV_INFOBASE = "EDT_BRIDGE_TEST_INFOBASE"
@@ -38,7 +38,10 @@ DESCRIPTOR = {
         "test client, on Linux with Xvfb. Either press one command (button) and get the messages and "
         "any error, or play a scenario (steps: input, click, assert_messages, assert_field, "
         "assert_cell, assert_table, assert_table_size, read_form, read_table; the last action must "
-        "be followed by an assertion or a read). read_form returns every visible field, form table "
+        "be followed by an assertion or a read). A click step may also include expect_error_dialog, "
+        "expect_warning, or expect_question ({text or contains, answer: Yes/No/OK/Cancel/custom caption "
+        "or close}; verifies the question text before answering and stops without clicking on mismatch). "
+        "read_form returns every visible field, form table "
         "and spreadsheet of the form in reads; assert_table and read_table take a form table too. "
         "assert_messages counts the messages with its text that the preceding click added, so a "
         "repeated click is checked with count 1 again. A field selector that matches no field or "
@@ -61,8 +64,12 @@ DESCRIPTOR = {
         "leaves the image out. cropToForm=true crops the screenshot to the active form area "
         "without client panels (and without empty Xvfb margins in the desktop client), keeping EDT_BRIDGE_PII "
         "masking and recalculating highlights bounds relative to the cropped image (default false). "
-        "highlights draws non-shifting rectangular frames around named "
-        "items on the web client screenshot and returns matched bounds and missing items. In that mode use "
+        "highlights draws non-shifting rectangular frames and optional numbered callouts around named "
+        "items, item groups (items), visible text of tabs/buttons/section switches (text) or table rows "
+        "(row) on the web client screenshot (use autoNumber=true for sequential 1..N badges) and returns "
+        "matched bounds, numbers and missing items. collapseEmpty=true (or a threshold object) collapses "
+        "tall empty vertical areas into a double wavy break line and recalculates highlight coordinates "
+        "before drawing. In that mode use "
         "path and button, steps or scenarios for an external file, or navigationLink (e1cib/data/, "
         "e1cib/list/, e1cib/app/, e1cib/command/, e1cib/navigationpoint/) with form (FQN) and steps or "
         "scenarios for configuration objects and forms. With webClient=true and scenarios, all named "
@@ -79,7 +86,11 @@ DESCRIPTOR = {
         "or Version 8.5 instead of the configuration default. Pass screen (a desktop preset such as "
         "desktop/fhd 1920x1080, laptop/hd 1366x768, sxga 1280x1024, qhd/2k 2560x1440, uhd/4k 3840x2160, or "
         "any WxH string) and/or custom width and height (240..7680 x 240..4320 px, default 1280x900) to size "
-        "the web client viewport or Xvfb display for desktop, tablet or mobile screens."
+        "the web client viewport or Xvfb display for desktop, tablet or mobile screens. "
+        "To run a web scenario directly against an already published external stand instead of copying a "
+        "local file infobase and starting Apache, pass webUrl together with explicit opt-in "
+        "allowExternalStand=true (plus optional user, passwordEnv and navigationLink, with steps or "
+        "scenarios); EDT_BRIDGE_PII masking, highlights and cropToForm apply in the same way."
     ),
     "descriptionRu": (
         "Запустить основную форму собранного .epf или .erf в свежей копии тестовой базы "
@@ -87,7 +98,10 @@ DESCRIPTOR = {
         "платформы, на Linux с Xvfb. Либо нажать одну команду (button) и получить сообщения и ошибку, "
         "либо проиграть сценарий (steps: input, click, assert_messages, assert_field, assert_cell, "
         "assert_table, assert_table_size, read_form, read_table; после последнего действия нужна "
-        "проверка или чтение). read_form возвращает в reads все видимые поля, таблицы формы и "
+        "проверка или чтение). Шаг click принимает необязательные expect_error_dialog, expect_warning "
+        "или expect_question ({text или contains, answer: Да/Нет/ОК/Отмена/произвольный заголовок "
+        "кнопки или close для закрытия окна}; текст вопроса сверяется до выбора ответа, при "
+        "несовпадении сценарий останавливается без нажатия). read_form возвращает в reads все видимые поля, таблицы формы и "
         "табличные документы формы; assert_table и read_table принимают и таблицу формы. "
         "assert_messages считает сообщения со своим текстом, которые добавило предыдущее нажатие, "
         "поэтому повторное нажатие снова проверяется с count 1. Селектор поля, не нашедший ровно "
@@ -110,9 +124,12 @@ DESCRIPTOR = {
         "убирает изображение. Параметр cropToForm=true обрезает снимок до области "
         "активной формы без панелей клиента (и без пустых полей Xvfb в тонком клиенте), сохраняя маскирование "
         "EDT_BRIDGE_PII и пересчитывая координаты highlights относительно обрезанного кадра (по умолчанию false). "
-        "Параметр highlights в режиме веб-клиента рисует "
-        "прямоугольные рамки вокруг указанных элементов формы на снимке и возвращает координаты и список "
-        "ненайденных элементов. Для внешнего файла укажите path, form (FQN) и button, steps или "
+        "Параметр highlights в режиме веб-клиента рисует прямоугольные рамки вокруг указанных элементов, "
+        "групп элементов (items), вкладок, кнопок или переключателей по видимому тексту (text) и строк "
+        "таблиц (row), поддерживает нумерованные выноски (number или autoNumber=true) и раскладку плашек "
+        "с обходом наложений (labelPosition), возвращая координаты, номера и список ненайденных целей. "
+        "Параметр collapseEmpty схлопывает высокие пустые вертикальные области двойной волнистой линией "
+        "разрыва и пересчитывает координаты выносок до отрисовки. Для внешнего файла укажите path, form (FQN) и button, steps или "
         "scenarios. Для объектов и форм конфигурации укажите webClient=true, navigationLink (e1cib/data/, "
         "e1cib/list/, e1cib/app/, e1cib/command/, e1cib/navigationpoint/), form (FQN) и steps или scenarios. "
         "При webClient=true и scenarios все именованные сценарии выполняются за один старт Apache и "
@@ -130,7 +147,11 @@ DESCRIPTOR = {
         "настройки конфигурации. Параметр screen (настольный профиль desktop/fhd 1920x1080, laptop/hd 1366x768, "
         "sxga 1280x1024, qhd/2k 2560x1440, uhd/4k 3840x2160 либо строка ШxВ) и произвольные width и height "
         "(240..7680 x 240..4320 пкс, по умолчанию 1280x900) задают размер области просмотра веб-клиента или "
-        "экрана Xvfb для настольных, планшетных и мобильных разрешений."
+        "экрана Xvfb для настольных, планшетных и мобильных разрешений. "
+        "Для запуска веб-сценария на уже опубликованном внешнем стенде без копирования локальной файловой "
+        "базы и запуска Apache передайте webUrl вместе с явным согласием allowExternalStand=true (и при "
+        "необходимости user, passwordEnv и navigationLink со steps или scenarios); фильтрация "
+        "EDT_BRIDGE_PII, highlights и cropToForm работают так же."
     ),
     "inputSchema": {
         "type": "object",
@@ -150,6 +171,18 @@ DESCRIPTOR = {
                           "description": "Use the web client: the answer adds webForm (the form as text) and a "
                                          "screenshot (blurred when EDT_BRIDGE_PII is enabled). Pass button, steps "
                                          "or scenarios (with path or navigationLink)"},
+            "webUrl": {"type": "string",
+                       "description": "URL of an already published external 1C web client stand (http:// or "
+                                      "https://, no embedded credentials). Requires allowExternalStand=true "
+                                      "and steps or scenarios; skips local infobase copying and Apache"},
+            "allowExternalStand": {"type": "boolean",
+                                   "description": "Explicit opt-in required to connect to an external published "
+                                                  "web stand via webUrl (default false)"},
+            "user": {"type": "string",
+                     "description": "Optional user name for authentication on an external web stand (webUrl)"},
+            "passwordEnv": {"type": "string",
+                            "description": "Optional environment variable name holding the password for an "
+                                           "external web stand (webUrl); the secret value is never returned"},
             "interface": {"type": "string", "enum": list(native_form.INTERFACE_FLAGS),
                           "description": "Client interface mode: taxi (\"Taxi\") or v85 (\"Version 8.5\"). "
                                          "Optional: omit to use EDT_BRIDGE_INTERFACE or the configuration default"},
@@ -184,9 +217,14 @@ DESCRIPTOR = {
                                           "recalculates highlights coordinates relative to the cropped frame"},
             "highlights": form_highlights.schema(
                 "With webClient=true and screenshot enabled: highlight form elements on the screenshot with "
-                "non-shifting rectangular frames. Each entry is an item name (\"ItemName\") or an object "
-                "{\"item\": name, \"color\"?: \"#E53935\", \"label\"?: text, \"padding\"?: 4}."
+                "non-shifting rectangular frames and optional numbered callouts. Each entry is an item name "
+                "(\"ItemName\") or an object {\"item\"?: name, \"items\"?: [...], \"text\"?: caption, "
+                "\"row\"?: index|text, \"color\"?: \"#E53935\", \"label\"?: text, \"number\"?: 1, "
+                "\"labelPosition\"?: \"auto\", \"padding\"?: 4}.",
+                allow_web_selectors=True,
             ),
+            "autoNumber": form_highlights.auto_number_schema(),
+            "collapseEmpty": form_highlights.collapse_empty_schema(),
             "navigationLink": {"type": "string",
                                "description": "Internal e1cib/ navigation link in the test infobase: "
                                               "e1cib/data/<Kind>.<Name>?ref=<uuid> (all-zero ref opens a new "
@@ -267,6 +305,8 @@ DESCRIPTOR = {
              "not": {"required": ["path"]}},
             {"required": ["webClient", "scenarios"], "properties": {"webClient": {"const": True}},
              "not": {"required": ["path"]}},
+            {"required": ["webUrl", "allowExternalStand"], "properties": {"allowExternalStand": {"const": True}},
+             "not": {"required": ["path"]}},
         ],
     },
     # The tool sets that carry it (EDT_BRIDGE_TOOLSET): the jobs that build an .epf, .erf or .cfe.
@@ -279,11 +319,13 @@ DESCRIPTOR = {
 VERDICTS = frozenset({"scenario_completed", "command_completed"}) | native_reports.FAILURES
 #: What the answer keeps of a run that reached its verdict: what the caller judges the solution by.
 _ANSWER_KEYS = ("ok", "status", "error", "stage", "step", "assertions", "reads", "messages", "dialog",
+                "questionDialog", "expectedQuestion", "questionButtons",
                 "observedFields", "matchedButtons", "observedButtons", "matchedFields", "observedForms",
                 "observedTitles", "defaultForm", "scenarios", "summary", "piiFilter", "clientType",
+                "externalStand", "webUrl",
                 "display", "interfaceRequested", "loadedExtensions",
                 "webForm", "webFormError", "answeredWindows", "screenshotMasked", "screenshotWithheld",
-                "screenshotCropped", "screenshotCrop",
+                "screenshotCropped", "screenshotCrop", "collapsedBands",
                 "screenshotData", "highlights", "warnings")
 
 
@@ -319,18 +361,64 @@ def answer(report: dict, details: bool = False) -> dict:
 
 
 def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_stage=None) -> dict:
-    """Validate the call, copy the test infobase and run the native check on the copy."""
-    infobase, platform = environ.get(ENV_INFOBASE), environ.get(ENV_PLATFORM)
-    if not infobase or not platform:
-        return _refusal("not_configured", f"{ENV_INFOBASE} and {ENV_PLATFORM} must name the test "
-                        "infobase directory and the platform bin directory of this host")
-    source = Path(infobase)
-    if not (source / DATA_FILE).is_file():
-        return _refusal("not_configured", f"{ENV_INFOBASE} points to {source}, which has no {DATA_FILE}")
+    """Validate the call, copy the test infobase (or connect to webUrl) and run the check."""
+    raw_web_url = arguments.get("webUrl")
+    raw_allow_external = arguments.get("allowExternalStand")
+    if raw_allow_external is not None and not isinstance(raw_allow_external, bool):
+        return _refusal("invalid_input", "allowExternalStand must be a boolean")
+    allow_external = raw_allow_external is True
+    external_stand = raw_web_url is not None
+    raw_user = arguments.get("user")
+    raw_password_env = arguments.get("passwordEnv")
+
+    source = None
+    platform = None
+    web_url = None
+    if external_stand:
+        if not allow_external:
+            return _refusal(
+                "invalid_input",
+                "webUrl requires explicit opt-in allowExternalStand=true to connect to an external web stand",
+            )
+        try:
+            web_url = native_web.validate_external_url(raw_web_url)
+        except ValueError as error:
+            return _refusal("invalid_input", str(error))
+        if arguments.get("webClient") is False:
+            return _refusal("invalid_input", "webUrl requires the web client (do not pass webClient=false)")
+        if arguments.get("path") is not None:
+            return _refusal("invalid_input", "path cannot be combined with webUrl")
+        if arguments.get("extensions") is not None:
+            return _refusal("invalid_input", "extensions cannot be combined with webUrl")
+        if raw_user is not None and (not isinstance(raw_user, str) or not raw_user.strip()):
+            return _refusal("invalid_input", "user must be a nonempty string")
+        if raw_password_env is not None:
+            if not isinstance(raw_password_env, str) or not raw_password_env.strip():
+                return _refusal("invalid_input", "passwordEnv must be an environment variable name")
+            if raw_password_env.strip() not in environ:
+                return _refusal(
+                    "not_configured",
+                    f"environment variable {raw_password_env.strip()} (from passwordEnv) is not set",
+                )
+    else:
+        if allow_external:
+            return _refusal("invalid_input", "allowExternalStand requires webUrl")
+        if raw_password_env is not None:
+            return _refusal("invalid_input", "passwordEnv requires webUrl")
+        if raw_user is not None:
+            return _refusal("invalid_input", "user is only supported with webUrl (local mode uses EDT_BRIDGE_TEST_USER)")
+        infobase, platform = environ.get(ENV_INFOBASE), environ.get(ENV_PLATFORM)
+        if not infobase or not platform:
+            return _refusal("not_configured", f"{ENV_INFOBASE} and {ENV_PLATFORM} must name the test "
+                            "infobase directory and the platform bin directory of this host")
+        source = Path(infobase)
+        if not (source / DATA_FILE).is_file():
+            return _refusal("not_configured", f"{ENV_INFOBASE} points to {source}, which has no {DATA_FILE}")
+
     raw_path = arguments.get("path")
     has_path = raw_path is not None
     path = Path(str(raw_path or ""))
-    web_client = arguments.get("webClient") is True
+    web_client = True if external_stand else (arguments.get("webClient") is True)
     interface = arguments.get("interface")
     if interface is None:
         env_interface = (environ.get(ENV_INTERFACE) or "").strip()
@@ -354,7 +442,13 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
     navigation_link = arguments.get("navigationLink")
     suffix = path.suffix.lower() if has_path else ""
     button, steps, scenarios = arguments.get("button"), arguments.get("steps"), arguments.get("scenarios")
-    navigation_mode = navigation_link is not None or (not has_path and web_client and scenarios is not None)
+    if external_stand and button is not None:
+        return _refusal("invalid_input", "webUrl requires steps or scenarios (button is not supported)")
+    navigation_mode = (
+        external_stand
+        or navigation_link is not None
+        or (not has_path and web_client and scenarios is not None)
+    )
     if navigation_link is not None:
         if (not web_client or has_path or not isinstance(navigation_link, str)
                 or (steps is None and scenarios is None)):
@@ -407,12 +501,14 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
                 form_title=None if arguments.get("formTitle") is None else str(arguments["formTitle"]),
             )
             try:
-                resolved_scenarios = native_form._prepare_web_navigation_scenarios(check_ns, scenarios)
+                resolved_scenarios = native_form._prepare_web_navigation_scenarios(
+                    check_ns, scenarios, require_navigation_link=not external_stand,
+                )
             except native_form._CheckError as error:
                 return _refusal("invalid_input", str(error))
             content = {"version": 1, "scenarios": resolved_scenarios}
             if navigation_link is None:
-                navigation_link = resolved_scenarios[0]["navigationLink"]
+                navigation_link = resolved_scenarios[0].get("navigationLink")
     try:
         timeout = int(arguments.get("timeoutSeconds") or 300)
     except (TypeError, ValueError):
@@ -431,7 +527,9 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
     if crop_to_form and web_client and arguments.get("screenshot") is False:
         return _refusal("invalid_input", "cropToForm requires screenshot (do not pass screenshot=false)")
     try:
-        highlight_specs = form_highlights.normalize(arguments.get("highlights"))
+        highlight_specs = form_highlights.normalize(arguments.get("highlights"), allow_web_selectors=True)
+        auto_number = form_highlights.normalize_auto_number(arguments.get("autoNumber"))
+        collapse_empty = form_highlights.normalize_collapse_empty(arguments.get("collapseEmpty"))
     except form_highlights.HighlightError as error:
         return _refusal("invalid_input", str(error))
     if highlight_specs is not None:
@@ -439,38 +537,56 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
             return _refusal("invalid_input", "highlights requires webClient=true")
         if arguments.get("screenshot") is False:
             return _refusal("invalid_input", "highlights requires screenshot (do not pass screenshot=false)")
+    if auto_number:
+        if not web_client:
+            return _refusal("invalid_input", "autoNumber requires webClient=true")
+        if arguments.get("screenshot") is False:
+            return _refusal("invalid_input", "autoNumber requires screenshot (do not pass screenshot=false)")
+    if collapse_empty is not None and web_client and arguments.get("screenshot") is False:
+        return _refusal("invalid_input", "collapseEmpty requires screenshot (do not pass screenshot=false)")
     with tempfile.TemporaryDirectory(prefix="edt-bridge-form-run-") as temporary:
         root = Path(temporary)
         copy = root / "infobase"
-        if on_stage is not None:
-            on_stage("infobaseCopy")
-        copy_started = time.monotonic()
-        if not web_client:
-            copy.mkdir()
-            fast_copyfile(source / DATA_FILE, copy / DATA_FILE)
-        copy_seconds = time.monotonic() - copy_started
+        copy_seconds = 0.0
+        if not external_stand:
+            if on_stage is not None:
+                on_stage("infobaseCopy")
+            copy_started = time.monotonic()
+            if not web_client:
+                copy.mkdir()
+                fast_copyfile(source / DATA_FILE, copy / DATA_FILE)
+            copy_seconds = time.monotonic() - copy_started
         scenario = None
         if content is not None:
             scenario = root / "scenario.json"
             # The scenario check of the native run requires the format version.
             scenario.write_text(json.dumps(content, ensure_ascii=False), encoding="utf-8", newline="")
         args = argparse.Namespace(
-            platform_bin=Path(platform), test_infobase=source if web_client else copy,
+            platform_bin=None if external_stand else Path(platform),
+            test_infobase=None if external_stand else (source if web_client else copy),
             scope="application" if not has_path else "fixture",
             epf=path if suffix == ".epf" else None, erf=path if suffix == ".erf" else None,
-            web_client=web_client, interface=interface,
+            web_client=web_client,
+            web_url=web_url,
+            allow_external_stand=external_stand,
+            password_env=None if raw_password_env is None else raw_password_env.strip(),
+            _environ=environ,
+            interface=interface,
             screen=raw_screen, width=raw_width, height=raw_height,
             _display_size=(disp_w, disp_h), _display_screen=disp_screen,
             navigation_link=navigation_link,
             form=form_fqn,
             form_title=None if arguments.get("formTitle") is None else str(arguments["formTitle"]),
             button=button, scenario=scenario,
-            expect_message=arguments.get("expectMessage"), user=environ.get(ENV_USER),
+            expect_message=arguments.get("expectMessage"),
+            user=raw_user.strip() if external_stand and isinstance(raw_user, str) else environ.get(ENV_USER),
             extension=extension_specs, _infobase_is_copy=not web_client,
             output_dir=root / "output", timeout=timeout, _on_stage=on_stage,
             web_screenshot=arguments.get("screenshot") is not False,
             web_highlights=highlight_specs,
-            crop_to_form=crop_to_form)
+            web_auto_number=auto_number,
+            crop_to_form=crop_to_form,
+            collapse_empty=collapse_empty)
         report = runner(args)
         pii_active = bool(report.get("piiFilter")) or (
             str(environ.get(pii.ENV_MODE) or "").strip().lower() not in ("", "off")

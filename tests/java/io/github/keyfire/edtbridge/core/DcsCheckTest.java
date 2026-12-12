@@ -100,4 +100,42 @@ class DcsCheckTest {
         assertFalse(hint.contains("edt_clean_project"), hint);
         assertTrue(MarkerFreshness.hint(2, 0, true).contains("edt_clean_project"));
     }
+
+    @Test void listSettingsXmlValidationAcceptsValidSettingsAndRejectsBadRootOrItems() {
+        String valid = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                + "<Settings xmlns=\"" + DcsCheck.SETTINGS_NS + "\" "
+                + "xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" "
+                + "xmlns:xs=\"http://www.w3.org/2001/XMLSchema\">\n"
+                + "\t<filter>\n"
+                + "\t\t<item xsi:type=\"FilterItemComparison\">\n"
+                + "\t\t\t<left>Posted</left>\n"
+                + "\t\t\t<comparisonType>Equal</comparisonType>\n"
+                + "\t\t\t<right xsi:type=\"xs:boolean\">true</right>\n"
+                + "\t\t</item>\n"
+                + "\t</filter>\n"
+                + "\t<order>\n"
+                + "\t\t<item xsi:type=\"OrderItemField\">\n"
+                + "\t\t\t<field>Date</field>\n"
+                + "\t\t\t<orderType>Desc</orderType>\n"
+                + "\t\t</item>\n"
+                + "\t</order>\n"
+                + "</Settings>\n";
+        var ok = DcsCheck.inspectSettings(valid);
+        assertTrue(ok.schemaXml());
+        assertEquals(List.of(), ok.problems());
+
+        var wrongRoot = DcsCheck.inspectSettings(GOOD);
+        assertFalse(wrongRoot.schemaXml());
+        assertTrue(wrongRoot.problems().get(0).message().contains("not Settings"), wrongRoot.problems().toString());
+
+        var badChild = DcsCheck.inspectSettings(valid.replace("<order>", "<unknownSection/>" + "\n\t<order>"));
+        assertTrue(badChild.schemaXml());
+        assertTrue(badChild.problems().stream().anyMatch(p -> p.error() && p.message().contains("unknownSection")));
+
+        var missingOrderField = DcsCheck.inspectSettings(valid.replace("<field>Date</field>", ""));
+        assertTrue(missingOrderField.problems().stream().anyMatch(p -> p.error() && p.message().contains("order item")));
+
+        var missingFilterCmp = DcsCheck.inspectSettings(valid.replace("<comparisonType>Equal</comparisonType>", ""));
+        assertTrue(missingFilterCmp.problems().stream().anyMatch(p -> p.error() && p.message().contains("comparisonType")));
+    }
 }

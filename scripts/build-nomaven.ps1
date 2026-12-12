@@ -142,6 +142,7 @@ $need = @(
   'com._1c.g5.v8.dt.dcs.model',
   'com._1c.g5.v8.dt.rights',
   'com._1c.g5.v8.dt.rights.model',
+  'com._1c.g5.v8.dt.xdto.model',
   'com._1c.g5.v8.dt.cmi',
   'com._1c.g5.v8.dt.cmi.model',
   'com._1c.g5.v8.dt.ql.model',

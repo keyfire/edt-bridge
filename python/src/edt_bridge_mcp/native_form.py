@@ -22,8 +22,8 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from . import (event_log, form_view, i18n, native_cache, native_extensions, native_report,
-               native_reports, native_scenario, native_web, pii)
+from . import (event_log, form_view, highlights as form_highlights, i18n, native_cache,
+               native_extensions, native_report, native_reports, native_scenario, native_web, pii)
 from ._file_copy import fast_copyfile
 
 
@@ -139,12 +139,12 @@ def _is_regular_file(path):
 
 
 def add_arguments(parser):
-    parser.add_argument("--platform-bin", required=True, type=Path,
+    parser.add_argument("--platform-bin", type=Path,
                         help=i18n.t("test-form.platform-bin"))
-    parser.add_argument("--test-infobase", required=True, type=Path,
+    parser.add_argument("--test-infobase", type=Path,
                         help=i18n.t("test-form.test-infobase"))
     parser.add_argument("--scope", required=True, choices=_SCOPES, help=i18n.t("test-form.scope"))
-    target = parser.add_mutually_exclusive_group(required=True)
+    target = parser.add_mutually_exclusive_group()
     target.add_argument("--epf", type=Path, help=i18n.t("test-form.epf"))
     target.add_argument("--erf", type=Path, help=i18n.t("test-form.erf"))
     target.add_argument("--navigation-link", help=i18n.t("test-form.navigation-link"))
@@ -155,14 +155,19 @@ def add_arguments(parser):
     operation.add_argument("--scenario", type=Path, help=i18n.t("test-form.scenario"))
     parser.add_argument("--expect-message", help=i18n.t("test-form.expect-message"))
     parser.add_argument("--user", help=i18n.t("test-form.user"))
+    parser.add_argument("--password-env", metavar="VAR", help=i18n.t("test-form.password-env"))
     parser.add_argument("--extension", action="append", default=[], metavar="NAME=PATH",
                         help=i18n.t("test-form.extension"))
     parser.add_argument("--web-client", action="store_true", help=i18n.t("test-form.web-client"))
+    parser.add_argument("--web-url", metavar="URL", help=i18n.t("test-form.web-url"))
+    parser.add_argument("--allow-external-stand", action="store_true",
+                        help=i18n.t("test-form.allow-external-stand"))
     parser.add_argument("--interface", choices=INTERFACE_FLAGS, help=i18n.t("test-form.interface"))
     parser.add_argument("--screen", help=i18n.t("test-form.screen"))
     parser.add_argument("--width", type=int, help=i18n.t("test-form.width"))
     parser.add_argument("--height", type=int, help=i18n.t("test-form.height"))
     parser.add_argument("--crop-to-form", action="store_true", help=i18n.t("test-form.crop-to-form"))
+    parser.add_argument("--collapse-empty", action="store_true", help=i18n.t("test-form.collapse-empty"))
     parser.add_argument("--output-dir", required=True, type=Path, help=i18n.t("test-form.output-dir"))
     parser.add_argument("--timeout", type=int, default=120, help=i18n.t("test-form.timeout"))
 
@@ -465,6 +470,70 @@ def _validate_navigation_link(link, form):
 
 
 def _validated_paths(args):
+    web_url = getattr(args, "web_url", None)
+    allow_external = getattr(args, "allow_external_stand", False) is True
+    password_env = getattr(args, "password_env", None)
+    if web_url is not None:
+        if not allow_external:
+            raise _CheckError(
+                "invalid_input",
+                "Connecting to an external web stand requires explicit opt-in: "
+                "pass --allow-external-stand (allowExternalStand=true).",
+            )
+        try:
+            args._web_url = native_web.validate_external_url(web_url)
+        except ValueError as error:
+            raise _CheckError("invalid_input", str(error)) from error
+        if not 1 <= args.timeout <= 900:
+            raise _CheckError("invalid_input", "Timeout must be between 1 and 900 seconds.")
+        try:
+            validate_interface(getattr(args, "interface", None))
+            disp_w, disp_h, disp_screen = resolve_display_size(
+                getattr(args, "width", None), getattr(args, "height", None), getattr(args, "screen", None))
+        except ValueError as error:
+            raise _CheckError("invalid_input", str(error)) from error
+        args._display_size = (disp_w, disp_h)
+        args._display_screen = disp_screen
+        key = _form_key(args.form)
+        if key is None or key[0] in _EXTERNAL_CANONICAL:
+            raise _CheckError(
+                "invalid_input",
+                "Select a configuration form FQN (e.g. Catalog.<Name>.Form.<FormName> or CommonForm.<Name>) "
+                "when using --web-url.",
+            )
+        if args.form_title is not None and (not args.form_title.strip("*? \t") or "\x00" in args.form_title):
+            raise _CheckError("invalid_input", "Use a form title with text in it; * and ? are wildcards.")
+        if args.epf or args.erf:
+            raise _CheckError("invalid_input", "--epf and --erf cannot be combined with --web-url.")
+        if getattr(args, "extension", None):
+            raise _CheckError("invalid_input", "--extension cannot be combined with --web-url.")
+        if args.button is not None or args.expect_message is not None:
+            raise _CheckError("invalid_input", "--web-url requires --scenario (button checks are not supported).")
+        if not args.scenario:
+            raise _CheckError("invalid_input", "--web-url requires --scenario with result assertions.")
+        if args.navigation_link is not None:
+            args.navigation_link = _validate_navigation_link(args.navigation_link, args.form)
+        if password_env is not None:
+            env_name = str(password_env).strip()
+            environ = getattr(args, "_environ", os.environ)
+            if not env_name or env_name not in environ:
+                raise _CheckError(
+                    "invalid_input",
+                    f"Environment variable {env_name!r} (from --password-env) is not set.",
+                )
+            args._web_password = environ[env_name]
+        else:
+            args._web_password = None
+        args._extensions = []
+        output = args.output_dir.resolve()
+        if output.exists():
+            raise _CheckError("invalid_input", "Select a new output directory that does not exist yet.")
+        return None, None, output
+
+    if allow_external:
+        raise _CheckError("invalid_input", "--allow-external-stand requires --web-url.")
+    if password_env is not None:
+        raise _CheckError("invalid_input", "--password-env requires --web-url.")
     if sys.platform != "linux":
         raise _CheckError("unsupported", "The native form check requires isolated Linux with Xvfb.")
     if not 1 <= args.timeout <= 900:
@@ -488,6 +557,10 @@ def _validated_paths(args):
         raise _CheckError("invalid_input", "Use an exact, nonempty button selector.")
     if args.scenario and args.expect_message:
         raise _CheckError("invalid_input", "Use assert_messages inside a scenario instead of --expect-message.")
+    if args.platform_bin is None:
+        raise _CheckError("invalid_input", "--platform-bin is required unless --web-url is used.")
+    if args.test_infobase is None:
+        raise _CheckError("invalid_input", "--test-infobase is required unless --web-url is used.")
     base = args.test_infobase.resolve()
     if not _is_regular_file(base / "1Cv8.1CD"):
         raise _CheckError("invalid_input", "The test infobase must contain 1Cv8.1CD.")
@@ -671,7 +744,7 @@ def _wait_for_client(client, port, deadline):
         time.sleep(min(0.2, _seconds_left(deadline)))
 
 
-def _capture(stack, env, root, output, crop_to_form=False):
+def _capture(stack, env, root, output, crop_to_form=False, collapse_empty=None):
     image = root / "screenshot.png"
     script = Path(__file__).with_name("_x11_capture.py")
     log = root / "screenshot.log"
@@ -704,6 +777,11 @@ def _capture(stack, env, root, output, crop_to_form=False):
             result["screenshotCrop"] = meta["crop"]
         elif not cropped:
             result["warnings"] = ["cropToForm: active form area not detected; saved full screenshot"]
+    collapse_cfg = form_highlights.normalize_collapse_empty(collapse_empty)
+    if collapse_cfg is not None:
+        collapsed = form_highlights.collapse_empty_png(destination.read_bytes(), collapse_cfg, scale_factor=1.0)
+        destination.write_bytes(collapsed["pngBytes"])
+        result["collapsedBands"] = collapsed["collapsedBands"]
     return result
 
 
@@ -726,7 +804,7 @@ def _observed_title(report):
     return ""
 
 
-def _prepare_web_navigation_scenarios(args, scenarios):
+def _prepare_web_navigation_scenarios(args, scenarios, *, require_navigation_link=True):
     """Validate and resolve per-scenario form/navigationLink/formTitle for web navigation scenarios."""
     resolved = []
     for item in scenarios:
@@ -737,16 +815,20 @@ def _prepare_web_navigation_scenarios(args, scenarios):
         except ValueError as error:
             raise _CheckError("invalid_input", f"Scenario {name!r}: {error}") from error
         eff_link = item.get("navigationLink") or args.navigation_link
-        if not eff_link:
+        norm_link = None
+        if eff_link:
+            try:
+                norm_link = _validate_navigation_link(eff_link, eff_form)
+            except _CheckError as error:
+                raise _CheckError("invalid_input", f"Scenario {name!r}: {error}") from error
+        elif require_navigation_link:
             raise _CheckError(
                 "invalid_input",
                 f"Scenario {name!r} requires navigationLink (either top-level or inside the scenario).",
             )
-        try:
-            norm_link = _validate_navigation_link(eff_link, eff_form)
-        except _CheckError as error:
-            raise _CheckError("invalid_input", f"Scenario {name!r}: {error}") from error
-        entry = dict(item, form=eff_form, navigationLink=norm_link)
+        entry = dict(item, form=eff_form)
+        if norm_link is not None:
+            entry["navigationLink"] = norm_link
         if "formTitle" not in entry and args.form_title is not None:
             entry["formTitle"] = args.form_title
         resolved.append(entry)
@@ -792,12 +874,18 @@ def _capture_web_state(page, args, output, target_title, web_observations, layou
         try:
             crop_to_form = bool(getattr(args, "crop_to_form", False))
             web_highlights = getattr(args, "web_highlights", None)
-            if web_highlights is not None or crop_to_form:
+            web_auto_number = bool(getattr(args, "web_auto_number", False))
+            collapse_cfg = form_highlights.normalize_collapse_empty(getattr(args, "collapse_empty", None))
+            if web_highlights is not None or crop_to_form or web_auto_number or collapse_cfg is not None:
                 capture_kwargs = {"title": target_title}
                 if web_highlights is not None:
                     capture_kwargs["highlights"] = web_highlights
                 if crop_to_form:
                     capture_kwargs["crop_to_form"] = True
+                if web_auto_number:
+                    capture_kwargs["auto_number"] = True
+                if collapse_cfg is not None:
+                    capture_kwargs["collapse_empty"] = collapse_cfg
                 capture = native_web.capture(page, output, args._web_filter, deadline, **capture_kwargs)
             else:
                 capture = native_web.capture(page, output, args._web_filter, deadline)
@@ -853,6 +941,21 @@ def _service_web_checkpoints(checkpoint_dir, page, args, output, scenarios, per_
             _write_done_marker(done_path, {"ok": True})
 
 
+def _service_web_question_actions(web_action_dir, page, deadline):
+    for ready_path in sorted(web_action_dir.glob("question-*.ready")):
+        done_path = ready_path.with_suffix(".done")
+        if done_path.exists():
+            continue
+        payload = json.loads(ready_path.read_text(encoding="utf-8-sig"))
+        expectation = payload.get("expectQuestion")
+        if not isinstance(expectation, dict):
+            _write_done_marker(done_path, {"ok": False, "status": "driver_failed",
+                                           "error": "Invalid expectQuestion payload."})
+            continue
+        result = native_web.answer_question_dialog(page, expectation, deadline)
+        _write_done_marker(done_path, result)
+
+
 def _merge_scenario_web_states(report, per_scenario_web):
     if not per_scenario_web or not isinstance(report.get("scenarios"), list):
         return
@@ -863,7 +966,7 @@ def _merge_scenario_web_states(report, per_scenario_web):
         if not state:
             continue
         for key in ("webForm", "webFormError", "screenshot", "screenshotMasked", "screenshotWithheld",
-                    "screenshotError", "screenshotCropped", "screenshotCrop", "highlights"):
+                    "screenshotError", "screenshotCropped", "screenshotCrop", "collapsedBands", "highlights"):
             if key in state:
                 entry[key] = state[key]
         if state.get("warnings"):
@@ -880,7 +983,7 @@ def _merge_scenario_web_states(report, per_scenario_web):
             report.setdefault("warnings", []).extend(last_web_form["warnings"])
     if last_shot_state is not None:
         for key in ("screenshot", "screenshotMasked", "screenshotWithheld", "screenshotError",
-                    "screenshotCropped", "screenshotCrop", "highlights"):
+                    "screenshotCropped", "screenshotCrop", "collapsedBands", "highlights"):
             if key in last_shot_state:
                 report[key] = last_shot_state[key]
 
@@ -906,6 +1009,7 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
     screenshot_required = True
     web_nav_scenarios = bool(getattr(args, "_web_filter", None) is not None and external is None and scenarios is not None)
     checkpoint_dir = None
+    web_action_dir = None
     per_scenario_web = {}
     pause = time.sleep
     with contextlib.ExitStack() as stack:
@@ -967,6 +1071,10 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
                            maxListed=native_scenario.MAX_LISTED)
             if page is not None:
                 payload.update(clientId=client_id, webLayout=native_web.WEB_OBSERVATION_LIMITS)
+                if native_scenario.has_question_expectation(steps, scenarios):
+                    web_action_dir = root / "web-actions"
+                    web_action_dir.mkdir(exist_ok=True)
+                    payload["webActionDir"] = str(web_action_dir)
             if steps is not None:
                 payload["steps"] = steps
             if scenarios is not None:
@@ -994,12 +1102,16 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
                     if checkpoint_dir is not None:
                         _service_web_checkpoints(checkpoint_dir, page, args, output, scenarios,
                                                  per_scenario_web, screenshot_required, deadline)
+                    if web_action_dir is not None:
+                        _service_web_question_actions(web_action_dir, page, deadline)
                     if client.poll() is not None or manager.poll() is not None:
                         raise _CheckError("session_exited", "A native session exited before reporting a result.")
                     pause(min(0.15, _seconds_left(deadline)))
                 if checkpoint_dir is not None:
                     _service_web_checkpoints(checkpoint_dir, page, args, output, scenarios,
                                              per_scenario_web, screenshot_required, deadline)
+                if web_action_dir is not None:
+                    _service_web_question_actions(web_action_dir, page, deadline)
                 if result.stat().st_size > 16_777_216:
                     raise _CheckError("driver_failed", "The test manager result exceeds 16 MiB.")
                 data = json.loads(result.read_text(encoding="utf-8-sig"))
@@ -1021,6 +1133,14 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
                     # A window over the form that no step expected: what the solution showed, not a failure
                     # of the check, so the caller can judge it.
                     report["dialog"] = data["dialog"]
+                for key in ("questionDialog", "expectedQuestion", "questionButtons"):
+                    if key in data:
+                        report[key] = data[key]
+                if isinstance(data.get("expectedQuestion"), dict) and data["status"] != "scenario_observed":
+                    if isinstance(data.get("error"), str) and "error" not in report:
+                        report["error"] = data["error"]
+                    if isinstance(data.get("step"), int) and "step" not in report:
+                        report["step"] = data["step"]
                 if (data["status"] == "driver_failed" and data.get("stage") == "form_lookup"
                         and page is not None and extension_prompt_retries < 2):
                     dismissed = native_web.dismiss_extension_prompts(page, deadline)
@@ -1113,8 +1233,13 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
                 timeline.enter("screenshot")
                 try:
                     crop_to_form = bool(getattr(args, "crop_to_form", False))
-                    capture = (_capture(stack, client_env, root, output, True) if crop_to_form
-                               else _capture(stack, client_env, root, output))
+                    collapse_empty = getattr(args, "collapse_empty", None)
+                    if collapse_empty:
+                        capture = _capture(stack, client_env, root, output, crop_to_form, collapse_empty)
+                    elif crop_to_form:
+                        capture = _capture(stack, client_env, root, output, True)
+                    else:
+                        capture = _capture(stack, client_env, root, output)
                     capture_warnings = capture.pop("warnings", None)
                     if capture_warnings:
                         report.setdefault("warnings", []).extend(capture_warnings)
@@ -1684,6 +1809,131 @@ def _read_event_log(base, started):
     return {"read": True, "errors": errors}
 
 
+def _external_web_check(args, output, report):
+    """Run scenario(s) against an already published external 1C web stand via Playwright."""
+    timeline = _timeline(args)
+    deadline = time.monotonic() + args.timeout
+    disp_w, disp_h = args._display_size
+    disp_screen = getattr(args, "_display_screen", None)
+    display_info = {"width": disp_w, "height": disp_h}
+    if disp_screen is not None:
+        display_info["screen"] = disp_screen
+    report["display"] = display_info
+    interface = getattr(args, "interface", None)
+    if interface is not None:
+        report["interfaceRequested"] = interface
+    report.update(clientType="web", externalStand=True, webUrl=args._web_url)
+    screenshot_required = getattr(args, "web_screenshot", True)
+    scenario = getattr(args, "_scenario", None)
+
+    with contextlib.ExitStack() as stack:
+        try:
+            report["stage"] = "web_publication"
+            timeline.enter("clientStart")
+            initial_link = (
+                scenario["scenarios"][0].get("navigationLink")
+                if (scenario and "scenarios" in scenario)
+                else args.navigation_link
+            )
+            page, answered = native_web.connect_external(
+                stack,
+                args._web_url,
+                initial_link,
+                user=getattr(args, "user", None),
+                password=getattr(args, "_web_password", None),
+                interface=interface,
+                viewport=(disp_w, disp_h),
+                deadline=deadline,
+            )
+            if answered:
+                report["answeredWindows"] = answered
+
+            report["stage"] = "form_interaction"
+            timeline.enter("phases")
+
+            if scenario and "scenarios" in scenario:
+                scenarios = scenario["scenarios"]
+                parts = []
+                per_scenario_web = {}
+                scenarios_dir = output / "scenarios"
+                scenarios_dir.mkdir(exist_ok=True)
+                for index, item in enumerate(scenarios):
+                    if index > 0:
+                        native_web.unfreeze(page)
+                        next_link = item.get("navigationLink")
+                        if next_link:
+                            native_web.navigate(page, next_link, deadline)
+                    eff_title = item.get("formTitle") or args.form_title or ""
+                    eff_form = item.get("form") or args.form
+                    data = native_web.execute_web_steps(page, item["steps"], eff_title, deadline)
+                    part = dict(data, name=item["name"], finished=True)
+                    parts.append(part)
+                    want_shot = item.get("screenshot", screenshot_required)
+                    scen_out = scenarios_dir / f"scenario-{index + 1}"
+                    scen_out.mkdir(exist_ok=True)
+                    target_title = data.get("observedTitle") or eff_title
+                    ok_part = data.get("status") == "scenario_observed"
+                    per_scenario_web[index] = _capture_web_state(
+                        page, args, scen_out, target_title, {}, False, eff_form, ok_part, want_shot, deadline,
+                        timeline=timeline,
+                    )
+                results = native_scenario.scenario_results(scenarios, parts)
+                report.update(native_scenario.scenarios_verdict(results))
+                report["phases"] = [{"name": "scenarios", "ok": report["ok"], "status": report["status"]}]
+                _merge_scenario_web_states(report, per_scenario_web)
+                need_any_screenshot = any(item.get("screenshot", screenshot_required) for item in scenarios)
+            else:
+                phases = [("steps", scenario["steps"])]
+                if "reopen" in scenario:
+                    phases.append(("reopen", scenario["reopen"]))
+                report["phases"] = []
+                need_any_screenshot = screenshot_required
+                previous_keys = set()
+                for phase_idx, (phase_name, steps) in enumerate(phases):
+                    for key in previous_keys:
+                        report.pop(key, None)
+                    report.update(ok=False, phase=phase_name)
+                    if phase_idx > 0:
+                        native_web.unfreeze(page)
+                        if args.navigation_link:
+                            native_web.navigate(page, args.navigation_link, deadline)
+                    phase_out = output / phase_name
+                    phase_out.mkdir(exist_ok=True)
+                    data = native_web.execute_web_steps(page, steps, args.form_title or "", deadline)
+                    phase_report = {"ok": False, "phase": phase_name, "status": data["status"], "interaction": data}
+                    for key in ("observedFields", "matchedButtons", "observedButtons", "matchedFields",
+                                "observedTitles", "stage", "step", "error"):
+                        if key in data:
+                            phase_report[key] = data[key]
+                    if data["status"] == "scenario_observed":
+                        verdict = native_scenario.evaluate(steps, data.get("observations"))
+                        phase_report.update(verdict)
+                        if data.get("messages"):
+                            phase_report["messages"] = data["messages"]
+                    target_title = data.get("observedTitle") or args.form_title or ""
+                    state = _capture_web_state(
+                        page, args, phase_out, target_title, {}, False, args.form,
+                        phase_report["ok"], screenshot_required, deadline, timeline=timeline,
+                    )
+                    warnings = state.pop("warnings", None)
+                    if warnings:
+                        phase_report.setdefault("warnings", []).extend(warnings)
+                    phase_report.update(state)
+                    report["phases"].append(dict(name=phase_name, **phase_report))
+                    report.update(phase_report)
+                    previous_keys = set(phase_report)
+                    if not phase_report["ok"]:
+                        break
+
+            if report["ok"] and need_any_screenshot and "screenshot" not in report:
+                report.update(ok=False, status="screenshot_failed")
+        except (_CheckError, native_web.WebError, OSError, ValueError) as error:
+            _record_error(report, error, "driver_failed")
+        finally:
+            timeline.enter("cleanup")
+    report["cleanupComplete"] = True
+
+
 def _cancel_check(_signal, _frame):
     raise _CheckError("cancelled", "The native form check was cancelled.")
 
@@ -1703,7 +1953,8 @@ def run(args):
         except pii.RulesError as error:
             raise _CheckError("invalid_input", str(error)) from error
         base, external, destination = _validated_paths(args)
-        if getattr(args, "web_client", False):
+        external_stand = getattr(args, "web_url", None) is not None
+        if external_stand or getattr(args, "web_client", False):
             # Without EDT_BRIDGE_PII the filter is off: the form text and the screenshot carry the values as is.
             args._web_filter = flt
         args._scenario = native_scenario.load(args.scenario) if args.scenario else None
@@ -1716,7 +1967,7 @@ def run(args):
                                 "invalid_input",
                                 f"Scenario {item['name']!r}: {forbidden} is only supported with webClient and navigationLink.",
                             )
-            elif not getattr(args, "web_client", False):
+            elif not (external_stand or getattr(args, "web_client", False)):
                 raise _CheckError(
                     "invalid_input",
                     "Named scenarios without an .epf or .erf require --web-client (webClient=true) with navigationLink.",
@@ -1724,11 +1975,13 @@ def run(args):
             else:
                 args._scenario = dict(
                     args._scenario,
-                    scenarios=_prepare_web_navigation_scenarios(args, args._scenario["scenarios"]),
+                    scenarios=_prepare_web_navigation_scenarios(
+                        args, args._scenario["scenarios"], require_navigation_link=not external_stand,
+                    ),
                 )
                 if args.navigation_link is None:
-                    args.navigation_link = args._scenario["scenarios"][0]["navigationLink"]
-        elif not external and args.navigation_link is None:
+                    args.navigation_link = args._scenario["scenarios"][0].get("navigationLink")
+        elif not external and not external_stand and args.navigation_link is None:
             raise _CheckError("invalid_input", "Use an internal e1cib/ navigation link matching the selected form.")
         try:
             # A run often names a directory per check inside a folder nobody has made yet.
@@ -1738,13 +1991,15 @@ def run(args):
                                           f"{destination.parent}: {error}") from error
         destination.mkdir(mode=0o700)
         output = destination
-        report.update(testInfobase=str(base), form=args.form, formTitle=args.form_title)
+        if base is not None:
+            report["testInfobase"] = str(base)
+        report.update(form=args.form, formTitle=args.form_title)
         extensions = getattr(args, "_extensions", None) or []
         if extensions:
             report["extensions"] = [{"name": name, "file": str(file)} for name, file in extensions]
         if external:
             report["epf" if args.epf else "erf"] = str(external)
-        else:
+        elif args.navigation_link is not None:
             report["navigationLink"] = args.navigation_link
         if args._scenario:
             report["scenario"] = args._scenario
@@ -1756,15 +2011,19 @@ def run(args):
         previous = signal.signal(signal.SIGTERM, _cancel_check) if in_main_thread else None
         started = datetime.datetime.now()
         try:
-            _native_check(args, base, external, output, report)
+            if external_stand:
+                _external_web_check(args, output, report)
+            else:
+                _native_check(args, base, external, output, report)
         finally:
             if in_main_thread:
                 signal.signal(signal.SIGTERM, previous)
             # Read after every session is stopped: the platform writes the log as the session runs and
             # finishes it on exit, and the error of a server call is only complete there.
-            timeline.enter("eventLog")
-            if "eventLog" not in report:
-                report["eventLog"] = _read_event_log(base, started)
+            if base is not None:
+                timeline.enter("eventLog")
+                if "eventLog" not in report:
+                    report["eventLog"] = _read_event_log(base, started)
     except (_CheckError, OSError, native_scenario.ScenarioError) as error:
         _record_error(report, error, "io_error")
     except KeyboardInterrupt:

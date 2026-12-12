@@ -56,7 +56,10 @@ public final class MetadataPaths {
             Map.entry("externaldataprocessor", "ExternalDataProcessors"),
             Map.entry("externalreport", "ExternalReports"),
             // Service objects: one Module.bsl each, resolved by FQN like the module owners above.
-            Map.entry("httpservice", "HTTPServices"), Map.entry("webservice", "WebServices"));
+            Map.entry("httpservice", "HTTPServices"), Map.entry("webservice", "WebServices"),
+            Map.entry("eventsubscription", "EventSubscriptions"),
+            Map.entry("functionaloption", "FunctionalOptions"),
+            Map.entry("xdtopackage", "XDTOPackages"));
 
     /** Source folder name -> FQN type prefix, the inverse of {@link #FOLDER_BY_TYPE}. */
     public static final Map<String, String> TYPE_BY_FOLDER = Map.ofEntries(
@@ -74,7 +77,10 @@ public final class MetadataPaths {
             Map.entry("ExchangePlans", "ExchangePlan"), Map.entry("Constants", "Constant"),
             Map.entry("CommonModules", "CommonModule"), Map.entry("CommonForms", "CommonForm"),
             Map.entry("CommonCommands", "CommonCommand"),
-            Map.entry("HTTPServices", "HTTPService"), Map.entry("WebServices", "WebService"));
+            Map.entry("HTTPServices", "HTTPService"), Map.entry("WebServices", "WebService"),
+            Map.entry("EventSubscriptions", "EventSubscription"),
+            Map.entry("FunctionalOptions", "FunctionalOption"),
+            Map.entry("XDTOPackages", "XDTOPackage"));
 
     /** The name of the only module file an owner with a single module keeps. */
     public static final String SINGLE_MODULE_FILE = "Module.bsl";

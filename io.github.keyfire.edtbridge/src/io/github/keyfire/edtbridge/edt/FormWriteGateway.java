@@ -509,6 +509,68 @@ public final class FormWriteGateway {
         return file.getProjectRelativePath().toString();
     }
 
+    /** Generate and attach the Form content of a newly created CommonForm inside an import transaction. */
+    static String attachNewCommonForm(IBmTransaction tx, MdObject config, BasicForm commonForm,
+            IProject project, Version version) {
+        IFormGenerator generator = formGenerator();
+        if (generator == null) {
+            throw new IllegalStateException("form generator unavailable (EDT form plugin not active)");
+        }
+        ITopObjectFqnGenerator fqnGenerator = topObjectFqnGenerator();
+        if (fqnGenerator == null) {
+            throw new IllegalStateException("top object FQN generator unavailable (EDT core plugin not active)");
+        }
+        FormWriteGateway helper = new FormWriteGateway();
+        ScriptVariant scriptVariant = helper.scriptVariantOf(project);
+        String languageCode = helper.editingLanguageCode(project);
+        Form form = generator.generateForm(config, commonForm, FormType.GENERIC, scriptVariant,
+                languageCode, version, null, Integer.valueOf(1), interfaceCompatibilityMode(tx));
+        if (form == null) {
+            throw new IllegalStateException("form generator produced no content for CommonForm");
+        }
+        form.setMdForm(commonForm);
+        String formFqn = fqnGenerator.generateExternalPropertyFqn(commonForm,
+                MdClassPackage.Literals.BASIC_FORM__FORM);
+        tx.attachTopObject((IBmObject) form, formFqn);
+        return formFqn;
+    }
+
+    /** Materialise the Module.bsl of a newly created CommonForm from the form generator, if any. */
+    static String writeCommonFormModule(IProject project, IBmModel model, String commonFormFqn,
+            Version version) throws Exception {
+        IFormGenerator generator = formGenerator();
+        if (generator == null) return null;
+        FormWriteGateway helper = new FormWriteGateway();
+        Supplier<InputStream> content = generator.generateModuleContent(
+                FormType.GENERIC, helper.scriptVariantOf(project), helper.editingLanguageCode(project), version);
+        if (content == null) return null;
+        IProjectFileSystemSupportProvider provider = helper.fileSystemSupportProvider();
+        if (provider == null) {
+            throw new IllegalStateException("project file-system support unavailable");
+        }
+        IProjectFileSystemSupport support = provider.getProjectFileSystemSupport(project);
+        final IFile[] target = {null};
+        model.executeReadonlyTask(new AbstractBmTask<Object>("edt-bridge.createCommonForm.modulePath") {
+            @Override
+            public Object execute(IBmTransaction tx, IProgressMonitor monitor) {
+                EObject obj = tx.getTopObjectByFqn(commonFormFqn);
+                if (obj instanceof BasicForm bf) {
+                    target[0] = support.getFile(bf, MdClassPackage.Literals.ABSTRACT_FORM__MODULE);
+                }
+                return null;
+            }
+        });
+        IFile file = target[0];
+        if (file == null) return null;
+        IProgressMonitor monitor = new NullProgressMonitor();
+        createParentFolders(file);
+        try (InputStream in = content.get()) {
+            if (file.exists()) file.setContents(in, true, true, monitor);
+            else file.create(in, true, monitor);
+        }
+        return file.getProjectRelativePath().toString();
+    }
+
     /** Create every missing folder above {@code file} (EDT's FileUtil equivalent, kept dependency-free). */
     static void createParentFolders(IFile file) throws Exception {
         IContainer parent = file.getParent();
@@ -1086,39 +1148,68 @@ public final class FormWriteGateway {
     }
 
     /**
-     * Change an existing form attribute's value type, title or main flag. Renaming is deliberately not
-     * offered: item bindings address an attribute by name, so a rename belongs to the refactoring
-     * engine rather than a property edit.
+     * Change an existing form attribute's value type, title, main flag or DynamicList settings.
+     * Renaming is deliberately not offered: item bindings address an attribute by name, so a rename
+     * belongs to the refactoring engine rather than a property edit.
      */
     public FormMemberResult modifyFormAttribute(String projectName, String formFqn, String name,
             String typeSpec, String titleRu, Boolean main, String columnOf, boolean apply) {
-        return modifyFormAttribute(projectName, formFqn, name, typeSpec, titleRu, main, columnOf, null, apply);
+        return modifyFormAttribute(projectName, formFqn, name, typeSpec, titleRu, main, columnOf,
+                DynamicListOptions.EMPTY, null, apply);
     }
 
     public FormMemberResult modifyFormAttribute(String projectName, String formFqn, String name,
             String typeSpec, String titleRu, Boolean main, String columnOf, List<String> useAlways, boolean apply) {
+        return modifyFormAttribute(projectName, formFqn, name, typeSpec, titleRu, main, columnOf,
+                new DynamicListOptions(null, null, null, null, useAlways), null, apply);
+    }
+
+    public FormMemberResult modifyFormAttribute(String projectName, String formFqn, String name,
+            String typeSpec, String titleRu, Boolean main, String columnOf,
+            DynamicListOptions dynamicList, Map<String, Object> listSettings, boolean apply) {
         FormMemberResult r = newResult(projectName, formFqn, name, "attribute");
         r.columnOf = columnOf;
+        DynamicListOptions dl = dynamicList == null ? DynamicListOptions.EMPTY : dynamicList;
         IProject p = validateBasics(r, projectName, name);
         if (p == null) {
             return r;
         }
         boolean wantsType = typeSpec != null && !typeSpec.isBlank();
         boolean wantsTitle = titleRu != null;
-        boolean wantsUseAlways = useAlways != null;
-        if (!wantsType && !wantsTitle && main == null && !wantsUseAlways) {
-            r.message = "nothing to change - pass at least one of type, titleRu, main, useAlways";
+        boolean wantsUseAlways = dl.useAlways() != null;
+        boolean wantsListSettings = listSettings != null;
+        boolean wantsDynamicList = dl.hasAny() || wantsListSettings;
+        if (!wantsType && !wantsTitle && main == null && !wantsDynamicList) {
+            r.message = "nothing to change - pass at least one of type, titleRu, main, mainTable, "
+                    + "customQuery, queryText, autoSaveUserSettings, useAlways, listSettings";
             return r;
         }
         boolean asColumn = columnOf != null && !columnOf.isBlank();
-        if (wantsUseAlways && asColumn) {
-            r.message = "useAlways applies to a DynamicList form attribute, not to a column";
+        if (wantsDynamicList && asColumn) {
+            r.message = "mainTable, customQuery, queryText, autoSaveUserSettings, useAlways and listSettings "
+                    + "apply to a DynamicList form attribute, not to a column";
             return r;
+        }
+        String dlIssue = dynamicListModifyProblem(dl);
+        if (dlIssue != null) {
+            r.message = dlIssue;
+            return r;
+        }
+        final DynamicListSettingsEdits.Patch listSettingsPatch;
+        if (wantsListSettings) {
+            try {
+                listSettingsPatch = DynamicListSettingsEdits.parse(listSettings);
+            } catch (IllegalArgumentException invalid) {
+                r.message = invalid.getMessage();
+                return r;
+            }
+        } else {
+            listSettingsPatch = DynamicListSettingsEdits.Patch.EMPTY;
         }
         final List<String> normalizedUseAlways;
         if (wantsUseAlways) {
             try {
-                normalizedUseAlways = FormPropertyValues.normalizeUseAlwaysPaths(name, useAlways);
+                normalizedUseAlways = FormPropertyValues.normalizeUseAlwaysPaths(name, dl.useAlways());
             } catch (IllegalArgumentException invalid) {
                 r.message = invalid.getMessage();
                 return r;
@@ -1154,27 +1245,68 @@ public final class FormWriteGateway {
         final Function<String, EObject> baseReference = baseTypeResolver(p, mm);
         String typeIssue = wantsType
                 ? typeProblem(model, typeSpec, GatewaySupport.projectVersion(p), baseReference) : null;
-        String useAlwaysIssue = null;
-        if (wantsUseAlways && Boolean.TRUE.equals(r.present)) {
-            useAlwaysIssue = model.executeReadonlyTask(new AbstractBmTask<String>("edt-bridge.modifyFormAttribute.useAlways") {
-                @Override
-                public String execute(IBmTransaction tx, IProgressMonitor monitor) {
-                    Form form = resolveForm(tx, formFqn);
-                    FormAttribute attr = form == null ? null : findAttribute(form, name);
-                    if (attr == null) {
-                        return "the form has no attribute named \"" + name + "\"";
+        final String[] resolvedMainTableName = {null};
+        String dynamicListIssue = null;
+        if (wantsDynamicList && typeIssue == null && Boolean.TRUE.equals(r.present)) {
+            if (wantsType && !isDynamicListType(typeSpec)) {
+                dynamicListIssue = "mainTable, customQuery, queryText, autoSaveUserSettings, useAlways and "
+                        + "listSettings require a DynamicList attribute";
+            } else {
+                dynamicListIssue = model.executeReadonlyTask(new AbstractBmTask<String>("edt-bridge.modifyFormAttribute.dynamicList") {
+                    @Override
+                    public String execute(IBmTransaction tx, IProgressMonitor monitor) {
+                        Form form = resolveForm(tx, formFqn);
+                        FormAttribute attr = form == null ? null : findAttribute(form, name);
+                        if (attr == null) {
+                            return "the form has no attribute named \"" + name + "\"";
+                        }
+                        if (!(attr.getExtInfo() instanceof DynamicListExtInfo)
+                                && !(wantsType && isDynamicListType(typeSpec))) {
+                            return "DynamicList options require a DynamicList attribute (attribute \""
+                                    + name + "\" is not a DynamicList)";
+                        }
+                        if (wantsListSettings && attr.getExtInfo() instanceof DynamicListExtInfo extInfo
+                                && extInfo.getListSettings() != null && extInfo.getListSettings().eIsProxy()) {
+                            return "ListSettings.dcss for attribute \"" + name
+                                    + "\" is an unresolved proxy in EDT; refresh the project first";
+                        }
+                        if (dl.mainTable() != null && !dl.mainTable().isBlank()) {
+                            try {
+                                DbViewDef table = resolveMainTable(tx, dl.mainTable(), baseReference);
+                                resolvedMainTableName[0] = table.getName();
+                            } catch (RuntimeException ex) {
+                                return ex instanceof IllegalArgumentException ? ex.getMessage()
+                                        : GatewaySupport.describeCause(ex);
+                            }
+                        }
+                        return null;
                     }
-                    if (!(attr.getExtInfo() instanceof DynamicListExtInfo)) {
-                        return "useAlways requires a DynamicList attribute (attribute \"" + name + "\" is not a DynamicList)";
-                    }
-                    return null;
-                }
-            });
+                });
+            }
         }
-        r.ok = Boolean.TRUE.equals(r.present) && typeIssue == null && useAlwaysIssue == null;
+        r.ok = Boolean.TRUE.equals(r.present) && typeIssue == null && dynamicListIssue == null;
         r.type = wantsType ? typeSpec : null;
+        if (dl.mainTable() != null) {
+            r.properties.put("mainTable", dl.mainTable().isEmpty() ? ""
+                    : (resolvedMainTableName[0] != null ? resolvedMainTableName[0]
+                            : GatewaySupport.normalizeOwnerFqn(dl.mainTable().trim())));
+        }
+        if (dl.customQuery() != null) {
+            r.properties.put("customQuery", dl.customQuery());
+        } else if (dl.queryText() != null && !dl.queryText().isBlank()) {
+            r.properties.put("customQuery", Boolean.TRUE);
+        }
+        if (dl.queryText() != null) {
+            r.properties.put("queryTextLength", Integer.valueOf(dl.queryText().length()));
+        }
+        if (dl.autoSaveUserSettings() != null) {
+            r.properties.put("autoSaveUserSettings", dl.autoSaveUserSettings());
+        }
         if (wantsUseAlways) {
             r.properties.put("useAlways", normalizedUseAlways);
+        }
+        if (wantsListSettings) {
+            r.properties.put("listSettings", "Attributes/" + name + "/ExtInfo/ListSettings.dcss");
         }
         StringBuilder what = new StringBuilder();
         if (wantsType) {
@@ -1186,16 +1318,35 @@ public final class FormWriteGateway {
         if (main != null) {
             what.append(" main -> ").append(main);
         }
+        if (dl.mainTable() != null) {
+            what.append(" mainTable -> ").append(dl.mainTable().isEmpty() ? "(cleared)" : r.properties.get("mainTable"));
+        }
+        if (dl.customQuery() != null || (dl.queryText() != null && !dl.queryText().isBlank())) {
+            what.append(" customQuery -> ").append(r.properties.get("customQuery"));
+        }
+        if (dl.queryText() != null) {
+            what.append(dl.queryText().isBlank() ? " queryText -> (cleared)"
+                    : " queryText (" + dl.queryText().length() + " chars)");
+        }
+        if (dl.autoSaveUserSettings() != null) {
+            what.append(" autoSaveUserSettings -> ").append(dl.autoSaveUserSettings());
+        }
         if (wantsUseAlways) {
             what.append(" useAlways -> ").append(normalizedUseAlways);
+        }
+        if (wantsListSettings) {
+            List<String> sections = new ArrayList<>();
+            if (listSettingsPatch.order() != null) sections.add("order(" + listSettingsPatch.order().size() + ")");
+            if (listSettingsPatch.filter() != null) sections.add("filter(" + listSettingsPatch.filter().size() + ")");
+            what.append(" listSettings -> ").append(String.join(", ", sections));
         }
         r.plan = "Change attribute \"" + name + "\" of " + formFqn + ":" + what;
         if (!Boolean.TRUE.equals(r.present)) {
             r.message = "the form has no attribute named \"" + name + "\"";
         } else if (typeIssue != null) {
             r.message = typeIssue;
-        } else if (useAlwaysIssue != null) {
-            r.message = useAlwaysIssue;
+        } else if (dynamicListIssue != null) {
+            r.message = dynamicListIssue;
         }
         if (!apply) {
             return r;
@@ -1206,7 +1357,10 @@ public final class FormWriteGateway {
         }
         final Version version = GatewaySupport.projectVersion(p);
         final MetadataWriteGateway types = new MetadataWriteGateway();
+        final ITopObjectFqnGenerator fqnGenerator = (wantsDynamicList || (wantsType && isDynamicListType(typeSpec)))
+                ? topObjectFqnGenerator() : null;
         final String[] failure = {null};
+        final String[] exportSettingsFqn = {null};
         try {
             model.execute(new AbstractBmTask<Object>("edt-bridge.modifyFormAttribute.apply") {
                 @Override
@@ -1236,12 +1390,48 @@ public final class FormWriteGateway {
                     if (main != null && attribute instanceof FormAttribute) {
                         ((FormAttribute) attribute).setMain(main.booleanValue());
                     }
-                    if (wantsUseAlways && attribute instanceof FormAttribute formAttribute) {
-                        if (!(formAttribute.getExtInfo() instanceof DynamicListExtInfo)) {
-                            failure[0] = "useAlways requires a DynamicList attribute";
-                            return null;
+                    if (attribute instanceof FormAttribute formAttribute) {
+                        if (wantsType && isDynamicListType(typeSpec)
+                                && !(formAttribute.getExtInfo() instanceof DynamicListExtInfo)) {
+                            DynamicListExtInfo created = FormFactory.eINSTANCE.createDynamicListExtInfo();
+                            populateDynamicListExtInfo(created, null, false, null, true);
+                            formAttribute.setExtInfo(created);
                         }
-                        replaceUseAlways(formAttribute, normalizedUseAlways);
+                        if (wantsDynamicList || (wantsType && isDynamicListType(typeSpec))) {
+                            if (!(formAttribute.getExtInfo() instanceof DynamicListExtInfo extInfo)) {
+                                failure[0] = "DynamicList options require a DynamicList attribute";
+                                return null;
+                            }
+                            DbViewDef resolvedMainTable = (dl.mainTable() != null && !dl.mainTable().isBlank())
+                                    ? resolveMainTable(tx, dl.mainTable(), baseReference) : null;
+                            boolean clearMainTable = dl.mainTable() != null && dl.mainTable().isEmpty();
+                            DynamicListSettingsEdits.applyDynamicListModify(extInfo, resolvedMainTable,
+                                    clearMainTable, dl.customQuery(), dl.queryText(), dl.autoSaveUserSettings());
+                            if (wantsUseAlways) {
+                                replaceUseAlways(formAttribute, normalizedUseAlways);
+                            }
+                            if (extInfo.getListSettings() == null && fqnGenerator != null) {
+                                exportSettingsFqn[0] = attachListSettings(tx, extInfo, fqnGenerator);
+                            }
+                            if (!listSettingsPatch.isEmpty()) {
+                                if (extInfo.getListSettings() == null || extInfo.getListSettings().eIsProxy()) {
+                                    failure[0] = extInfo.getListSettings() == null
+                                            ? "top object FQN generator unavailable (cannot initialize ListSettings.dcss)"
+                                            : "ListSettings.dcss for attribute \"" + formAttribute.getName()
+                                                    + "\" is an unresolved proxy in EDT";
+                                    return null;
+                                }
+                                DynamicListSettingsEdits.apply(extInfo.getListSettings(), listSettingsPatch);
+                                if (exportSettingsFqn[0] == null
+                                        && extInfo.getListSettings() instanceof IBmObject settingsObj) {
+                                    exportSettingsFqn[0] = settingsObj.bmGetFqn();
+                                }
+                            }
+                            if (extInfo.getListSettings() != null && !extInfo.getListSettings().eIsProxy()) {
+                                r.properties.put("listSettings",
+                                        DynamicListSettingsEdits.summarize(formAttribute.getName(), extInfo.getListSettings()));
+                            }
+                        }
                     }
                     r.id = Integer.valueOf(attribute.getId());
                     return null;
@@ -1255,7 +1445,7 @@ public final class FormWriteGateway {
             r.message = "apply failed (nothing committed): " + failure[0];
             return r;
         }
-        finish(r, p, mm, model, formFqn, "changed attribute \"" + name + "\" of ");
+        finish(r, p, mm, model, formFqn, "changed attribute \"" + name + "\" of ", exportSettingsFqn[0]);
         return r;
     }
 
@@ -2112,7 +2302,7 @@ public final class FormWriteGateway {
         boolean wantsHandler = handlerName != null && !handlerName.isBlank();
         if (!wantsTitle && !wantsToolTip && !wantsHandler && opts.isEmpty()) {
             r.message = "nothing to change - pass at least one of titleRu, toolTipRu, handler, "
-                    + "actionPurpose, associatedTable, currentRowUse, selectedRowsUse";
+                    + "actionPurpose, associatedTable, currentRowUse, selectedRowsUse, picture";
             return r;
         }
         if (wantsHandler && !IDENT.matcher(handlerName).matches()) {
@@ -2505,6 +2695,19 @@ public final class FormWriteGateway {
             } catch (IllegalArgumentException invalid) {
                 return invalid.getMessage();
             }
+        }
+        return null;
+    }
+
+    static String dynamicListModifyProblem(DynamicListOptions dl) {
+        if (dl == null || !dl.hasAny()) {
+            return null;
+        }
+        if (dl.mainTable() != null && !dl.mainTable().isEmpty() && dl.mainTable().isBlank()) {
+            return "mainTable cannot be whitespace-only; pass an empty string to clear it";
+        }
+        if (Boolean.FALSE.equals(dl.customQuery()) && dl.queryText() != null && !dl.queryText().isBlank()) {
+            return "queryText cannot be combined with customQuery=false";
         }
         return null;
     }
@@ -3197,8 +3400,23 @@ public final class FormWriteGateway {
                 return field;
             case "group":
                 return groupPrototype(groupType);
-            case "button": return FormFactory.eINSTANCE.createButton();
-            case "table": return FormFactory.eINSTANCE.createTable();
+            case "button": {
+                Button button = FormFactory.eINSTANCE.createButton();
+                button.setExtendedTooltip(FormFactory.eINSTANCE.createExtendedTooltip());
+                return button;
+            }
+            case "table": {
+                Table table = FormFactory.eINSTANCE.createTable();
+                table.setAutoCommandBar(FormFactory.eINSTANCE.createAutoCommandBar());
+                if (path != null && !path.isBlank()) {
+                    String head = path.split("\\.")[0];
+                    FormAttribute attr = findAttribute(form, head);
+                    if (attr != null && attr.getExtInfo() instanceof DynamicListExtInfo) {
+                        table.setExtInfo(FormFactory.eINSTANCE.createDynamicListTableExtInfo());
+                    }
+                }
+                return table;
+            }
             default:
                 Decoration decoration = FormFactory.eINSTANCE.createDecoration();
                 if (decorationType != null) {
@@ -3214,6 +3432,7 @@ public final class FormWriteGateway {
     static FormGroup groupPrototype(ManagedFormGroupType type) {
         FormGroup group = FormFactory.eINSTANCE.createFormGroup();
         group.setType(type);
+        group.setExtendedTooltip(FormFactory.eINSTANCE.createExtendedTooltip());
         if (type == ManagedFormGroupType.USUAL_GROUP) {
             group.setExtInfo(FormFactory.eINSTANCE.createUsualGroupExtInfo());
         } else if (type == ManagedFormGroupType.PAGE) {

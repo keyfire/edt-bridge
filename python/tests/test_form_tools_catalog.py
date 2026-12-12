@@ -96,3 +96,58 @@ def test_form_handler_call_type_and_remove_tool_are_in_catalog():
     for key in ("projectName", "formFqn", "event", "itemName", "handler", "callType", "force", "apply"):
         assert key in rem_props, key
     assert "fqn" in rem_props
+
+
+def test_dynamic_list_modify_and_list_settings_are_in_catalog():
+    tools = _tools()
+    mod_props = tools["edt_modify_form_attribute"]["inputSchema"]["properties"]
+    for key, expected_type in (
+        ("mainTable", "string"),
+        ("customQuery", "boolean"),
+        ("queryText", "string"),
+        ("autoSaveUserSettings", "boolean"),
+        ("useAlways", "array"),
+        ("listSettings", "object"),
+    ):
+        assert mod_props[key]["type"] == expected_type, key
+    assert "ListSettings.dcss" in tools["edt_read_dcs"]["description"]
+    assert "ListSettings.dcss" in tools["edt_replace_dcs"]["description"]
+
+
+def test_extended_form_item_properties_are_in_catalog():
+    tools = _tools()
+    for name in ("edt_add_form_item", "edt_modify_form_item"):
+        props = tools[name]["inputSchema"]["properties"]
+        for key in (
+            "passwordMode",
+            "choiceParameters",
+            "choiceParameterLinks",
+            "editMode",
+            "showInHeader",
+            "showInFooter",
+            "autoFill",
+            "autoCommandBarAutoFill",
+            "showRoot",
+            "toolTipRu",
+        ):
+            assert key in props, (name, key)
+        assert "CheckBoxField" in props["width"]["description"], name
+
+
+def test_extension_adopt_module_and_configuration_properties_are_in_catalog():
+    tools = _tools()
+    adopt_props = tools["edt_adopt_object"]["inputSchema"]["properties"]
+    assert "HTTPService" in adopt_props["extendModule"]["description"]
+    assert adopt_props["moduleType"]["type"] == "string"
+
+    modify_obj_props = tools["edt_modify_object"]["inputSchema"]["properties"]
+    assert "HTTPService" in modify_obj_props["extendModule"]["description"]
+    assert modify_obj_props["moduleType"]["type"] == "string"
+
+    ext_props = tools["edt_modify_extension"]["inputSchema"]["properties"]
+    for key in ("compatibilityMode", "configurationExtensionCompatibilityMode",
+                "interfaceCompatibilityMode", "defaultRunMode",
+                "compatibilityModeExtension", "interfaceCompatibilityModeExtension",
+                "mainSectionCommandInterfaceExtension", "mainSectionCommandInterface",
+                "defaultRunModeExtension", "configurationExtensionPurpose"):
+        assert key in ext_props, key

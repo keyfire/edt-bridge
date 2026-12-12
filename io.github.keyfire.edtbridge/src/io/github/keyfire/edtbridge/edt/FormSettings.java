@@ -48,12 +48,14 @@ final class FormSettings {
     private static final Set<String> INTS = Set.of("width", "height");
     private static final Set<String> LOCALIZED = Set.of("titleRu", "createButtonsGroupTitleRu");
     private static final String SHOW_COMMAND_BAR = "showCommandBar";
+    private static final String AUTO_COMMAND_BAR_AUTO_FILL = "autoCommandBarAutoFill";
     private static final String CREATE_BUTTONS_PICTURE = "createButtonsGroupPicture";
     private static final String USE_IN_INTERFACE_COMPAT = "useInInterfaceCompatibilityMode";
     private static final List<String> NAMES = List.of(
-            "allowFormCustomize", "autoTitle", "createButtonsGroupPicture", "createButtonsGroupTitleRu",
-            "height", "interfaceType", "scaleVariant", "showCloseButton", "showCommandBar", "showTitle",
-            "titleRu", "useInInterfaceCompatibilityMode", "width", "windowOpeningMode");
+            "allowFormCustomize", "autoCommandBarAutoFill", "autoTitle", "createButtonsGroupPicture",
+            "createButtonsGroupTitleRu", "height", "interfaceType", "scaleVariant", "showCloseButton",
+            "showCommandBar", "showTitle", "titleRu", "useInInterfaceCompatibilityMode", "width",
+            "windowOpeningMode");
 
     private record Assignment(String name, EObject target, EStructuralFeature feature, Object value, Object display) { }
 
@@ -118,7 +120,11 @@ final class FormSettings {
                 form.eSet(assignment.feature, assignment.value);
                 continue;
             }
-            assignment.target.eSet(assignment.feature, assignment.value);
+            if (assignment.value == null) {
+                assignment.target.eUnset(assignment.feature);
+            } else {
+                assignment.target.eSet(assignment.feature, assignment.value);
+            }
         }
     }
 
@@ -138,6 +144,10 @@ final class FormSettings {
                 if (form.eClass().getEStructuralFeature(CREATE_BUTTONS_PICTURE) == null) continue;
                 entry.put("type", "string");
                 entry.put("note", "StdPicture.<Name>, CommonPicture.<Name> or БиблиотекаКартинок.<Name>; an empty string removes it");
+            } else if (AUTO_COMMAND_BAR_AUTO_FILL.equals(name)) {
+                if (form.getAutoCommandBar() == null) continue;
+                entry.put("type", "boolean");
+                entry.put("note", "Autofill of the form's autoCommandBar");
             } else if (SHOW_COMMAND_BAR.equals(name)) {
                 if (form.eClass().getEStructuralFeature(SHOW_COMMAND_BAR) == null) continue;
                 entry.put("type", "enum");
@@ -207,6 +217,20 @@ final class FormSettings {
                     Picture resolved = pictures.resolve(text);
                     patch.add(new Assignment(name, form, feature, resolved, FormPictures.name(resolved)));
                 }
+                continue;
+            }
+            if (AUTO_COMMAND_BAR_AUTO_FILL.equals(name)) {
+                if (form.getAutoCommandBar() == null) {
+                    throw new IllegalArgumentException("Form has no autoCommandBar");
+                }
+                if (!(raw instanceof Boolean)) {
+                    throw new IllegalArgumentException(name + " must be a boolean");
+                }
+                EStructuralFeature feature = form.getAutoCommandBar().eClass().getEStructuralFeature("autoFill");
+                if (feature == null || !feature.isChangeable()) {
+                    throw new IllegalArgumentException("Property is not writable in this EDT: " + name);
+                }
+                patch.add(new Assignment(name, form.getAutoCommandBar(), feature, raw, raw));
                 continue;
             }
             if (SHOW_COMMAND_BAR.equals(name)) {
@@ -284,6 +308,9 @@ final class FormSettings {
             if (feature == null) return null;
             Object raw = form.eGet(feature);
             return raw instanceof Picture picture ? FormPictures.name(picture) : null;
+        }
+        if (AUTO_COMMAND_BAR_AUTO_FILL.equals(name)) {
+            return form.getAutoCommandBar() == null ? null : Boolean.valueOf(form.getAutoCommandBar().isAutoFill());
         }
         if (SHOW_COMMAND_BAR.equals(name)) {
             EStructuralFeature feature = form.eClass().getEStructuralFeature(SHOW_COMMAND_BAR);

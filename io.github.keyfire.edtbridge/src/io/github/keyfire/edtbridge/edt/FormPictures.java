@@ -17,8 +17,10 @@
 package io.github.keyfire.edtbridge.edt;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EStructuralFeature;
@@ -37,20 +39,35 @@ import io.github.keyfire.edtbridge.core.PictureNames;
 
 /**
  * The picture a name stands for, as {@code Form.form} keeps it: a {@code PictureRef} to a standard
- * picture of the platform or to a common picture of the configuration. The standard pictures come
- * from the platform's own provider for the project's version, like the platform types do.
+ * picture of the platform or to a common picture of the configuration. Standard pictures come from
+ * the platform's own provider for the project's version and are restricted to {@code StdPicture.*}
+ * entries (excluding EDT-only {@code StdExtPicture.*} icons that Designer XML / {@code ibcmd}
+ * reject).
  */
 final class FormPictures {
+    private static final String STD_PICTURE_PREFIX = "StdPicture";
+
     private FormPictures() { }
 
     /** The reference to store for the named picture; null for an empty name, which clears it. */
     static PictureRef reference(IBmTransaction tx, String raw, Version version) {
+        return reference(tx, raw, version, null);
+    }
+
+    /** Testable seam that accepts an explicit platform picture provider. */
+    static PictureRef reference(IBmTransaction tx, String raw, Version version, IEObjectProvider pictureProvider) {
         PictureNames.Name name = PictureNames.parse(raw);
         if (name == null) return null;
+        IEObjectProvider resolvedProvider = pictureProvider;
         Picture target = null;
-        if (name.kind() != PictureNames.Kind.COMMON) target = standard(name.name(), version);
+        if (name.kind() != PictureNames.Kind.COMMON) {
+            if (resolvedProvider == null) resolvedProvider = provider(version);
+            target = standard(name.name(), resolvedProvider);
+        }
         if (target == null && name.kind() != PictureNames.Kind.STANDARD) target = common(tx, name.name());
-        if (target == null) throw new IllegalArgumentException(missing(name, version));
+        if (target == null) {
+            throw new IllegalArgumentException(missing(name, resolvedProvider, version));
+        }
         PictureRef reference = McoreFactory.eINSTANCE.createPictureRef();
         reference.setPicture(target);
         return reference;
@@ -76,24 +93,52 @@ final class FormPictures {
         if (target.eIsProxy()) {
             URI uri = ((InternalEObject) target).eProxyURI();
             String last = uri == null ? null : uri.fragment() != null ? uri.fragment() : uri.lastSegment();
-            if (last != null) return "StdPicture." + last.substring(last.lastIndexOf('.') + 1);
+            if (last != null) {
+                if (last.startsWith("StdExtPicture.")) return last;
+                return "StdPicture." + last.substring(last.lastIndexOf('.') + 1);
+            }
         }
         String own = stringFeature(target, "name");
         return own == null ? null : "StdPicture." + own;
     }
 
-    private static Picture standard(String name, Version version) {
-        IEObjectProvider provider = provider(version);
+    static boolean isStandardPicture(IEObjectDescription description) {
+        QualifiedName qualified = description == null ? null : description.getName();
+        return qualified != null
+                && qualified.getSegmentCount() == 2
+                && STD_PICTURE_PREFIX.equals(qualified.getFirstSegment());
+    }
+
+    private static Picture standard(String name, IEObjectProvider provider) {
+        IEObjectDescription matched = null;
         for (IEObjectDescription description : provider.getEObjectDescriptions(any -> true)) {
+            if (!isStandardPicture(description)) continue;
             QualifiedName qualified = description.getName();
-            if (qualified != null && name.equalsIgnoreCase(qualified.getLastSegment())) {
-                return provider.createProxy(qualified.toString());
+            if (name.equalsIgnoreCase(qualified.getLastSegment())) {
+                matched = description;
+                if ("intnl".equalsIgnoreCase(description.getUserData("script"))) {
+                    break;
+                }
             }
         }
-        return null;
+        if (matched == null) return null;
+        if (!"intnl".equalsIgnoreCase(matched.getUserData("script")) && matched.getEObjectURI() != null) {
+            URI targetUri = matched.getEObjectURI();
+            for (IEObjectDescription description : provider.getEObjectDescriptions(any -> true)) {
+                if (isStandardPicture(description)
+                        && "intnl".equalsIgnoreCase(description.getUserData("script"))
+                        && targetUri.equals(description.getEObjectURI())) {
+                    matched = description;
+                    break;
+                }
+            }
+        }
+        EObject proxy = provider.createProxy(matched.getName().toString());
+        return proxy instanceof Picture picture ? picture : null;
     }
 
     private static Picture common(IBmTransaction tx, String name) {
+        if (tx == null) return null;
         EObject object = tx.getTopObjectByFqn("CommonPicture." + name);
         return object instanceof CommonPicture picture ? picture : null;
     }
@@ -104,19 +149,23 @@ final class FormPictures {
         return provider;
     }
 
-    private static String missing(PictureNames.Name name, Version version) {
+    private static String missing(PictureNames.Name name, IEObjectProvider provider, Version version) {
         if (name.kind() == PictureNames.Kind.COMMON) {
             return "the configuration has no common picture " + name.name() + " (CommonPicture." + name.name() + ")";
         }
-        List<String> similar = new ArrayList<>();
+        Set<String> similar = new LinkedHashSet<>();
         String head = name.name().substring(0, Math.min(3, name.name().length())).toLowerCase(Locale.ROOT);
-        for (IEObjectDescription description : provider(version).getEObjectDescriptions(any -> true)) {
-            String last = description.getName() == null ? null : description.getName().getLastSegment();
-            if (last != null && last.toLowerCase(Locale.ROOT).startsWith(head) && similar.size() < 10) similar.add(last);
+        IEObjectProvider source = provider == null ? provider(version) : provider;
+        for (IEObjectDescription description : source.getEObjectDescriptions(any -> true)) {
+            if (!isStandardPicture(description)) continue;
+            String last = description.getName().getLastSegment();
+            if (last != null && last.toLowerCase(Locale.ROOT).startsWith(head) && similar.size() < 10) {
+                similar.add(last);
+            }
         }
         return "no standard picture " + name.name() + (name.kind() == PictureNames.Kind.EITHER
                 ? " and no common picture of that name" : "") + " in platform " + version
-                + (similar.isEmpty() ? "" : "; similar standard pictures: " + String.join(", ", similar));
+                + (similar.isEmpty() ? "" : "; similar standard pictures: " + String.join(", ", new ArrayList<>(similar)));
     }
 
     private static String stringFeature(EObject object, String feature) {

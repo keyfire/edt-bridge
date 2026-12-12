@@ -13,7 +13,7 @@ spreadsheet documents. Two of them render a form or a spreadsheet template to PN
 |------|-----------------|
 | `edt_form_structure` · `edt_form_render` · `edt_picture_export` | Return a managed form's structure, its image, and the content of a configuration picture. The structure includes `autoTitle` and a tree of fields, groups, tables, buttons, and decorations. Items include data bindings, static visible/enabled/readOnly, event handlers (with `callType` on extending handlers), input-field properties, command-to-button links, and conditional appearance. Form attributes, commands, parameters, and handlers are also returned, including `callType` on extending event and command handlers; a command carries its caption in `title`, its tooltip in `toolTip`, and non-default `actionPurpose`, `associatedTable`, `currentRowUse` and `selectedRowsUse`. The form is drawn to PNG the way the 1C client shows it, in the "Version 8.5" or Taxi interface, light or dark theme, any page, with sample data; EDT's form editor preview is still available. For `CommonPicture`, the tool reads `Picture.zip` or a standalone `Picture.svg`. |
 | `edt_read_html_template` | Exact UTF-8 source and `sourceHash` for one existing common or nested HTML-template locale. Requires explicit `templateFqn` and `language`; returns available languages and the model-resolved file path. |
-| `edt_read_dcs` | Reads the exact source of a data composition schema template - the schema's designer XML - with the path and `sourceHash`. |
+| `edt_read_dcs` | Reads the exact source of a data composition schema template (`DataCompositionSchema`) or a DynamicList attribute's `ListSettings.dcss` (`Settings`, addressed as `<formFqn>.Attribute.<name>`) with the path and `sourceHash`. |
 | `edt_read_spreadsheet` | Reads a spreadsheet template - a print form layout - as column widths and named row areas of cells: `text`, `parameter` or `template`, with `bold`, `fontSize`, `align`, `border`, `colspan` and `wrap`. The answer is the input of `edt_write_spreadsheet`; `unsupported` names what the file also has and the description does not carry, such as pictures and colors. |
 | `edt_spreadsheet_render` | Draws the template to a PNG the way the template editor shows it: column widths, text, `<Parameter>` for a parameter, bold, alignment, borders, merged cells and area names. Needs no platform and no display. |
 
@@ -47,10 +47,25 @@ wrapper draws it as an HTML page and saves a PNG made by Chromium. Arguments:
   - `messages` sets important messages with `text`, `type` (`info`, `warning`, `success` or
     `error`), the target group name `group`, an optional `title` for a two-line heading block and an
     optional `name` for highlighting. Messages without a group appear below the header.
-- `highlights` draws non-shifting rectangular frames around named form elements on the PNG. Pass a
-  list of item names (`"ItemName"`) or objects `{"item": name, "color": "#E53935", "label": text, "padding": 4}`.
-  When specified, the response includes `highlights` (`matched` bounds in CSS pixels and `missing`
-  names) and warns about missing items or items on another page.
+- `highlights` draws non-shifting rectangular frames and optional numbered callouts around named
+  form elements or item groups on the PNG. Pass a list of item names (`"ItemName"`) or objects
+  `{"item"?: name, "items"?: [...], "color"?: "#E53935", "label"?: text, "number"?: 1,
+  "labelPosition"?: "auto", "padding"?: 4}`. `items` encloses all matched elements of a group in
+  one rounded frame. `number` (or top-level `autoNumber=true` for sequential `1..N` numbering)
+  draws a high-contrast two-part callout badge with a light halo. `labelPosition` accepts `auto`
+  (default, places pills inside the frame bounds while avoiding frames, other pills, and visible
+  form items) or an explicit corner/side (`top-left`, `top-right`, `bottom-left`, `bottom-right`,
+  `top`, `bottom`, `left`, `right`, `inside-top-left`, `inside-top-right`, `inside-bottom-left`,
+  `inside-bottom-right`). The response includes `highlights` (`matched` bounds and assigned
+  `number` values in CSS pixels, plus `missing` names) and warns about missing items or items on
+  another page.
+- `cropToForm` crops the PNG to the active form window card without the outer stage margin and
+  shadow, recalculating `highlights` coordinates relative to the cropped image (`screenshotCropped`
+  and `screenshotCrop` in the response).
+- `collapseEmpty` (`true` or `{minHeight?, keepTop?, keepBottom?, tolerance?, maxBands?}`)
+  collapses tall homogeneous empty vertical areas (empty table space, blank multiline fields, or
+  empty window padding) into a double wavy break line and remaps highlight coordinates before
+  drawing frames and callouts. The response adds `collapsedBands`.
 - `density` – `auto` (the form's own scale variant), `normal` or `compact`. The client may also
   choose compact for a form whose scale variant is Auto; that choice is made by the server and is
   not in the form, so pass `density="compact"` for such a form.

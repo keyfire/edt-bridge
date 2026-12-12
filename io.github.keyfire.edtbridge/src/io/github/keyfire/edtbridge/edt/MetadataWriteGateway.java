@@ -49,6 +49,7 @@ import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.bm.integration.AbstractBmTask;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.model.IModelObjectFactory;
+import com._1c.g5.v8.dt.core.naming.ITopObjectFqnGenerator;
 import com._1c.g5.v8.dt.core.operations.IProjectOperationApi;
 import com._1c.g5.v8.dt.core.operations.ProjectPipelineJob;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
@@ -82,10 +83,14 @@ import com._1c.g5.v8.dt.metadata.mdclass.BasicFeature;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicForm;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicTabularSection;
 import com._1c.g5.v8.dt.metadata.mdclass.Catalog;
+import com._1c.g5.v8.dt.metadata.mdclass.CommonForm;
 import com._1c.g5.v8.dt.metadata.mdclass.Document;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.Role;
+import com._1c.g5.v8.dt.metadata.mdclass.TabularSectionAttribute;
+import com._1c.g5.v8.dt.metadata.mdclass.XDTOPackage;
+import com._1c.g5.v8.dt.xdto.model.XdtoFactory;
 import com._1c.g5.v8.dt.rights.IRightInfosService;
 import com._1c.g5.v8.dt.rights.model.Right;
 import io.github.keyfire.edtbridge.core.Versions;
@@ -214,7 +219,8 @@ public final class MetadataWriteGateway {
                 r.ownerFound = true;
                 r.ownerType = o.eClass().getName();
                 try {
-                    MetadataFields.validateOptions(MetadataFields.reference(o, fieldKind).getEReferenceType(), options);
+                    MetadataFields.validateAllOptions(MetadataFields.reference(o, fieldKind).getEReferenceType(),
+                            options, ChoiceProperties.context(tx, o, null));
                 } catch (IllegalArgumentException invalid) {
                     r.message = invalid.getMessage(); return null;
                 }
@@ -290,9 +296,11 @@ public final class MetadataWriteGateway {
                             throw new IllegalArgumentException("field already exists: " + String.join(", ", r.conflictingFqns));
                         }
                         if (!fieldTypeAllowed(o, fieldKind, typeSpec)) throw new IllegalArgumentException(resourceTypeMessage());
-                        MetadataFields.validateOptions(MetadataFields.reference(o, fieldKind).getEReferenceType(), options);
+                        ChoiceProperties.Context choiceCtx = ChoiceProperties.context(tx, o, null);
+                        MetadataFields.validateAllOptions(MetadataFields.reference(o, fieldKind).getEReferenceType(),
+                                options, choiceCtx);
                         MdObject added = MetadataFields.add(o, fieldKind, name, buildTypeDescription(tx, pt, version), synonymRu, comment);
-                        MetadataFields.applyOptions(added, options);
+                        MetadataFields.applyOptions(added, options, ChoiceProperties.context(tx, o, added));
                         r.properties = MetadataFields.readOptions(added);
                         return null;
                     }
@@ -1006,7 +1014,7 @@ public final class MetadataWriteGateway {
                 }
                 r.attrFound = true;
                 r.properties = MetadataFields.readOptions(attr);
-                try { MetadataFields.validateOptions(attr.eClass(), options); }
+                try { MetadataFields.validateAllOptions(attr.eClass(), options, ChoiceProperties.context(tx, o, attr)); }
                 catch (IllegalArgumentException invalid) { r.message = invalid.getMessage(); return null; }
                 if (attr instanceof BasicFeature) {
                     r.currentType = GatewaySupport.renderType(((BasicFeature) attr).getType());
@@ -1076,11 +1084,13 @@ public final class MetadataWriteGateway {
                         if (wantType && !fieldTypeAllowed(o, fieldKind, newType)) {
                             throw new IllegalArgumentException(resourceTypeMessage());
                         }
-                        MetadataFields.validateOptions(MetadataFields.find(o, fieldKind, name).eClass(), options);
+                        MdObject existingField = MetadataFields.find(o, fieldKind, name);
+                        ChoiceProperties.Context choiceCtx = ChoiceProperties.context(tx, o, existingField);
+                        MetadataFields.validateAllOptions(existingField.eClass(), options, choiceCtx);
                         MdObject modified = MetadataFields.modify(o, fieldKind, name,
                                 wantType ? buildTypeDescription(tx, pt, version) : null,
                                 newSynonymRu, newComment);
-                        MetadataFields.applyOptions(modified, options);
+                        MetadataFields.applyOptions(modified, options, ChoiceProperties.context(tx, o, modified));
                         r.properties = MetadataFields.readOptions(modified);
                         return null;
                     }
@@ -1695,7 +1705,10 @@ public final class MetadataWriteGateway {
                     // Generated member types use either the root or immediate-owner class prefix.
                     // Never accept suffix fragments, infrastructure ancestors or a same-name wrong kind.
                     // External objects reuse DataProcessorForm and ReportForm in the forms containment.
-                    if ((formMember && candidate instanceof BasicForm) || type.equalsIgnoreCase(kind)
+                    if ((formMember && candidate instanceof BasicForm)
+                            || (current instanceof BasicTabularSection && "Attribute".equalsIgnoreCase(kind)
+                                    && candidate instanceof TabularSectionAttribute)
+                            || type.equalsIgnoreCase(kind)
                             || type.equalsIgnoreCase(rootClass + kind)
                             || type.equalsIgnoreCase(current.eClass().getName() + kind)) {
                         matches.add(candidate);
@@ -1751,6 +1764,9 @@ public final class MetadataWriteGateway {
         public String feature;        // Configuration containment feature it goes into (e.g. catalogs)
         public List<String> rights;   // a role: the rights it starts with on the configuration
         public String rightsFqn;      // a role: the FQN of its Rights.rights once created
+        public String formFqn;        // a CommonForm: the FQN of its Form.form once created
+        public String modulePath;     // a CommonForm: relative path to Module.bsl once created
+        public String packageFqn;     // an XDTOPackage: the FQN of its Package.xdto once created
         public String plan;
         public String warning;
         public String message;
@@ -1807,11 +1823,6 @@ public final class MetadataWriteGateway {
             return r;
         }
         final EClass eClass = (EClass) classifier;
-        if (properties != null && !properties.isEmpty()) {
-            EObject draft = eClass.getEPackage().getEFactoryInstance().create(eClass);
-            try { createProperties(draft, properties, false); }
-            catch (IllegalArgumentException invalid) { r.message = invalid.getMessage(); return r; }
-        }
         r.typeKnown = true;
         r.eClass = mdClassName;
         final boolean role = eClass == MdClassPackage.Literals.ROLE;
@@ -1831,10 +1842,16 @@ public final class MetadataWriteGateway {
 
         // Stage 1 – validate against the live model (read): config present, has a feature for this
         // eClass, and the FQN is free. An object an extension owns takes the extension's prefix.
+        final Version projectVersion = GatewaySupport.projectVersion(p);
         final String[] featureName = {null};
         model.executeReadonlyTask(new AbstractBmTask<Object>("edt-bridge.createObject.validate") {
             @Override
             public Object execute(IBmTransaction tx, IProgressMonitor monitor) {
+                if (properties != null && !properties.isEmpty()) {
+                    EObject draft = eClass.getEPackage().getEFactoryInstance().create(eClass);
+                    try { createProperties(tx, draft, properties, projectVersion, false); }
+                    catch (IllegalArgumentException | IllegalStateException invalid) { r.message = invalid.getMessage(); return null; }
+                }
                 EObject config = tx.getTopObjectByFqn("Configuration");
                 r.configFound = config != null;
                 if (config instanceof Configuration configuration && RoleRightsGateway.adopted(configuration)
@@ -1861,6 +1878,9 @@ public final class MetadataWriteGateway {
                 return null;
             }
         });
+        if (r.message != null) {
+            return r;
+        }
         final String finalName = r.name;
         final String fqn = r.fqn;
         if (!IDENT.matcher(finalName).matches()) {
@@ -1935,28 +1955,51 @@ public final class MetadataWriteGateway {
                         list.add(position, created);
                         factory.fillDefaultReferences(created);
                         if (properties != null && !properties.isEmpty()) {
-                            createProperties(created, properties, true);
+                            createProperties(tx, created, properties, version, true);
                         }
                         if (created instanceof Role newRole) {
                             r.rightsFqn = RoleRightsGateway.attachNewRights(tx, newRole, fqn, config,
                                     RoleRightsGateway.startingConfigurationRights(infos, config));
+                        } else if (created instanceof CommonForm newCommonForm) {
+                            r.formFqn = FormWriteGateway.attachNewCommonForm(tx, (MdObject) config, newCommonForm, p, version);
+                        } else if (created instanceof XDTOPackage newPackage) {
+                            r.packageFqn = attachNewXdtoPackage(tx, newPackage, FormWriteGateway.topObjectFqnGenerator());
                         }
                         return null;
                     }
                 }, false);
                 r.applied = true;
-                // Serialize the new object AND the Configuration (its child list changed).
+                if (r.formFqn != null) {
+                    try {
+                        r.modulePath = FormWriteGateway.writeCommonFormModule(p, model, fqn, version);
+                    } catch (Exception ex) {
+                        r.warning = appendWarning(r.warning,
+                                "common form created, but its module could not be written: "
+                                        + GatewaySupport.describeCause(ex));
+                    }
+                }
+                // Serialize the new object, any external property top objects, AND the Configuration.
                 IDtProject dtProject = mm.getDtProject(model);
                 boolean exportedObj = dtProject != null && mm.forceExport(dtProject, fqn);
                 boolean exportedRights = r.rightsFqn == null
                         || (dtProject != null && mm.forceExport(dtProject, r.rightsFqn));
+                boolean exportedForm = r.formFqn == null
+                        || (dtProject != null && mm.forceExport(dtProject, r.formFqn));
+                boolean exportedPkg = r.packageFqn == null
+                        || (dtProject != null && mm.forceExport(dtProject, r.packageFqn));
                 boolean exportedCfg = dtProject != null && mm.forceExport(dtProject, "Configuration");
                 r.message = "created " + objectType + " " + fqn
-                        + ((exportedObj && exportedRights && exportedCfg)
-                                ? " (serialized: object .mdo" + (r.rightsFqn != null ? " + Rights.rights" : "")
+                        + ((exportedObj && exportedRights && exportedForm && exportedPkg && exportedCfg)
+                                ? " (serialized: object .mdo"
+                                        + (r.rightsFqn != null ? " + Rights.rights" : "")
+                                        + (r.formFqn != null ? " + Form.form" : "")
+                                        + (r.modulePath != null ? " + Module.bsl" : "")
+                                        + (r.packageFqn != null ? " + Package.xdto" : "")
                                         + " + Configuration.mdo)"
                                 : " – WARNING: created in-memory but forceExport incomplete (object=" + exportedObj
                                         + (r.rightsFqn != null ? ", rights=" + exportedRights : "")
+                                        + (r.formFqn != null ? ", form=" + exportedForm : "")
+                                        + (r.packageFqn != null ? ", package=" + exportedPkg : "")
                                         + ", configuration=" + exportedCfg + ")");
             } catch (RuntimeException ex) {
                 r.ok = false;
@@ -1968,20 +2011,49 @@ public final class MetadataWriteGateway {
         return r;
     }
 
+    static String attachNewXdtoPackage(IBmTransaction tx, XDTOPackage newPackage, ITopObjectFqnGenerator fqnGen) {
+        if (fqnGen == null) {
+            throw new IllegalStateException("top object FQN generator unavailable (EDT core plugin not active)");
+        }
+        String pkgFqn = fqnGen.generateExternalPropertyFqn(newPackage,
+                MdClassPackage.Literals.XDTO_PACKAGE__PACKAGE);
+        com._1c.g5.v8.dt.xdto.model.Package xdtoPkg = XdtoFactory.eINSTANCE.createPackage();
+        tx.attachTopObject((IBmObject) xdtoPkg, pkgFqn);
+        if (newPackage.getNamespace() != null) {
+            xdtoPkg.setNsUri(newPackage.getNamespace());
+        }
+        newPackage.setPackage(xdtoPkg);
+        return pkgFqn;
+    }
+
     static String createClassName(String objectType) {
         return io.github.keyfire.edtbridge.core.MetadataObjectTypes.resolve(objectType);
     }
 
+    private static final List<String> CREATE_PROPERTY_TYPES = List.of(
+            "HTTPService", "ScheduledJob", "Subsystem",
+            "EventSubscription", "FunctionalOption", "CommonForm", "XDTOPackage",
+            "Constant", "ExchangePlan");
+
     static void createProperties(EObject object, Map<String, Object> properties, boolean apply) {
+        createProperties(null, object, properties, Version.LATEST, apply);
+    }
+
+    static void createProperties(IBmTransaction tx, EObject object, Map<String, Object> properties,
+            Version version, boolean apply) {
         if (object instanceof com._1c.g5.v8.dt.metadata.mdclass.CommonModule module) {
             if (apply) CommonModuleSettings.apply(module, properties, false);
             else CommonModuleSettings.describe(module, properties, false);
             return;
         }
-        if (!List.of("HTTPService", "ScheduledJob", "Subsystem").contains(object.eClass().getName())) {
-            throw new IllegalArgumentException("Creation properties are available for CommonModule, HTTPService, Subsystem and ScheduledJob");
+        if (!CREATE_PROPERTY_TYPES.contains(object.eClass().getName())) {
+            throw new IllegalArgumentException("Creation properties are available for CommonModule, "
+                    + String.join(", ", CREATE_PROPERTY_TYPES));
         }
-        MetadataObjectProperties.update(object, properties, ignored -> null, apply);
+        Function<String, TypeDescription> resolveType = tx == null
+                ? ignored -> null
+                : spec -> new MetadataWriteGateway().typeDescriptionFor(tx, spec, version, false);
+        MetadataObjectProperties.update(tx, object, properties, resolveType, apply);
     }
 
     /** Resolve the metadata-object factory from the MD plugin's Guice injector. */
@@ -2535,6 +2607,9 @@ public final class MetadataWriteGateway {
         public Boolean alreadyAdopted;
         public boolean nested;        // a member of a top object: a form, an attribute, a tabular section
         public String ownerFqn;       // the top object that holds a nested member
+        public List<String> extendedModules = new ArrayList<>();
+        public List<String> availableModules = new ArrayList<>();
+        public List<String> modulePaths = new ArrayList<>();
         public String plan;
         public String warning;
         public String message;
@@ -2571,16 +2646,25 @@ public final class MetadataWriteGateway {
      * @param apply       {@code false} validates and returns the plan; {@code true} performs the adopt
      */
     public AdoptResult adoptObject(String projectName, String fqn, boolean apply) {
-        return adoptObject(projectName, fqn, false, apply);
+        return adoptObject(projectName, fqn, false, null, apply);
     }
 
     public AdoptResult adoptObject(String projectName, String fqn, boolean extendModule, boolean apply) {
+        return adoptObject(projectName, fqn, extendModule, null, apply);
+    }
+
+    public AdoptResult adoptObject(String projectName, String fqn, boolean extendModule,
+            String moduleType, boolean apply) {
         AdoptResult r = new AdoptResult();
         boolean adoptionStarted = false;
         r.project = projectName;
         r.fqn = fqn;
         if (projectName == null || projectName.isBlank() || fqn == null || fqn.isBlank()) {
             r.message = "projectName (the extension) and fqn (the base object) are required";
+            return r;
+        }
+        if (!extendModule && moduleType != null && !moduleType.isBlank()) {
+            r.message = "moduleType requires extendModule=true";
             return r;
         }
         IProject p = ResourcesPlugin.getWorkspace().getRoot().getProject(projectName);
@@ -2616,6 +2700,7 @@ public final class MetadataWriteGateway {
             return r;
         }
 
+        final EClass[] targetEClass = {null};
         // Inspect in the BASE model - that is where the object to adopt lives.
         baseModel.executeReadonlyTask(new AbstractBmTask<Object>("edt-bridge.adopt.inspect") {
             @Override
@@ -2625,6 +2710,7 @@ public final class MetadataWriteGateway {
                     return null;
                 }
                 r.objectFound = true;
+                targetEClass[0] = o.eClass();
                 r.type = o.eClass().getName();
                 if (!(o instanceof IBmObject top && top.bmIsTop())) {
                     String[] segments = fqn.split("\\.");
@@ -2641,10 +2727,6 @@ public final class MetadataWriteGateway {
             }
         });
 
-        if (extendModule && !"CommonModule".equals(r.type)) {
-            r.message = "extendModule requires a CommonModule target";
-            return r;
-        }
         if (!r.objectFound) {
             r.message = "object not found in the base configuration " + r.baseProject + ": " + fqn
                     + ". Name a top object (Document.Order) or a member of one by kind and name:"
@@ -2652,11 +2734,30 @@ public final class MetadataWriteGateway {
                     + " Document.Order.TabularSection.Goods";
             return r;
         }
+        List<AdoptedModuleExtension.Slot> plannedModuleSlots = List.of();
+        if (extendModule) {
+            if (r.nested) {
+                r.message = "extendModule applies to top-level metadata objects, not nested members (" + r.type + ")";
+                return r;
+            }
+            try {
+                List<AdoptedModuleExtension.Slot> available = AdoptedModuleExtension.availableSlots(targetEClass[0]);
+                r.availableModules = AdoptedModuleExtension.moduleTypeNames(available);
+                plannedModuleSlots = AdoptedModuleExtension.resolveSlots(targetEClass[0], moduleType);
+                r.extendedModules = AdoptedModuleExtension.moduleTypeNames(plannedModuleSlots);
+            } catch (IllegalArgumentException invalid) {
+                r.message = invalid.getMessage();
+                return r;
+            }
+        }
         r.ok = !Boolean.FALSE.equals(r.adoptable) && !Boolean.TRUE.equals(r.alreadyAdopted);
         r.plan = "Adopt " + fqn + " (" + r.type + ") from " + r.baseProject + " into " + projectName;
-        if (extendModule) r.plan += " and enable its module body for extension";
+        if (extendModule) {
+            r.plan += " and extend module(s): " + String.join(", ", r.extendedModules);
+        }
         if (Boolean.TRUE.equals(r.alreadyAdopted)) {
-            r.message = fqn + " is already adopted into " + projectName;
+            r.message = fqn + " is already adopted into " + projectName
+                    + (extendModule ? "; use edt_modify_object with extendModule=true to extend its module" : "");
         } else if (Boolean.FALSE.equals(r.adoptable)) {
             r.message = r.type + " cannot be adopted into an extension";
         } else {
@@ -2710,11 +2811,16 @@ public final class MetadataWriteGateway {
             EObject result = adopter.adoptAndAttach(adopted[0], extension, new NullProgressMonitor());
             r.applied = result != null;
             if (r.applied && !r.nested && (alphabetic[0] || extendModule)) {
+                final List<AdoptedModuleExtension.Slot> appliedSlots = new ArrayList<>();
                 extensionModel.execute(new AbstractBmTask<Object>("edt-bridge.adopt.settings.apply") {
                     @Override public Object execute(IBmTransaction tx, IProgressMonitor monitor) {
                         EObject object = tx.getTopObjectByFqn(fqn);
-                        if (extendModule) CommonModuleSettings.apply(
-                                (com._1c.g5.v8.dt.metadata.mdclass.CommonModule) object, java.util.Map.of(), true);
+                        if (extendModule) {
+                            if (!(object instanceof MdObject md)) {
+                                throw new IllegalStateException("Adopted object is not an MdObject: " + fqn);
+                            }
+                            appliedSlots.addAll(AdoptedModuleExtension.apply(md, moduleType));
+                        }
                         if (alphabetic[0]) {
                             EObject configuration = tx.getTopObjectByFqn("Configuration");
                             EReference feature = findConfigFeature(configuration, object.eClass());
@@ -2734,6 +2840,10 @@ public final class MetadataWriteGateway {
                     r.warning = (r.warning == null ? "" : r.warning + " ")
                             + "The model changed, but serialization was not confirmed (object=" + exportedObject
                             + ", configuration=" + exportedConfiguration + "); inspect the working tree";
+                }
+                if (extendModule && !appliedSlots.isEmpty()) {
+                    r.extendedModules = AdoptedModuleExtension.moduleTypeNames(appliedSlots);
+                    r.modulePaths = AdoptedModuleExtension.ensureModuleFiles(p, fqn, appliedSlots);
                 }
             }
             if (r.applied && r.nested) {
@@ -3175,42 +3285,63 @@ public final class MetadataWriteGateway {
     private static final Pattern IDENT = GatewaySupport.IDENT;
     private static final Pattern STRING_Q = Pattern.compile("(?i)^Строка\\s*\\(\\s*(\\d+)\\s*\\)$");
     private static final Pattern NUMBER_Q = Pattern.compile("(?i)^Число\\s*\\(\\s*(\\d+)\\s*(?:,\\s*(\\d+)\\s*)?\\)$");
-    /** Reference type prefix (Russian, lower-cased) → EDT metadata-class FQN prefix. All produce MD_REF_TYPE. */
-    private static final Map<String, String> REF_KIND_TO_MDCLASS = Map.of(
-            "справочник", "Catalog",
-            "документ", "Document",
-            "перечисление", "Enum",
-            "планвидовхарактеристик", "ChartOfCharacteristicTypes",
-            "плансчетов", "ChartOfAccounts",
-            "планвидоврасчета", "ChartOfCalculationTypes",
-            "бизнеспроцесс", "BusinessProcess",
-            "задача", "Task",
-            "планобмена", "ExchangePlan");
+    /** Reference type prefix (Russian or English, lower-cased) -> EDT metadata-class FQN prefix. All produce MD_REF_TYPE. */
+    private static final Map<String, String> REF_KIND_TO_MDCLASS = Map.ofEntries(
+            Map.entry("справочник", "Catalog"), Map.entry("catalog", "Catalog"),
+            Map.entry("документ", "Document"), Map.entry("document", "Document"),
+            Map.entry("перечисление", "Enum"), Map.entry("enum", "Enum"),
+            Map.entry("планвидовхарактеристик", "ChartOfCharacteristicTypes"),
+            Map.entry("chartofcharacteristictypes", "ChartOfCharacteristicTypes"),
+            Map.entry("плансчетов", "ChartOfAccounts"), Map.entry("chartofaccounts", "ChartOfAccounts"),
+            Map.entry("планвидоврасчета", "ChartOfCalculationTypes"),
+            Map.entry("chartofcalculationtypes", "ChartOfCalculationTypes"),
+            Map.entry("бизнеспроцесс", "BusinessProcess"), Map.entry("businessprocess", "BusinessProcess"),
+            Map.entry("задача", "Task"), Map.entry("task", "Task"),
+            Map.entry("планобмена", "ExchangePlan"), Map.entry("exchangeplan", "ExchangePlan"));
     private static final Pattern REF_T = Pattern.compile("(?i)^(Справочник|Документ|Перечисление|"
             + "ПланВидовХарактеристик|ПланСчетов|ПланВидовРасчета|БизнесПроцесс|Задача|ПланОбмена)Ссылка\\.(.+)$");
-    private static final Pattern DEFINED_T = Pattern.compile("(?i)^ОпределяемыйТип\\.(.+)$");
+    private static final Pattern REF_T_EN = Pattern.compile("(?i)^(Catalog|Document|Enum|"
+            + "ChartOfCharacteristicTypes|ChartOfAccounts|ChartOfCalculationTypes|BusinessProcess|Task|ExchangePlan)Ref\\.(.+)$");
+    private static final Pattern DEFINED_T = Pattern.compile("(?i)^(?:ОпределяемыйТип|DefinedType)\\.(.+)$");
     /**
-     * Object-type prefix (Russian, lower-cased) → EDT metadata-class FQN prefix. All produce
-     * MD_OBJECT_TYPE - the type a MAIN form attribute carries, the one that reaches the object
-     * module through РеквизитФормыВЗначение("Объект"). The processors and reports are here
-     * because their object type is the only way to give a generated form that attribute.
+     * Object-type prefix (Russian or English, lower-cased) -> EDT metadata-class FQN prefix. All produce
+     * MD_OBJECT_TYPE - the type a MAIN form attribute or EventSubscription source carries.
      */
     private static final Map<String, String> OBJECT_KIND_TO_MDCLASS = Map.ofEntries(
-            Map.entry("справочник", "Catalog"),
-            Map.entry("документ", "Document"),
+            Map.entry("справочник", "Catalog"), Map.entry("catalog", "Catalog"),
+            Map.entry("документ", "Document"), Map.entry("document", "Document"),
             Map.entry("планвидовхарактеристик", "ChartOfCharacteristicTypes"),
-            Map.entry("плансчетов", "ChartOfAccounts"),
+            Map.entry("chartofcharacteristictypes", "ChartOfCharacteristicTypes"),
+            Map.entry("плансчетов", "ChartOfAccounts"), Map.entry("chartofaccounts", "ChartOfAccounts"),
             Map.entry("планвидоврасчета", "ChartOfCalculationTypes"),
-            Map.entry("бизнеспроцесс", "BusinessProcess"),
-            Map.entry("задача", "Task"),
-            Map.entry("планобмена", "ExchangePlan"),
-            Map.entry("обработка", "DataProcessor"),
-            Map.entry("отчет", "Report"),
+            Map.entry("chartofcalculationtypes", "ChartOfCalculationTypes"),
+            Map.entry("бизнеспроцесс", "BusinessProcess"), Map.entry("businessprocess", "BusinessProcess"),
+            Map.entry("задача", "Task"), Map.entry("task", "Task"),
+            Map.entry("планобмена", "ExchangePlan"), Map.entry("exchangeplan", "ExchangePlan"),
+            Map.entry("обработка", "DataProcessor"), Map.entry("dataprocessor", "DataProcessor"),
+            Map.entry("отчет", "Report"), Map.entry("report", "Report"),
             Map.entry("внешняяобработка", "ExternalDataProcessor"),
-            Map.entry("внешнийотчет", "ExternalReport"));
+            Map.entry("externaldataprocessor", "ExternalDataProcessor"),
+            Map.entry("внешнийотчет", "ExternalReport"), Map.entry("externalreport", "ExternalReport"));
     private static final Pattern OBJECT_T = Pattern.compile("(?i)^(Справочник|Документ|"
             + "ПланВидовХарактеристик|ПланСчетов|ПланВидовРасчета|БизнесПроцесс|Задача|ПланОбмена|"
             + "ВнешняяОбработка|ВнешнийОтчет|Обработка|Отчет)Объект\\.(.+)$");
+    private static final Pattern OBJECT_T_EN = Pattern.compile("(?i)^(Catalog|Document|"
+            + "ChartOfCharacteristicTypes|ChartOfAccounts|ChartOfCalculationTypes|BusinessProcess|Task|ExchangePlan|"
+            + "ExternalDataProcessor|ExternalReport|DataProcessor|Report)Object\\.(.+)$");
+    private static final Map<String, String> REGISTER_KIND_TO_MDCLASS = Map.ofEntries(
+            Map.entry("регистрсведений", "InformationRegister"), Map.entry("informationregister", "InformationRegister"),
+            Map.entry("регистрнакопления", "AccumulationRegister"), Map.entry("accumulationregister", "AccumulationRegister"),
+            Map.entry("регистрбухгалтерии", "AccountingRegister"), Map.entry("accountingregister", "AccountingRegister"),
+            Map.entry("регистррасчета", "CalculationRegister"), Map.entry("calculationregister", "CalculationRegister"));
+    private static final Pattern RECORD_SET_T = Pattern.compile("(?i)^(РегистрСведений|РегистрНакопления|"
+            + "РегистрБухгалтерии|РегистрРасчета)НаборЗаписей\\.(.+)$");
+    private static final Pattern RECORD_SET_T_EN = Pattern.compile("(?i)^(InformationRegister|AccumulationRegister|"
+            + "AccountingRegister|CalculationRegister)RecordSet\\.(.+)$");
+    private static final Pattern RECORD_MANAGER_T = Pattern.compile("(?i)^(?:РегистрСведенийМенеджерЗаписи|"
+            + "InformationRegisterRecordManager)\\.(.+)$");
+    private static final Pattern CONSTANT_VALUE_MANAGER_T = Pattern.compile("(?i)^(?:КонстантаМенеджерЗначения|"
+            + "ConstantValueManager)\\.(.+)$");
 
     /**
      * Parse a type string (single or composite). A composite is comma-separated at the top level
@@ -3327,30 +3458,61 @@ public final class MetadataWriteGateway {
             t.display = "ХранилищеЗначения";
             return t;
         }
-        if ((m = REF_T.matcher(s)).matches()) {
-            String kind = m.group(1).toLowerCase();
+        if ((m = REF_T.matcher(s)).matches() || (m = REF_T_EN.matcher(s)).matches()) {
+            String kind = m.group(1).toLowerCase(Locale.ROOT);
             String objName = m.group(2).trim();
             String typePrefix = REF_KIND_TO_MDCLASS.get(kind);
             if (typePrefix != null) {
                 t.valid = true;
                 t.kind = TypeKind.REF;
-                t.display = m.group(1) + "Ссылка." + objName;
+                t.display = s;
                 t.refFqn = typePrefix + "." + objName;
                 t.producedTypeEClass = MdTypePackage.Literals.MD_REF_TYPE;
             }
             return t;
         }
-        if ((m = OBJECT_T.matcher(s)).matches()) {
-            String kind = m.group(1).toLowerCase();
+        if ((m = OBJECT_T.matcher(s)).matches() || (m = OBJECT_T_EN.matcher(s)).matches()) {
+            String kind = m.group(1).toLowerCase(Locale.ROOT);
             String objName = m.group(2).trim();
             String typePrefix = OBJECT_KIND_TO_MDCLASS.get(kind);
             if (typePrefix != null) {
                 t.valid = true;
                 t.kind = TypeKind.REF;
-                t.display = m.group(1) + "Объект." + objName;
+                t.display = s;
                 t.refFqn = typePrefix + "." + objName;
                 t.producedTypeEClass = MdTypePackage.Literals.MD_OBJECT_TYPE;
             }
+            return t;
+        }
+        if ((m = RECORD_SET_T.matcher(s)).matches() || (m = RECORD_SET_T_EN.matcher(s)).matches()) {
+            String kind = m.group(1).toLowerCase(Locale.ROOT);
+            String objName = m.group(2).trim();
+            String typePrefix = REGISTER_KIND_TO_MDCLASS.get(kind);
+            if (typePrefix != null) {
+                t.valid = true;
+                t.kind = TypeKind.REF;
+                t.display = s;
+                t.refFqn = typePrefix + "." + objName;
+                t.producedTypeEClass = MdTypePackage.Literals.MD_RECORD_SET_TYPE;
+            }
+            return t;
+        }
+        if ((m = RECORD_MANAGER_T.matcher(s)).matches()) {
+            String objName = m.group(1).trim();
+            t.valid = true;
+            t.kind = TypeKind.REF;
+            t.display = s;
+            t.refFqn = "InformationRegister." + objName;
+            t.producedTypeEClass = MdTypePackage.Literals.MD_RECORD_MANAGER_TYPE;
+            return t;
+        }
+        if ((m = CONSTANT_VALUE_MANAGER_T.matcher(s)).matches()) {
+            String objName = m.group(1).trim();
+            t.valid = true;
+            t.kind = TypeKind.REF;
+            t.display = s;
+            t.refFqn = "Constant." + objName;
+            t.producedTypeEClass = MdTypePackage.Literals.MD_VALUE_MANAGER_TYPE;
             return t;
         }
         if ((m = DEFINED_T.matcher(s)).matches()) {

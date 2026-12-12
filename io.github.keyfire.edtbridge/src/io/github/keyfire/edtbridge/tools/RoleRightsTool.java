@@ -24,6 +24,8 @@ import io.github.keyfire.edtbridge.mcp.McpServer;
 /** Read the rights of a role on one object, or list the objects the role has rights on. */
 public final class RoleRightsTool {
     static final String OBJECT_FQN = "Metadata FQN such as Catalog.Products, Configuration, "
+            + "Catalog.Products.Attribute.Price, Catalog.Products.TabularSection.Goods.Attribute.Qty, "
+            + "Catalog.Products.StandardAttribute.Description, "
             + "HTTPService.Payments.URLTemplate.Status.Method.GET, or WebService.Exchange.Operation.ReadOrder.";
 
     public String name() { return "edt_role_rights"; }
@@ -35,17 +37,22 @@ public final class RoleRightsTool {
         props.add("role", ToolJson.strProp("Role FQN, such as Role.Manager"));
         props.add("object", ToolJson.strProp(OBJECT_FQN
                 + " Omit it to list the objects the role has rights on."));
-        return ToolJson.descriptor(name(), "Read the rights of a role on one object through the live model: every "
-                + "right the object has, in the order EDT shows them, with the English and Russian name and the "
-                + "value. value is null when the role leaves the right to the base configuration (an adopted role "
-                + "in an extension); explicit tells whether the role states the value itself. A right with a data "
-                + "access restriction carries restricted=true and its conditions. Without object, lists the "
-                + "objects the role has rights on and the role's flags.",
-                "Права роли на один объект по живой модели: каждое право объекта в порядке EDT, английское и "
-                + "русское имя и значение. value равно null, когда право решает базовая конфигурация "
-                + "(заимствованная роль в расширении); explicit показывает, задано ли значение в самой роли. У права "
-                + "с ограничением доступа к данным restricted=true и тексты условий. Без object – перечень объектов, "
-                + "на которые у роли есть права, и флаги роли.",
+        return ToolJson.descriptor(name(), "Read the rights of a role on one object (top-level or child metadata "
+                + "object) through the live model: every right the object has, in the order EDT shows them, with "
+                + "the English and Russian name and the value. value is null when the role leaves the right to "
+                + "the base configuration (an adopted role in an extension); explicit tells whether the role "
+                + "states the value itself. A right with a data access restriction (RLS) carries restricted=true, "
+                + "conditions, and restrictions (condition with optional fields). Also returns the role's flags "
+                + "(setForNewObjects, setForAttributesByDefault, independentRightsOfChildObjects) and "
+                + "restrictionTemplates. Without object, lists the objects the role has rights on.",
+                "Права роли на один объект метаданных (верхнего уровня или дочерний) по живой модели: каждое "
+                + "право объекта в порядке EDT, английское и русское имя и значение. value равно null, когда "
+                + "право решает базовая конфигурация (заимствованная роль в расширении); explicit показывает, "
+                + "задано ли значение в самой роли. У права с ограничением доступа к данным (RLS) заданы "
+                + "restricted=true, conditions и restrictions (условие и необязательный список полей). Также "
+                + "возвращает флаги роли (setForNewObjects, setForAttributesByDefault, "
+                + "independentRightsOfChildObjects) и restrictionTemplates. Без object – перечень объектов, "
+                + "на которые у роли есть права.",
                 props, "projectName", "role");
     }
 

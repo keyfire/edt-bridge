@@ -71,6 +71,23 @@ a screenshot. `EDT_BRIDGE_PII` is optional: with it set to `redact` or `pseudony
 3. Run the check. The wrapper publishes a private copy of `1Cv8.1CD` in a temporary Apache
    process. It closes Chromium and Apache and removes the copy when the check finishes.
 
+### External published web stand
+
+To run a scenario against an already published web client without copying a local file infobase
+or starting Apache, pass `--web-url` with `--allow-external-stand` (`webUrl` with
+`allowExternalStand=true` in `edt_test_form`), optional `--navigation-link`, and `--scenario`
+(`steps` or `scenarios`). Without the explicit opt-in flag, the check refuses the request before
+opening a browser.
+
+- Pass `--user` (`user`) and `--password-env VAR` (`passwordEnv`) when the stand requires
+  authentication. Do not embed credentials in the URL; the secret value is read from the
+  environment and never written to logs or JSON reports.
+- Playwright executes the scenario steps directly against the web client DOM, restricts browser
+  requests to the stand origin, and returns the standard `edt_test_form` report with `webForm`,
+  `screenshot`, `highlights`, `cropToForm` and `EDT_BRIDGE_PII` masking.
+- Because no local `1Cv8.1CD` copy or `1cv8` binary is required, this mode runs on any OS with
+  Playwright and Chromium installed. It cannot be combined with `--epf`, `--erf` or `--extension`.
+
 The web client opens external files through its file upload dialog and leaves any security
 prompt for the file unanswered. To prepare the runner for unattended checks of trusted
 files, use a test user with the appropriate platform setting or scope
@@ -154,9 +171,16 @@ sets `screenshotWithheld` and gives the reason in `screenshotError`. Pass `cropT
 area without the client panels (and without empty Xvfb margins in the desktop client); the default
 keeps the full capture. In the web client, cropping preserves `EDT_BRIDGE_PII` masking and
 recalculates `highlights` frames and their reported bounds relative to the cropped image; the
-report adds `screenshotCropped` and `screenshotCrop`. In `edt_test_form` with `webClient=true`,
-pass `highlights` (item names or `{item, color?, label?, padding?}` objects) to draw non-shifting
-rectangular frames over matched items on the screenshot and return `highlights` (`matched` and `missing`).
+report adds `screenshotCropped` and `screenshotCrop`. In `edt_test_form` with `webClient=true`, pass `highlights` (item names or objects `{item?, items?,
+text?, row?, color?, label?, number?, labelPosition?, padding?}`) to draw non-shifting rectangular
+frames and optional numbered callout badges with overlap avoidance (`auto` by default, or an explicit
+corner/side) over matched targets and return `highlights` (`matched` bounds and `number` values, plus
+`missing`). Pass `autoNumber=true` to assign sequential `1..N` numbers to matched callouts. In the
+web client, `items` groups multiple targets into one frame, `text` matches a visible tab, button,
+section switch or choice option by caption, and `row` matches a table row by 0-based visible index
+or visible row text (with optional table `item`). Pass `collapseEmpty=true` (or a threshold object,
+or `--collapse-empty` in `test-form`) to collapse tall empty vertical areas into a double wavy break
+line and remap highlight coordinates before drawing; the report adds `collapsedBands`.
 
 | Result | Meaning |
 | --- | --- |
@@ -165,7 +189,7 @@ rectangular frames over matched items on the screenshot and return `highlights` 
 | `message_baseline_not_empty` | The message panel did not change and already held the expected text, so whether the click wrote it again is not established. |
 | `scenario_error`, `command_error` | An action, element lookup, or platform operation failed. |
 | `reopen_failed`, `not_run`, `interrupted` | Named scenarios only. The form could not be opened again before this scenario; the scenario was not reached; the session stopped while it ran. |
-| `unexpected_dialog` | A click raised a warning or a question window over the form that the step did not expect. `dialog` holds its `kind` (`warning`, `question`), `text` and visible `buttons`; the scenario stops there and a question is left unanswered, so the caller decides whether the window is an acceptable answer. |
+| `unexpected_dialog` | A click raised a warning or a question window over the form that the step did not expect. `dialog` holds its `kind` (`warning`, `question`), `text` and visible `buttons`; the scenario stops there and a question is left unanswered unless the `click` declares `expect_question`. |
 | `dependency_missing`, `license_unavailable`, `access_denied`, `setup_failed` | The environment or permissions do not allow the check to run. |
 | `extension_load_failed` | `ibcmd` could not load or apply a `.cfe` extension into the infobase copy; `error` quotes the `ibcmd` output. |
 | `extension_name_mismatch` | The `.cfe` file holds an extension with a different name than passed in `--extension` / `extensions`. |

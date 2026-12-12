@@ -23,20 +23,54 @@ public final class ModifyExtensionTool {
         props.add("keepMappingToExtendedConfigurationObjectsByIDs", ToolJson.boolProp(
                 "true links adopted objects to base objects by UUID; false links by name (required for "
                 + "detachable extensions)."));
+        props.add("compatibilityMode", ToolJson.strProp(
+                "Base configuration compatibility mode stored in Configuration.mdo (e.g. 8.3.24, 8.5.1, "
+                + "or DontUse to unset)."));
+        props.add("configurationExtensionCompatibilityMode", ToolJson.strProp(
+                "Extension's own compatibility mode (e.g. 8.3.24, 8.5.1, or DontUse to unset)."));
+        props.add("interfaceCompatibilityMode", ToolJson.strProp(
+                "Interface compatibility mode: Taxi, TaxiEnableVersion8_5, Version8_5EnableTaxi, "
+                + "Version8_5, Version8_2, Version8_2EnableTaxi or TaxiEnableVersion8_2."));
+        props.add("defaultRunMode", ToolJson.strProp(
+                "Default client run mode: Auto, ManagedApplication or OrdinaryApplication."));
+        props.add("compatibilityModeExtension", ToolJson.strProp(
+                "Extension control state for compatibilityMode in Configuration.mdo: None (alias DontUse), "
+                + "Checked, Extended or Notify."));
+        props.add("interfaceCompatibilityModeExtension", ToolJson.strProp(
+                "Extension control state for interfaceCompatibilityMode in Configuration.mdo: None (alias "
+                + "DontUse), Checked, Extended or Notify."));
+        props.add("mainSectionCommandInterfaceExtension", ToolJson.strProp(
+                "Extension control state for mainSectionCommandInterface in Configuration.mdo: None (alias "
+                + "DontUse), Checked, Extended or Notify."));
+        props.add("defaultRunModeExtension", ToolJson.strProp(
+                "Extension control state for defaultRunMode in Configuration.mdo: None (alias DontUse), "
+                + "Checked, Extended or Notify."));
         props.add("apply", ToolJson.boolProp("false (default): show old and new values. true: save the changes."));
         return ToolJson.descriptor(name(),
-                "WRITE: edit the synonym, comment, vendor, version, name prefix, purpose or "
-                + "keepMappingToExtendedConfigurationObjectsByIDs flag of an EDT configuration extension "
-                + "project. Preview by default; apply=true saves the project metadata.",
-                "ЗАПИСЬ: изменить синоним, комментарий, поставщика, версию, префикс имен, назначение или "
-                + "флаг keepMappingToExtendedConfigurationObjectsByIDs расширения конфигурации в проекте "
-                + "EDT. По умолчанию предпросмотр, apply=true сохраняет изменения.",
+                "WRITE: edit metadata and extension control settings in Configuration.mdo of an EDT "
+                + "configuration extension project (synonym, comment, vendor, version, namePrefix, purpose, "
+                + "keepMappingToExtendedConfigurationObjectsByIDs, compatibilityMode, "
+                + "configurationExtensionCompatibilityMode, interfaceCompatibilityMode, defaultRunMode, "
+                + "compatibilityModeExtension, interfaceCompatibilityModeExtension, "
+                + "mainSectionCommandInterfaceExtension and defaultRunModeExtension). Preview by default; "
+                + "apply=true saves the project metadata.",
+                "ЗАПИСЬ: изменить свойства метаданных и флаги контроля в Configuration.mdo расширения "
+                + "конфигурации в проекте EDT (синоним, комментарий, поставщик, версия, префикс имен, "
+                + "назначение, keepMappingToExtendedConfigurationObjectsByIDs, compatibilityMode, "
+                + "configurationExtensionCompatibilityMode, interfaceCompatibilityMode, defaultRunMode, "
+                + "compatibilityModeExtension, interfaceCompatibilityModeExtension, "
+                + "mainSectionCommandInterfaceExtension и defaultRunModeExtension). По умолчанию "
+                + "предпросмотр, apply=true сохраняет изменения.",
                 props, "projectName");
     }
 
     public JsonObject call(JsonObject args) {
         try {
-            var patch = ToolJson.stringPatch(args, "synonym", "comment", "vendor", "version", "namePrefix", "purpose");
+            var patch = ToolJson.stringPatch(args, "synonym", "comment", "vendor", "version", "namePrefix",
+                    "purpose", "compatibilityMode", "configurationExtensionCompatibilityMode",
+                    "interfaceCompatibilityMode", "defaultRunMode", "compatibilityModeExtension",
+                    "interfaceCompatibilityModeExtension", "mainSectionCommandInterfaceExtension",
+                    "defaultRunModeExtension");
             var keepMapping = args.get("keepMappingToExtendedConfigurationObjectsByIDs");
             if (keepMapping != null && !keepMapping.isJsonNull()) {
                 if (!keepMapping.isJsonPrimitive() || !keepMapping.getAsJsonPrimitive().isBoolean()) {

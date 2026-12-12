@@ -36,10 +36,29 @@ MAX_LISTED = 200
 #: Named scenarios one run plays at most, and the longest name of one.
 MAX_SCENARIOS = 20
 MAX_NAME = 200
+#: Standard 1C QuestionDialogMode button captions in English and Russian.
+QUESTION_ANSWER_ALIASES = {
+    "yes": ("Yes", "Да"),
+    "no": ("No", "Нет"),
+    "ok": ("OK", "ОК"),
+    "cancel": ("Cancel", "Отмена"),
+    "abort": ("Abort", "Прервать"),
+    "retry": ("Retry", "Повторить"),
+    "ignore": ("Ignore", "Пропустить"),
+}
+#: Answers that close the question window without choosing Yes/No/OK/Cancel.
+QUESTION_CLOSE_ALIASES = frozenset({"close", "закрыть"})
+_QUESTION_ALIAS_MAP = {
+    alias.casefold(): canonical
+    for canonical, aliases in QUESTION_ANSWER_ALIASES.items()
+    for alias in aliases
+}
 #: What the test manager reports about a scenario that did not complete, carried into its result.
 _FAILURE_KEYS = ("stage", "step", "error", "observedFields", "matchedButtons", "observedButtons", "matchedFields",
                  "dialog", "errorDialog", "expectedErrorDialog",
-                 "warningDialog", "expectedWarning", "warningPanel", "observedForms", "observedTitles")
+                 "warningDialog", "expectedWarning", "warningPanel",
+                 "questionDialog", "expectedQuestion", "questionButtons",
+                 "observedForms", "observedTitles")
 
 
 def _text(value, *, selector=False):
@@ -108,6 +127,35 @@ _VALUES = {
     "expect_warning": ({"type": "string", "description": "Exact warning text the click must add to the message "
                                                          "panel or show in a warning window that the driver closes"},
                        "the exact text of the warning"),
+    "expect_question": (
+        {
+            "type": "object",
+            "description": (
+                "Expected native question dialog (ShowQueryBox) raised by the click. "
+                "Verify the text with text (exact) or contains (substring) before answering: "
+                "if the text does not match, execution stops without pressing any button. "
+                "answer selects a button (Yes/Да, No/Нет, OK/ОК, Cancel/Отмена, Abort/Прервать, "
+                "Retry/Повторить, Ignore/Пропустить, or a custom caption) or closes the window "
+                "with close/Закрыть"
+            ),
+            "properties": {
+                "text": {"type": "string", "description": "Exact text of the question dialog"},
+                "contains": {"type": "string", "description": "Substring that must appear in the question dialog text"},
+                "answer": {
+                    "type": "string",
+                    "description": (
+                        "Button to press after the text matches (Yes/Да, No/Нет, OK/ОК, Cancel/Отмена, "
+                        "Abort/Прервать, Retry/Повторить, Ignore/Пропустить, or an exact custom caption), "
+                        "or close (Закрыть) to close the question window"
+                    ),
+                },
+            },
+            "required": ["answer"],
+            "oneOf": [{"required": ["text"]}, {"required": ["contains"]}],
+            "additionalProperties": False,
+        },
+        "an object with answer and either text or contains",
+    ),
     "text": ({"type": "string", "description": "Text to type; an empty string clears the field"},
              "a string of up to 4096 characters"),
     "cell": ({"type": "string", "pattern": "^R[1-9][0-9]{0,5}C[1-9][0-9]{0,4}$",
@@ -151,13 +199,15 @@ EXAMPLE = ('[{"action": "input", "field": "Article", "text": "A-100"}, '
 def _shapes(action):
     """The key sets a step of this action takes, and its optional keys."""
     if action == "click":
-        return [{"action", "button"}, {"action", "button_name"}], {"expect_error_dialog", "expect_warning"}
+        return ([{"action", "button"}, {"action", "button_name"}],
+                {"expect_error_dialog", "expect_warning", "expect_question"})
     return [_KEYS[action]], set()
 
 
 def _shape_text(action):
     if action == "click":
-        return "action and either button or button_name, optionally expect_error_dialog or expect_warning"
+        return ("action and either button or button_name, optionally expect_error_dialog, "
+                "expect_warning or expect_question")
     return ", ".join(["action"] + sorted(_KEYS[action] - {"action"}))
 
 
@@ -177,6 +227,100 @@ def step_schemas():
             schemas.append({"type": "object", "description": _DESCRIPTIONS[action], "properties": properties,
                             "required": sorted(required), "additionalProperties": False})
     return schemas
+
+
+def normalize_question_answer(answer: str) -> dict:
+    """Resolve a question answer to its canonical action (close or button) and RU/EN captions."""
+    trimmed = " ".join(answer.split())
+    folded = trimmed.casefold()
+    if folded in QUESTION_CLOSE_ALIASES:
+        return {"kind": "close", "canonical": "close", "captions": ()}
+    canonical = _QUESTION_ALIAS_MAP.get(folded)
+    if canonical is not None:
+        return {"kind": "button", "canonical": canonical, "captions": QUESTION_ANSWER_ALIASES[canonical]}
+    return {"kind": "button", "canonical": trimmed, "captions": (trimmed,)}
+
+
+def match_question_button(caption: str, requested_answer: str) -> bool:
+    """Whether a dialog button caption matches the requested question answer."""
+    normalized_caption = " ".join(caption.split()).casefold()
+    info = normalize_question_answer(requested_answer)
+    if info["kind"] == "close":
+        return normalized_caption in QUESTION_CLOSE_ALIASES
+    return any(normalized_caption == candidate.casefold() for candidate in info["captions"])
+
+
+def _normalize_line_breaks(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def match_question_text(actual: str, expectation: dict) -> bool:
+    """Compare observed question text against an exact text or contains expectation."""
+    actual_norm = _normalize_line_breaks(actual)
+    if "text" in expectation:
+        return actual_norm == _normalize_line_breaks(expectation["text"])
+    return _normalize_line_breaks(expectation["contains"]) in actual_norm
+
+
+def question_mismatch_error(actual: str, expectation: dict, buttons=None) -> str:
+    """Describe why a question dialog stopped execution before pressing any answer."""
+    if "text" in expectation:
+        want = f"exact text {expectation['text']!r}"
+    else:
+        want = f"substring {expectation['contains']!r}"
+    message = f"Question dialog text did not match {want}; stopped before answering. Actual: {actual!r}."
+    if isinstance(buttons, list) and buttons:
+        message += f" Available buttons: {', '.join(buttons)}."
+    return message
+
+
+def answer_matches_request(requested_answer: str, actual_answer: str, actual_action: str | None = None) -> bool:
+    """Verify that the reported question answer matches what the step asked for."""
+    info = normalize_question_answer(requested_answer)
+    if info["kind"] == "close":
+        return actual_action in (None, "close") and actual_answer.strip().casefold() in QUESTION_CLOSE_ALIASES
+    return actual_action in (None, "button") and match_question_button(actual_answer, requested_answer)
+
+
+def has_question_expectation(steps=None, scenarios=None) -> bool:
+    """Whether any step in the steps list or named scenarios expects a question dialog."""
+    groups = []
+    if isinstance(steps, list):
+        groups.append(steps)
+    if isinstance(scenarios, list):
+        for item in scenarios:
+            if isinstance(item, dict) and isinstance(item.get("steps"), list):
+                groups.append(item["steps"])
+    return any(
+        isinstance(step, dict) and step.get("action") == "click" and "expect_question" in step
+        for group in groups
+        for step in group
+    )
+
+
+def _question_problem(value):
+    """Validate an expect_question object; return a human-readable problem string or None."""
+    if not isinstance(value, dict):
+        return f"expect_question must be {_VALUES['expect_question'][1]}"
+    keys = set(value)
+    allowed = {"text", "contains", "answer"}
+    extra = sorted(keys - allowed)
+    parts = []
+    if extra:
+        parts.append("unexpected " + ", ".join(extra))
+    if "answer" not in keys:
+        parts.append("missing answer")
+    if {"text", "contains"} <= keys:
+        parts.append("both text and contains")
+    elif not (keys & {"text", "contains"}):
+        parts.append("missing text or contains")
+    if parts:
+        return f"expect_question has {'; '.join(parts)}; expect_question takes answer and either text or contains"
+    for key in sorted(keys):
+        item = value[key]
+        if not (_text(item) and bool(item.strip())):
+            return f"expect_question.{key} must be a nonempty string of up to 4096 characters"
+    return None
 
 
 def _step_problem(phase, action, step, has_click):
@@ -205,6 +349,11 @@ def _step_problem(phase, action, step, has_click):
         return "reopen takes reads and assertions only: " + ", ".join(sorted(_READ_ONLY))
     for key in sorted(keys - {"action"}):
         value = step[key]
+        if key == "expect_question":
+            problem = _question_problem(value)
+            if problem:
+                return problem
+            continue
         if key in ("field", "button", "button_name"):
             valid = _text(value, selector=True) and (key == "button" or value.isidentifier())
         elif key in ("text", "expect_error_dialog", "expect_warning"):
@@ -221,8 +370,11 @@ def _step_problem(phase, action, step, has_click):
             valid = _integer(value, 10000)
         if not valid:
             return f"{key} must be {_value(action, key)[1]}"
-    if {"expect_error_dialog", "expect_warning"} <= keys:
-        return "a click takes expect_error_dialog or expect_warning, not both"
+    expectations = [key for key in ("expect_error_dialog", "expect_warning", "expect_question") if key in keys]
+    if len(expectations) == 2:
+        return f"a click takes {expectations[0]} or {expectations[1]}, not both"
+    if len(expectations) > 2:
+        return "a click takes only one of expect_error_dialog, expect_warning and expect_question"
     if action == "assert_messages":
         if not has_click:
             return "assert_messages checks the messages of a click, and no click precedes it"
@@ -413,6 +565,33 @@ def evaluate(steps, observations):
                 actual, source = _expected_warning(expected, observed)
                 assertion = {"step": index + 1, "action": "expect_warning", "expected": expected,
                              "actual": actual, "ok": actual == expected, "source": source}
+            elif "expect_question" in step:
+                expectation = step["expect_question"]
+                actual = observed.get("questionDialog")
+                actual_answer = observed.get("questionAnswer")
+                actual_action = observed.get("questionAction")
+                buttons = observed.get("questionButtons")
+                if (not _text(actual) or observed.get("dialogClosed") is not True
+                        or not _text(actual_answer) or not actual_answer.strip()
+                        or (actual_action is not None and actual_action not in ("button", "close"))
+                        or (buttons is not None and not _message_list(buttons))
+                        or not answer_matches_request(expectation["answer"], actual_answer, actual_action)):
+                    raise DriverResultError("The test manager did not observe and answer the expected question dialog.")
+                match_mode = "exact" if "text" in expectation else "contains"
+                expected_text = expectation["text"] if match_mode == "exact" else expectation["contains"]
+                assertion = {
+                    "step": index + 1,
+                    "action": "expect_question",
+                    "expected": expected_text,
+                    "match": match_mode,
+                    "actual": actual,
+                    "answer": actual_answer,
+                    "ok": match_question_text(actual, expectation),
+                }
+                if buttons is not None:
+                    assertion["buttons"] = buttons
+                if actual_action == "close":
+                    assertion["closedBy"] = "window"
             else:
                 assertion = None
             if assertion is not None:

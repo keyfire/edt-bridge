@@ -16,10 +16,12 @@ import com._1c.g5.v8.dt.core.platform.IBmModelManager;
 import com._1c.g5.v8.dt.core.platform.IExtensionProject;
 import com._1c.g5.v8.dt.core.platform.IV8ProjectManager;
 import com._1c.g5.v8.dt.form.model.Form;
+import com._1c.g5.v8.dt.metadata.mdclass.CommonForm;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonModule;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
+import com._1c.g5.v8.dt.metadata.mdclass.XDTOPackage;
 import com._1c.g5.v8.dt.platform.version.Version;
 import com._1c.g5.wiring.ServiceAccess;
 
@@ -64,9 +66,17 @@ public final class MetadataSettingsGateway {
 
     public Result modifyObject(String projectName, String fqn, Map<String, Object> properties,
             boolean extendModule, boolean apply) {
+        return modifyObject(projectName, fqn, properties, extendModule, null, apply);
+    }
+
+    public Result modifyObject(String projectName, String fqn, Map<String, Object> properties,
+            boolean extendModule, String moduleType, boolean apply) {
         Result result = new Result(); result.project = projectName; result.fqn = fqn;
         try {
             if (fqn == null || fqn.isBlank()) throw new IllegalArgumentException("fqn is required");
+            if (!extendModule && moduleType != null && !moduleType.isBlank()) {
+                throw new IllegalArgumentException("moduleType requires extendModule=true");
+            }
             IProject project = project(projectName);
             IBmModel model = model(project);
             String diskProblem = FormFileSync.settle(project, model, fqn);
@@ -79,30 +89,83 @@ public final class MetadataSettingsGateway {
             boolean use851Title = version.isGreaterThanOrEquals(new Version(8, 5, 1));
             boolean extension = isExtensionProject(project);
             final boolean[] isForm = {false};
+            final boolean[] isCommonForm = {false};
+            final boolean[] touchesMd = {false};
+            final boolean[] touchesFormContent = {false};
             final String[] exportFqn = {fqn};
             final String[] mdOwnerExportFqn = {null};
+            final String[] extraExportFqn = {null};
             final String[] targetClass = {null};
+            final List<AdoptedModuleExtension.Slot> appliedModuleSlots = new ArrayList<>();
             model.executeReadonlyTask(new AbstractBmTask<Object>("edt-bridge.metadataSettings.inspect") {
                 @Override public Object execute(IBmTransaction tx, IProgressMonitor monitor) {
                     EObject object = tx.getTopObjectByFqn(fqn);
                     if (object instanceof CommonModule module) {
                         targetClass[0] = "CommonModule";
-                        result.changes = CommonModuleSettings.describe(module, properties, extendModule);
+                        result.changes = CommonModuleSettings.describe(module, properties, false);
+                        if (extendModule) {
+                            result.changes.putAll(AdoptedModuleExtension.describe(module, moduleType));
+                        }
                         return null;
                     }
                     if (object instanceof Configuration && extension) {
                         throw new IllegalArgumentException("Use edt_modify_extension for an extension project's Configuration");
                     }
-                    if (MetadataObjectProperties.supports(object)) {
-                        if (extendModule) throw new IllegalArgumentException("extendModule requires an adopted CommonModule");
+                    if (object instanceof CommonForm commonForm) {
+                        if (extendModule) {
+                            throw new IllegalArgumentException("extendModule applies to adopted metadata objects, not a CommonForm");
+                        }
+                        isCommonForm[0] = true;
+                        targetClass[0] = "CommonForm";
+                        Form form = FormWriteGateway.asFormContent(commonForm);
+                        Map<String, Object> mdProps = new LinkedHashMap<>();
+                        Map<String, Object> formProps = new LinkedHashMap<>();
+                        partitionCommonFormProperties(commonForm, form, properties, mdProps, formProps);
+                        Map<String, Change> combined = new LinkedHashMap<>();
+                        if (!mdProps.isEmpty()) {
+                            Map<String, Change> mdChanges = updateMetadata(tx, commonForm, mdProps, version, false);
+                            touchesMd[0] = !mdChanges.isEmpty();
+                            combined.putAll(mdChanges);
+                        }
+                        if (!formProps.isEmpty()) {
+                            Map<String, Change> formChanges = FormSettings.describe(form, formProps, use851Title,
+                                    raw -> FormPictures.reference(tx, raw, version));
+                            touchesFormContent[0] = !formChanges.isEmpty();
+                            if (form.bmGetFqn() != null) extraExportFqn[0] = form.bmGetFqn();
+                            if (FormSettings.touchesMdForm(formProps)) touchesMd[0] = true;
+                            combined.putAll(formChanges);
+                        }
+                        result.changes = combined;
+                        return null;
+                    }
+                    if (MetadataObjectProperties.supports(object) || (extendModule && object instanceof MdObject)) {
                         targetClass[0] = object.eClass().getName();
-                        result.changes = updateMetadata(tx, object, properties, version, false);
+                        Map<String, Change> changes = new LinkedHashMap<>();
+                        if (properties != null && !properties.isEmpty()) {
+                            if (!MetadataObjectProperties.supports(object)) {
+                                throw new IllegalArgumentException("No editable scalar properties are supported on "
+                                        + object.eClass().getName());
+                            }
+                            changes.putAll(updateMetadata(tx, object, properties, version, false));
+                        }
+                        if (extendModule) {
+                            if (!(object instanceof MdObject md)) {
+                                throw new IllegalArgumentException("extendModule applies to adopted metadata objects, not "
+                                        + object.eClass().getName());
+                            }
+                            changes.putAll(AdoptedModuleExtension.describe(md, moduleType));
+                        }
+                        if (object instanceof XDTOPackage xdto && changes.containsKey("namespace")
+                                && xdto.getPackage() instanceof IBmObject pkgObj && pkgObj.bmGetFqn() != null) {
+                            extraExportFqn[0] = pkgObj.bmGetFqn();
+                        }
+                        result.changes = changes;
                         return null;
                     }
                     Form form = FormWriteGateway.resolveForm(tx, fqn);
                     if (form != null) {
                         if (extendModule) {
-                            throw new IllegalArgumentException("extendModule applies to an adopted CommonModule, not a Form");
+                            throw new IllegalArgumentException("extendModule applies to adopted metadata objects, not a Form");
                         }
                         isForm[0] = true;
                         targetClass[0] = "Form";
@@ -126,7 +189,7 @@ public final class MetadataSettingsGateway {
                 result.message = result.changes.isEmpty() ? "The requested settings already match" : "dry-run: nothing written";
                 return result;
             }
-            if (isForm[0]) {
+            if (isForm[0] || (isCommonForm[0] && touchesFormContent[0])) {
                 String editorProblem = FormIdentifiersGateway.editorProblem(model, fqn);
                 if (editorProblem != null) {
                     result.ok = false;
@@ -148,9 +211,37 @@ public final class MetadataSettingsGateway {
                         throw new IllegalArgumentException("The metadata object changed while the write was being prepared");
                     }
                     if (object instanceof CommonModule module) {
-                        CommonModuleSettings.apply(module, properties, extendModule);
+                        CommonModuleSettings.apply(module, properties, false);
+                        if (extendModule) {
+                            appliedModuleSlots.addAll(AdoptedModuleExtension.apply(module, moduleType));
+                        }
+                    } else if (object instanceof CommonForm commonForm) {
+                        Form form = FormWriteGateway.asFormContent(commonForm);
+                        Map<String, Object> mdProps = new LinkedHashMap<>();
+                        Map<String, Object> formProps = new LinkedHashMap<>();
+                        partitionCommonFormProperties(commonForm, form, properties, mdProps, formProps);
+                        Map<String, Change> applied = new LinkedHashMap<>();
+                        if (!mdProps.isEmpty()) {
+                            applied.putAll(updateMetadata(tx, commonForm, mdProps, version, true));
+                        }
+                        if (!formProps.isEmpty()) {
+                            Map<String, Change> formChanges = FormSettings.describe(form, formProps, use851Title,
+                                    raw -> FormPictures.reference(tx, raw, version));
+                            FormSettings.apply(form, formProps, use851Title,
+                                    raw -> FormPictures.reference(tx, raw, version));
+                            applied.putAll(formChanges);
+                        }
+                        result.changes = applied;
                     } else {
-                        result.changes = updateMetadata(tx, object, properties, version, true);
+                        Map<String, Change> applied = new LinkedHashMap<>();
+                        if (properties != null && !properties.isEmpty()) {
+                            applied.putAll(updateMetadata(tx, object, properties, version, true));
+                        }
+                        if (extendModule && object instanceof MdObject md) {
+                            applied.putAll(AdoptedModuleExtension.describe(md, moduleType));
+                            appliedModuleSlots.addAll(AdoptedModuleExtension.apply(md, moduleType));
+                        }
+                        result.changes = applied;
                     }
                     return null;
                 }
@@ -160,15 +251,39 @@ public final class MetadataSettingsGateway {
                 result.message = "The requested settings already match";
                 return result;
             }
-            export(model, exportFqn[0], result);
-            if (isForm[0] && FormSettings.touchesMdForm(properties)
-                    && mdOwnerExportFqn[0] != null && !mdOwnerExportFqn[0].equals(exportFqn[0])) {
-                boolean formSerialized = result.serialized;
-                export(model, mdOwnerExportFqn[0], result);
-                result.serialized = formSerialized && result.serialized;
-            }
-            if (isForm[0]) {
-                FormValidationSupport.afterFormWrite(project, model, fqn);
+            if (isCommonForm[0]) {
+                boolean serialized = true;
+                if (touchesMd[0]) {
+                    export(model, exportFqn[0], result);
+                    serialized &= result.serialized;
+                }
+                if (touchesFormContent[0] && extraExportFqn[0] != null) {
+                    export(model, extraExportFqn[0], result);
+                    serialized &= result.serialized;
+                }
+                result.serialized = serialized;
+                if (touchesFormContent[0]) {
+                    FormValidationSupport.afterFormWrite(project, model, fqn);
+                }
+            } else {
+                export(model, exportFqn[0], result);
+                if (!appliedModuleSlots.isEmpty()) {
+                    AdoptedModuleExtension.ensureModuleFiles(project, fqn, appliedModuleSlots);
+                }
+                if (extraExportFqn[0] != null && !extraExportFqn[0].equals(exportFqn[0])) {
+                    boolean mainSerialized = result.serialized;
+                    export(model, extraExportFqn[0], result);
+                    result.serialized = mainSerialized && result.serialized;
+                }
+                if (isForm[0] && FormSettings.touchesMdForm(properties)
+                        && mdOwnerExportFqn[0] != null && !mdOwnerExportFqn[0].equals(exportFqn[0])) {
+                    boolean formSerialized = result.serialized;
+                    export(model, mdOwnerExportFqn[0], result);
+                    result.serialized = formSerialized && result.serialized;
+                }
+                if (isForm[0]) {
+                    FormValidationSupport.afterFormWrite(project, model, fqn);
+                }
             }
             result.message = "Updated " + kind + " properties on " + fqn;
         } catch (RuntimeException failure) {
@@ -179,9 +294,22 @@ public final class MetadataSettingsGateway {
         return result;
     }
 
+    static void partitionCommonFormProperties(CommonForm commonForm, Form form, Map<String, Object> properties,
+            Map<String, Object> mdProps, Map<String, Object> formProps) {
+        if (properties == null || properties.isEmpty()) return;
+        List<String> mdSupported = MetadataObjectProperties.supportedNames(commonForm);
+        for (Map.Entry<String, Object> entry : properties.entrySet()) {
+            if (mdSupported.contains(entry.getKey()) || form == null) {
+                mdProps.put(entry.getKey(), entry.getValue());
+            } else {
+                formProps.put(entry.getKey(), entry.getValue());
+            }
+        }
+    }
+
     private static Map<String, Change> updateMetadata(IBmTransaction tx, EObject object,
             Map<String, Object> properties, Version version, boolean apply) {
-        return MetadataObjectProperties.update(object, properties,
+        return MetadataObjectProperties.update(tx, object, properties,
                 spec -> new MetadataWriteGateway().typeDescriptionFor(tx, spec, version, false), apply);
     }
 

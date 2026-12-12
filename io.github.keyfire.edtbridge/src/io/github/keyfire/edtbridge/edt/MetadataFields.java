@@ -1,6 +1,7 @@
 package io.github.keyfire.edtbridge.edt;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -9,9 +10,12 @@ import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EClass;
 import org.eclipse.emf.ecore.EStructuralFeature;
 import org.eclipse.emf.ecore.EReference;
+import com._1c.g5.v8.dt.metadata.common.ChoiceParameter;
+import com._1c.g5.v8.dt.metadata.common.ChoiceParameterLink;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicFeature;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.mcore.TypeDescription;
+import io.github.keyfire.edtbridge.core.AllowedValues;
 
 /** Typed field lists and the shared attribute/resource/dimension namespace. */
 final class MetadataFields {
@@ -118,24 +122,95 @@ final class MetadataFields {
     }
 
     private static final MetadataProperties OPTIONS = new MetadataProperties(
-            "use", "multiLine", "indexing", "format", "editFormat", "createOnInput");
+            "use", "multiLine", "indexing", "fullTextSearch", "fillChecking", "denyIncompleteValues",
+            "format", "editFormat", "createOnInput");
+
+    record ValidatedOptions(Map<EStructuralFeature, Object> scalars,
+            List<ChoiceParameter> choiceParameters,
+            List<ChoiceParameterLink> choiceParameterLinks) { }
 
     static Map<EStructuralFeature, Object> validateOptions(EClass type, Map<String, Object> options) {
-        return OPTIONS.validate(type, options, "field option");
+        return validateAllOptions(type, options, ChoiceProperties.EMPTY_CONTEXT).scalars();
+    }
+
+    static ValidatedOptions validateAllOptions(EClass type, Map<String, Object> options, ChoiceProperties.Context context) {
+        Map<String, Object> scalars = new LinkedHashMap<>(options);
+        boolean hasChoiceParams = scalars.containsKey(ChoiceProperties.CHOICE_PARAMETERS);
+        Object rawChoiceParams = scalars.remove(ChoiceProperties.CHOICE_PARAMETERS);
+        boolean hasChoiceLinks = scalars.containsKey(ChoiceProperties.CHOICE_PARAMETER_LINKS);
+        Object rawChoiceLinks = scalars.remove(ChoiceProperties.CHOICE_PARAMETER_LINKS);
+
+        Map<EStructuralFeature, Object> validatedScalars;
+        try {
+            validatedScalars = OPTIONS.validate(type, scalars, "field option");
+        } catch (IllegalArgumentException invalid) {
+            for (String key : scalars.keySet()) {
+                if (!OPTIONS.available(type).contains(key)) {
+                    throw new IllegalArgumentException(AllowedValues.unsupportedName(
+                            "field option", key, allOptionNames(type)));
+                }
+            }
+            throw invalid;
+        }
+        List<ChoiceParameter> choiceParams = null;
+        if (hasChoiceParams) {
+            if (!ChoiceProperties.supportsParameters(type)) {
+                throw new IllegalArgumentException(AllowedValues.unavailable(
+                        ChoiceProperties.CHOICE_PARAMETERS, type.getName(), allOptionNames(type)));
+            }
+            choiceParams = ChoiceProperties.parseParameters(rawChoiceParams, context);
+        }
+        List<ChoiceParameterLink> choiceLinks = null;
+        if (hasChoiceLinks) {
+            if (!ChoiceProperties.supportsLinks(type)) {
+                throw new IllegalArgumentException(AllowedValues.unavailable(
+                        ChoiceProperties.CHOICE_PARAMETER_LINKS, type.getName(), allOptionNames(type)));
+            }
+            choiceLinks = ChoiceProperties.parseLinks(rawChoiceLinks, context);
+        }
+        return new ValidatedOptions(validatedScalars, choiceParams, choiceLinks);
+    }
+
+    private static List<String> allOptionNames(EClass type) {
+        List<String> names = new ArrayList<>(OPTIONS.available(type));
+        if (ChoiceProperties.supportsParameters(type)) names.add(ChoiceProperties.CHOICE_PARAMETERS);
+        if (ChoiceProperties.supportsLinks(type)) names.add(ChoiceProperties.CHOICE_PARAMETER_LINKS);
+        return names;
     }
 
     /** The optional settings this field takes, with their types, accepted values and current values. */
     static List<Map<String, Object>> optionReference(EObject field) {
-        return OPTIONS.reference(field);
+        return optionReference(field, ChoiceProperties.EMPTY_CONTEXT);
+    }
+
+    static List<Map<String, Object>> optionReference(EObject field, ChoiceProperties.Context context) {
+        List<Map<String, Object>> out = new ArrayList<>(OPTIONS.reference(field));
+        out.addAll(ChoiceProperties.reference(field, context));
+        return out;
     }
 
     static void applyOptions(EObject field, Map<String, Object> options) {
-        var changes = validateOptions(field.eClass(), options);
-        changes.forEach((feature, value) -> MetadataProperties.apply(field, feature, value));
+        applyOptions(field, options, ChoiceProperties.context(null, field.eContainer(), field));
+    }
+
+    static void applyOptions(EObject field, Map<String, Object> options, ChoiceProperties.Context context) {
+        ValidatedOptions validated = validateAllOptions(field.eClass(), options, context);
+        validated.scalars().forEach((feature, value) -> MetadataProperties.apply(field, feature, value));
+        if (validated.choiceParameters() != null) {
+            ChoiceProperties.applyParameters(field, validated.choiceParameters());
+        }
+        if (validated.choiceParameterLinks() != null) {
+            ChoiceProperties.applyLinks(field, validated.choiceParameterLinks());
+        }
     }
 
     static Map<String, Object> readOptions(EObject field) {
-        return OPTIONS.current(field);
+        Map<String, Object> out = new LinkedHashMap<>(OPTIONS.current(field));
+        List<Map<String, Object>> params = ChoiceProperties.renderParameters(field);
+        if (!params.isEmpty()) out.put(ChoiceProperties.CHOICE_PARAMETERS, params);
+        List<Map<String, Object>> links = ChoiceProperties.renderLinks(field);
+        if (!links.isEmpty()) out.put(ChoiceProperties.CHOICE_PARAMETER_LINKS, links);
+        return out;
     }
 
     static String missingMessage(EObject owner, String ownerFqn, String kind, String name) {
