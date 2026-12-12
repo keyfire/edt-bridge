@@ -1051,6 +1051,82 @@
       "toolsets": []
     },
     {
+      "name": "edt_add_html_template_language",
+      "description": "WRITE: add a new language page to an existing HTML_DOCUMENT template through the live EDT model. Dry-run (apply=false) reports availableLanguages, projectLanguages, language, resultingLanguages, path, documentPath, resultHash and planned changes without modifying anything. apply=true adds the page to the HTML document model, exports Template.htmldoc, creates the UTF-8 page resource file with literal text (default empty) and rereads availableLanguages and sourceHash in one operation, leaving other language files and template metadata untouched. Additive - no force required. Refuses languages already present in the template (use edt_replace_html_template to update them), invalid or unconfigured project language codes, non-HTML or missing templates, existing page files on disk, dirty editors and read-only or out-of-sync resources. Requires a configured write token and caller verification of edt_support_status=EDITABLE.",
+      "descriptionRu": "ЗАПИСЬ: добавить новую языковую страницу в существующий макет HTML_DOCUMENT через живую модель EDT. Предпросмотр (apply=false) возвращает availableLanguages, projectLanguages, language, resultingLanguages, path, documentPath, resultHash и список планируемых изменений без записи. При apply=true добавляет страницу в модель HTML-документа, экспортирует Template.htmldoc, создает UTF-8 файл ресурса страницы с буквальным текстом из text (по умолчанию пустая строка) и перечитывает availableLanguages и sourceHash за одну операцию; файлы других языков и метаданные макета не изменяются. Операция аддитивна, force не требуется. Отклоняет язык, который уже есть в макете (для обновления используйте edt_replace_html_template), некорректный или отсутствующий в проекте код языка, не-HTML или отсутствующий макет, уже существующий файл страницы на диске, несохраненный редактор, ресурс только для чтения и рассинхронизацию. Нужны токен записи и предварительная проверка вызывающим edt_support_status=EDITABLE.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectName": {
+            "type": "string",
+            "description": "Loaded EDT project name."
+          },
+          "templateFqn": {
+            "type": "string",
+            "description": "Existing CommonTemplate.Name or nested owner FQN, e.g. DataProcessor.Demo.Template.Notice."
+          },
+          "language": {
+            "type": "string",
+            "description": "Exact language code configured in the project to add, e.g. en or ru."
+          },
+          "text": {
+            "type": "string",
+            "description": "Optional starting UTF-8 source for the new language page (defaults to empty string). All whitespace, line endings and any leading BOM are written literally."
+          },
+          "apply": {
+            "type": "boolean",
+            "description": "false (default): return current languages, project languages, target language, planned path, resultHash and planned changes without writing. true: add the page to Template.htmldoc, create its HTML file and reread availableLanguages and sourceHash. Additive - no force needed. Verify edt_support_status=EDITABLE first."
+          }
+        },
+        "required": [
+          "projectName",
+          "templateFqn",
+          "language"
+        ]
+      },
+      "toolsets": []
+    },
+    {
+      "name": "edt_remove_html_template_language",
+      "description": "WRITE, DESTRUCTIVE: remove one existing language page of an HTML_DOCUMENT template through the live EDT model. Dry-run (apply=false) reports availableLanguages, language, remainingLanguages, path, documentPath, sourceHash and planned changes without modifying anything. apply=true (with force=true) removes the page from the HTML document model, exports Template.htmldoc and deletes the page resource file in one operation, leaving other language files and template metadata untouched. Refuses removing the last remaining language page, unknown languages (listing availableLanguages), non-HTML or missing templates, dirty text or metadata editors, read-only or out-of-sync resources and mismatched expectedHash. Requires a configured write token and caller verification of edt_support_status=EDITABLE.",
+      "descriptionRu": "ЗАПИСЬ, ДЕСТРУКТИВНО: удалить одну существующую языковую страницу макета HTML_DOCUMENT через живую модель EDT. Предпросмотр (apply=false) возвращает availableLanguages, language, remainingLanguages, path, documentPath, sourceHash и список планируемых изменений без записи. При apply=true и force=true удаляет страницу из модели HTML-документа, экспортирует Template.htmldoc и удаляет файл ресурса страницы за одну операцию; файлы других языков и метаданные макета не изменяются. Попытка удалить последнюю оставшуюся страницу, несуществующий язык (в ответе возвращается список availableLanguages), не-HTML или отсутствующий макет, несохраненный редактор, ресурс только для чтения, рассинхронизация и несовпадение expectedHash дают отказ. Нужны токен записи и предварительная проверка вызывающим edt_support_status=EDITABLE.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectName": {
+            "type": "string",
+            "description": "Loaded EDT project name."
+          },
+          "templateFqn": {
+            "type": "string",
+            "description": "Existing CommonTemplate.Name or nested owner FQN, e.g. DataProcessor.Demo.Template.Notice."
+          },
+          "language": {
+            "type": "string",
+            "description": "Exact existing page language code, e.g. ru or en. No fallback or locale creation."
+          },
+          "expectedHash": {
+            "type": "string",
+            "description": "Optional sourceHash from edt_read_html_template or a dry-run of this tool; when provided, refuses if the page file changed."
+          },
+          "apply": {
+            "type": "boolean",
+            "description": "false (default): return current languages, target language, remaining languages and planned changes without modifying the model or files. true: remove the language page from Template.htmldoc and delete its HTML page file (requires force=true). Verify edt_support_status=EDITABLE first."
+          },
+          "force": {
+            "type": "boolean",
+            "description": "Required with apply=true. Deleting a language page removes its HTML file and its entry in Template.htmldoc. Does not bypass last-language, dirty-editor, changed-identity, read-only or stale-source checks."
+          }
+        },
+        "required": [
+          "projectName",
+          "templateFqn",
+          "language"
+        ]
+      },
+      "toolsets": []
+    },
+    {
       "name": "edt_add_template",
       "description": "WRITE: create a template on a metadata object (report, external report, data processor, document, catalog): a DATA_COMPOSITION_SCHEMA with an empty schema, optionally the report's main one, a SPREADSHEET_DOCUMENT - an empty print form layout, an HTML_DOCUMENT with one page in the editing language, or a TEXT_DOCUMENT; the last two take their starting text from text. Fill a schema with edt_replace_dcs or edt_modify_dcs, a spreadsheet with edt_write_spreadsheet, an HTML page with edt_replace_html_template. EDT validation does not check the XML of a schema or a spreadsheet; the build (edt_dump_external_object) does. Dry-run by default; apply=true creates, waits until EDT has written the content file and reads it back: contentReadable, contentPath and sourceHash, which is the expectedHash of the first write. Token-gated.",
       "descriptionRu": "ЗАПИСЬ: создать макет у объекта метаданных (отчет, внешний отчет, обработка, документ, справочник): DATA_COMPOSITION_SCHEMA с пустой схемой, при необходимости основной схемой отчета, SPREADSHEET_DOCUMENT – пустой макет печатной формы, HTML_DOCUMENT с одной страницей на языке редактирования или TEXT_DOCUMENT; два последних берут начальный текст из text. Схему заполняют edt_replace_dcs или edt_modify_dcs, табличный макет – edt_write_spreadsheet, страницу HTML – edt_replace_html_template. XML схемы и табличного макета проверяет не проверка EDT, а сборка (edt_dump_external_object). По умолчанию dry-run; apply=true создает макет, ждет, пока EDT запишет файл содержимого, и читает его: contentReadable, contentPath и sourceHash, который служит expectedHash первой записи. Требует токен.",

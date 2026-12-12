@@ -158,6 +158,8 @@ public final class ToolSets {
             "edt_picture_export",
             "edt_read_html_template",
             "edt_replace_html_template",
+            "edt_add_html_template_language",
+            "edt_remove_html_template_language",
             // The workspace itself: a job works in the project it was given or has created.
             "edt_import_project",
             "edt_import_external_object",
