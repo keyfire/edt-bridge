@@ -830,3 +830,64 @@ def test_details_true_and_non_verdict_failures_prioritize_error_keys():
         assert keys.index("error") < keys.index("clientLog")
 
 
+def test_form_not_found_on_all_zero_ref_reports_actionable_hint_in_scenario_and_top_level():
+    from edt_bridge_mcp import native_scenario
+
+    zero_link = "e1cib/data/Catalog.Номенклатура?ref=" + "0" * 32
+    scenarios = [
+        {"name": "Existing", "form": "Catalog.Номенклатура.Form.ФормаЭлемента",
+         "navigationLink": "e1cib/data/Catalog.Номенклатура?ref=" + "a" * 32,
+         "steps": [{"action": "read_form"}]},
+        {"name": "EmptyRef", "form": "Catalog.Номенклатура.Form.ФормаЭлемента",
+         "navigationLink": zero_link,
+         "steps": [{"action": "read_form"}]},
+    ]
+    parts = [
+        {"name": "Existing", "status": "scenario_observed", "finished": True,
+         "observations": [{"action": "read_form",
+                           "actual": {"fields": [], "tables": [], "spreadsheets": [], "truncated": False}}]},
+        {"name": "EmptyRef", "status": "form_not_found", "finished": True,
+         "observedForms": ["CommonForm.Desktop"], "observedTitles": ["Начальная страница"]},
+    ]
+    results = native_scenario.scenario_results(scenarios, parts)
+    assert results[0]["ok"] is True
+    assert results[1]["ok"] is False
+    assert results[1]["navigationLink"] == zero_link
+    assert "StandardCommand.Create" in results[1]["hint"]
+    assert "e1cib/data/Catalog.Номенклатура?ref=<real-uuid>" in results[1]["hint"]
+    assert "observedForms: CommonForm.Desktop" in results[1]["error"]
+
+    verdict = native_scenario.scenarios_verdict(results)
+    verdict["reads"] = [{"step": 1, "action": "read_form", "actual": {"fields": []}}]
+    out = form_run.answer(verdict)
+    keys = list(out.keys())
+    assert "StandardCommand.Create" in out["hint"]
+    assert "EmptyRef" in out["error"]
+    assert keys.index("error") < keys.index("hint") < keys.index("scenarios")
+
+    # Top-level single-scenario form_not_found on all-zero ref also gets hint & error.
+    single = form_run.answer({
+        "ok": False,
+        "status": "form_not_found",
+        "stage": "form_lookup",
+        "form": "Catalog.Products.Form.ItemForm",
+        "navigationLink": "e1cib/data/Catalog.Products?ref=00000000-0000-0000-0000-000000000000",
+        "observedForms": [],
+    })
+    assert "StandardCommand.Create" in single["hint"]
+    assert "Catalog.Products.Form.ItemForm" in single["error"]
+
+    # Non-zero ref form_not_found omits empty-ref hint but still gets clear error.
+    real_ref = form_run.answer({
+        "ok": False,
+        "status": "form_not_found",
+        "stage": "form_lookup",
+        "form": "Catalog.Products.Form.ItemForm",
+        "navigationLink": "e1cib/data/Catalog.Products?ref=" + "b" * 32,
+        "observedForms": ["Catalog.Products.Form.ListForm"],
+    })
+    assert "hint" not in real_ref
+    assert "Catalog.Products.Form.ListForm" in real_ref["error"]
+
+
+

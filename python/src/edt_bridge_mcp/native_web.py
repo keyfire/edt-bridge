@@ -1361,15 +1361,93 @@ fragment => {
     window.location.hash = target;
 }
 """
+_GOTO_URL_INPUT_SEL = 'input[id$="_CurrentUrlContent_i0"]'
+_GOTO_URL_BUTTON_SEL = '[id$="_GotoUrl"]'
+_GOTO_URL_READY_BUTTON_SEL = '[id$="_GotoUrl"]:not(.pressDisabled)'
+
+
+def _open_goto_url_dialog(page, deadline, failure):
+    """Open the 1C web client 'Go to URL' dialog via Shift+F11 and return its input locator, or None."""
+    url_input = page.locator(_GOTO_URL_INPUT_SEL).last
+    try:
+        if url_input.is_visible():
+            return url_input
+    except failure:
+        pass
+    for attempt in range(2):
+        if attempt > 0:
+            try:
+                page.keyboard.press("Escape")
+            except failure:
+                pass
+            for selector in ("#captionbar", "#mainWorkArea", "body"):
+                try:
+                    target = page.locator(selector).first
+                    if target.count():
+                        target.click(
+                            position={"x": 8, "y": 8},
+                            timeout=min(1_000, _milliseconds(deadline)),
+                            force=True,
+                        )
+                        break
+                except failure:
+                    continue
+        try:
+            page.keyboard.press("Shift+F11")
+            wait_for = getattr(url_input, "wait_for", None)
+            if callable(wait_for):
+                wait_for(state="visible", timeout=min(3_000, _milliseconds(deadline)))
+            elif not url_input.is_visible():
+                continue
+            return url_input
+        except failure:
+            continue
+    return None
 
 
 def navigate(page, navigation_link, deadline):
-    """Navigate to an internal e1cib/... link in the running web client session via URL hash."""
+    """Navigate to an internal e1cib/... link in the running web client session.
+
+    Changing window.location.hash after startup is ignored by the 1C 8.5 web client, so navigate
+    uses the built-in Shift+F11 'Go to URL' dialog (CurrentUrlContent / GotoUrl) and falls back
+    to URL hash assignment only when the dialog does not appear.
+    """
     from playwright.sync_api import Error
 
-    fragment = quote(navigation_link, safe="/.:?=&")
     try:
         unfreeze(page)
+        _dismiss_known_start_dialogs(page, deadline, Error)
+        url_input = _open_goto_url_dialog(page, deadline, Error)
+        if url_input is not None:
+            url_input.fill(navigation_link, timeout=min(5_000, _milliseconds(deadline)))
+            goto_btn = page.locator(_GOTO_URL_BUTTON_SEL).last
+            clicked = False
+            try:
+                if goto_btn.count() and goto_btn.is_visible():
+                    ready_btn = page.locator(_GOTO_URL_READY_BUTTON_SEL).last
+                    wait_ready = getattr(ready_btn, "wait_for", None)
+                    if callable(wait_ready):
+                        try:
+                            wait_ready(state="visible", timeout=min(2_000, _milliseconds(deadline)))
+                        except Error:
+                            pass
+                    goto_btn.click(timeout=min(5_000, _milliseconds(deadline)))
+                    clicked = True
+            except Error:
+                clicked = False
+            if not clicked:
+                url_input.press("Enter", timeout=min(3_000, _milliseconds(deadline)))
+            wait_hide = getattr(url_input, "wait_for", None)
+            if callable(wait_hide):
+                try:
+                    wait_hide(state="hidden", timeout=min(3_000, _milliseconds(deadline)))
+                except Error:
+                    # Leave any raised 1C error/warning dialog open for the test manager's ReadClientError.
+                    pass
+            wait_for_browser(page, min(0.3, max(0.05, deadline - time.monotonic())), Error)
+            _dismiss_known_start_dialogs(page, deadline, Error)
+            return
+        fragment = quote(navigation_link, safe="/.:?=&")
         page.evaluate(_NAVIGATE_HASH_JS, fragment)
         wait_for_browser(page, min(0.3, max(0.05, deadline - time.monotonic())), Error)
         _dismiss_known_start_dialogs(page, deadline, Error)

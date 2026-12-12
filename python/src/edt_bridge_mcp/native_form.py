@@ -461,8 +461,10 @@ def _validate_navigation_link(link, form):
     raise _CheckError(
         "invalid_input",
         "Use an internal e1cib/ navigation link matching the selected form: "
-        "e1cib/data/<Kind>.<Name>?ref=00000000000000000000000000000000 (all-zero ref opens a new object form; "
-        "hyphenated UUIDs are accepted; register records use key=value query pairs), "
+        "e1cib/data/<Kind>.<Name>?ref=<uuid> (use a real object ref from the infobase; all-zero ref "
+        "?ref=00000000000000000000000000000000 opens a new object form only when supported by the object/form, "
+        "otherwise use e1cib/command/<Kind>.<Name>.StandardCommand.Create; hyphenated UUIDs are accepted; "
+        "register records use key=value query pairs), "
         "e1cib/list/<Kind>.<Name>, e1cib/app/<DataProcessor|Report|CommonForm|Constant>.<Name>, "
         "e1cib/command/<CommonCommand.<Name>|<Kind>.<Name>.Command.<Name>>, "
         "or e1cib/navigationpoint/<Section>.",

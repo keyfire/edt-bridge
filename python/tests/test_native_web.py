@@ -1198,3 +1198,125 @@ def test_chromium_v85_warning_dialog_ignores_form_chrome_buttons():
             browser.close()
 
 
+def test_navigate_uses_shift_f11_goto_url_dialog_and_fills_raw_link(monkeypatch):
+    sync_api = pytest.importorskip("playwright.sync_api")
+    events = []
+    dialog_open = {"value": False}
+
+    class FakeLocator:
+        def __init__(self, selector):
+            self.selector = selector
+
+        @property
+        def last(self):
+            return self
+
+        @property
+        def first(self):
+            return self
+
+        def count(self):
+            if self.selector in (native_web._GOTO_URL_BUTTON_SEL, native_web._GOTO_URL_READY_BUTTON_SEL):
+                return 1 if dialog_open["value"] else 0
+            return 1
+
+        def is_visible(self):
+            return dialog_open["value"]
+
+        def wait_for(self, *, state="visible", timeout=0):
+            if state == "visible":
+                if not dialog_open["value"]:
+                    raise sync_api.Error("not visible")
+            elif state == "hidden":
+                dialog_open["value"] = False
+
+        def fill(self, value, timeout=0):
+            events.append(("fill", value))
+
+        def click(self, **kwargs):
+            events.append(("click", self.selector))
+            if self.selector == native_web._GOTO_URL_BUTTON_SEL:
+                dialog_open["value"] = False
+
+        def press(self, key, timeout=0):
+            events.append(("input_press", key))
+
+    class FakeKeyboard:
+        def press(self, key):
+            events.append(("key", key))
+            if key == "Shift+F11":
+                dialog_open["value"] = True
+
+    class FakePage:
+        keyboard = FakeKeyboard()
+
+        def locator(self, selector):
+            return FakeLocator(selector)
+
+        def evaluate(self, script, arg=None):
+            events.append(("evaluate", arg))
+
+        def wait_for_timeout(self, ms):
+            events.append(("wait", ms))
+
+    monkeypatch.setattr(native_web, "unfreeze", lambda page: events.append(("unfreeze",)))
+    monkeypatch.setattr(native_web, "_dismiss_known_start_dialogs", lambda page, dl, err: [])
+
+    link = "e1cib/data/Catalog.Номенклатура?ref=807374d02b7dfd8c11e547e1f8c9ef4c"
+    native_web.navigate(FakePage(), link, time.monotonic() + 10)
+
+    assert ("key", "Shift+F11") in events
+    assert ("fill", link) in events
+    assert ("click", native_web._GOTO_URL_BUTTON_SEL) in events
+    assert not any(ev[0] == "evaluate" for ev in events)
+
+
+def test_navigate_falls_back_to_hash_when_shift_f11_dialog_absent(monkeypatch):
+    sync_api = pytest.importorskip("playwright.sync_api")
+    events = []
+
+    class ClosedLocator:
+        @property
+        def last(self):
+            return self
+
+        @property
+        def first(self):
+            return self
+
+        def count(self):
+            return 0
+
+        def is_visible(self):
+            return False
+
+        def wait_for(self, **kwargs):
+            raise sync_api.Error("timeout")
+
+    class FakeKeyboard:
+        def press(self, key):
+            events.append(("key", key))
+
+    class FakePage:
+        keyboard = FakeKeyboard()
+
+        def locator(self, selector):
+            return ClosedLocator()
+
+        def evaluate(self, script, arg=None):
+            events.append(("evaluate", arg))
+
+        def wait_for_timeout(self, ms):
+            pass
+
+    monkeypatch.setattr(native_web, "unfreeze", lambda page: None)
+    monkeypatch.setattr(native_web, "_dismiss_known_start_dialogs", lambda page, dl, err: [])
+
+    link = "e1cib/list/Catalog.Products"
+    native_web.navigate(FakePage(), link, time.monotonic() + 10)
+
+    assert events.count(("key", "Shift+F11")) == 2
+    assert ("evaluate", link) in events
+
+
+

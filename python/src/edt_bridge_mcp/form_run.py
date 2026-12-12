@@ -230,11 +230,15 @@ DESCRIPTOR = {
             "collapseEmpty": form_highlights.collapse_empty_schema(),
             "navigationLink": {"type": "string",
                                "description": "Internal e1cib/ navigation link in the test infobase: "
-                                              "e1cib/data/<Kind>.<Name>?ref=<uuid> (all-zero ref opens a new "
-                                              "item; hyphenated UUIDs are normalized; register records use "
-                                              "key=value query pairs), e1cib/list/<Kind>.<Name>, "
+                                              "e1cib/data/<Kind>.<Name>?ref=<uuid> (use a real object ref from the "
+                                              "infobase; an all-zero ref opens a new item only when supported by the "
+                                              "object/form - otherwise use "
+                                              "e1cib/command/<Kind>.<Name>.StandardCommand.Create; hyphenated UUIDs "
+                                              "are normalized; register records use key=value query pairs), "
+                                              "e1cib/list/<Kind>.<Name>, "
                                               "e1cib/app/<DataProcessor|Report|CommonForm|Constant>.<Name>, "
-                                              "e1cib/command/<CommonCommand.<Name>|<Kind>.<Name>.Command.<Name>>, "
+                                              "e1cib/command/<CommonCommand.<Name>|<Kind>.<Name>.Command.<Name>|"
+                                              "<Kind>.<Name>.StandardCommand.Create>, "
                                               "or e1cib/navigationpoint/<Section> (RU/EN metadata kinds accepted). "
                                               "Pass with webClient=true, form (FQN, e.g. "
                                               "Catalog.<Name>.Form.<FormName>) and steps or scenarios"},
@@ -289,9 +293,11 @@ DESCRIPTOR = {
                                          '{"name": "Two companies", "steps": [...]}]. Works with path '
                                          "(.epf/.erf) or with webClient=true and navigationLink (shared "
                                          "and/or per-scenario navigationLink and form, with optional "
-                                         "extensions). They share one copy of the infobase. The answer has "
-                                         "scenarios[] with the result of each (status, reads, messages, and "
-                                         "webForm/screenshot in webClient navigation mode) and summary"},
+                                         "extensions; between navigation scenarios the client closes left "
+                                         "windows and opens the next link via Shift+F11, including consecutive "
+                                         "records on the same form FQN). They share one copy of the infobase. "
+                                         "The answer has scenarios[] with the result of each (status, reads, "
+                                         "messages, and webForm/screenshot in webClient navigation mode) and summary"},
             "timeoutSeconds": {"type": "integer",
                                "description": "Whole run limit, 60-900 seconds (default 300)"},
             "details": {"type": "boolean",
@@ -323,7 +329,7 @@ VERDICTS = frozenset({"scenario_completed", "command_completed"}) | native_repor
 #: Diagnostic and verdict fields that MUST always appear first in every edt_test_form answer
 #: so truncated JSON outputs still expose the exact failure cause before large trees/reads/logs.
 _PRIORITY_KEYS = (
-    "ok", "status", "stage", "error", "failedStep", "step",
+    "ok", "status", "stage", "error", "hint", "failedStep", "step",
     "actualDialog", "dialogText", "warningText",
     "similarFields", "visibleFields",
     "dialog", "questionDialog", "expectedQuestion", "questionButtons",
@@ -581,6 +587,33 @@ def _extract_failure_diagnostics(report: dict, steps: list | None = None) -> dic
                 scen_err = failed_scen.get("error") or failed_scen.get("status")
                 if scen_err:
                     diag["error"] = f"Scenario {failed_scen.get('name')!r} failed: {scen_err}"
+                if isinstance(failed_scen.get("hint"), str) and failed_scen["hint"].strip():
+                    diag.setdefault("hint", failed_scen["hint"].strip())
+
+    # 3b. Actionable form_not_found diagnostics (especially for all-zero data refs).
+    if status == "form_not_found":
+        nav_link = report.get("navigationLink")
+        hint = native_scenario.form_not_found_hint(nav_link)
+        if hint:
+            diag.setdefault("hint", hint)
+        if not (isinstance(diag.get("error"), str) and diag["error"].strip()) and not (
+            isinstance(report.get("error"), str) and report["error"].strip()
+        ):
+            expected_form = report.get("form")
+            observed = report.get("observedForms")
+            if observed is None and interaction:
+                observed = interaction.get("observedForms")
+            obs_note = (
+                f"observedForms: {', '.join(str(f) for f in observed)}"
+                if isinstance(observed, list) and observed
+                else "no matching form opened"
+            )
+            if expected_form and nav_link:
+                diag["error"] = f"Form {expected_form!r} did not open for {nav_link!r} ({obs_note})."
+            elif expected_form:
+                diag["error"] = f"Form {expected_form!r} did not open ({obs_note})."
+            elif nav_link:
+                diag["error"] = f"Target form did not open for {nav_link!r} ({obs_note})."
 
     # 4. Field/button lookup diagnostics (visibleFields & similarFields).
     effective_error = str(diag.get("error") or report.get("error") or "")

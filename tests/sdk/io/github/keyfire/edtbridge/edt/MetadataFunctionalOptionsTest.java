@@ -33,8 +33,12 @@ import org.junit.jupiter.api.Test;
 import com._1c.g5.v8.bm.core.IBmCrossReference;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.core.IBmTransaction;
+import com._1c.g5.v8.dt.metadata.mdclass.AttributeUse;
 import com._1c.g5.v8.dt.metadata.mdclass.Catalog;
 import com._1c.g5.v8.dt.metadata.mdclass.CatalogAttribute;
+import com._1c.g5.v8.dt.metadata.mdclass.CatalogTabularSection;
+import com._1c.g5.v8.dt.metadata.mdclass.ChartOfCharacteristicTypes;
+import com._1c.g5.v8.dt.metadata.mdclass.ChartOfCharacteristicTypesAttribute;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.Constant;
 import com._1c.g5.v8.dt.metadata.mdclass.Document;
@@ -42,6 +46,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.DocumentAttribute;
 import com._1c.g5.v8.dt.metadata.mdclass.DocumentTabularSection;
 import com._1c.g5.v8.dt.metadata.mdclass.FunctionalOption;
 import com._1c.g5.v8.dt.metadata.mdclass.FunctionalOptionsParameter;
+import com._1c.g5.v8.dt.metadata.mdclass.HierarchyType;
 import com._1c.g5.v8.dt.metadata.mdclass.InformationRegister;
 import com._1c.g5.v8.dt.metadata.mdclass.InformationRegisterDimension;
 import com._1c.g5.v8.dt.metadata.mdclass.InformationRegisterResource;
@@ -307,6 +312,105 @@ class MetadataFunctionalOptionsTest {
         cfgDetails.fqn = "Configuration";
         MetadataReadGateway.populateDetails(extTx, extConfig, cfgDetails);
         assertFalse(MetadataDetailsTool.toJson(cfgDetails).has("functionalOptions"));
+    }
+
+    @Test
+    void reportsCatalogHierarchyAndAttributeUseOnFolderHierarchicalObjects() {
+        IBmTransaction emptyTx = mockTopTx(Map.of());
+
+        // Folder-and-items hierarchical Catalog: reports hierarchical, hierarchyType, and use on every attribute/TS.
+        Catalog products = MD.createCatalog();
+        products.setName("Products");
+        products.setHierarchical(true);
+        products.setHierarchyType(HierarchyType.HIERARCHY_FOLDERS_AND_ITEMS);
+
+        CatalogAttribute sku = MD.createCatalogAttribute();
+        sku.setName("SKU");
+        sku.setUse(AttributeUse.FOR_ITEM);
+        CatalogAttribute folderNote = MD.createCatalogAttribute();
+        folderNote.setName("FolderNote");
+        folderNote.setUse(AttributeUse.FOR_FOLDER);
+        CatalogAttribute sharedTag = MD.createCatalogAttribute();
+        sharedTag.setName("SharedTag");
+        sharedTag.setUse(AttributeUse.FOR_FOLDER_AND_ITEM);
+        products.getAttributes().addAll(List.of(sku, folderNote, sharedTag));
+
+        CatalogTabularSection extraProps = MD.createCatalogTabularSection();
+        extraProps.setName("ExtraProps");
+        extraProps.setUse(AttributeUse.FOR_ITEM);
+        CatalogTabularSection groupRules = MD.createCatalogTabularSection();
+        groupRules.setName("GroupRules");
+        groupRules.setUse(AttributeUse.FOR_FOLDER_AND_ITEM);
+        products.getTabularSections().addAll(List.of(extraProps, groupRules));
+
+        MetadataReadGateway.MdDetails productsDetails = new MetadataReadGateway.MdDetails();
+        productsDetails.fqn = "Catalog.Products";
+        MetadataReadGateway.populateDetails(emptyTx, products, productsDetails);
+        JsonObject productsJson = MetadataDetailsTool.toJson(productsDetails);
+
+        JsonObject props = productsJson.getAsJsonObject("properties");
+        assertEquals("true", props.get("hierarchical").getAsString());
+        assertEquals("HierarchyFoldersAndItems", props.get("hierarchyType").getAsString());
+
+        JsonObject attrs = findGroup(productsJson, "attributes");
+        assertEquals("ForItem", findItem(attrs, "SKU").get("use").getAsString());
+        assertEquals("ForFolder", findItem(attrs, "FolderNote").get("use").getAsString());
+        assertEquals("ForFolderAndItem", findItem(attrs, "SharedTag").get("use").getAsString());
+
+        JsonObject sections = findGroup(productsJson, "tabularSections");
+        assertEquals("ForItem", findItem(sections, "ExtraProps").get("use").getAsString());
+        assertEquals("ForFolderAndItem", findItem(sections, "GroupRules").get("use").getAsString());
+
+        // Flat Catalog: reports hierarchical=false, omits hierarchyType and default ForItem use.
+        Catalog flat = MD.createCatalog();
+        flat.setName("Currencies");
+        flat.setHierarchical(false);
+        CatalogAttribute isoCode = MD.createCatalogAttribute();
+        isoCode.setName("IsoCode");
+        isoCode.setUse(AttributeUse.FOR_ITEM);
+        flat.getAttributes().add(isoCode);
+
+        MetadataReadGateway.MdDetails flatDetails = new MetadataReadGateway.MdDetails();
+        flatDetails.fqn = "Catalog.Currencies";
+        MetadataReadGateway.populateDetails(emptyTx, flat, flatDetails);
+        JsonObject flatJson = MetadataDetailsTool.toJson(flatDetails);
+        assertEquals("false", flatJson.getAsJsonObject("properties").get("hierarchical").getAsString());
+        assertFalse(flatJson.getAsJsonObject("properties").has("hierarchyType"));
+        assertFalse(findItem(findGroup(flatJson, "attributes"), "IsoCode").has("use"));
+
+        // Items-only hierarchical Catalog: reports hierarchyType=HierarchyOfItems, omits default ForItem use.
+        Catalog itemTree = MD.createCatalog();
+        itemTree.setName("Departments");
+        itemTree.setHierarchical(true);
+        itemTree.setHierarchyType(HierarchyType.HIERARCHY_OF_ITEMS);
+        CatalogAttribute manager = MD.createCatalogAttribute();
+        manager.setName("Manager");
+        manager.setUse(AttributeUse.FOR_ITEM);
+        itemTree.getAttributes().add(manager);
+
+        MetadataReadGateway.MdDetails treeDetails = new MetadataReadGateway.MdDetails();
+        treeDetails.fqn = "Catalog.Departments";
+        MetadataReadGateway.populateDetails(emptyTx, itemTree, treeDetails);
+        JsonObject treeJson = MetadataDetailsTool.toJson(treeDetails);
+        assertEquals("true", treeJson.getAsJsonObject("properties").get("hierarchical").getAsString());
+        assertEquals("HierarchyOfItems", treeJson.getAsJsonObject("properties").get("hierarchyType").getAsString());
+        assertFalse(findItem(findGroup(treeJson, "attributes"), "Manager").has("use"));
+
+        // Hierarchical ChartOfCharacteristicTypes: reports hierarchical=true and attribute use.
+        ChartOfCharacteristicTypes chart = MD.createChartOfCharacteristicTypes();
+        chart.setName("ExtraProperties");
+        chart.setHierarchical(true);
+        ChartOfCharacteristicTypesAttribute chartAttr = MD.createChartOfCharacteristicTypesAttribute();
+        chartAttr.setName("DisplayOrder");
+        chartAttr.setUse(AttributeUse.FOR_ITEM);
+        chart.getAttributes().add(chartAttr);
+
+        MetadataReadGateway.MdDetails chartDetails = new MetadataReadGateway.MdDetails();
+        chartDetails.fqn = "ChartOfCharacteristicTypes.ExtraProperties";
+        MetadataReadGateway.populateDetails(emptyTx, chart, chartDetails);
+        JsonObject chartJson = MetadataDetailsTool.toJson(chartDetails);
+        assertEquals("true", chartJson.getAsJsonObject("properties").get("hierarchical").getAsString());
+        assertEquals("ForItem", findItem(findGroup(chartJson, "attributes"), "DisplayOrder").get("use").getAsString());
     }
 
     private static JsonObject findGroup(JsonObject owner, String feature) {

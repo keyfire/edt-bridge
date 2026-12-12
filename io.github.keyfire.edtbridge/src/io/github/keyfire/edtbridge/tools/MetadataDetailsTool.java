@@ -63,12 +63,14 @@ public final class MetadataDetailsTool {
                 "Details of a top-level metadata object from the live EDT model: core properties "
                 + "(type, name, uuid, comment, synonym) plus its structure grouped by feature "
                 + "(attributes, tabularSections, forms, commands, templates, dimensions, resources, "
-                + "enumValues, ...), with each attribute's value type and functionalOptions "
-                + "(name, optional location and parameters) on the object and any member controlled "
-                + "by a functional option. ScheduledJob properties include use, methodName, "
+                + "enumValues, ...), with each attribute's value type, use (ForItem, ForFolder or "
+                + "ForFolderAndItem on hierarchical catalog/chart attributes and tabular sections), "
+                + "and functionalOptions (name, optional location and parameters) on the object and "
+                + "any member controlled by a functional option. Catalog properties include "
+                + "hierarchical and hierarchyType; ScheduledJob properties include use, methodName, "
                 + "predefined, key, restartCountOnFailure and restartIntervalOnFailure, including "
                 + "model defaults; property values are strings.");
-        t.addProperty("descriptionRu", "Детали объекта метаданных верхнего уровня из живой модели EDT: основные свойства (тип, имя, uuid, комментарий, синоним) и структура по группам (реквизиты, табличные части, формы, команды, макеты, измерения, ресурсы, значения перечисления, ...), с типом значения каждого реквизита и привязанными functionalOptions (имя, необязательные хранилище location и параметры parameters) на самом объекте и любом его элементе, входящем в состав функциональной опции. Для ScheduledJob в properties возвращаются use, methodName, predefined, key, restartCountOnFailure и restartIntervalOnFailure, включая значения модели по умолчанию; значения свойств строковые.");
+        t.addProperty("descriptionRu", "Детали объекта метаданных верхнего уровня из живой модели EDT: основные свойства (тип, имя, uuid, комментарий, синоним) и структура по группам (реквизиты, табличные части, формы, команды, макеты, измерения, ресурсы, значения перечисления, ...), с типом значения каждого реквизита, свойством use (ForItem, ForFolder или ForFolderAndItem у реквизитов и табличных частей иерархических справочников и планов видов характеристик) и привязанными functionalOptions (имя, необязательные хранилище location и параметры parameters) на самом объекте и любом его элементе, входящем в состав функциональной опции. Для Catalog в properties возвращаются hierarchical и hierarchyType; для ScheduledJob – use, methodName, predefined, key, restartCountOnFailure и restartIntervalOnFailure, включая значения модели по умолчанию; значения свойств строковые.");
         t.add("inputSchema", schema);
         return t;
     }
@@ -189,6 +191,9 @@ public final class MetadataDetailsTool {
         }
         if (c.valueType != null) {
             o.addProperty("valueType", c.valueType);
+        }
+        if (c.use != null) {
+            o.addProperty("use", c.use);
         }
         if (c.functionalOptions != null && !c.functionalOptions.isEmpty()) {
             o.add("functionalOptions", functionalOptionsToJson(c.functionalOptions));

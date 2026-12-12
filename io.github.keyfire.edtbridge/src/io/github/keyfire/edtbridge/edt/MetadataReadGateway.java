@@ -38,13 +38,19 @@ import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.bm.integration.AbstractBmTask;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
+import com._1c.g5.v8.dt.metadata.mdclass.AttributeUse;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicFeature;
+import com._1c.g5.v8.dt.metadata.mdclass.Catalog;
+import com._1c.g5.v8.dt.metadata.mdclass.ChartOfCharacteristicTypes;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonModule;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.Constant;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonAttribute;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonAttributeContentItem;
 import com._1c.g5.v8.dt.metadata.mdclass.EventSubscription;
+import com._1c.g5.v8.dt.metadata.mdclass.HierarchicalDbObjectAttribute;
+import com._1c.g5.v8.dt.metadata.mdclass.HierarchicalDbObjectTabularSection;
+import com._1c.g5.v8.dt.metadata.mdclass.HierarchyType;
 import com._1c.g5.v8.dt.metadata.mdclass.ScheduledJob;
 import com._1c.g5.v8.dt.mcore.TypeItem;
 import com._1c.g5.v8.dt.mcore.util.McoreUtil;
@@ -110,6 +116,8 @@ public final class MetadataReadGateway {
         public String synonymRu;
         /** For attribute-like members: rendered value type (e.g. "Строка(150)"); null otherwise. */
         public String valueType;
+        /** For hierarchical catalog/chart attributes and tabular sections: ForItem, ForFolder or ForFolderAndItem. */
+        public String use;
         /** FunctionalOptions whose content includes this child member. */
         public List<FunctionalOptionInfo> functionalOptions = new ArrayList<>();
         /** Nested groups (e.g. a tabular section's own "attributes" group); empty when none. */
@@ -166,9 +174,19 @@ public final class MetadataReadGateway {
         }
         MetadataFunctionalOptions.Lookup foLookup = MetadataFunctionalOptions.forTransaction(transaction, md);
         r.functionalOptions = foLookup.optionsFor(md);
-        r.structure = childrenOf(md, 2, foLookup);
+        r.structure = childrenOf(md, 2, foLookup, supportsFolders(md));
         r.emptyStructuralFeatures = emptyStructuralFeatures(md, r.structure);
         fillTypeSpecifics(md, r);
+    }
+
+    private static boolean supportsFolders(EObject object) {
+        if (object instanceof Catalog catalog) {
+            return catalog.isHierarchical() && catalog.getHierarchyType() != HierarchyType.HIERARCHY_OF_ITEMS;
+        }
+        if (object instanceof ChartOfCharacteristicTypes chart) {
+            return chart.isHierarchical();
+        }
+        return false;
     }
 
     /**
@@ -186,6 +204,15 @@ public final class MetadataReadGateway {
         }
         if (md instanceof Constant constant) {
             r.properties.put("valueType", GatewaySupport.renderType(constant.getType()));
+        }
+        if (md instanceof Catalog catalog) {
+            r.properties.put("hierarchical", String.valueOf(catalog.isHierarchical()));
+            if (catalog.isHierarchical() && catalog.getHierarchyType() != null) {
+                r.properties.put("hierarchyType", catalog.getHierarchyType().getLiteral());
+            }
+        }
+        if (md instanceof ChartOfCharacteristicTypes chart) {
+            r.properties.put("hierarchical", String.valueOf(chart.isHierarchical()));
         }
         if (md instanceof BasicFeature) {
             MetadataFields.readOptions(md).forEach((key, value) -> r.properties.put(key, String.valueOf(value)));
@@ -303,10 +330,15 @@ public final class MetadataReadGateway {
     }
 
     static List<MdGroup> childrenOf(EObject obj, int maxDepth) {
-        return childrenOf(obj, maxDepth, MetadataFunctionalOptions.Lookup.EMPTY);
+        return childrenOf(obj, maxDepth, MetadataFunctionalOptions.Lookup.EMPTY, supportsFolders(obj));
     }
 
     static List<MdGroup> childrenOf(EObject obj, int maxDepth, MetadataFunctionalOptions.Lookup foLookup) {
+        return childrenOf(obj, maxDepth, foLookup, supportsFolders(obj));
+    }
+
+    static List<MdGroup> childrenOf(EObject obj, int maxDepth, MetadataFunctionalOptions.Lookup foLookup,
+            boolean ownerHasFolders) {
         List<MdGroup> groups = new ArrayList<>();
         if (obj == null || maxDepth <= 0) {
             return groups;
@@ -325,10 +357,10 @@ public final class MetadataReadGateway {
             group.feature = ref.getName();
             if (val instanceof List) {
                 for (Object x : (List<?>) val) {
-                    addChild(group, x, maxDepth, foLookup);
+                    addChild(group, x, maxDepth, foLookup, ownerHasFolders);
                 }
             } else {
-                addChild(group, val, maxDepth, foLookup);
+                addChild(group, val, maxDepth, foLookup, ownerHasFolders);
             }
             if (!group.items.isEmpty()) {
                 groups.add(group);
@@ -338,7 +370,7 @@ public final class MetadataReadGateway {
     }
 
     private static void addChild(MdGroup group, Object value, int maxDepth,
-            MetadataFunctionalOptions.Lookup foLookup) {
+            MetadataFunctionalOptions.Lookup foLookup, boolean ownerHasFolders) {
         if (!(value instanceof MdObject)) {
             return;
         }
@@ -353,8 +385,17 @@ public final class MetadataReadGateway {
         if (md instanceof BasicFeature) {
             c.valueType = GatewaySupport.renderType(((BasicFeature) md).getType());
         }
+        AttributeUse attrUse = null;
+        if (md instanceof HierarchicalDbObjectAttribute attr) {
+            attrUse = attr.getUse();
+        } else if (md instanceof HierarchicalDbObjectTabularSection ts) {
+            attrUse = ts.getUse();
+        }
+        if (attrUse != null && (ownerHasFolders || attrUse != AttributeUse.FOR_ITEM)) {
+            c.use = attrUse.getLiteral();
+        }
         c.functionalOptions = foLookup.optionsFor(md);
-        c.children = childrenOf(md, maxDepth - 1, foLookup);
+        c.children = childrenOf(md, maxDepth - 1, foLookup, false);
         group.items.add(c);
     }
 

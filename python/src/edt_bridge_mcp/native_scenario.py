@@ -643,6 +643,31 @@ def evaluate(steps, observations):
     return result
 
 
+_ALL_ZERO_REF_RE = re.compile(
+    r"^e1cib/data/([A-Za-zА-Яа-яЁё0-9_]+\.[A-Za-zА-Яа-яЁё0-9_]+)"
+    r"\?ref=(?:0{32}|0{8}-0{4}-0{4}-0{4}-0{12})(?:&|$)",
+    re.IGNORECASE,
+)
+
+
+def form_not_found_hint(navigation_link):
+    """Return an actionable hint when form_not_found occurs on an all-zero data ref navigationLink."""
+    if not isinstance(navigation_link, str) or not navigation_link.strip():
+        return None
+    link = navigation_link.strip()
+    match = _ALL_ZERO_REF_RE.match(link)
+    if not match:
+        return None
+    target = match.group(1)
+    return (
+        f"All-zero ref ({link}) does not open a new-object form for every catalog or document in 1C "
+        f"(some configurations reject an empty ref or open another form). "
+        f"Use a real object ref from the infobase (e1cib/data/{target}?ref=<real-uuid>), "
+        f"or open the creation command e1cib/command/{target}.StandardCommand.Create "
+        f"(or the list form e1cib/list/{target})."
+    )
+
+
 def scenario_results(scenarios, parts, *, stopped=None):
     """The result of each named scenario, from the parts the test manager reported for them in order.
 
@@ -672,6 +697,27 @@ def scenario_results(scenarios, parts, *, stopped=None):
             result.update({key: part[key] for key in _FAILURE_KEYS if key in part})
             if not finished:
                 result["error"] = stopped
+            if result["status"] == "form_not_found":
+                nav_link = scenario.get("navigationLink")
+                if isinstance(nav_link, str) and nav_link.strip():
+                    result["navigationLink"] = nav_link
+                hint = form_not_found_hint(nav_link)
+                if hint:
+                    result["hint"] = hint
+                if "error" not in result:
+                    expected_form = scenario.get("form")
+                    observed = result.get("observedForms")
+                    obs_note = (
+                        f"observedForms: {', '.join(str(f) for f in observed)}"
+                        if isinstance(observed, list) and observed
+                        else "no matching form opened"
+                    )
+                    if expected_form and nav_link:
+                        result["error"] = f"Form {expected_form!r} did not open for {nav_link!r} ({obs_note})."
+                    elif expected_form:
+                        result["error"] = f"Form {expected_form!r} did not open ({obs_note})."
+                    elif nav_link:
+                        result["error"] = f"Target form did not open for {nav_link!r} ({obs_note})."
             if part.get("observations"):
                 # The steps before the one that failed: what the form showed up to there.
                 result["observations"] = part["observations"]
