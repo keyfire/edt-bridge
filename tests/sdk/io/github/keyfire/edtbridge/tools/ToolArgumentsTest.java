@@ -25,7 +25,9 @@ class ToolArgumentsTest {
         "edt_module_text, objectFqn, fqn",
         "edt_module_text, moduleFqn, fqn", "edt_validate_query, query, queryText",
         "edt_create_extension, keepMappingByIds, keepMappingToExtendedConfigurationObjectsByIDs",
-        "edt_modify_extension, keepMappingByIds, keepMappingToExtendedConfigurationObjectsByIDs"
+        "edt_modify_extension, keepMappingByIds, keepMappingToExtendedConfigurationObjectsByIDs",
+        "edt_modify_extension, configurationExtensionPurpose, purpose",
+        "edt_modify_extension, mainSectionCommandInterface, mainSectionCommandInterfaceExtension"
     })
     void resolvesDocumentedAliasesAndRefusesTwoNames(String tool, String alias, String canonical) {
         var descriptor = ToolJson.descriptor(tool, "Read.", "Read.", new com.google.gson.JsonObject(), canonical);
@@ -35,6 +37,11 @@ class ToolArgumentsTest {
         if (tool.startsWith("edt_search_")) {
             props.add("pattern", ToolJson.strProp("Pattern."));
             props.add("maxResults", ToolJson.intProp("Limit."));
+        }
+        if ("edt_modify_extension".equals(tool)) {
+            props.add("keepMappingToExtendedConfigurationObjectsByIDs", ToolJson.boolProp("Mapping."));
+            props.add("purpose", ToolJson.strProp("Purpose."));
+            props.add("mainSectionCommandInterfaceExtension", ToolJson.strProp("State."));
         }
         ToolArguments.describe(descriptor);
         assertEquals(props.getAsJsonObject(canonical).get("type"), props.getAsJsonObject(alias).get("type"));

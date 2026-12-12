@@ -2112,7 +2112,7 @@ public final class FormWriteGateway {
         boolean wantsHandler = handlerName != null && !handlerName.isBlank();
         if (!wantsTitle && !wantsToolTip && !wantsHandler && opts.isEmpty()) {
             r.message = "nothing to change - pass at least one of titleRu, toolTipRu, handler, "
-                    + "actionPurpose, associatedTable, currentRowUse, selectedRowsUse";
+                    + "actionPurpose, associatedTable, currentRowUse, selectedRowsUse, picture";
             return r;
         }
         if (wantsHandler && !IDENT.matcher(handlerName).matches()) {

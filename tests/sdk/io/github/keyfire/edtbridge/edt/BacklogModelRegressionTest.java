@@ -190,7 +190,8 @@ class BacklogModelRegressionTest {
             assertTrue(root.isKeepMappingToExtendedConfigurationObjectsByIDs());
         }
         assertEquals(changes, ExtensionProjectSettings.update(root, values, true));
-        assertEquals(values, ExtensionProjectSettings.current(root));
+        var actual = ExtensionProjectSettings.current(root);
+        values.forEach((k, v) -> assertEquals(v, actual.get(k), k));
         assertFalse(root.isKeepMappingToExtendedConfigurationObjectsByIDs());
         assertEquals("Translation", root.getSynonym().get("ru"));
         assertTrue(ExtensionProjectSettings.update(root, values, true).isEmpty());

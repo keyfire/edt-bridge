@@ -2535,6 +2535,9 @@ public final class MetadataWriteGateway {
         public Boolean alreadyAdopted;
         public boolean nested;        // a member of a top object: a form, an attribute, a tabular section
         public String ownerFqn;       // the top object that holds a nested member
+        public List<String> extendedModules = new ArrayList<>();
+        public List<String> availableModules = new ArrayList<>();
+        public List<String> modulePaths = new ArrayList<>();
         public String plan;
         public String warning;
         public String message;
@@ -2571,16 +2574,25 @@ public final class MetadataWriteGateway {
      * @param apply       {@code false} validates and returns the plan; {@code true} performs the adopt
      */
     public AdoptResult adoptObject(String projectName, String fqn, boolean apply) {
-        return adoptObject(projectName, fqn, false, apply);
+        return adoptObject(projectName, fqn, false, null, apply);
     }
 
     public AdoptResult adoptObject(String projectName, String fqn, boolean extendModule, boolean apply) {
+        return adoptObject(projectName, fqn, extendModule, null, apply);
+    }
+
+    public AdoptResult adoptObject(String projectName, String fqn, boolean extendModule,
+            String moduleType, boolean apply) {
         AdoptResult r = new AdoptResult();
         boolean adoptionStarted = false;
         r.project = projectName;
         r.fqn = fqn;
         if (projectName == null || projectName.isBlank() || fqn == null || fqn.isBlank()) {
             r.message = "projectName (the extension) and fqn (the base object) are required";
+            return r;
+        }
+        if (!extendModule && moduleType != null && !moduleType.isBlank()) {
+            r.message = "moduleType requires extendModule=true";
             return r;
         }
         IProject p = ResourcesPlugin.getWorkspace().getRoot().getProject(projectName);
@@ -2616,6 +2628,7 @@ public final class MetadataWriteGateway {
             return r;
         }
 
+        final EClass[] targetEClass = {null};
         // Inspect in the BASE model - that is where the object to adopt lives.
         baseModel.executeReadonlyTask(new AbstractBmTask<Object>("edt-bridge.adopt.inspect") {
             @Override
@@ -2625,6 +2638,7 @@ public final class MetadataWriteGateway {
                     return null;
                 }
                 r.objectFound = true;
+                targetEClass[0] = o.eClass();
                 r.type = o.eClass().getName();
                 if (!(o instanceof IBmObject top && top.bmIsTop())) {
                     String[] segments = fqn.split("\\.");
@@ -2641,10 +2655,6 @@ public final class MetadataWriteGateway {
             }
         });
 
-        if (extendModule && !"CommonModule".equals(r.type)) {
-            r.message = "extendModule requires a CommonModule target";
-            return r;
-        }
         if (!r.objectFound) {
             r.message = "object not found in the base configuration " + r.baseProject + ": " + fqn
                     + ". Name a top object (Document.Order) or a member of one by kind and name:"
@@ -2652,11 +2662,30 @@ public final class MetadataWriteGateway {
                     + " Document.Order.TabularSection.Goods";
             return r;
         }
+        List<AdoptedModuleExtension.Slot> plannedModuleSlots = List.of();
+        if (extendModule) {
+            if (r.nested) {
+                r.message = "extendModule applies to top-level metadata objects, not nested members (" + r.type + ")";
+                return r;
+            }
+            try {
+                List<AdoptedModuleExtension.Slot> available = AdoptedModuleExtension.availableSlots(targetEClass[0]);
+                r.availableModules = AdoptedModuleExtension.moduleTypeNames(available);
+                plannedModuleSlots = AdoptedModuleExtension.resolveSlots(targetEClass[0], moduleType);
+                r.extendedModules = AdoptedModuleExtension.moduleTypeNames(plannedModuleSlots);
+            } catch (IllegalArgumentException invalid) {
+                r.message = invalid.getMessage();
+                return r;
+            }
+        }
         r.ok = !Boolean.FALSE.equals(r.adoptable) && !Boolean.TRUE.equals(r.alreadyAdopted);
         r.plan = "Adopt " + fqn + " (" + r.type + ") from " + r.baseProject + " into " + projectName;
-        if (extendModule) r.plan += " and enable its module body for extension";
+        if (extendModule) {
+            r.plan += " and extend module(s): " + String.join(", ", r.extendedModules);
+        }
         if (Boolean.TRUE.equals(r.alreadyAdopted)) {
-            r.message = fqn + " is already adopted into " + projectName;
+            r.message = fqn + " is already adopted into " + projectName
+                    + (extendModule ? "; use edt_modify_object with extendModule=true to extend its module" : "");
         } else if (Boolean.FALSE.equals(r.adoptable)) {
             r.message = r.type + " cannot be adopted into an extension";
         } else {
@@ -2710,11 +2739,16 @@ public final class MetadataWriteGateway {
             EObject result = adopter.adoptAndAttach(adopted[0], extension, new NullProgressMonitor());
             r.applied = result != null;
             if (r.applied && !r.nested && (alphabetic[0] || extendModule)) {
+                final List<AdoptedModuleExtension.Slot> appliedSlots = new ArrayList<>();
                 extensionModel.execute(new AbstractBmTask<Object>("edt-bridge.adopt.settings.apply") {
                     @Override public Object execute(IBmTransaction tx, IProgressMonitor monitor) {
                         EObject object = tx.getTopObjectByFqn(fqn);
-                        if (extendModule) CommonModuleSettings.apply(
-                                (com._1c.g5.v8.dt.metadata.mdclass.CommonModule) object, java.util.Map.of(), true);
+                        if (extendModule) {
+                            if (!(object instanceof MdObject md)) {
+                                throw new IllegalStateException("Adopted object is not an MdObject: " + fqn);
+                            }
+                            appliedSlots.addAll(AdoptedModuleExtension.apply(md, moduleType));
+                        }
                         if (alphabetic[0]) {
                             EObject configuration = tx.getTopObjectByFqn("Configuration");
                             EReference feature = findConfigFeature(configuration, object.eClass());
@@ -2734,6 +2768,10 @@ public final class MetadataWriteGateway {
                     r.warning = (r.warning == null ? "" : r.warning + " ")
                             + "The model changed, but serialization was not confirmed (object=" + exportedObject
                             + ", configuration=" + exportedConfiguration + "); inspect the working tree";
+                }
+                if (extendModule && !appliedSlots.isEmpty()) {
+                    r.extendedModules = AdoptedModuleExtension.moduleTypeNames(appliedSlots);
+                    r.modulePaths = AdoptedModuleExtension.ensureModuleFiles(p, fqn, appliedSlots);
                 }
             }
             if (r.applied && r.nested) {

@@ -18,6 +18,7 @@ package io.github.keyfire.edtbridge.tools;
 
 import io.github.keyfire.edtbridge.edt.BslGateway;
 import io.github.keyfire.edtbridge.edt.DesignerAgentGateway;
+import io.github.keyfire.edtbridge.edt.MetadataReadGateway;
 import io.github.keyfire.edtbridge.edt.PlatformGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 import com.google.gson.GsonBuilder;
@@ -36,6 +37,7 @@ public final class ExtensionPropertiesTool {
     private final PlatformGateway gateway = new PlatformGateway();
     private final BslGateway bsl = new BslGateway();
     private final DesignerAgentGateway agent = new DesignerAgentGateway();
+    private final MetadataReadGateway metadata = new MetadataReadGateway();
 
     public String name() {
         return "edt_extension_properties";
@@ -188,6 +190,7 @@ public final class ExtensionPropertiesTool {
                 if (mc.changesMethods) {
                     o.addProperty("required", "safeMode=false, unsafeActionProtection=false");
                 }
+                addProjectMetadata(o, projectName);
             }
             if (res.plan != null) {
                 o.addProperty("plan", res.plan);
@@ -263,6 +266,7 @@ public final class ExtensionPropertiesTool {
                 if (mc.changesMethods) {
                     o.addProperty("required", "safeMode=false, unsafeActionProtection=false");
                 }
+                addProjectMetadata(o, projectName);
             }
             if (res.plan != null) {
                 o.addProperty("plan", res.plan);
@@ -273,6 +277,19 @@ public final class ExtensionPropertiesTool {
             return McpServer.textResult(new GsonBuilder().setPrettyPrinting().create().toJson(o));
         } catch (Exception e) {
             return McpServer.toolError("edt_extension_properties failed: " + e.getMessage());
+        }
+    }
+
+    private void addProjectMetadata(JsonObject out, String projectName) {
+        try {
+            MetadataReadGateway.MdDetails details = metadata.getMetadataDetails(projectName, "Configuration");
+            if (details != null && details.found && !details.properties.isEmpty()) {
+                JsonObject props = new JsonObject();
+                details.properties.forEach(props::addProperty);
+                out.add("projectMetadata", props);
+            }
+        } catch (RuntimeException ignored) {
+            // Optional enrichment; never fail infobase extension read if project metadata is unavailable.
         }
     }
 

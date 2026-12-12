@@ -641,6 +641,8 @@ public final class FormItemEdits {
                         if (current != null) { info.eUnset(current); }
                         info.eSet(feature, change.value);
                     }
+                } else if (change.value == null) {
+                    target.eUnset(feature);
                 } else {
                     target.eSet(feature, change.value);
                 }

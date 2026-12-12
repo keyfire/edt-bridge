@@ -169,14 +169,7 @@ public final class MetadataReadGateway {
         MetadataObjectProperties.current(md).forEach((key, value) -> r.properties.put(key, String.valueOf(value)));
         if (md instanceof Configuration conf
                 && (conf.getExtension() != null || conf.getConfigurationExtensionPurpose() != null)) {
-            if (conf.getNamePrefix() != null) {
-                r.properties.put("namePrefix", conf.getNamePrefix());
-            }
-            if (conf.getConfigurationExtensionPurpose() != null) {
-                r.properties.put("purpose", conf.getConfigurationExtensionPurpose().getName());
-            }
-            r.properties.put(ExtensionProjectSettings.KEEP_MAPPING_BY_IDS,
-                    String.valueOf(conf.isKeepMappingToExtendedConfigurationObjectsByIDs()));
+            r.properties.putAll(ExtensionProjectSettings.details(conf));
         }
         if (md instanceof Constant constant) {
             r.properties.put("valueType", GatewaySupport.renderType(constant.getType()));

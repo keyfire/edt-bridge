@@ -43,6 +43,14 @@ final class ToolJson {
         return prop("integer", desc);
     }
 
+    static JsonArray strArray(java.util.List<String> items) {
+        JsonArray arr = new JsonArray();
+        if (items != null) {
+            items.forEach(arr::add);
+        }
+        return arr;
+    }
+
     private static JsonObject prop(String type, String desc) {
         JsonObject o = new JsonObject();
         o.addProperty("type", type);

@@ -4186,8 +4186,8 @@
     },
     {
       "name": "edt_modify_object",
-      "description": "WRITE: set properties of metadata objects and managed forms. Use edt_property_reference to see which properties a target supports. Use extendModule to extend the body of an adopted common module. Dry-run by default.",
-      "descriptionRu": "ЗАПИСЬ: изменить свойства объектов метаданных и управляемых форм. Доступные свойства показывает edt_property_reference. Для расширения тела заимствованного общего модуля передать extendModule. По умолчанию пробный запуск.",
+      "description": "WRITE: set properties of metadata objects and managed forms. Use edt_property_reference to see which properties a target supports. Use extendModule to extend the module of an adopted metadata object. Dry-run by default.",
+      "descriptionRu": "ЗАПИСЬ: изменить свойства объектов метаданных и управляемых форм. Доступные свойства показывает edt_property_reference. Для расширения модуля заимствованного объекта метаданных передать extendModule. По умолчанию пробный запуск.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -4205,7 +4205,11 @@
           },
           "extendModule": {
             "type": "boolean",
-            "description": "true sets the adopted common module control state to Extended; preserves its module body. Default false. CommonModule only."
+            "description": "true sets the adopted object's module extension control to Extended and creates an empty extension module file when absent; preserves existing module bodies. Works for CommonModule, HTTPService, WebService, Catalog, Document, registers, DataProcessor, Report, Constant, ExchangePlan, BusinessProcess, Task, charts, Enum, DocumentJournal and CommonCommand. Default false."
+          },
+          "moduleType": {
+            "type": "string",
+            "description": "Which module to extend when extendModule=true: Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule or all. Optional; omitted extends the object's primary module."
           },
           "apply": {
             "type": "boolean",
@@ -4275,8 +4279,8 @@
     },
     {
       "name": "edt_modify_extension",
-      "description": "WRITE: edit the synonym, comment, vendor, version, name prefix, purpose or keepMappingToExtendedConfigurationObjectsByIDs flag of an EDT configuration extension project. Preview by default; apply=true saves the project metadata.",
-      "descriptionRu": "ЗАПИСЬ: изменить синоним, комментарий, поставщика, версию, префикс имен, назначение или флаг keepMappingToExtendedConfigurationObjectsByIDs расширения конфигурации в проекте EDT. По умолчанию предпросмотр, apply=true сохраняет изменения.",
+      "description": "WRITE: edit metadata and extension control settings in Configuration.mdo of an EDT configuration extension project (synonym, comment, vendor, version, namePrefix, purpose, keepMappingToExtendedConfigurationObjectsByIDs, compatibilityMode, configurationExtensionCompatibilityMode, interfaceCompatibilityMode, defaultRunMode, compatibilityModeExtension, interfaceCompatibilityModeExtension, mainSectionCommandInterfaceExtension and defaultRunModeExtension). Preview by default; apply=true saves the project metadata.",
+      "descriptionRu": "ЗАПИСЬ: изменить свойства метаданных и флаги контроля в Configuration.mdo расширения конфигурации в проекте EDT (синоним, комментарий, поставщик, версия, префикс имен, назначение, keepMappingToExtendedConfigurationObjectsByIDs, compatibilityMode, configurationExtensionCompatibilityMode, interfaceCompatibilityMode, defaultRunMode, compatibilityModeExtension, interfaceCompatibilityModeExtension, mainSectionCommandInterfaceExtension и defaultRunModeExtension). По умолчанию предпросмотр, apply=true сохраняет изменения.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -4312,6 +4316,38 @@
             "type": "boolean",
             "description": "true links adopted objects to base objects by UUID; false links by name (required for detachable extensions)."
           },
+          "compatibilityMode": {
+            "type": "string",
+            "description": "Base configuration compatibility mode stored in Configuration.mdo (e.g. 8.3.24, 8.5.1, or DontUse to unset)."
+          },
+          "configurationExtensionCompatibilityMode": {
+            "type": "string",
+            "description": "Extension's own compatibility mode (e.g. 8.3.24, 8.5.1, or DontUse to unset)."
+          },
+          "interfaceCompatibilityMode": {
+            "type": "string",
+            "description": "Interface compatibility mode: Taxi, TaxiEnableVersion8_5, Version8_5EnableTaxi, Version8_5, Version8_2, Version8_2EnableTaxi or TaxiEnableVersion8_2."
+          },
+          "defaultRunMode": {
+            "type": "string",
+            "description": "Default client run mode: Auto, ManagedApplication or OrdinaryApplication."
+          },
+          "compatibilityModeExtension": {
+            "type": "string",
+            "description": "Extension control state for compatibilityMode in Configuration.mdo: None (alias DontUse), Checked, Extended or Notify."
+          },
+          "interfaceCompatibilityModeExtension": {
+            "type": "string",
+            "description": "Extension control state for interfaceCompatibilityMode in Configuration.mdo: None (alias DontUse), Checked, Extended or Notify."
+          },
+          "mainSectionCommandInterfaceExtension": {
+            "type": "string",
+            "description": "Extension control state for mainSectionCommandInterface in Configuration.mdo: None (alias DontUse), Checked, Extended or Notify."
+          },
+          "defaultRunModeExtension": {
+            "type": "string",
+            "description": "Extension control state for defaultRunMode in Configuration.mdo: None (alias DontUse), Checked, Extended or Notify."
+          },
           "apply": {
             "type": "boolean",
             "description": "false (default): show old and new values. true: save the changes."
@@ -4319,6 +4355,14 @@
           "keepMappingByIds": {
             "type": "boolean",
             "description": "Alias for keepMappingToExtendedConfigurationObjectsByIDs. Pass only one name."
+          },
+          "configurationExtensionPurpose": {
+            "type": "string",
+            "description": "Alias for purpose. Pass only one name."
+          },
+          "mainSectionCommandInterface": {
+            "type": "string",
+            "description": "Alias for mainSectionCommandInterfaceExtension. Pass only one name."
           }
         },
         "required": [
@@ -5457,11 +5501,15 @@
           },
           "fqn": {
             "type": "string",
-            "description": "Object of the BASE configuration to adopt, with an English type prefix, e.g. Catalog.Контрагенты, CommonModule.ОбщегоНазначения, Document.Заказ, or a member of one by kind and name: Document.Заказ.Form.ФормаДокумента (the form comes with its form model, so its module can intercept handlers), Document.Заказ.Attribute.ДатаОтгрузки, Document.Заказ.TabularSection.Товары"
+            "description": "Object of the BASE configuration to adopt, with an English type prefix, e.g. Catalog.Контрагенты, CommonModule.ОбщегоНазначения, HTTPService.Api, Document.Заказ, Language.English, or a member of one by kind and name: Document.Заказ.Form.ФормаДокумента (the form comes with its form model, so its module can intercept handlers), Document.Заказ.Attribute.ДатаОтгрузки, Document.Заказ.TabularSection.Товары"
           },
           "extendModule": {
             "type": "boolean",
-            "description": "true sets the adopted CommonModule extension.module control to Extended; optional, default false."
+            "description": "true sets the adopted object's module extension control to Extended and creates an empty extension module file when absent. Works for CommonModule, HTTPService, WebService, Catalog, Document, InformationRegister, AccumulationRegister, AccountingRegister, CalculationRegister, DataProcessor, Report, Constant, ExchangePlan, BusinessProcess, Task, ChartOfCharacteristicTypes, ChartOfAccounts, ChartOfCalculationTypes, Enum, DocumentJournal and CommonCommand. Optional, default false."
+          },
+          "moduleType": {
+            "type": "string",
+            "description": "Which module to extend when extendModule=true: Module, ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule or all. Optional; omitted extends the object's primary module (Module, ObjectModule, RecordSetModule, ValueManagerModule, ManagerModule or CommandModule)."
           },
           "apply": {
             "type": "boolean",

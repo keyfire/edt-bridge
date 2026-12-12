@@ -64,9 +64,17 @@ public final class MetadataSettingsGateway {
 
     public Result modifyObject(String projectName, String fqn, Map<String, Object> properties,
             boolean extendModule, boolean apply) {
+        return modifyObject(projectName, fqn, properties, extendModule, null, apply);
+    }
+
+    public Result modifyObject(String projectName, String fqn, Map<String, Object> properties,
+            boolean extendModule, String moduleType, boolean apply) {
         Result result = new Result(); result.project = projectName; result.fqn = fqn;
         try {
             if (fqn == null || fqn.isBlank()) throw new IllegalArgumentException("fqn is required");
+            if (!extendModule && moduleType != null && !moduleType.isBlank()) {
+                throw new IllegalArgumentException("moduleType requires extendModule=true");
+            }
             IProject project = project(projectName);
             IBmModel model = model(project);
             String diskProblem = FormFileSync.settle(project, model, fqn);
@@ -82,27 +90,41 @@ public final class MetadataSettingsGateway {
             final String[] exportFqn = {fqn};
             final String[] mdOwnerExportFqn = {null};
             final String[] targetClass = {null};
+            final List<AdoptedModuleExtension.Slot> appliedModuleSlots = new ArrayList<>();
             model.executeReadonlyTask(new AbstractBmTask<Object>("edt-bridge.metadataSettings.inspect") {
                 @Override public Object execute(IBmTransaction tx, IProgressMonitor monitor) {
                     EObject object = tx.getTopObjectByFqn(fqn);
                     if (object instanceof CommonModule module) {
                         targetClass[0] = "CommonModule";
-                        result.changes = CommonModuleSettings.describe(module, properties, extendModule);
+                        result.changes = CommonModuleSettings.describe(module, properties, false);
+                        if (extendModule) {
+                            result.changes.putAll(AdoptedModuleExtension.describe(module, moduleType));
+                        }
                         return null;
                     }
                     if (object instanceof Configuration && extension) {
                         throw new IllegalArgumentException("Use edt_modify_extension for an extension project's Configuration");
                     }
-                    if (MetadataObjectProperties.supports(object)) {
-                        if (extendModule) throw new IllegalArgumentException("extendModule requires an adopted CommonModule");
-                        targetClass[0] = object.eClass().getName();
-                        result.changes = updateMetadata(tx, object, properties, version, false);
+                    if (object instanceof MdObject md && (MetadataObjectProperties.supports(md) || extendModule)) {
+                        targetClass[0] = md.eClass().getName();
+                        Map<String, Change> changes = new LinkedHashMap<>();
+                        if (properties != null && !properties.isEmpty()) {
+                            if (!MetadataObjectProperties.supports(md)) {
+                                throw new IllegalArgumentException("No editable scalar properties are supported on "
+                                        + md.eClass().getName());
+                            }
+                            changes.putAll(updateMetadata(tx, md, properties, version, false));
+                        }
+                        if (extendModule) {
+                            changes.putAll(AdoptedModuleExtension.describe(md, moduleType));
+                        }
+                        result.changes = changes;
                         return null;
                     }
                     Form form = FormWriteGateway.resolveForm(tx, fqn);
                     if (form != null) {
                         if (extendModule) {
-                            throw new IllegalArgumentException("extendModule applies to an adopted CommonModule, not a Form");
+                            throw new IllegalArgumentException("extendModule applies to adopted metadata objects, not a Form");
                         }
                         isForm[0] = true;
                         targetClass[0] = "Form";
@@ -148,9 +170,20 @@ public final class MetadataSettingsGateway {
                         throw new IllegalArgumentException("The metadata object changed while the write was being prepared");
                     }
                     if (object instanceof CommonModule module) {
-                        CommonModuleSettings.apply(module, properties, extendModule);
-                    } else {
-                        result.changes = updateMetadata(tx, object, properties, version, true);
+                        CommonModuleSettings.apply(module, properties, false);
+                        if (extendModule) {
+                            appliedModuleSlots.addAll(AdoptedModuleExtension.apply(module, moduleType));
+                        }
+                    } else if (object instanceof MdObject md) {
+                        Map<String, Change> applied = new LinkedHashMap<>();
+                        if (properties != null && !properties.isEmpty()) {
+                            applied.putAll(updateMetadata(tx, md, properties, version, true));
+                        }
+                        if (extendModule) {
+                            applied.putAll(AdoptedModuleExtension.describe(md, moduleType));
+                            appliedModuleSlots.addAll(AdoptedModuleExtension.apply(md, moduleType));
+                        }
+                        result.changes = applied;
                     }
                     return null;
                 }
@@ -161,6 +194,9 @@ public final class MetadataSettingsGateway {
                 return result;
             }
             export(model, exportFqn[0], result);
+            if (!appliedModuleSlots.isEmpty()) {
+                AdoptedModuleExtension.ensureModuleFiles(project, fqn, appliedModuleSlots);
+            }
             if (isForm[0] && FormSettings.touchesMdForm(properties)
                     && mdOwnerExportFqn[0] != null && !mdOwnerExportFqn[0].equals(exportFqn[0])) {
                 boolean formSerialized = result.serialized;
