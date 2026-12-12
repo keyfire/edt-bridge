@@ -191,7 +191,9 @@ public final class FormGateway {
         public String queryText;
         public int queryTextLength;
         public boolean queryTextTruncated;
+        public Boolean autoSaveUserSettings;
         public List<String> useAlways = new ArrayList<>();
+        public Map<String, Object> listSettings;
     }
 
     /** One action handler entry on a form command (multiple appear on extension commands). */
@@ -384,10 +386,14 @@ public final class FormGateway {
             int end = text == null ? 0 : Math.min(text.length(), queryLimit);
             if (text != null && end > 0 && end < text.length() && Character.isHighSurrogate(text.charAt(end - 1))) { end--; }
             dynamic.queryText = text == null ? null : text.substring(0, end);
+            dynamic.autoSaveUserSettings = Boolean.valueOf(info.isAutoSaveUserSettings());
             for (AbstractDataPath path : attribute.getNotDefaultUseAlwaysAttributes()) {
                 if (path != null && path.getSegments() != null && !path.getSegments().isEmpty()) {
                     dynamic.useAlways.add(String.join(".", path.getSegments()));
                 }
+            }
+            if (info.getListSettings() != null && !info.getListSettings().eIsProxy()) {
+                dynamic.listSettings = DynamicListSettingsEdits.summarize(attribute.getName(), info.getListSettings());
             }
             result.dynamicList = dynamic;
         }

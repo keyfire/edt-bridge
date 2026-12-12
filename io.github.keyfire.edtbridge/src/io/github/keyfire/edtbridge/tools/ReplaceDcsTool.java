@@ -18,8 +18,8 @@ public final class ReplaceDcsTool {
     public JsonObject descriptor() {
         JsonObject properties = ReadDcsTool.identity();
         properties.add("text", ReadHtmlTemplateTool.property("string", "Complete designer XML of the schema "
-                + "(root DataCompositionSchema, as in a designer dump), taken literally. Start from edt_read_dcs "
-                + "and edit it."));
+                + "(root DataCompositionSchema) or of DynamicList ListSettings.dcss (root Settings), taken "
+                + "literally. Start from edt_read_dcs and edit it."));
         properties.add("expectedHash", ReadHtmlTemplateTool.property("string", "sourceHash from a current "
                 + "edt_read_dcs or dry-run. Required for apply."));
         properties.add("apply", ReadHtmlTemplateTool.property("boolean", "false (default): return oldText/newText "
@@ -29,27 +29,23 @@ public final class ReplaceDcsTool {
         JsonObject descriptor = new JsonObject();
         descriptor.addProperty("name", name());
         descriptor.addProperty("description", "WRITE: replace the complete source of one existing DATA_COMPOSITION_SCHEMA "
-                + "template with designer XML of the schema; EDT reloads the schema from the file. Dry-run returns "
+                + "template (root DataCompositionSchema) or a DynamicList attribute's ListSettings.dcss (root Settings, "
+                + "addressed as <formFqn>.Attribute.<attrName>); EDT reloads it from the file. Dry-run returns "
                 + "oldText/newText, sourceHash and resultHash. Apply requires the current expectedHash and force=true, "
-                + "writes only the schema file and rereads it. The dry-run and the write check the schema first: a text "
-                + "EDT cannot read is refused with the line and column where it stops (EDT would keep the previous "
-                + "schema and its problems), and problems lists a data set without a data source and a settings variant "
-                + "without structure. After the write, revalidated says whether EDT has taken the schema and checked it. "
-                + "The platform format beyond that is checked by the build (edt_dump_external_object). "
-                + "To change a part, edt_modify_dcs takes just the change. Create the template with "
-                + "edt_add_template; when its schema file is not on disk yet, the call waits for it up to 15 s. "
-                + "Requires a configured write token.");
+                + "writes only the target file and rereads it. The dry-run and the write validate the XML structure and "
+                + "EDT's own DcsResource/DcssResource reader first: a text EDT cannot read is refused with the line and "
+                + "column where it stops. After the write, revalidated says whether EDT has taken and checked it. "
+                + "To change a part of a schema, edt_modify_dcs takes just the change; for DynamicList order/filter, "
+                + "edt_modify_form_attribute accepts structured listSettings. Requires a configured write token.");
         descriptor.addProperty("descriptionRu", "ЗАПИСЬ: заменить полный текст существующего макета "
-                + "DATA_COMPOSITION_SCHEMA на XML схемы в формате конфигуратора; EDT перечитывает схему из файла. "
+                + "DATA_COMPOSITION_SCHEMA (корень DataCompositionSchema) или файла ListSettings.dcss реквизита "
+                + "DynamicList (корень Settings, адрес <formFqn>.Attribute.<attrName>); EDT перечитывает его из файла. "
                 + "Dry-run возвращает oldText/newText, sourceHash и resultHash. Для apply нужны актуальный expectedHash и "
-                + "force=true; записывается только файл схемы, результат перечитывается. Предпросмотр и запись сначала "
-                + "проверяют схему: текст, который EDT не прочитает, отклоняется со строкой и колонкой, где чтение "
-                + "останавливается (EDT оставил бы прежнюю схему и ее замечания), а problems называет набор данных без "
-                + "источника и вариант настроек без структуры. После записи revalidated говорит, принял ли EDT схему и "
-                + "проверил ли ее. Остальное в формате платформы проверяет сборка (edt_dump_external_object). Часть "
-                + "схемы меняет edt_modify_dcs без передачи всей схемы. "
-                + "Макет создает edt_add_template; если файла схемы еще нет на диске, вызов ждет его до 15 с. "
-                + "Нужен токен записи.");
+                + "force=true; записывается только целевой файл, результат перечитывается. Предпросмотр и запись сначала "
+                + "проверяют структуру XML и чтение штатным DcsResource/DcssResource: текст, который EDT не прочитает, "
+                + "отклоняется со строкой и колонкой. После записи revalidated говорит, принял ли EDT изменения и "
+                + "проверил ли их. Часть схемы меняет edt_modify_dcs, а order/filter динамического списка – "
+                + "edt_modify_form_attribute. Нужен токен записи.");
         descriptor.add("inputSchema", ReadDcsTool.schema(properties, true));
         return descriptor;
     }

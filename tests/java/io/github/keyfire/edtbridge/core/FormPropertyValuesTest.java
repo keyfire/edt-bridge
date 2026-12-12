@@ -138,4 +138,23 @@ class FormPropertyValuesTest {
         assertThrows(IllegalArgumentException.class,
                 () -> FormPropertyValues.parseShowCommandBar(1));
     }
+
+    @Test
+    void parsesDynamicListSettingsTargetsAndIgnoresTemplates() {
+        assertNull(FormPropertyValues.parseListSettingsTarget("Report.Sales.Template.MainSchema"));
+        assertNull(FormPropertyValues.parseListSettingsTarget("Catalog.Products.Attribute.Code"));
+
+        String[] formAttr = FormPropertyValues.parseListSettingsTarget("Catalog.Products.Form.ListForm.Attribute.Список");
+        assertEquals("Catalog.Products.Form.ListForm", formAttr[0]);
+        assertEquals("Список", formAttr[1]);
+
+        String[] commonAttr = FormPropertyValues.parseListSettingsTarget("CommonForm.Main.Attribute.List");
+        assertEquals("CommonForm.Main", commonAttr[0]);
+        assertEquals("List", commonAttr[1]);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> FormPropertyValues.parseListSettingsTarget("Catalog.Products.Form.ListForm.Attribute."));
+        assertThrows(IllegalArgumentException.class,
+                () -> FormPropertyValues.parseListSettingsTarget("Catalog.Products.Form.ListForm.Attribute.A.B"));
+    }
 }
