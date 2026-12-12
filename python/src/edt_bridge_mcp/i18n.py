@@ -125,6 +125,10 @@ MESSAGES = {
         "ru": "обрезать снимок до области активной формы без панелей клиента и пустых полей Xvfb",
         "en": "crop the screenshot to the active form area without client panels and empty Xvfb margins",
     },
+    "test-form.collapse-empty": {
+        "ru": "схлопывать высокие пустые вертикальные области снимка двойной волнистой линией разрыва",
+        "en": "collapse tall empty vertical areas of the screenshot into a double wavy break line",
+    },
     "test-form.output-dir": {
         "ru": "новый каталог для отчета JSON и снимка PNG; недостающие родительские каталоги создаются",
         "en": "new directory for the JSON report and PNG screenshot; missing parent directories are created",

@@ -154,9 +154,16 @@ sets `screenshotWithheld` and gives the reason in `screenshotError`. Pass `cropT
 area without the client panels (and without empty Xvfb margins in the desktop client); the default
 keeps the full capture. In the web client, cropping preserves `EDT_BRIDGE_PII` masking and
 recalculates `highlights` frames and their reported bounds relative to the cropped image; the
-report adds `screenshotCropped` and `screenshotCrop`. In `edt_test_form` with `webClient=true`,
-pass `highlights` (item names or `{item, color?, label?, padding?}` objects) to draw non-shifting
-rectangular frames over matched items on the screenshot and return `highlights` (`matched` and `missing`).
+report adds `screenshotCropped` and `screenshotCrop`. In `edt_test_form` with `webClient=true`, pass `highlights` (item names or objects `{item?, items?,
+text?, row?, color?, label?, number?, labelPosition?, padding?}`) to draw non-shifting rectangular
+frames and optional numbered callout badges with overlap avoidance (`auto` by default, or an explicit
+corner/side) over matched targets and return `highlights` (`matched` bounds and `number` values, plus
+`missing`). Pass `autoNumber=true` to assign sequential `1..N` numbers to matched callouts. In the
+web client, `items` groups multiple targets into one frame, `text` matches a visible tab, button,
+section switch or choice option by caption, and `row` matches a table row by 0-based visible index
+or visible row text (with optional table `item`). Pass `collapseEmpty=true` (or a threshold object,
+or `--collapse-empty` in `test-form`) to collapse tall empty vertical areas into a double wavy break
+line and remap highlight coordinates before drawing; the report adds `collapsedBands`.
 
 | Result | Meaning |
 | --- | --- |
