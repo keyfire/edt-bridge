@@ -597,3 +597,209 @@ def test_cli_validate_command_options_and_exit_codes(monkeypatch, tmp_path, caps
     )
     assert cli.run("validate", ["--workspace", str(ws), "--output", str(out_file), "--project", "Demo"]) == 2
     assert "timed out" in capsys.readouterr().err
+
+
+def test_run_validate_auto_creates_and_removes_temp_workspace_for_project_path(monkeypatch, tmp_path):
+    proj = tmp_path / "ProbeProject"
+    proj.mkdir()
+    out_file = tmp_path / "out" / "report.tsv"
+    seen: dict[str, object] = {}
+
+    def fake_run_cli(cli_exe, workspace, tokens, *, timeout, vmargs, env):
+        seen["workspace"] = workspace
+        seen["tokens"] = tokens
+        assert workspace.is_dir()
+        assert workspace.name.startswith("edt-bridge-validate-")
+        nested = workspace / ".metadata" / "readonly.txt"
+        nested.parent.mkdir(parents=True, exist_ok=True)
+        nested.write_text("lock", encoding="utf-8")
+        os.chmod(nested, 0o444)
+        return {
+            "ok": True,
+            "timedOut": False,
+            "exitCode": 0,
+            "timeoutSeconds": timeout,
+            "command": tokens,
+            "workspace": str(workspace),
+            "edtInstall": str(cli_exe.parent),
+            "stdout": "",
+            "stderr": "",
+        }
+
+    monkeypatch.setattr(headless, "run_cli_command", fake_run_cli)
+    result = headless.run_validate(tmp_path / "1cedtcli", None, out_file, project_paths=[str(proj)])
+
+    ws = seen["workspace"]
+    assert isinstance(ws, Path)
+    assert result["ok"] is True
+    assert result["temporaryWorkspace"] is True
+    assert result["workspace"] == str(ws)
+    assert result["outputFile"] == str(out_file)
+    assert "cleanupWarning" not in result
+    assert not ws.exists()
+
+
+def test_run_validate_cleans_up_temp_workspace_on_failure_and_exception(monkeypatch, tmp_path):
+    proj = tmp_path / "ProbeProject"
+    proj.mkdir()
+    out_file = tmp_path / "report.tsv"
+    created: list[Path] = []
+
+    def fail_cli(cli_exe, workspace, tokens, **_kwargs):
+        created.append(workspace)
+        return {
+            "ok": False,
+            "timedOut": False,
+            "exitCode": 1,
+            "workspace": str(workspace),
+        }
+
+    monkeypatch.setattr(headless, "run_cli_command", fail_cli)
+    failed = headless.run_validate(tmp_path / "1cedtcli", None, out_file, project_paths=[str(proj)])
+    assert failed["ok"] is False
+    assert failed["temporaryWorkspace"] is True
+    assert not created[-1].exists()
+
+    def crash_cli(cli_exe, workspace, tokens, **_kwargs):
+        created.append(workspace)
+        raise RuntimeError("cli crashed")
+
+    monkeypatch.setattr(headless, "run_cli_command", crash_cli)
+    with pytest.raises(RuntimeError, match="cli crashed"):
+        headless.run_validate(tmp_path / "1cedtcli", None, out_file, project_paths=[str(proj)])
+    assert not created[-1].exists()
+
+
+def test_run_validate_preserves_result_when_temp_workspace_cleanup_fails(monkeypatch, tmp_path):
+    proj = tmp_path / "ProbeProject"
+    proj.mkdir()
+    out_file = tmp_path / "report.tsv"
+    seen: dict[str, Path] = {}
+
+    def ok_cli(cli_exe, workspace, tokens, **_kwargs):
+        seen["workspace"] = workspace
+        return {"ok": True, "timedOut": False, "exitCode": 0, "workspace": str(workspace)}
+
+    real_rmtree = headless.shutil.rmtree
+
+    def blocked_rmtree(path, *args, **kwargs):
+        if kwargs.get("ignore_errors"):
+            return None
+        raise PermissionError("file is locked by another process")
+
+    monkeypatch.setattr(headless, "run_cli_command", ok_cli)
+    monkeypatch.setattr(headless.shutil, "rmtree", blocked_rmtree)
+    monkeypatch.setattr(headless.time, "sleep", lambda _s: None)
+
+    try:
+        result = headless.run_validate(tmp_path / "1cedtcli", None, out_file, project_paths=[str(proj)])
+        assert result["ok"] is True
+        assert result["exitCode"] == 0
+        assert result["temporaryWorkspace"] is True
+        assert "file is locked" in result["cleanupWarning"]
+    finally:
+        if "workspace" in seen and seen["workspace"].exists():
+            real_rmtree(seen["workspace"], ignore_errors=True)
+
+
+def test_run_validate_requires_workspace_for_project_names_and_keeps_explicit_workspace(monkeypatch, tmp_path):
+    proj = tmp_path / "ProbeProject"
+    proj.mkdir()
+    out_file = tmp_path / "report.tsv"
+
+    with pytest.raises(ValueError, match="--workspace"):
+        headless.run_validate(tmp_path / "1cedtcli", None, out_file, projects=["Demo"])
+
+    with pytest.raises(ValueError, match="--workspace"):
+        headless.run_validate(tmp_path / "1cedtcli", None, out_file, projects=["Demo"], project_paths=[str(proj)])
+
+    explicit_ws = tmp_path / "explicit-ws"
+    explicit_ws.mkdir()
+    marker = explicit_ws / "keep.txt"
+    marker.write_text("keep", encoding="utf-8")
+
+    monkeypatch.setattr(
+        headless, "run_cli_command",
+        lambda cli_exe, workspace, tokens, **_kwargs: {
+            "ok": True, "timedOut": False, "exitCode": 0, "workspace": str(workspace),
+        },
+    )
+    result = headless.run_validate(tmp_path / "1cedtcli", explicit_ws, out_file, project_paths=[str(proj)])
+    assert result["ok"] is True
+    assert "temporaryWorkspace" not in result
+    assert result["workspace"] == str(explicit_ws)
+    assert marker.exists()
+
+
+def test_cli_validate_temp_workspace_and_explicit_workspace_modes(monkeypatch, tmp_path, capsys):
+    proj = tmp_path / "ProbeProject"
+    proj.mkdir()
+    out_file = tmp_path / "report.tsv"
+
+    # --project without --workspace / EDT_BRIDGE_WORKSPACE is still refused.
+    assert cli.run("validate", ["--output", str(out_file), "--project", "Demo"]) == 1
+    assert "--workspace" in capsys.readouterr().err
+
+    assert cli.run("validate", ["--output", str(out_file), "--project", "Demo", "--project-path", str(proj)]) == 1
+    assert "--workspace" in capsys.readouterr().err
+
+    # --project-path without --output fails on --output without requiring --workspace.
+    assert cli.run("validate", ["--project-path", str(proj)]) == 1
+    assert "--output" in capsys.readouterr().err
+
+    monkeypatch.setattr(server.Backend, "_find_cli", lambda _self: tmp_path / "1cedtcli")
+    observed: list[Path] = []
+
+    def fake_run_cli(cli_exe, workspace, tokens, **_kwargs):
+        assert workspace.is_dir()
+        observed.append(workspace)
+        return {
+            "ok": True,
+            "timedOut": False,
+            "exitCode": 0,
+            "command": tokens,
+            "workspace": str(workspace),
+        }
+
+    monkeypatch.setattr(headless, "run_cli_command", fake_run_cli)
+
+    # Auto-created temp workspace when only --project-path is given.
+    code = cli.run("validate", ["--project-path", str(proj), "--output", str(out_file)])
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is True
+    assert payload["temporaryWorkspace"] is True
+    assert payload["workspace"] == str(observed[-1])
+    assert not observed[-1].exists()
+
+    # Cleanup warning does not override a successful exit code.
+    monkeypatch.setattr(headless, "_remove_tree", lambda _p: "still locked")
+    code_warn = cli.run("validate", ["--project-path", str(proj), "--output", str(out_file)])
+    captured_warn = capsys.readouterr()
+    assert code_warn == 0
+    assert "still locked" in captured_warn.err
+    # Manually clean the temp dir because _remove_tree was stubbed.
+    headless.shutil.rmtree(observed[-1], ignore_errors=True)
+
+    # Explicit --workspace with --project-path is used and preserved.
+    explicit_ws = tmp_path / "ws-flag"
+    explicit_ws.mkdir()
+    (explicit_ws / "marker").write_text("ok", encoding="utf-8")
+    code_flag = cli.run("validate", ["--workspace", str(explicit_ws), "--project-path", str(proj), "--output", str(out_file)])
+    assert code_flag == 0
+    payload_flag = json.loads(capsys.readouterr().out)
+    assert payload_flag["workspace"] == str(explicit_ws)
+    assert "temporaryWorkspace" not in payload_flag
+    assert (explicit_ws / "marker").exists()
+
+    # Explicit EDT_BRIDGE_WORKSPACE with --project-path is used and preserved.
+    env_ws = tmp_path / "ws-env"
+    env_ws.mkdir()
+    (env_ws / "marker").write_text("ok", encoding="utf-8")
+    monkeypatch.setenv("EDT_BRIDGE_WORKSPACE", str(env_ws))
+    code_env = cli.run("validate", ["--project-path", str(proj), "--output", str(out_file)])
+    assert code_env == 0
+    payload_env = json.loads(capsys.readouterr().out)
+    assert payload_env["workspace"] == str(env_ws)
+    assert "temporaryWorkspace" not in payload_env
+    assert (env_ws / "marker").exists()

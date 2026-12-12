@@ -125,7 +125,7 @@ def build_parser(command: str) -> argparse.ArgumentParser:
         from . import native_unit
         native_unit.add_arguments(parser)
     elif command == "validate":
-        parser.add_argument("--workspace", help=i18n.t("conn.workspace"))
+        parser.add_argument("--workspace", help=i18n.t("validate.workspace"))
         parser.add_argument("--edt-dir", help=i18n.t("conn.edt-dir"))
         parser.add_argument("--output", metavar="PATH", help=i18n.t("validate.output"))
         parser.add_argument("--project", action="append", metavar="NAME", help=i18n.t("validate.project"))
@@ -643,13 +643,19 @@ def _validate(backend, args: argparse.Namespace) -> int:
     from . import headless
     from .server import jvm_options
 
-    if not backend.workspace:
-        print("validate needs --workspace or EDT_BRIDGE_WORKSPACE", file=sys.stderr)
+    projects = [name for name in (args.project or []) if name]
+    project_paths = [path for path in (args.project_path or []) if path]
+    auto_workspace = (not backend.workspace) and bool(project_paths) and not projects
+    if not backend.workspace and not auto_workspace:
+        if projects:
+            print("validate with --project needs --workspace or EDT_BRIDGE_WORKSPACE", file=sys.stderr)
+        else:
+            print("validate needs --workspace or EDT_BRIDGE_WORKSPACE", file=sys.stderr)
         return 1
     if not args.output:
         print("validate needs --output", file=sys.stderr)
         return 1
-    if not args.project and not args.project_path:
+    if not projects and not project_paths:
         print("validate needs at least one --project or --project-path", file=sys.stderr)
         return 1
     cli_exe = backend._find_cli()
@@ -664,14 +670,16 @@ def _validate(backend, args: argparse.Namespace) -> int:
         return 1
     result = headless.run_validate(
         cli_exe,
-        Path(backend.workspace),
+        Path(backend.workspace) if backend.workspace else None,
         Path(args.output),
-        projects=args.project,
-        project_paths=args.project_path,
+        projects=projects or None,
+        project_paths=project_paths or None,
         timeout=args.timeout,
         vmargs=options,
     )
     _emit(json.dumps(result, ensure_ascii=False, indent=2))
+    if result.get("cleanupWarning"):
+        print(f"warning: {result['cleanupWarning']}", file=sys.stderr)
     if result.get("error"):
         print(result["error"], file=sys.stderr)
         return 2 if result["timedOut"] else 1

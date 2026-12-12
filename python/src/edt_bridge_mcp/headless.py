@@ -6,8 +6,12 @@ import contextlib
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
+import stat
 import subprocess
+import sys
+import tempfile
 import threading
 import time
 
@@ -308,9 +312,55 @@ def build_validate_command(
     return tokens
 
 
+def _clear_readonly_and_retry(func, path, exc_info_or_exc) -> None:
+    exc = exc_info_or_exc[1] if isinstance(exc_info_or_exc, tuple) else exc_info_or_exc
+    if isinstance(exc, PermissionError):
+        with contextlib.suppress(OSError):
+            mode = os.stat(path).st_mode
+            extra = stat.S_IRWXU if stat.S_ISDIR(mode) else (stat.S_IWRITE | stat.S_IREAD)
+            os.chmod(path, mode | extra)
+        func(path)
+        return
+    raise exc
+
+
+def _remove_tree(path: Path, *, attempts: int = 10, delay: float = 0.2) -> str | None:
+    """Remove a temporary directory tree, retrying briefly on transient file locks.
+
+    Never raises OSError so cleanup problems cannot replace a validation result.
+    Returns None when the directory is gone, or the last error string when it remains.
+    """
+    rmtree_kwargs = (
+        {"onexc": _clear_readonly_and_retry}
+        if sys.version_info >= (3, 12)
+        else {"onerror": _clear_readonly_and_retry}
+    )
+    last_error: OSError | None = None
+    for attempt in range(max(1, attempts)):
+        try:
+            if not path.exists():
+                return None
+            shutil.rmtree(path, **rmtree_kwargs)
+            return None
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            last_error = exc
+            if attempt + 1 < attempts:
+                time.sleep(delay)
+    with contextlib.suppress(OSError):
+        shutil.rmtree(path, ignore_errors=True)
+    try:
+        if not path.exists():
+            return None
+    except OSError as exc:
+        last_error = exc
+    return str(last_error) if last_error is not None else f"temporary workspace still exists: {path}"
+
+
 def run_validate(
     cli: Path,
-    workspace: Path,
+    workspace: Path | None,
     output_file: Path,
     *,
     projects: list[str] | None = None,
@@ -319,12 +369,34 @@ def run_validate(
     vmargs: list[str] | None = None,
     env: dict[str, str] | None = None,
 ) -> dict:
-    """Run headless 1cedtcli project validation with interactive-hang guards."""
+    """Run headless 1cedtcli project validation with interactive-hang guards.
+
+    When ``workspace`` is None and only ``project_paths`` are given, an isolated temporary
+    workspace is created via ``tempfile.mkdtemp`` and removed in a ``finally`` block.
+    """
     output_file = Path(output_file)
-    tokens = build_validate_command(output_file, projects=projects, project_paths=project_paths)
-    output_file.parent.mkdir(parents=True, exist_ok=True)
-    result = run_cli_command(cli, workspace, tokens, timeout=timeout, vmargs=vmargs, env=env)
-    result["outputFile"] = str(output_file)
+    names = [name for name in (projects or []) if name]
+    paths = [path for path in (project_paths or []) if path]
+    tokens = build_validate_command(output_file, projects=names, project_paths=paths)
+    temp_workspace: Path | None = None
+    if workspace is None:
+        if names or not paths:
+            raise ValueError("validate requires --workspace when using --project")
+        output_file.parent.mkdir(parents=True, exist_ok=True)
+        temp_workspace = Path(tempfile.mkdtemp(prefix="edt-bridge-validate-"))
+        target_workspace = temp_workspace
+    else:
+        target_workspace = Path(workspace)
+        output_file.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        result = run_cli_command(cli, target_workspace, tokens, timeout=timeout, vmargs=vmargs, env=env)
+        result["outputFile"] = str(output_file)
+        if temp_workspace is not None:
+            result["temporaryWorkspace"] = True
+    finally:
+        cleanup_error = _remove_tree(temp_workspace) if temp_workspace is not None else None
+    if cleanup_error:
+        result["cleanupWarning"] = f"could not fully remove temporary workspace {temp_workspace}: {cleanup_error}"
     return result
 
 
