@@ -132,3 +132,22 @@ def test_extended_form_item_properties_are_in_catalog():
         ):
             assert key in props, (name, key)
         assert "CheckBoxField" in props["width"]["description"], name
+
+
+def test_extension_adopt_module_and_configuration_properties_are_in_catalog():
+    tools = _tools()
+    adopt_props = tools["edt_adopt_object"]["inputSchema"]["properties"]
+    assert "HTTPService" in adopt_props["extendModule"]["description"]
+    assert adopt_props["moduleType"]["type"] == "string"
+
+    modify_obj_props = tools["edt_modify_object"]["inputSchema"]["properties"]
+    assert "HTTPService" in modify_obj_props["extendModule"]["description"]
+    assert modify_obj_props["moduleType"]["type"] == "string"
+
+    ext_props = tools["edt_modify_extension"]["inputSchema"]["properties"]
+    for key in ("compatibilityMode", "configurationExtensionCompatibilityMode",
+                "interfaceCompatibilityMode", "defaultRunMode",
+                "compatibilityModeExtension", "interfaceCompatibilityModeExtension",
+                "mainSectionCommandInterfaceExtension", "mainSectionCommandInterface",
+                "defaultRunModeExtension", "configurationExtensionPurpose"):
+        assert key in ext_props, key

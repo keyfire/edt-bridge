@@ -25,8 +25,12 @@ public final class ToolArguments {
             case "edt_module_text" -> List.of(new Alias("moduleFqn", "fqn"), new Alias("objectFqn", "fqn"));
             case "edt_validate_query" -> List.of(new Alias("query", "queryText"));
             case "edt_project_errors" -> List.of(new Alias("severities", "severity"), new Alias("levels", "severity"));
-            case "edt_create_extension", "edt_modify_extension" ->
+            case "edt_create_extension" ->
                 List.of(new Alias("keepMappingByIds", "keepMappingToExtendedConfigurationObjectsByIDs"));
+            case "edt_modify_extension" ->
+                List.of(new Alias("keepMappingByIds", "keepMappingToExtendedConfigurationObjectsByIDs"),
+                        new Alias("configurationExtensionPurpose", "purpose"),
+                        new Alias("mainSectionCommandInterface", "mainSectionCommandInterfaceExtension"));
             case "edt_form_identifiers", "edt_form_structure", "edt_form_render",
                  "edt_add_form_attribute", "edt_modify_form_attribute", "edt_remove_form_attribute",
                  "edt_add_form_command", "edt_modify_form_command", "edt_remove_form_command",

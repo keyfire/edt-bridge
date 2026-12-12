@@ -44,10 +44,20 @@ public final class AdoptObjectTool {
         props.add("projectName", ToolJson.strProp("The EXTENSION project to adopt into"));
         props.add("fqn", ToolJson.strProp("Object of the BASE configuration to adopt, with an English "
                 + "type prefix, e.g. Catalog.Контрагенты, CommonModule.ОбщегоНазначения, "
-                + "Document.Заказ, or a member of one by kind and name: Document.Заказ.Form.ФормаДокумента "
-                + "(the form comes with its form model, so its module can intercept handlers), "
-                + "Document.Заказ.Attribute.ДатаОтгрузки, Document.Заказ.TabularSection.Товары"));
-        props.add("extendModule", ToolJson.boolProp("true sets the adopted CommonModule extension.module control to Extended; optional, default false."));
+                + "HTTPService.Api, Document.Заказ, Language.English, or a member of one by kind and name: "
+                + "Document.Заказ.Form.ФормаДокумента (the form comes with its form model, so its module "
+                + "can intercept handlers), Document.Заказ.Attribute.ДатаОтгрузки, "
+                + "Document.Заказ.TabularSection.Товары"));
+        props.add("extendModule", ToolJson.boolProp("true sets the adopted object's module extension control "
+                + "to Extended and creates an empty extension module file when absent. Works for CommonModule, "
+                + "HTTPService, WebService, Catalog, Document, InformationRegister, AccumulationRegister, "
+                + "AccountingRegister, CalculationRegister, DataProcessor, Report, Constant, ExchangePlan, "
+                + "BusinessProcess, Task, ChartOfCharacteristicTypes, ChartOfAccounts, "
+                + "ChartOfCalculationTypes, Enum, DocumentJournal and CommonCommand. Optional, default false."));
+        props.add("moduleType", ToolJson.strProp("Which module to extend when extendModule=true: Module, "
+                + "ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule or all. "
+                + "Optional; omitted extends the object's primary module (Module, ObjectModule, "
+                + "RecordSetModule, ValueManagerModule, ManagerModule or CommandModule)."));
         props.add("apply", ToolJson.boolProp("false (default) = dry-run: resolve the extension, its "
                 + "base configuration and the object, report whether it is adoptable or already "
                 + "adopted, and change nothing. true = perform the adopt."));
@@ -77,7 +87,8 @@ public final class AdoptObjectTool {
         }
         try {
             MetadataWriteGateway.AdoptResult res =
-                    gateway.adoptObject(project, fqn, ToolJson.getBool(args, "extendModule"), ToolJson.getBool(args, "apply"));
+                    gateway.adoptObject(project, fqn, ToolJson.getBool(args, "extendModule"),
+                            ToolJson.getStr(args, "moduleType"), ToolJson.getBool(args, "apply"));
             JsonObject o = new JsonObject();
             o.addProperty("ok", res.ok);
             o.addProperty("applied", res.applied);
@@ -96,6 +107,15 @@ public final class AdoptObjectTool {
             }
             if (res.alreadyAdopted != null) {
                 o.addProperty("alreadyAdopted", res.alreadyAdopted.booleanValue());
+            }
+            if (!res.extendedModules.isEmpty()) {
+                o.add("extendedModules", ToolJson.strArray(res.extendedModules));
+            }
+            if (!res.availableModules.isEmpty()) {
+                o.add("availableModules", ToolJson.strArray(res.availableModules));
+            }
+            if (!res.modulePaths.isEmpty()) {
+                o.add("modulePaths", ToolJson.strArray(res.modulePaths));
             }
             if (res.plan != null) {
                 o.addProperty("plan", res.plan);

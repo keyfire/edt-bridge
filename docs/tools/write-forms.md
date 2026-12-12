@@ -71,11 +71,13 @@ and a `listSettings` summary (`path`, `order`, `filter`, `conditionalAppearanceC
 
 `picture` of `edt_add_form_command` and `edt_modify_form_command` takes the names `Form.form`
 stores: `StdPicture.Post` for a standard picture of the platform and `CommonPicture.Logo` for a
-common picture of the configuration. Standard pictures come from the platform of the project's
-version and can also be named in Russian: `БиблиотекаКартинок.Провести`, the BSL spelling, looks
-the name up among the standard pictures first and then among the common ones, and is stored as
-`StdPicture.Post`. An unknown standard picture is refused with similar names, and a missing common
-picture with its FQN. An empty string removes the picture. The answer and
+common picture of the configuration. Standard pictures are validated against the `StdPicture.*`
+registry of the project's platform version (EDT-only `StdExtPicture.*` icons are rejected before
+writing so Designer XML export and `ibcmd` stay valid). Russian names are also accepted:
+`БиблиотекаКартинок.Провести`, the BSL spelling, looks the name up among the standard pictures first
+and then among the common ones, and stores the canonical `StdPicture.Post`. An unknown standard
+picture is refused with similar names, and a missing common picture with its FQN. An empty string
+unsets and removes the picture cleanly without leaving an empty `Picture` element. The answer and
 `edt_property_reference` report the current picture under `picture`.
 
 A decoration of type `Picture` or an `InputField` (embedded picture) takes its picture by the same

@@ -18,7 +18,7 @@ sidebar:
 | `edt_applications` | Список штатных приложений открытого проекта (`action=list`). Действие `associate` связывает проект с зарегистрированной базой по точному имени или UUID и использует существующее приложение. База не обновляется. Действие `start` запускает тонкий клиент приложения информационной базы, `stop` использует его id из списка; по умолчанию возвращают план, для записи нужен токен. Остановка ограничена процессом, дескриптор которого вернулся этому мосту. Если процесс еще завершается, повторное чтение `bridgeSession` через `list` подтверждает завершение. |
 | `edt_create_extension` · `edt_create_external_object` | Создают проект расширения конфигурации или внешнего объекта. Расширение использует `IExtensionProjectManager`: корневая Configuration заимствуется из базовой конфигурации, как в мастере EDT; задаются префикс имен, назначение, синоним и при необходимости `keepMappingToExtendedConfigurationObjectsByIDs` (`keepMappingByIds`, по умолчанию `true`; `false` для отчуждаемых расширений). Параметр `kind` инструмента `edt_create_external_object` принимает `processor` (по умолчанию) или `report`; при необходимости указать `baseProjectName`. Dry-run возвращает тип объекта и FQN, apply создает проект через `IExternalObjectProjectManager`. Добавить управляемую форму и собрать `.epf` или `.erf` через `edt_dump_external_object`. |
 | `edt_modify_external_object` | Меняет русский синоним, комментарий или основную форму существующей внешней обработки или отчета. Для отчета также можно выбрать формы настроек и варианта и основную схему компоновки данных. |
-| `edt_modify_extension` | Меняет синоним на языке по умолчанию, комментарий, поставщика, версию, префикс имен, назначение или `keepMappingToExtendedConfigurationObjectsByIDs` (`keepMappingByIds`) существующего расширения в EDT. |
+| `edt_modify_extension` | Меняет свойства и флаги контроля `Configuration.mdo` существующего расширения в EDT: синоним на языке по умолчанию, комментарий, поставщика, версию, префикс имен, назначение (`configurationExtensionPurpose`), `keepMappingToExtendedConfigurationObjectsByIDs` (`keepMappingByIds`), `compatibilityMode`, `configurationExtensionCompatibilityMode`, `interfaceCompatibilityMode`, `defaultRunMode`, `compatibilityModeExtension`, `interfaceCompatibilityModeExtension`, `mainSectionCommandInterfaceExtension` (`mainSectionCommandInterface`) и `defaultRunModeExtension`. |
 | `edt_clean_project` · `edt_delete_project` | Очищают результаты сборки или удаляют проект. Очистка программно вызывает функцию "Очистить" EDT, возвращает число замечаний до и после и ожидает стабилизации счетчика, чтобы проверки выполнились заново. Для одного модуля, измененного на диске, можно использовать `edt_project_errors` с `refresh=true`. Удаление выполняется средствами рабочей области Eclipse и требует `force`, поскольку отменить его нельзя. |
 | `edt_build_extension` · `edt_dump_external_object` | Собирает бинарники: `.cfe` из проекта расширения, `.epf` или `.erf` из внешней обработки или отчета. Оба инструмента могут использовать полную установку платформы, если EDT не находит толстый клиент. Тогда модель выгружается в XML конфигуратора прямо в процессе, а файл собирается полной установкой 1С с диска во временной базе, которая потом удаляется, или в копии базы из `EDT_BRIDGE_DUMP_INFOBASE`; расширению с заимствованной формой, исключившей Post или Write, нужна эта копия: такие команды разрешает только базовая конфигурация. `logPath` сохраняет журнал сборки платформы рядом с артефактом. Пустой табличный макет выгружается пустым документом в том виде, в каком его пишет конфигуратор; `method` называет такие макеты. При отказе штатного дампера используется дисковый маршрут; `route` задает маршрут явно: `edt` или `disk`. Если отказ отключил автогенерацию выгрузок, она восстанавливается. Успешная сборка называет маршрут в `method` и не повторяет отказ штатного дампера; неудачная сохраняет его в `nativeError`. |
 | `edt_import_external_object` | Импортирует существующую `.epf` или `.erf` в новый проект EDT, при необходимости с `baseProjectName`. Распаковывает XML через EDT или полную установку платформы и передает штатному импортеру EDT. Сохраняет исходный файл; при ошибке удаляет собственный незавершенный проект. |
@@ -43,9 +43,18 @@ sidebar:
 управляемую форму самого объекта. Основная схема компоновки должна быть макетом
 этого типа в том же отчете.
 
-Для расширения передайте `projectName` и нужные свойства. `purpose` принимает
-`Customization`, `AddOn` или `Patch`. `version` задает версию самого расширения.
-Параметры регистрации в информационной базе доступны через `edt_extension_properties`.
+Для расширения передайте `projectName` и нужные свойства. Параметр `purpose` (синоним
+`configurationExtensionPurpose`) принимает `Customization`, `AddOn` или `Patch`. Свойства
+`compatibilityMode` и `configurationExtensionCompatibilityMode` принимают версию, например `8.3.24`
+или `8.5.1`, либо `DontUse` для сброса. Свойства `interfaceCompatibilityMode` и `defaultRunMode`
+принимают значения перечислений платформы. Флаги контроля в блоке `<extension>`
+(`compatibilityModeExtension`, `interfaceCompatibilityModeExtension`,
+`mainSectionCommandInterfaceExtension` с синонимом `mainSectionCommandInterface` и
+`defaultRunModeExtension`) принимают `None` (синоним `DontUse`), `Checked`, `Extended` или
+`Notify`. Параметр `version` задает версию самого расширения. Текущие значения возвращают
+`edt_property_reference` и `edt_metadata_details` по `Configuration`. Параметры регистрации в
+информационной базе доступны через `edt_extension_properties`, который при передаче `projectName`
+дополнительно возвращает `projectMetadata`.
 
 Оба инструмента проверяют весь запрос и возвращают `changes` со значениями `before` и
 `after`. Для сохранения повторите вызов с `apply=true`. `serialized` подтверждает запись

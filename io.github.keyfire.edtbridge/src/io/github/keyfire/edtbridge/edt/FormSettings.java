@@ -120,7 +120,11 @@ final class FormSettings {
                 form.eSet(assignment.feature, assignment.value);
                 continue;
             }
-            assignment.target.eSet(assignment.feature, assignment.value);
+            if (assignment.value == null) {
+                assignment.target.eUnset(assignment.feature);
+            } else {
+                assignment.target.eSet(assignment.feature, assignment.value);
+            }
         }
     }
 

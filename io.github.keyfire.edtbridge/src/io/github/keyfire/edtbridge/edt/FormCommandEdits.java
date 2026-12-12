@@ -73,7 +73,9 @@ public final class FormCommandEdits {
     static void validate(Form form, Options options, Pictures pictures) {
         if (options == null || options.isEmpty()) return;
         if (options.picture() != null && PictureNames.parse(options.picture()) != null) {
-            requirePictures(pictures).find(options.picture());
+            if (requirePictures(pictures).find(options.picture()) == null) {
+                throw new IllegalArgumentException("picture could not be resolved: " + options.picture());
+            }
         }
         if (options.actionPurpose() != null) parseActionPurpose(options.actionPurpose());
         if (options.currentRowUse() != null) parseCurrentRowUse(options.currentRowUse());
@@ -90,8 +92,15 @@ public final class FormCommandEdits {
     static void apply(Form form, FormCommand command, Options options, Version version, Pictures pictures) {
         if (options == null || options.isEmpty()) return;
         if (options.picture() != null) {
-            command.setPicture(PictureNames.parse(options.picture()) == null ? null
-                    : requirePictures(pictures).find(options.picture()));
+            if (PictureNames.parse(options.picture()) == null) {
+                command.eUnset(FormPackage.Literals.FORM_COMMAND__PICTURE);
+            } else {
+                Picture resolved = requirePictures(pictures).find(options.picture());
+                if (resolved == null) {
+                    throw new IllegalArgumentException("picture could not be resolved: " + options.picture());
+                }
+                command.setPicture(resolved);
+            }
         }
         if (options.actionPurpose() != null) {
             command.setActionPurpose(parseActionPurpose(options.actionPurpose()));

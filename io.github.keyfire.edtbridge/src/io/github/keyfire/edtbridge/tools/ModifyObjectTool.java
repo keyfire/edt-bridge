@@ -44,16 +44,22 @@ public final class ModifyObjectTool {
                 + "dataLockControlMode and dataLockFields; Russian presentations; or form root settings such as "
                 + "showCommandBar, createButtonsGroupTitleRu, createButtonsGroupPicture and useInInterfaceCompatibilityMode.");
         props.add("properties", settings);
-        props.add("extendModule", ToolJson.boolProp("true sets the adopted common module control state to "
-                + "Extended; preserves its module body. Default false. CommonModule only."));
+        props.add("extendModule", ToolJson.boolProp("true sets the adopted object's module extension control "
+                + "to Extended and creates an empty extension module file when absent; preserves existing module "
+                + "bodies. Works for CommonModule, HTTPService, WebService, Catalog, Document, registers, "
+                + "DataProcessor, Report, Constant, ExchangePlan, BusinessProcess, Task, charts, Enum, "
+                + "DocumentJournal and CommonCommand. Default false."));
+        props.add("moduleType", ToolJson.strProp("Which module to extend when extendModule=true: Module, "
+                + "ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule or all. "
+                + "Optional; omitted extends the object's primary module."));
         props.add("apply", ToolJson.boolProp("false: validate all properties and show changes without writing; "
                 + "true: commit and export the object."));
         return ToolJson.descriptor(name(), "WRITE: set properties of metadata objects and managed forms. "
                 + "Use edt_property_reference to see which properties a target supports. "
-                + "Use extendModule to extend the body of an adopted common module. Dry-run by default.",
+                + "Use extendModule to extend the module of an adopted metadata object. Dry-run by default.",
                 "ЗАПИСЬ: изменить свойства объектов метаданных и управляемых форм. "
                 + "Доступные свойства показывает edt_property_reference. "
-                + "Для расширения тела заимствованного общего модуля передать extendModule. "
+                + "Для расширения модуля заимствованного объекта метаданных передать extendModule. "
                 + "По умолчанию пробный запуск.",
                 props, "projectName", "fqn");
     }
@@ -62,7 +68,7 @@ public final class ModifyObjectTool {
         try {
             var result = new MetadataSettingsGateway().modifyObject(ToolJson.getStr(args, "projectName"),
                     ToolJson.getStr(args, "fqn"), properties(args), ToolJson.getBool(args, "extendModule"),
-                    ToolJson.getBool(args, "apply"));
+                    ToolJson.getStr(args, "moduleType"), ToolJson.getBool(args, "apply"));
             return McpServer.textResult(new GsonBuilder().setPrettyPrinting().create().toJson(result));
         } catch (RuntimeException error) {
             return McpServer.toolError("edt_modify_object: " + error.getMessage());
