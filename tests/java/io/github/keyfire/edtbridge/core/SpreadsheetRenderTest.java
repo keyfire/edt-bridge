@@ -94,6 +94,19 @@ class SpreadsheetRenderTest {
         assertThrows(IllegalArgumentException.class, () -> SpreadsheetRender.png(new Layout(null, List.of(), List.of())));
     }
 
+    @Test void narrowPixelLikeColumnsTriggerWarningWhileNormalInvoiceDoesNot() {
+        Layout cramped = new Layout(
+                List.of(30, 22, 22),
+                List.of(area("Ярлык",
+                        row(styled(text("Артикул:"), true, null, null, true, null, null), parameter("Артикул")))),
+                List.of());
+        List<String> warnings = SpreadsheetLayout.narrowColumnWarnings(cramped);
+        assertFalse(warnings.isEmpty(), "expected narrow column warning for [30, 22, 22]");
+        assertTrue(warnings.get(0).contains("pixels"), warnings.get(0));
+        assertTrue(SpreadsheetLayout.narrowColumnWarnings(SpreadsheetLayoutTest.invoice()).isEmpty(),
+                "normal invoice with narrow № column (30px) and wide text columns should not warn");
+    }
+
     static int[] pixels(BufferedImage image) {
         return image.getRGB(0, 0, image.getWidth(), image.getHeight(), null, 0, image.getWidth());
     }

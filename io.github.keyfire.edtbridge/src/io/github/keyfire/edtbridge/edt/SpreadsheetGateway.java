@@ -53,6 +53,7 @@ public final class SpreadsheetGateway {
         public TextChange change;
         /** Features of the current file the compact description cannot carry; a write drops them. */
         public List<String> dropped = new ArrayList<>();
+        public List<String> warnings = new ArrayList<>();
         public String message;
     }
 
@@ -118,6 +119,7 @@ public final class SpreadsheetGateway {
                 return result;
             }
             String text = SpreadsheetLayout.write(layout);
+            result.warnings.addAll(SpreadsheetLayout.narrowColumnWarnings(layout));
             for (SpreadsheetLayout.Area area : layout.areas()) {
                 result.plan.add("area " + (area.name() == null || area.name().isEmpty() ? "(unnamed)" : area.name())
                         + ": " + area.rows().size() + " row(s)");
@@ -129,10 +131,12 @@ public final class SpreadsheetGateway {
             result.resultHash = replaced.resultHash;
             result.applied = replaced.applied;
             result.ok = replaced.ok;
+            String warnSuffix = result.warnings.isEmpty() ? "" : " WARNING: " + String.join("; ", result.warnings);
             result.message = !replaced.ok ? replaced.message
-                    : apply ? "template written: " + String.join("; ", result.plan)
+                    : (apply ? "template written: " + String.join("; ", result.plan)
                             + ". Check it with edt_spreadsheet_render; the build of the object checks the file"
-                    : "dry-run: " + String.join("; ", result.plan) + "; apply with expectedHash=" + replaced.sourceHash;
+                    : "dry-run: " + String.join("; ", result.plan) + "; apply with expectedHash=" + replaced.sourceHash)
+                    + warnSuffix;
         } catch (IllegalArgumentException refusal) {
             result.message = "nothing written: " + refusal.getMessage();
         }

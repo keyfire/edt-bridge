@@ -430,8 +430,8 @@
     },
     {
       "name": "edt_metadata_details",
-      "description": "Details of a top-level metadata object from the live EDT model: core properties (type, name, uuid, comment, synonym) plus its structure grouped by feature (attributes, tabularSections, forms, commands, templates, dimensions, resources, enumValues, ...), with each attribute's value type. ScheduledJob properties include use, methodName, predefined, key, restartCountOnFailure and restartIntervalOnFailure, including model defaults; property values are strings.",
-      "descriptionRu": "Детали объекта метаданных верхнего уровня из живой модели EDT: основные свойства (тип, имя, uuid, комментарий, синоним) и структура по группам (реквизиты, табличные части, формы, команды, макеты, измерения, ресурсы, значения перечисления, ...), с типом значения каждого реквизита. Для ScheduledJob в properties возвращаются use, methodName, predefined, key, restartCountOnFailure и restartIntervalOnFailure, включая значения модели по умолчанию; значения свойств строковые.",
+      "description": "Details of a top-level metadata object from the live EDT model: core properties (type, name, uuid, comment, synonym) plus its structure grouped by feature (attributes, tabularSections, forms, commands, templates, dimensions, resources, enumValues, ...), with each attribute's value type and functionalOptions (name, optional location and parameters) on the object and any member controlled by a functional option. ScheduledJob properties include use, methodName, predefined, key, restartCountOnFailure and restartIntervalOnFailure, including model defaults; property values are strings.",
+      "descriptionRu": "Детали объекта метаданных верхнего уровня из живой модели EDT: основные свойства (тип, имя, uuid, комментарий, синоним) и структура по группам (реквизиты, табличные части, формы, команды, макеты, измерения, ресурсы, значения перечисления, ...), с типом значения каждого реквизита и привязанными functionalOptions (имя, необязательные хранилище location и параметры parameters) на самом объекте и любом его элементе, входящем в состав функциональной опции. Для ScheduledJob в properties возвращаются use, methodName, predefined, key, restartCountOnFailure и restartIntervalOnFailure, включая значения модели по умолчанию; значения свойств строковые.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1386,8 +1386,8 @@
     },
     {
       "name": "edt_write_spreadsheet",
-      "description": "WRITE: replace the whole content of a SPREADSHEET_DOCUMENT template (a print form layout) with column widths and named row areas of cells. Start from edt_read_spreadsheet, change the areas and pass them back; create the template with edt_add_template templateType=SpreadsheetDocument. Fill it in code: Макет.ПолучитьОбласть(\"Name\"), Область.Параметры.Name = ..., ТабличныйДокумент.Вывести(Область). Dry-run by default; check the result with edt_spreadsheet_render and by building the object.",
-      "descriptionRu": "ЗАПИСЬ: заменить все содержимое макета SPREADSHEET_DOCUMENT (печатная форма) ширинами колонок и именованными областями строк из ячеек. Начинать с edt_read_spreadsheet, менять области и передавать их обратно; макет создает edt_add_template с templateType=SpreadsheetDocument. Заполнение в коде: Макет.ПолучитьОбласть(\"Имя\"), Область.Параметры.Имя = ..., ТабличныйДокумент.Вывести(Область). По умолчанию предпросмотр; результат проверяют edt_spreadsheet_render и сборка объекта.",
+      "description": "WRITE: replace the whole content of a SPREADSHEET_DOCUMENT template (a print form layout) with column widths in pixels (1C mxlx units, ~8 px per char, default 72 px, typical 100-320 px; NOT character counts) and named row areas of cells. Start from edt_read_spreadsheet, change the areas and pass them back; create the template with edt_add_template templateType=SpreadsheetDocument. Fill it in code: Макет.ПолучитьОбласть(\"Name\"), Область.Параметры.Name = ..., ТабличныйДокумент.Вывести(Область). Dry-run by default; check the result with edt_spreadsheet_render and by building the object.",
+      "descriptionRu": "ЗАПИСЬ: заменить все содержимое макета SPREADSHEET_DOCUMENT (печатная форма) ширинами колонок в пикселях (единицы mxlx, ~8 px на символ, по умолчанию 72 px, обычно 100-320 px; НЕ число символов) и именованными областями строк из ячеек. Начинать с edt_read_spreadsheet, менять области и передавать их обратно; макет создает edt_add_template с templateType=SpreadsheetDocument. Заполнение в коде: Макет.ПолучитьОбласть(\"Имя\"), Область.Параметры.Имя = ..., ТабличныйДокумент.Вывести(Область). По умолчанию предпросмотр; результат проверяют edt_spreadsheet_render и сборка объекта.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1405,7 +1405,7 @@
               "type": "integer",
               "minimum": 1
             },
-            "description": "Column widths, index = column. Missing columns take the default width 72."
+            "description": "Column widths in pixels (1C mxlx units, ~8 px per character; NOT character counts! Default is 72 px (~9 chars); typical label/value columns are 100-320 px). Index = column."
           },
           "areas": {
             "type": "array",
@@ -6161,5 +6161,5 @@
       ]
     }
   ],
-  "version": "0.71.2"
+  "version": "0.71.3"
 }

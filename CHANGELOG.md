@@ -13,7 +13,7 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
-## 2026-12-12 – 0.71.0, 0.71.1, 0.71.2
+## 2026-12-12 – 0.71.0, 0.71.1, 0.71.2, 0.71.3
 
 ### Added
 
@@ -80,6 +80,16 @@ to the code and the reasoning behind it.
 - `edt_metadata_objects` now accepts common parameter aliases (`project` -> `projectName`,
   `nameContains` -> `nameFilter`, `kind`/`metadataType` -> `type`) in both the Java plugin and the
   Python MCP wrapper, with semantic hints on unknown argument names.
+- `edt_metadata_details` now includes linked `functionalOptions` (`name`, `location`, and
+  `parameters` when present) on the metadata object and its child elements (`attributes`,
+  `dimensions`, `resources`, `tabularSections`, `tabularSections[].attributes`, `commands`, `forms`)
+  via BM cross-references, omitting the field when empty.
+- `edt_write_spreadsheet` now states clearly that `columns` widths are in pixels (`~8 px` per
+  character, default `72 px`, typical `100-320 px`, not character counts) and warns on `dry-run`
+  and `apply` when narrow pixel widths (`< 40 px`) would clip or overlap labels.
+- `edt_spreadsheet_render` now forces `java.awt.headless=true` when the bridge runs in headless
+  mode (`-Dedt.bridge.headless=1`), and both `SpreadsheetRenderTool` and `McpServer` catch
+  `AWTError` and `LinkageError` cleanly instead of dropping the HTTP connection with `502`.
 
 ## 2026-12-09 – 0.69.0, 0.69.1, 0.70.0, 0.70.1
 

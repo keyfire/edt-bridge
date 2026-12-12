@@ -357,6 +357,54 @@ public final class SpreadsheetLayout {
         return new Grid(widths, List.copyOf(rows));
     }
 
+    /**
+     * Warns when declared column widths look like character counts (e.g. 18..30) instead of pixels
+     * (~8 px per character, default 72 px). A narrow single-number column like "№" (30 px) inside a
+     * wider table does not trigger a warning.
+     */
+    public static List<String> narrowColumnWarnings(Layout layout) {
+        if (layout == null || layout.columns().isEmpty()) return List.of();
+        Grid grid = grid(layout);
+        int[] widths = grid.widths();
+        if (widths.length == 0) return List.of();
+
+        List<String> narrow = new ArrayList<>();
+        for (int col = 0; col < layout.columns().size() && col < widths.length; col++) {
+            Integer declared = layout.columns().get(col);
+            if (declared != null && declared < 40) {
+                narrow.add(col + "=" + declared + "px");
+            }
+        }
+        if (narrow.isEmpty()) return List.of();
+
+        int maxWidth = 0;
+        for (int w : widths) maxWidth = Math.max(maxWidth, w);
+
+        boolean crampedLabel = false;
+        for (GridRow row : grid.rows()) {
+            for (Placed placed : row.cells()) {
+                Cell cell = placed.cell();
+                int spanWidth = 0;
+                for (int c = placed.column(); c < placed.column() + placed.span() && c < widths.length; c++) {
+                    spanWidth += widths[c];
+                }
+                if (cell.text() != null && cell.text().trim().length() > 5 && spanWidth < 40) {
+                    crampedLabel = true;
+                    break;
+                }
+            }
+            if (crampedLabel) break;
+        }
+
+        if (crampedLabel || (narrow.size() >= 2 && maxWidth < 60)) {
+            return List.of("narrow columns [" + String.join(", ", narrow)
+                    + "]: column widths are in pixels (~8 px per character, default 72 px), not character counts; "
+                    + "values under 40 px fit only 2-4 characters and clip or overlap text in 1C "
+                    + "(use ~100-320 px for labels and values)");
+        }
+        return List.of();
+    }
+
     private static void check(Cell cell, String where) {
         int set = (cell.text() != null ? 1 : 0) + (cell.parameter() != null ? 1 : 0) + (cell.template() != null ? 1 : 0);
         if (set != 1) {

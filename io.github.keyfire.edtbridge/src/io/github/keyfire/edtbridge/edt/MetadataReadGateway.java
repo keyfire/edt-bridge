@@ -54,6 +54,8 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.wiring.ServiceAccess;
 
+import io.github.keyfire.edtbridge.core.FunctionalOptionInfo;
+
 /**
  * Read-only metadata navigation over the live BM model: object details + child structure, inbound
  * references, and object listing (per project or across all). Split out of the original model gateway to
@@ -82,6 +84,8 @@ public final class MetadataReadGateway {
         public List<ContentItem> content = new ArrayList<>();
         /** Event-subscription source types, using the English platform type names. */
         public List<String> sourceTypes = new ArrayList<>();
+        /** FunctionalOptions whose content includes this top-level object directly. */
+        public List<FunctionalOptionInfo> functionalOptions = new ArrayList<>();
     }
 
     /** One entry of an exchange plan or common attribute content. */
@@ -106,6 +110,8 @@ public final class MetadataReadGateway {
         public String synonymRu;
         /** For attribute-like members: rendered value type (e.g. "Строка(150)"); null otherwise. */
         public String valueType;
+        /** FunctionalOptions whose content includes this child member. */
+        public List<FunctionalOptionInfo> functionalOptions = new ArrayList<>();
         /** Nested groups (e.g. a tabular section's own "attributes" group); empty when none. */
         public List<MdGroup> children = new ArrayList<>();
     }
@@ -141,21 +147,28 @@ public final class MetadataReadGateway {
                 r.found = true;
                 r.type = o.eClass().getName();
                 if (o instanceof MdObject) {
-                    MdObject md = (MdObject) o;
-                    r.name = md.getName();
-                    r.uuid = String.valueOf(md.getUuid());
-                    r.comment = md.getComment();
-                    EMap<String, String> syn = md.getSynonym();
-                    if (syn != null) {
-                        r.synonymRu = syn.get("ru");
-                    }
-                    r.structure = childrenOf(md, 2);
-                    r.emptyStructuralFeatures = emptyStructuralFeatures(md, r.structure);
-                    fillTypeSpecifics(md, r);
+                    populateDetails(transaction, (MdObject) o, r);
                 }
                 return r;
             }
         });
+    }
+
+    static void populateDetails(IBmTransaction transaction, MdObject md, MdDetails r) {
+        r.found = true;
+        r.type = md.eClass().getName();
+        r.name = md.getName();
+        r.uuid = String.valueOf(md.getUuid());
+        r.comment = md.getComment();
+        EMap<String, String> syn = md.getSynonym();
+        if (syn != null) {
+            r.synonymRu = syn.get("ru");
+        }
+        MetadataFunctionalOptions.Lookup foLookup = MetadataFunctionalOptions.forTransaction(transaction, md);
+        r.functionalOptions = foLookup.optionsFor(md);
+        r.structure = childrenOf(md, 2, foLookup);
+        r.emptyStructuralFeatures = emptyStructuralFeatures(md, r.structure);
+        fillTypeSpecifics(md, r);
     }
 
     /**
@@ -267,7 +280,7 @@ public final class MetadataReadGateway {
      * Names of MdObject-typed containment features that EXIST on {@code obj}'s type but contributed no
      * group in {@code present} (i.e. are empty) – lets the caller distinguish "none" from "not reported".
      */
-    private List<String> emptyStructuralFeatures(EObject obj, List<MdGroup> present) {
+    private static List<String> emptyStructuralFeatures(EObject obj, List<MdGroup> present) {
         List<String> empty = new ArrayList<>();
         java.util.Set<String> has = new java.util.HashSet<>();
         for (MdGroup g : present) {
@@ -290,6 +303,10 @@ public final class MetadataReadGateway {
     }
 
     static List<MdGroup> childrenOf(EObject obj, int maxDepth) {
+        return childrenOf(obj, maxDepth, MetadataFunctionalOptions.Lookup.EMPTY);
+    }
+
+    static List<MdGroup> childrenOf(EObject obj, int maxDepth, MetadataFunctionalOptions.Lookup foLookup) {
         List<MdGroup> groups = new ArrayList<>();
         if (obj == null || maxDepth <= 0) {
             return groups;
@@ -308,10 +325,10 @@ public final class MetadataReadGateway {
             group.feature = ref.getName();
             if (val instanceof List) {
                 for (Object x : (List<?>) val) {
-                    addChild(group, x, maxDepth);
+                    addChild(group, x, maxDepth, foLookup);
                 }
             } else {
-                addChild(group, val, maxDepth);
+                addChild(group, val, maxDepth, foLookup);
             }
             if (!group.items.isEmpty()) {
                 groups.add(group);
@@ -320,7 +337,8 @@ public final class MetadataReadGateway {
         return groups;
     }
 
-    private static void addChild(MdGroup group, Object value, int maxDepth) {
+    private static void addChild(MdGroup group, Object value, int maxDepth,
+            MetadataFunctionalOptions.Lookup foLookup) {
         if (!(value instanceof MdObject)) {
             return;
         }
@@ -335,7 +353,8 @@ public final class MetadataReadGateway {
         if (md instanceof BasicFeature) {
             c.valueType = GatewaySupport.renderType(((BasicFeature) md).getType());
         }
-        c.children = childrenOf(md, maxDepth - 1);
+        c.functionalOptions = foLookup.optionsFor(md);
+        c.children = childrenOf(md, maxDepth - 1, foLookup);
         group.items.add(c);
     }
 

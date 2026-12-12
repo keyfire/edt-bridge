@@ -47,7 +47,8 @@ final class SpreadsheetTools {
         columns.addProperty("type", "array");
         JsonObject width = new JsonObject(); width.addProperty("type", "integer"); width.addProperty("minimum", 1);
         columns.add("items", width);
-        columns.addProperty("description", "Column widths, index = column. Missing columns take the default width 72.");
+        columns.addProperty("description", "Column widths in pixels (1C mxlx units, ~8 px per character; NOT character "
+                + "counts! Default is 72 px (~9 chars); typical label/value columns are 100-320 px). Index = column.");
         props.add("columns", columns);
         JsonObject areas = new JsonObject();
         areas.addProperty("type", "array");

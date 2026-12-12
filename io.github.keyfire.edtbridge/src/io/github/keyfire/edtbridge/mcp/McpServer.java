@@ -645,6 +645,8 @@ applyI18n();loadStatus();loadTools();
             send(ex, 200, gson.toJson(resp));
         } catch (Exception e) {
             send(ex, 200, gson.toJson(errorObj(JsonNull.INSTANCE, -32603, "internal: " + e.getMessage())));
+        } catch (LinkageError | java.awt.AWTError e) {
+            send(ex, 200, gson.toJson(errorObj(JsonNull.INSTANCE, -32603, "internal: " + e.getClass().getSimpleName() + ": " + e.getMessage())));
         }
     }
 

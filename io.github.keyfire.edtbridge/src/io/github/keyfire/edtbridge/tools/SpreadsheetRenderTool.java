@@ -34,8 +34,8 @@ public final class SpreadsheetRenderTool {
             var result = gateway.render(ReadHtmlTemplateTool.value(args, "projectName"),
                     ReadHtmlTemplateTool.value(args, "templateFqn"), ToolJson.getStr(args, "outPath"));
             return McpServer.textResult(new GsonBuilder().disableHtmlEscaping().setPrettyPrinting().create().toJson(result));
-        } catch (RuntimeException failure) {
-            return McpServer.toolError("edt_spreadsheet_render failed: " + failure.getMessage());
+        } catch (RuntimeException | LinkageError | java.awt.AWTError failure) {
+            return McpServer.toolError("edt_spreadsheet_render failed: " + failure.getClass().getSimpleName() + ": " + failure.getMessage());
         }
     }
 }

@@ -26,13 +26,15 @@ public final class WriteSpreadsheetTool {
                 + "true: write; requires expectedHash and a configured token."));
         JsonObject descriptor = ToolJson.descriptor(name(),
                 "WRITE: replace the whole content of a SPREADSHEET_DOCUMENT template (a print form layout) with "
-                + "column widths and named row areas of cells. Start from edt_read_spreadsheet, change the areas "
+                + "column widths in pixels (1C mxlx units, ~8 px per char, default 72 px, typical 100-320 px; NOT "
+                + "character counts) and named row areas of cells. Start from edt_read_spreadsheet, change the areas "
                 + "and pass them back; create the template with edt_add_template templateType=SpreadsheetDocument. "
                 + "Fill it in code: Макет.ПолучитьОбласть(\"Name\"), Область.Параметры.Name = ..., "
                 + "ТабличныйДокумент.Вывести(Область). Dry-run by default; check the result with "
                 + "edt_spreadsheet_render and by building the object.",
-                "ЗАПИСЬ: заменить все содержимое макета SPREADSHEET_DOCUMENT (печатная форма) ширинами колонок и "
-                + "именованными областями строк из ячеек. Начинать с edt_read_spreadsheet, менять области и "
+                "ЗАПИСЬ: заменить все содержимое макета SPREADSHEET_DOCUMENT (печатная форма) ширинами колонок в "
+                + "пикселях (единицы mxlx, ~8 px на символ, по умолчанию 72 px, обычно 100-320 px; НЕ число символов) "
+                + "и именованными областями строк из ячеек. Начинать с edt_read_spreadsheet, менять области и "
                 + "передавать их обратно; макет создает edt_add_template с templateType=SpreadsheetDocument. "
                 + "Заполнение в коде: Макет.ПолучитьОбласть(\"Имя\"), Область.Параметры.Имя = ..., "
                 + "ТабличныйДокумент.Вывести(Область). По умолчанию предпросмотр; результат проверяют "

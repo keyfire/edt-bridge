@@ -11,7 +11,7 @@
 Записи о выпущенных версиях заканчиваются ссылкой на пул-реквест, в котором внесли изменение –
 `([#12](https://github.com/keyfire/edt-bridge/pull/12))`. В пул-реквесте можно найти код и причину изменения.
 
-## 12.12.2026 – 0.71.0, 0.71.1, 0.71.2
+## 12.12.2026 – 0.71.0, 0.71.1, 0.71.2, 0.71.3
 
 ### Добавлено
 
@@ -80,6 +80,17 @@
 - `edt_metadata_objects` теперь принимает частые синонимы параметров (`project` -> `projectName`,
   `nameContains` -> `nameFilter`, `kind`/`metadataType` -> `type`) и в Java-плагине, и в
   Python-обертке MCP, с подсказками по неизвестным именам аргументов.
+- `edt_metadata_details` теперь выводит привязанные функциональные опции `functionalOptions`
+  (`name`, `location` и при наличии `parameters`) на самом объекте метаданных и на всех его дочерних
+  элементах (`attributes`, `dimensions`, `resources`, `tabularSections`,
+  `tabularSections[].attributes`, `commands`, `forms`) через перекрестные ссылки BM; пустое поле не
+  добавляется.
+- `edt_write_spreadsheet` теперь явно указывает в схеме, что ширины `columns` задаются в пикселях
+  (`~8 px` на символ, по умолчанию `72 px`, обычно `100-320 px`, не число символов), и предупреждает
+  в `dry-run` и `apply`, когда узкие ширины (`< 40 px`) обрежут или наложат текст.
+- `edt_spreadsheet_render` теперь выставляет `java.awt.headless=true` в headless-режиме моста
+  (`-Dedt.bridge.headless=1`), а `SpreadsheetRenderTool` и `McpServer` перехватывают `AWTError` и
+  `LinkageError` с понятным ответом вместо обрыва HTTP-соединения (`502`).
 
 ## 09.12.2026 – 0.69.0, 0.69.1, 0.70.0, 0.70.1
 

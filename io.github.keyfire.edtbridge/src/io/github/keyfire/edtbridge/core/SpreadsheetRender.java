@@ -68,6 +68,7 @@ public final class SpreadsheetRender {
 
     /** PNG of the layout as the template editor shows it: grid, column widths, text, <Parameter>, borders, merges, area names. */
     public static byte[] png(Layout layout) {
+        ensureHeadlessWhenBridgeHeadless();
         Grid grid = SpreadsheetLayout.grid(layout);
         BufferedImage image = draw(layout, grid);
         try {
@@ -76,6 +77,19 @@ public final class SpreadsheetRender {
             return out.toByteArray();
         } catch (IOException failure) {
             throw new UncheckedIOException(failure);
+        }
+    }
+
+    /**
+     * In headless bridge mode (-Dedt.bridge.headless=1) a container may still export DISPLAY=:99 for
+     * Xvfb, which makes Linux AWT try to open X11 and throw AWTError/UnsatisfiedLinkError. Force AWT
+     * headless before touching java.awt.* while leaving interactive IDE EDT untouched.
+     */
+    static void ensureHeadlessWhenBridgeHeadless() {
+        if (System.getProperty("java.awt.headless") != null) return;
+        String bridgeHeadless = System.getProperty("edt.bridge.headless");
+        if ("1".equals(bridgeHeadless) || "true".equalsIgnoreCase(bridgeHeadless)) {
+            System.setProperty("java.awt.headless", "true");
         }
     }
 

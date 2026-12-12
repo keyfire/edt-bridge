@@ -16,6 +16,7 @@
  */
 package io.github.keyfire.edtbridge.tools;
 
+import io.github.keyfire.edtbridge.core.FunctionalOptionInfo;
 import io.github.keyfire.edtbridge.edt.MetadataReadGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 import com.google.gson.GsonBuilder;
@@ -62,10 +63,12 @@ public final class MetadataDetailsTool {
                 "Details of a top-level metadata object from the live EDT model: core properties "
                 + "(type, name, uuid, comment, synonym) plus its structure grouped by feature "
                 + "(attributes, tabularSections, forms, commands, templates, dimensions, resources, "
-                + "enumValues, ...), with each attribute's value type. ScheduledJob properties include "
-                + "use, methodName, predefined, key, restartCountOnFailure and restartIntervalOnFailure, "
-                + "including model defaults; property values are strings.");
-        t.addProperty("descriptionRu", "Детали объекта метаданных верхнего уровня из живой модели EDT: основные свойства (тип, имя, uuid, комментарий, синоним) и структура по группам (реквизиты, табличные части, формы, команды, макеты, измерения, ресурсы, значения перечисления, ...), с типом значения каждого реквизита. Для ScheduledJob в properties возвращаются use, methodName, predefined, key, restartCountOnFailure и restartIntervalOnFailure, включая значения модели по умолчанию; значения свойств строковые.");
+                + "enumValues, ...), with each attribute's value type and functionalOptions "
+                + "(name, optional location and parameters) on the object and any member controlled "
+                + "by a functional option. ScheduledJob properties include use, methodName, "
+                + "predefined, key, restartCountOnFailure and restartIntervalOnFailure, including "
+                + "model defaults; property values are strings.");
+        t.addProperty("descriptionRu", "Детали объекта метаданных верхнего уровня из живой модели EDT: основные свойства (тип, имя, uuid, комментарий, синоним) и структура по группам (реквизиты, табличные части, формы, команды, макеты, измерения, ресурсы, значения перечисления, ...), с типом значения каждого реквизита и привязанными functionalOptions (имя, необязательные хранилище location и параметры parameters) на самом объекте и любом его элементе, входящем в состав функциональной опции. Для ScheduledJob в properties возвращаются use, methodName, predefined, key, restartCountOnFailure и restartIntervalOnFailure, включая значения модели по умолчанию; значения свойств строковые.");
         t.add("inputSchema", schema);
         return t;
     }
@@ -80,60 +83,85 @@ public final class MetadataDetailsTool {
         }
         try {
             MetadataReadGateway.MdDetails d = gateway.getMetadataDetails(project, fqn);
-            JsonObject o = new JsonObject();
-            o.addProperty("found", d.found);
-            o.addProperty("fqn", d.fqn);
-            if (d.found) {
-                o.addProperty("type", d.type);
-                o.addProperty("name", d.name);
-                o.addProperty("uuid", d.uuid);
-                o.addProperty("comment", d.comment);
-                o.addProperty("synonymRu", d.synonymRu);
-                if (d.properties != null && !d.properties.isEmpty()) {
-                    JsonObject props = new JsonObject();
-                    d.properties.forEach(props::addProperty);
-                    o.add("properties", props);
-                }
-                if (d.content != null && !d.content.isEmpty()) {
-                    JsonArray content = new JsonArray();
-                    for (io.github.keyfire.edtbridge.edt.MetadataReadGateway.ContentItem ci : d.content) {
-                        JsonObject c = new JsonObject();
-                        c.addProperty("fqn", ci.fqn);
-                        c.addProperty("type", ci.type);
-                        if (ci.autoRecord != null) {
-                            c.addProperty("autoRecord", ci.autoRecord);
-                        }
-                        if (ci.use != null) {
-                            c.addProperty("use", ci.use);
-                        }
-                        if (ci.conditionalSeparation != null) {
-                            c.addProperty("conditionalSeparation", ci.conditionalSeparation);
-                        }
-                        content.add(c);
-                    }
-                    o.add("content", content);
-                }
-                if (!d.sourceTypes.isEmpty()) {
-                    JsonArray sources = new JsonArray();
-                    d.sourceTypes.forEach(sources::add);
-                    o.add("sourceTypes", sources);
-                }
-                o.add("structure", groupsToJson(d.structure));
-                if (d.emptyStructuralFeatures != null && !d.emptyStructuralFeatures.isEmpty()) {
-                    JsonArray ef = new JsonArray();
-                    for (String f : d.emptyStructuralFeatures) {
-                        ef.add(f);
-                    }
-                    o.add("emptyStructuralFeatures", ef);
-                }
-            }
-            return McpServer.textResult(new GsonBuilder().setPrettyPrinting().create().toJson(o));
+            return McpServer.textResult(new GsonBuilder().setPrettyPrinting().create().toJson(toJson(d)));
         } catch (Exception e) {
             return McpServer.toolError("edt_metadata_details failed: " + e.getMessage());
         }
     }
 
-    private JsonArray groupsToJson(java.util.List<MetadataReadGateway.MdGroup> groups) {
+    public static JsonObject toJson(MetadataReadGateway.MdDetails d) {
+        JsonObject o = new JsonObject();
+        o.addProperty("found", d.found);
+        o.addProperty("fqn", d.fqn);
+        if (d.found) {
+            o.addProperty("type", d.type);
+            o.addProperty("name", d.name);
+            o.addProperty("uuid", d.uuid);
+            o.addProperty("comment", d.comment);
+            o.addProperty("synonymRu", d.synonymRu);
+            if (d.properties != null && !d.properties.isEmpty()) {
+                JsonObject props = new JsonObject();
+                d.properties.forEach(props::addProperty);
+                o.add("properties", props);
+            }
+            if (d.content != null && !d.content.isEmpty()) {
+                JsonArray content = new JsonArray();
+                for (MetadataReadGateway.ContentItem ci : d.content) {
+                    JsonObject c = new JsonObject();
+                    c.addProperty("fqn", ci.fqn);
+                    c.addProperty("type", ci.type);
+                    if (ci.autoRecord != null) {
+                        c.addProperty("autoRecord", ci.autoRecord);
+                    }
+                    if (ci.use != null) {
+                        c.addProperty("use", ci.use);
+                    }
+                    if (ci.conditionalSeparation != null) {
+                        c.addProperty("conditionalSeparation", ci.conditionalSeparation);
+                    }
+                    content.add(c);
+                }
+                o.add("content", content);
+            }
+            if (!d.sourceTypes.isEmpty()) {
+                JsonArray sources = new JsonArray();
+                d.sourceTypes.forEach(sources::add);
+                o.add("sourceTypes", sources);
+            }
+            if (d.functionalOptions != null && !d.functionalOptions.isEmpty()) {
+                o.add("functionalOptions", functionalOptionsToJson(d.functionalOptions));
+            }
+            o.add("structure", groupsToJson(d.structure));
+            if (d.emptyStructuralFeatures != null && !d.emptyStructuralFeatures.isEmpty()) {
+                JsonArray ef = new JsonArray();
+                for (String f : d.emptyStructuralFeatures) {
+                    ef.add(f);
+                }
+                o.add("emptyStructuralFeatures", ef);
+            }
+        }
+        return o;
+    }
+
+    private static JsonArray functionalOptionsToJson(java.util.List<FunctionalOptionInfo> options) {
+        JsonArray arr = new JsonArray();
+        for (FunctionalOptionInfo fo : options) {
+            JsonObject item = new JsonObject();
+            item.addProperty("name", fo.name());
+            if (fo.location() != null) {
+                item.addProperty("location", fo.location());
+            }
+            if (!fo.parameters().isEmpty()) {
+                JsonArray params = new JsonArray();
+                fo.parameters().forEach(params::add);
+                item.add("parameters", params);
+            }
+            arr.add(item);
+        }
+        return arr;
+    }
+
+    private static JsonArray groupsToJson(java.util.List<MetadataReadGateway.MdGroup> groups) {
         JsonArray arr = new JsonArray();
         if (groups == null) {
             return arr;
@@ -152,7 +180,7 @@ public final class MetadataDetailsTool {
         return arr;
     }
 
-    private JsonObject childToJson(MetadataReadGateway.MdChild c) {
+    private static JsonObject childToJson(MetadataReadGateway.MdChild c) {
         JsonObject o = new JsonObject();
         o.addProperty("name", c.name);
         o.addProperty("type", c.type);
@@ -161,6 +189,9 @@ public final class MetadataDetailsTool {
         }
         if (c.valueType != null) {
             o.addProperty("valueType", c.valueType);
+        }
+        if (c.functionalOptions != null && !c.functionalOptions.isEmpty()) {
+            o.add("functionalOptions", functionalOptionsToJson(c.functionalOptions));
         }
         if (c.children != null && !c.children.isEmpty()) {
             o.add("structure", groupsToJson(c.children));
