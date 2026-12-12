@@ -92,8 +92,12 @@ MESSAGES = {
         "en": "exact new user message required to confirm the command result",
     },
     "test-form.user": {
-        "ru": "имя пользователя тестовой базы, если оно необходимо для входа без пароля",
-        "en": "test infobase user name for a login that does not require a password",
+        "ru": "имя пользователя тестовой базы или внешнего веб-стенда",
+        "en": "user name for the test infobase or external web stand",
+    },
+    "test-form.password-env": {
+        "ru": "имя переменной окружения с паролем для входа на внешний веб-стенд (--web-url); само значение не выводится",
+        "en": "environment variable name holding the password for an external web stand (--web-url); the value is never printed",
     },
     "test-form.extension": {
         "ru": "расширение конфигурации (.cfe) для загрузки в копию тестовой базы перед запуском клиента: имя расширения в проекте и путь к .cfe; можно повторять",
@@ -104,6 +108,14 @@ MESSAGES = {
               "EDT_BRIDGE_PII",
         "en": "open the form in the web client: describe it as text in webForm and save a screenshot, masked "
               "with EDT_BRIDGE_PII",
+    },
+    "test-form.web-url": {
+        "ru": "адрес уже опубликованного внешнего веб-стенда 1С (http:// или https:// без учетных данных в адресе); требует --allow-external-stand и --scenario",
+        "en": "URL of an already published external 1C web stand (http:// or https:// without embedded credentials); requires --allow-external-stand and --scenario",
+    },
+    "test-form.allow-external-stand": {
+        "ru": "явное согласие на подключение к внешнему веб-стенду по --web-url без копирования локальной базы и запуска Apache",
+        "en": "explicit opt-in to connect to an external web stand via --web-url without copying a local infobase or starting Apache",
     },
     "test-form.interface": {
         "ru": "вариант интерфейса клиента: taxi (Такси) или v85 (Версия 8.5); без флага используется настройка конфигурации",
@@ -202,6 +214,8 @@ MESSAGES = {
               "  plugins             перечислить плагины обвязки и их инструменты\n"
               "  workspace           упаковать, восстановить и сверить рабочую область EDT\n"
               "  validate            проверить проекты через неинтерактивный запуск 1cedtcli\n"
+              "  check               быстро проверить конфигурацию или расширение через ibcmd без EDT\n"
+              "  run-update          запустить обработчики обновления ИБ через 1cv8 ENTERPRISE\n"
               "  test-form           проверить форму и результат сценария в тестовой базе\n"
               "  unit-tests          выполнить тесты YAXUnit расширений в копии тестовой базы\n"
               "  self-update         обновить jar плагина и саму обвязку\n"
@@ -220,6 +234,8 @@ MESSAGES = {
               "  plugins       list the wrapper's plugins and their tools\n"
               "  workspace     pack, restore and compare an EDT workspace\n"
               "  validate      validate projects via non-interactive 1cedtcli\n"
+              "  check         check a configuration or extension via ibcmd without starting EDT\n"
+              "  run-update    run infobase update handlers via 1cv8 ENTERPRISE\n"
               "  test-form     check a form and scenario results in a test infobase\n"
               "  unit-tests    run the YAXUnit tests of extensions in a copy of a test infobase\n"
               "  self-update   refresh the plugin jar and this wrapper\n"
@@ -370,6 +386,102 @@ MESSAGES = {
         "ru": "предел времени выполнения 1cedtcli в секундах (по умолчанию 600)",
         "en": "hard time limit for 1cedtcli in seconds (default 600)",
     },
+    "check.description": {
+        "ru": "Быстрая локальная проверка конфигурации или расширения через ibcmd config check без запуска EDT. "
+              "Для XML-выгрузки, .cf или .cfe создается одноразовая файловая база, которая удаляется после проверки.",
+        "en": "Fast local configuration or extension check via ibcmd config check without starting EDT. "
+              "Creates a disposable file infobase for an XML dump, .cf or .cfe and removes it afterwards.",
+    },
+    "check.xml-dir": {
+        "ru": "каталог XML-выгрузки конфигурации с файлом Configuration.xml",
+        "en": "exported configuration XML directory containing Configuration.xml",
+    },
+    "check.cf": {
+        "ru": "файл конфигурации .cf для загрузки во временную базу и проверки",
+        "en": "configuration .cf file to load into a temporary infobase and check",
+    },
+    "check.cfe": {
+        "ru": "файл расширения .cfe для загрузки во временную базу (или копию --infobase) и проверки",
+        "en": "extension .cfe file to load into a temporary infobase (or a copy of --infobase) and check",
+    },
+    "check.project-path": {
+        "ru": "каталог проекта с выгруженным Configuration.xml для проверки через ibcmd",
+        "en": "project directory containing Configuration.xml to check via ibcmd",
+    },
+    "check.infobase": {
+        "ru": "каталог файловой информационной базы с 1Cv8.1CD (проверяется напрямую или копируется при загрузке .cfe/.cf/XML)",
+        "en": "file infobase directory containing 1Cv8.1CD (checked directly, or copied when loading .cfe/.cf/XML)",
+    },
+    "check.extension": {
+        "ru": "имя расширения для проверки (для --cfe по умолчанию берется имя файла без расширения)",
+        "en": "extension name to check (defaults to the .cfe file stem when --cfe is passed)",
+    },
+    "check.platform-bin": {
+        "ru": "каталог платформы с ibcmd; без флага выбирается из EDT_BRIDGE_TEST_PLATFORM или установленных версий 1С",
+        "en": "platform directory containing ibcmd; auto-detected from EDT_BRIDGE_TEST_PLATFORM or installed 1C versions when omitted",
+    },
+    "check.user": {
+        "ru": "имя пользователя информационной базы для ibcmd",
+        "en": "infobase user name for ibcmd",
+    },
+    "check.password-env": {
+        "ru": "имя переменной окружения с паролем пользователя ИБ; значение пароля не попадает в вывод и отчет",
+        "en": "environment variable name holding the infobase password; the secret value is never printed or returned",
+    },
+    "check.timeout": {
+        "ru": "предел времени выполнения ibcmd в секундах (по умолчанию 300)",
+        "en": "hard time limit for ibcmd in seconds (default 300)",
+    },
+    "run-update.description": {
+        "ru": "Запустить обработчики обновления информационной базы (или произвольную команду /C) через "
+              "1cv8 ENTERPRISE с перехватом /Out и жестким ограничением времени без запуска EDT.",
+        "en": "Run infobase update handlers (or a custom /C command) through 1cv8 ENTERPRISE with /Out capture "
+              "and a hard timeout without starting EDT.",
+    },
+    "run-update.platform-bin": {
+        "ru": "каталог платформы с 1cv8; без флага выбирается из EDT_BRIDGE_TEST_PLATFORM или установленных версий 1С",
+        "en": "platform directory containing 1cv8; auto-detected from EDT_BRIDGE_TEST_PLATFORM or installed 1C versions when omitted",
+    },
+    "run-update.ib-path": {
+        "ru": "каталог файловой информационной базы (/F)",
+        "en": "file infobase directory (/F)",
+    },
+    "run-update.ib-server": {
+        "ru": "адрес сервера кластера 1С для клиент-серверной базы (вместе с --ib-ref, ключ /S)",
+        "en": "1C cluster server address for a server infobase (with --ib-ref, /S)",
+    },
+    "run-update.ib-ref": {
+        "ru": "имя информационной базы на сервере кластера (вместе с --ib-server, ключ /S)",
+        "en": "infobase name on the cluster server (with --ib-server, /S)",
+    },
+    "run-update.connection-string": {
+        "ru": "произвольная строка соединения с информационной базой (/IBConnectionString)",
+        "en": "arbitrary infobase connection string (/IBConnectionString)",
+    },
+    "run-update.user": {
+        "ru": "имя пользователя информационной базы (/N)",
+        "en": "infobase user name (/N)",
+    },
+    "run-update.password-env": {
+        "ru": "имя переменной окружения с паролем пользователя ИБ (/P); значение пароля маскируется в отчете",
+        "en": "environment variable name holding the infobase password (/P); the secret value is redacted from output",
+    },
+    "run-update.command": {
+        "ru": "строка параметра запуска /C (по умолчанию ЗапуститьОбновлениеИнформационнойБазы; ЗавершитьРаботуСистемы)",
+        "en": "startup command string passed to /C (defaults to ЗапуститьОбновлениеИнформационнойБазы; ЗавершитьРаботуСистемы)",
+    },
+    "run-update.execute": {
+        "ru": "путь к внешней обработке .epf для запуска при старте (/Execute)",
+        "en": "path to an external data processor .epf to run on startup (/Execute)",
+    },
+    "run-update.uc": {
+        "ru": "код разрешения начала работы заблокированной базы (/UC)",
+        "en": "unlock code for a locked infobase (/UC)",
+    },
+    "run-update.timeout": {
+        "ru": "предел времени выполнения 1cv8 в секундах (по умолчанию 600)",
+        "en": "hard time limit for 1cv8 in seconds (default 600)",
+    },
     "status.all": {
         "ru": "проверить все порты диапазона без фильтра рабочей области и запуска EDT",
         "en": "inspect every port in the scan range without filtering workspaces or starting EDT",
@@ -457,6 +569,18 @@ MESSAGES = {
     "call.stdin": {
         "ru": "читать объект JSON из потока ввода",
         "en": "read the JSON object from standard input",
+    },
+    "call.project-path": {
+        "ru": "путь к каталогу проекта для разового вызова без --workspace: ищет запущенный мост с этим проектом "
+              "или (при включенном автозапуске либо --ephemeral) поднимает временную рабочую область",
+        "en": "project directory path for a one-off call without --workspace: attaches to a running bridge "
+              "that already knows this project, or launches a temporary workspace when autostart or --ephemeral is enabled",
+    },
+    "call.ephemeral": {
+        "ru": "явно разрешить временную изолированную рабочую область и мост для --project-path, выполнить "
+              "вызов, затем штатно остановить мост и удалить временный каталог",
+        "en": "explicitly start an isolated temporary workspace and bridge for --project-path, run the call, "
+              "then gracefully shut down the bridge and remove the temporary directory",
     },
     "call.raw": {
         "ru": "напечатать сырой JSON-результат вместо текста, который вернул инструмент",

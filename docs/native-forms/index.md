@@ -98,7 +98,7 @@ stored; `reason` says why it was built) or `off`.
 
 ## Select a target
 
-Every run requires `--platform-bin`, `--test-infobase`, `--scope`, `--form` and
+For a local disposable infobase, every run requires `--platform-bin`, `--test-infobase`, `--scope`, `--form` and
 `--output-dir`; `--form-title` is optional. Choose exactly one target:
 
 | Option | Target |
@@ -106,6 +106,7 @@ Every run requires `--platform-bin`, `--test-infobase`, `--scope`, `--form` and
 | `--epf FILE` | An existing external data processor and its main managed form, such as `ExternalDataProcessor.Check.Form.Main`. |
 | `--erf FILE` | An existing external report with an assigned main form or a main data composition schema. |
 | `--navigation-link LINK` | An internal `e1cib/` link to a configuration object, list, form, command or navigation point in the selected infobase. Requires `--scenario`. |
+| `--web-url URL` | An already published external 1C web client stand (`http://` or `https://`, without embedded credentials). Requires `--allow-external-stand` and `--scenario`; `--platform-bin` and `--test-infobase` are not used. |
 
 For an EPF or ERF with an assigned main form, use its full name, such as
 `ExternalReport.PlannedShipments.Form.Main`. If an ERF has a main data composition

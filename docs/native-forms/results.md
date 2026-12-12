@@ -71,6 +71,23 @@ a screenshot. `EDT_BRIDGE_PII` is optional: with it set to `redact` or `pseudony
 3. Run the check. The wrapper publishes a private copy of `1Cv8.1CD` in a temporary Apache
    process. It closes Chromium and Apache and removes the copy when the check finishes.
 
+### External published web stand
+
+To run a scenario against an already published web client without copying a local file infobase
+or starting Apache, pass `--web-url` with `--allow-external-stand` (`webUrl` with
+`allowExternalStand=true` in `edt_test_form`), optional `--navigation-link`, and `--scenario`
+(`steps` or `scenarios`). Without the explicit opt-in flag, the check refuses the request before
+opening a browser.
+
+- Pass `--user` (`user`) and `--password-env VAR` (`passwordEnv`) when the stand requires
+  authentication. Do not embed credentials in the URL; the secret value is read from the
+  environment and never written to logs or JSON reports.
+- Playwright executes the scenario steps directly against the web client DOM, restricts browser
+  requests to the stand origin, and returns the standard `edt_test_form` report with `webForm`,
+  `screenshot`, `highlights`, `cropToForm` and `EDT_BRIDGE_PII` masking.
+- Because no local `1Cv8.1CD` copy or `1cv8` binary is required, this mode runs on any OS with
+  Playwright and Chromium installed. It cannot be combined with `--epf`, `--erf` or `--extension`.
+
 The web client opens external files through its file upload dialog and leaves any security
 prompt for the file unanswered. To prepare the runner for unattended checks of trusted
 files, use a test user with the appropriate platform setting or scope

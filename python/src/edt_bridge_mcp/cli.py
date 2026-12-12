@@ -21,9 +21,12 @@ or has exited and 2 when the time ran out with EDT still loading.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
+import shutil
 import sys
 import tarfile
+import tempfile
 import time
 import urllib.error
 from pathlib import Path
@@ -31,7 +34,7 @@ from pathlib import Path
 from . import __version__, i18n
 
 BRIDGE_COMMANDS = ("call", "tools", "start", "status", "doctor", "wait-ready", "shutdown", "gui", "plugins")
-COMMANDS = (*BRIDGE_COMMANDS, "workspace", "validate", "test-form", "unit-tests")
+COMMANDS = (*BRIDGE_COMMANDS, "workspace", "validate", "check", "run-update", "test-form", "unit-tests")
 
 _TOKEN_HINT = (
     "the bridge refused the request (401). Write tools - and, on a token-protected server, every "
@@ -95,6 +98,8 @@ def build_parser(command: str) -> argparse.ArgumentParser:
                             help=i18n.t("call.json"))
         source.add_argument("--json-file", metavar="PATH", help=i18n.t("call.json-file"))
         source.add_argument("--stdin", action="store_true", help=i18n.t("call.stdin"))
+        parser.add_argument("--project-path", metavar="PATH", help=i18n.t("call.project-path"))
+        parser.add_argument("--ephemeral", action="store_true", help=i18n.t("call.ephemeral"))
     if command in ("call", "tools"):
         parser.add_argument("--raw", action="store_true", help=i18n.t("call.raw"))
     if command == "status":
@@ -124,6 +129,12 @@ def build_parser(command: str) -> argparse.ArgumentParser:
     elif command == "unit-tests":
         from . import native_unit
         native_unit.add_arguments(parser)
+    elif command == "check":
+        from . import platform_cli
+        platform_cli.add_check_arguments(parser)
+    elif command == "run-update":
+        from . import platform_cli
+        platform_cli.add_run_update_arguments(parser)
     elif command == "validate":
         parser.add_argument("--workspace", help=i18n.t("validate.workspace"))
         parser.add_argument("--edt-dir", help=i18n.t("conn.edt-dir"))
@@ -699,11 +710,169 @@ def run(command: str, argv: list[str]) -> int:
         return 0
 
 
+def _find_bridge_for_project(backend, project_dir: Path) -> dict | None:
+    """Return the /status row of a running bridge that already knows `project_dir`, or None."""
+    path_key = getattr(backend, "_path_key", lambda p: str(Path(p).resolve()).casefold())
+    target_key = path_key(str(project_dir))
+    try:
+        rows = backend.status_all()
+    except (ValueError, OSError):
+        return None
+    saved_active = getattr(backend, "_active_port", None)
+    saved_confirmed = getattr(backend, "_confirmed_port", None)
+    try:
+        for row in rows:
+            if row.get("state") != "bridge":
+                continue
+            for item in row.get("projects") or ():
+                loc = item.get("location") if isinstance(item, dict) else None
+                if isinstance(loc, str) and loc and path_key(loc) == target_key:
+                    return row
+            backend._active_port = row["port"]
+            backend._confirmed_port = row["port"]
+            try:
+                answer = _forward(backend, {
+                    "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                    "params": {"name": "edt_projects", "arguments": {}},
+                })
+            except ValueError:
+                continue
+            result = answer.get("result") if isinstance(answer, dict) else None
+            if not isinstance(result, dict) or result.get("isError"):
+                continue
+            for part in result.get("content") or ():
+                if not isinstance(part, dict) or part.get("type", "text") != "text":
+                    continue
+                try:
+                    payload = json.loads(part.get("text") or "{}")
+                except ValueError:
+                    continue
+                for proj in payload.get("projects") or ():
+                    loc = proj.get("location") if isinstance(proj, dict) else None
+                    if isinstance(loc, str) and loc and path_key(loc) == target_key:
+                        return row
+    finally:
+        if saved_active is not None:
+            backend._active_port = saved_active
+        backend._confirmed_port = saved_confirmed
+    return None
+
+
+def _teardown_ephemeral_bridge(backend, temp_ws: Path) -> None:
+    """Gracefully shut down a temporary ephemeral bridge and remove its workspace."""
+    with contextlib.suppress(urllib.error.URLError, urllib.error.HTTPError, OSError, RuntimeError):
+        backend.shutdown(force=True)
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        if backend.status() is None:
+            break
+        time.sleep(0.25)
+    with contextlib.suppress(OSError, RuntimeError):
+        if backend.headless_pids():
+            backend.stop_headless(force=True)
+    clear_port = getattr(backend, "_clear_workspace_port", None)
+    if callable(clear_port):
+        with contextlib.suppress(OSError):
+            clear_port()
+    shutil.rmtree(temp_ws, ignore_errors=True)
+
+
+def _start_ephemeral_project_bridge(backend, project_dir: Path) -> tuple[bool, str | None, Path | None]:
+    """Start an isolated temporary bridge, import `project_dir`, and wait until its model is ready."""
+    if (project_dir / ".project").is_file():
+        import_args = {"path": str(project_dir), "mode": "existing", "apply": True}
+    elif (project_dir / "Configuration.xml").is_file():
+        import_args = {"path": str(project_dir), "mode": "configuration", "name": project_dir.name, "apply": True}
+    else:
+        return False, f"--project-path {project_dir} has neither .project nor Configuration.xml", None
+
+    temp_ws = Path(tempfile.mkdtemp(prefix="edt-bridge-ephemeral-ws-"))
+    try:
+        backend.workspace = str(temp_ws)
+        backend.port_auto = True
+        backend._port_explicit = False
+        backend.autostart = True
+        backend.allow_empty_workspace = True
+        backend._confirmed_port = None
+        choose_port = getattr(backend, "_choose_free_port", None)
+        if callable(choose_port):
+            chosen = choose_port()
+            backend.port = chosen
+            backend._active_port = chosen
+        ready, why = backend.ensure(wait=True, allow_empty_workspace=True)
+        if not ready:
+            _teardown_ephemeral_bridge(backend, temp_ws)
+            return False, f"could not start ephemeral bridge: {why}", None
+
+        answer = _forward(backend, {
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "edt_import_project", "arguments": import_args},
+        })
+        if "error" in answer:
+            err = answer["error"]
+            _teardown_ephemeral_bridge(backend, temp_ws)
+            return False, f"edt_import_project error {err.get('code')}: {err.get('message')}", None
+        result = answer.get("result") or {}
+        text = "\n".join(
+            part.get("text", "") for part in result.get("content", [])
+            if isinstance(part, dict) and part.get("type", "text") == "text"
+        ).strip()
+        if result.get("isError"):
+            _teardown_ephemeral_bridge(backend, temp_ws)
+            return False, f"edt_import_project failed: {text or 'unknown error'}", None
+        imported_name: str | None = None
+        if text:
+            try:
+                parsed = json.loads(text)
+                if isinstance(parsed, dict):
+                    if parsed.get("ok") is False:
+                        _teardown_ephemeral_bridge(backend, temp_ws)
+                        return False, f"edt_import_project refused: {parsed.get('message') or text}", None
+                    if isinstance(parsed.get("name"), str) and parsed["name"]:
+                        imported_name = parsed["name"]
+            except ValueError:
+                pass
+
+        deadline = time.monotonic() + max(1, int(getattr(backend, "start_timeout", 360)))
+        names = [imported_name] if imported_name else []
+        while True:
+            status = backend.status()
+            if status is not None:
+                rows = _project_rows(status)
+                if rows is None:
+                    break
+                model_ready, _ = _readiness(rows, names, allow_empty=False)
+                if model_ready:
+                    break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                _teardown_ephemeral_bridge(backend, temp_ws)
+                return False, f"ephemeral project {imported_name or project_dir.name} did not become ready in time", None
+            time.sleep(min(0.5, remaining))
+        return True, None, temp_ws
+    except Exception as exc:
+        _teardown_ephemeral_bridge(backend, temp_ws)
+        return False, f"ephemeral bridge setup failed: {exc}", None
+    except BaseException:
+        _teardown_ephemeral_bridge(backend, temp_ws)
+        raise
+
+
 def _run(command: str, argv: list[str]) -> int:
     args = _parse(command, argv)
 
     if command == "plugins":
         return _plugins_report()
+
+    if command in ("check", "run-update"):
+        from . import platform_cli
+        result = platform_cli.run_check(args) if command == "check" else platform_cli.run_update(args)
+        _emit(json.dumps(result, ensure_ascii=False, indent=2))
+        if not result["ok"] and result.get("error"):
+            print(result["error"], file=sys.stderr)
+        if result["ok"]:
+            return 0
+        return 1 if result.get("stage") in ("validation", "discovery") else 2
 
     if command in ("test-form", "unit-tests"):
         if command == "test-form":
@@ -856,97 +1025,135 @@ def _run(command: str, argv: list[str]) -> int:
             print(line, file=sys.stdout if ok else sys.stderr)
         return 0 if ok else 1
 
-    allow_empty = (
-        bool(getattr(args, "allow_empty_workspace", False))
-        or (command == "call" and args.tool in EMPTY_WORKSPACE_TOOLS)
-    )
-    if allow_empty:
-        ready, why = backend.ensure(wait=True, allow_empty_workspace=True)
-    else:
-        ready, why = backend.ensure(wait=True)
-    if not ready:
-        detail = f"no bridge to call: {why}"
-        hint_fn = getattr(backend, "start_hint", None)
-        if callable(hint_fn):
-            sep = " " if detail.endswith(".") else ". "
-            detail = f"{detail}{sep}{hint_fn()}"
-        if command == "call":
-            from . import plugins
-
-            hint = plugins.offline_doc_hint(args.tool, plugin_tools, selection)
-            if hint:
-                detail = f"{detail} {hint}"
-        print(detail, file=sys.stderr)
+    ephemeral_ws: Path | None = None
+    if command == "call" and getattr(args, "ephemeral", False) and not getattr(args, "project_path", None):
+        print("--ephemeral requires --project-path", file=sys.stderr)
         return 1
-
-    if command == "call" and args.tool == "edt_form_render":
-        # Drawn here, as in the MCP server: the bridge gives the layout, the wrapper the picture.
-        from . import form_render
-
-        try:
-            if arguments is None:
-                arguments = _tool_arguments(args)
-            report = form_render.run(arguments, lambda name, a: _forward(backend, {
-                "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": a}}))
-        except (form_render.RenderError, ValueError) as bad:
-            print(f"edt_form_render: {bad}", file=sys.stderr)
-            return 2
-        except OSError as bad:
-            print(f"edt_form_render failed: {bad}", file=sys.stderr)
+    if command == "call" and getattr(args, "project_path", None):
+        if getattr(args, "workspace", None):
+            print("--project-path cannot be combined with --workspace", file=sys.stderr)
             return 1
-        _print_result({"content": [{"type": "text", "text": json.dumps(report, ensure_ascii=False, indent=2)}]},
-                      args.raw)
-        return 0
+        if getattr(args, "ephemeral", False) and getattr(args, "no_autostart", False):
+            print("--ephemeral cannot be combined with --no-autostart", file=sys.stderr)
+            return 1
+        project_dir = Path(args.project_path).resolve()
+        if not project_dir.is_dir():
+            print(f"--project-path directory does not exist: {project_dir}", file=sys.stderr)
+            return 1
+        matched = None if getattr(args, "ephemeral", False) else _find_bridge_for_project(backend, project_dir)
+        if matched is not None:
+            backend._active_port = matched["port"]
+            backend._confirmed_port = matched["port"]
+            backend.workspace = matched.get("workspace")
+        else:
+            if not getattr(args, "ephemeral", False) and not backend.autostart:
+                print(
+                    f"no running bridge knows project {project_dir} and autostart is disabled; "
+                    "start a bridge with this project or pass --ephemeral to run in a temporary workspace",
+                    file=sys.stderr,
+                )
+                return 1
+            ok, why, ephemeral_ws = _start_ephemeral_project_bridge(backend, project_dir)
+            if not ok:
+                print(why, file=sys.stderr)
+                return 1
 
     try:
-        if command == "tools":
-            answer = _forward(backend, {"jsonrpc": "2.0", "id": 1, "method": "tools/list",
-                                        "params": {}})
-        else:
-            from .server import _enhance_bridge_reply, normalize_bridge_arguments
+        if ephemeral_ws is None:
+            allow_empty = (
+                bool(getattr(args, "allow_empty_workspace", False))
+                or (command == "call" and args.tool in EMPTY_WORKSPACE_TOOLS)
+            )
+            if allow_empty:
+                ready, why = backend.ensure(wait=True, allow_empty_workspace=True)
+            else:
+                ready, why = backend.ensure(wait=True)
+            if not ready:
+                detail = f"no bridge to call: {why}"
+                hint_fn = getattr(backend, "start_hint", None)
+                if callable(hint_fn):
+                    sep = " " if detail.endswith(".") else ". "
+                    detail = f"{detail}{sep}{hint_fn()}"
+                if command == "call":
+                    from . import plugins
 
-            if arguments is None:  # already read for edt_tool_help; stdin is read once
-                arguments = _tool_arguments(args)
-            arguments, arg_error = normalize_bridge_arguments(args.tool, arguments)
-            if arg_error is not None:
-                print(arg_error, file=sys.stderr)
+                    hint = plugins.offline_doc_hint(args.tool, plugin_tools, selection)
+                    if hint:
+                        detail = f"{detail} {hint}"
+                print(detail, file=sys.stderr)
+                return 1
+
+        if command == "call" and args.tool == "edt_form_render":
+            # Drawn here, as in the MCP server: the bridge gives the layout, the wrapper the picture.
+            from . import form_render
+
+            try:
+                if arguments is None:
+                    arguments = _tool_arguments(args)
+                report = form_render.run(arguments, lambda name, a: _forward(backend, {
+                    "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": a}}))
+            except (form_render.RenderError, ValueError) as bad:
+                print(f"edt_form_render: {bad}", file=sys.stderr)
                 return 2
-            answer = _forward(backend, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                                        "params": {"name": args.tool, "arguments": arguments}})
-            _enhance_bridge_reply(args.tool, arguments, answer)
-    except ValueError as bad:
-        print(str(bad), file=sys.stderr)
-        return 1
-    except OSError as bad:
-        print(f"could not read the arguments: {bad}", file=sys.stderr)
-        return 1
+            except OSError as bad:
+                print(f"edt_form_render failed: {bad}", file=sys.stderr)
+                return 1
+            _print_result({"content": [{"type": "text", "text": json.dumps(report, ensure_ascii=False, indent=2)}]},
+                          args.raw)
+            return 0
 
-    if "error" in answer:
-        error = answer["error"]
-        print(f"bridge error {error.get('code')}: {error.get('message')}", file=sys.stderr)
-        return 1
-    result = answer.get("result", {})
+        try:
+            if command == "tools":
+                answer = _forward(backend, {"jsonrpc": "2.0", "id": 1, "method": "tools/list",
+                                            "params": {}})
+            else:
+                from .server import _enhance_bridge_reply, normalize_bridge_arguments
 
-    if command == "tools":
-        served = result.get("tools", [])
-        names = {tool.get("name") for tool in served}
-        served = served + [plugin_tools[name].descriptor()
-                           for name in sorted(plugin_tools) if name not in names]
-        served = [tool for tool in served if selection.shows(tool)]
-        if args.raw:
-            _emit(json.dumps(dict(result, tools=served), ensure_ascii=False, indent=2))
-        else:
-            for tool in served:
-                _emit(tool.get("name", ""))
-        return 0
+                if arguments is None:  # already read for edt_tool_help; stdin is read once
+                    arguments = _tool_arguments(args)
+                arguments, arg_error = normalize_bridge_arguments(args.tool, arguments)
+                if arg_error is not None:
+                    print(arg_error, file=sys.stderr)
+                    return 2
+                answer = _forward(backend, {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                            "params": {"name": args.tool, "arguments": arguments}})
+                _enhance_bridge_reply(args.tool, arguments, answer)
+        except ValueError as bad:
+            print(str(bad), file=sys.stderr)
+            return 1
+        except OSError as bad:
+            print(f"could not read the arguments: {bad}", file=sys.stderr)
+            return 1
 
-    if args.tool == toolsets.HELP_TOOL:
-        # The bridge judged the name against its own tools only.
-        toolsets.add_wrapper_names(
-            result, arguments.get("tool"),
-            [tool["name"] for tool in LOCAL_TOOLS] + sorted(plugin_tools))
-        toolsets.agree_with_selection(result, selection)
-    _print_result(result, args.raw)
-    # A tool that reports isError has run and failed - worth a distinct code so scripts can tell it
-    # apart from "the call never happened".
-    return 2 if result.get("isError") else 0
+        if "error" in answer:
+            error = answer["error"]
+            print(f"bridge error {error.get('code')}: {error.get('message')}", file=sys.stderr)
+            return 1
+        result = answer.get("result", {})
+
+        if command == "tools":
+            served = result.get("tools", [])
+            names = {tool.get("name") for tool in served}
+            served = served + [plugin_tools[name].descriptor()
+                               for name in sorted(plugin_tools) if name not in names]
+            served = [tool for tool in served if selection.shows(tool)]
+            if args.raw:
+                _emit(json.dumps(dict(result, tools=served), ensure_ascii=False, indent=2))
+            else:
+                for tool in served:
+                    _emit(tool.get("name", ""))
+            return 0
+
+        if args.tool == toolsets.HELP_TOOL:
+            # The bridge judged the name against its own tools only.
+            toolsets.add_wrapper_names(
+                result, arguments.get("tool"),
+                [tool["name"] for tool in LOCAL_TOOLS] + sorted(plugin_tools))
+            toolsets.agree_with_selection(result, selection)
+        _print_result(result, args.raw)
+        # A tool that reports isError has run and failed - worth a distinct code so scripts can tell it
+        # apart from "the call never happened".
+        return 2 if result.get("isError") else 0
+    finally:
+        if ephemeral_ws is not None:
+            _teardown_ephemeral_bridge(backend, ephemeral_ws)
