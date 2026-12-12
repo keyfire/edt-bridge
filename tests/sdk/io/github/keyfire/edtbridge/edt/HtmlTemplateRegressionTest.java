@@ -469,6 +469,9 @@ class HtmlTemplateRegressionTest {
         }
         public void refresh(IFile file) { refreshes++; }
         public HtmlTemplateGateway.Source read(HtmlTemplateGateway.Target target) {
+            if (target.documentFqn() != null && htmlTexts.containsKey(target.language())) {
+                return new HtmlTemplateGateway.Source(htmlTexts.get(target.language()), stamp, "UTF-8");
+            }
             return new HtmlTemplateGateway.Source(text, stamp, "UTF-8");
         }
         public void requireSaved(HtmlTemplateGateway.Target target, String source) {
@@ -493,6 +496,60 @@ class HtmlTemplateRegressionTest {
         /** What EDT's own reader says about a schema text; null reads it. */
         io.github.keyfire.edtbridge.core.DcsCheck.Problem unreadable;
         int takeWaits;
+        boolean documentReadOnly;
+        boolean exportSucceeds = true;
+        int removals;
+        int additions;
+        int exports;
+        boolean pageFileAlreadyExists;
+        String documentPath = "src/CommonTemplates/Notice/Template.htmldoc";
+        List<String> htmlProjectLanguages = new java.util.ArrayList<>(List.of("ru", "en"));
+        List<String> htmlLanguages = new java.util.ArrayList<>(List.of("ru", "en"));
+        Map<String, String> htmlTexts = new LinkedHashMap<>(Map.of(
+                "ru", "<p>Русский</p>\r\n",
+                "en", "<p>English</p>\r\n"));
+        List<String> verifiedRemainingOverride;
+        boolean useCustomTargetForHtml;
+        public HtmlTemplateGateway.Target resolveHtml(String project, String fqn, String language) {
+            RuntimeException failure = onResolve.apply(++resolves);
+            if (failure != null) throw failure;
+            if (useCustomTargetForHtml) return target;
+            Map<String, String> paths = new LinkedHashMap<>();
+            for (String lang : htmlLanguages) {
+                paths.put(lang, "src/CommonTemplates/Notice/" + lang + ".html");
+            }
+            return new HtmlTemplateGateway.Target(project, fqn, "original-uuid", "HTMLDocument",
+                    language, htmlLanguages, paths, null, null, null, documentPath, fqn + ".Template",
+                    htmlProjectLanguages);
+        }
+        public void requireWritableForRemove(HtmlTemplateGateway.Target target) {
+            requireWritable(target);
+            if (documentReadOnly) throw new IllegalArgumentException("HTML document file (Template.htmldoc) is read-only");
+        }
+        public void requireWritableForAdd(HtmlTemplateGateway.Target target, String plannedPagePath) {
+            if (documentReadOnly) throw new IllegalArgumentException("HTML document file (Template.htmldoc) is read-only");
+            if (pageFileAlreadyExists) {
+                throw new IllegalArgumentException("HTML language page file already exists on disk: " + plannedPagePath);
+            }
+        }
+        public String addLanguageInModelAndWorkspace(HtmlTemplateGateway.Target target, byte[] bytes) {
+            additions++;
+            htmlLanguages.add(target.language());
+            htmlTexts.put(target.language(), corruptWrite ? "unexpected writer content" : ExactTextReplacement.decode(bytes));
+            return "src/CommonTemplates/Notice/" + target.language() + ".html";
+        }
+        public void removeLanguageInModelAndWorkspace(HtmlTemplateGateway.Target target) {
+            removals++;
+            htmlLanguages.remove(target.language());
+            htmlTexts.remove(target.language());
+        }
+        public boolean exportHtmlDocument(HtmlTemplateGateway.Target target) {
+            exports++;
+            return exportSucceeds;
+        }
+        public List<String> verifyLanguageRemoved(HtmlTemplateGateway.Target target, List<String> expected) {
+            return verifiedRemainingOverride != null ? verifiedRemainingOverride : List.copyOf(htmlLanguages);
+        }
         public io.github.keyfire.edtbridge.core.DcsCheck.Problem unreadableSchema(HtmlTemplateGateway.Target target, String text) {
             return unreadable;
         }
@@ -603,5 +660,254 @@ class HtmlTemplateRegressionTest {
         assertEquals(1, access.takeWaits);
         assertEquals(Boolean.TRUE, write.revalidated);
         assertTrue(write.valid);
+    }
+
+    @Test void removeLanguageDryRunAndApplyRemoveOnlyTargetLanguageAndPreserveOthers() {
+        var access = new MemoryAccess(); var gateway = new HtmlTemplateGateway(access);
+        String ruOriginal = access.htmlTexts.get("ru");
+        String ruOriginalHash = ExactTextReplacement.hash(ruOriginal);
+        String enOriginalHash = ExactTextReplacement.hash(access.htmlTexts.get("en"));
+
+        var preview = gateway.removeLanguage("Demo", "CommonTemplate.Notice", "en", null, false, false);
+        assertTrue(preview.ok, preview.message);
+        assertTrue(preview.found);
+        assertTrue(preview.valid);
+        assertTrue(preview.applyPending);
+        assertFalse(preview.applied);
+        assertEquals(List.of("ru", "en"), preview.availableLanguages);
+        assertEquals("en", preview.language);
+        assertEquals(List.of("ru"), preview.remainingLanguages);
+        assertEquals("src/CommonTemplates/Notice/en.html", preview.path);
+        assertEquals("src/CommonTemplates/Notice/Template.htmldoc", preview.documentPath);
+        assertEquals(enOriginalHash, preview.sourceHash);
+        assertEquals(2, preview.changes.size());
+        assertEquals(0, access.removals);
+        assertEquals(0, access.exports);
+        assertEquals(List.of("ru", "en"), access.htmlLanguages);
+
+        // apply=true without force=true is refused without changing model or disk.
+        var noForce = gateway.removeLanguage("Demo", "CommonTemplate.Notice", "en", null, true, false);
+        assertFalse(noForce.ok);
+        assertFalse(noForce.applied);
+        assertFalse(noForce.writeAttempted);
+        assertTrue(noForce.message.contains("force=true"), noForce.message);
+        assertEquals(0, access.removals);
+
+        // apply=true with force=true removes only en and keeps ru byte-identical.
+        var applied = gateway.removeLanguage("Demo", "CommonTemplate.Notice", "en", enOriginalHash, true, true);
+        assertTrue(applied.ok, applied.message);
+        assertTrue(applied.applied);
+        assertTrue(applied.verified);
+        assertEquals(Boolean.TRUE, applied.exported);
+        assertEquals(Boolean.TRUE, applied.revalidated);
+        assertEquals(List.of("ru", "en"), applied.availableLanguages);
+        assertEquals(List.of("ru"), applied.remainingLanguages);
+        assertEquals(1, access.removals);
+        assertEquals(1, access.exports);
+        assertEquals(List.of("ru"), access.htmlLanguages);
+        assertEquals(ruOriginalHash, ExactTextReplacement.hash(access.htmlTexts.get("ru")));
+    }
+
+    @Test void removeLanguageRefusesLastLanguageUnknownLanguageDirtyEditorReadOnlyAndStaleHash() {
+        var access = new MemoryAccess(); var gateway = new HtmlTemplateGateway(access);
+
+        // Unknown language reports availableLanguages.
+        var unknown = gateway.removeLanguage("Demo", "CommonTemplate.Notice", "de", null, false, false);
+        assertFalse(unknown.ok);
+        assertTrue(unknown.found);
+        assertEquals(List.of("ru", "en"), unknown.availableLanguages);
+        assertTrue(unknown.message.contains("language not found: de"), unknown.message);
+        assertTrue(unknown.message.contains("[ru, en]"), unknown.message);
+        assertEquals(0, access.removals);
+
+        // Dirty editor refuses both preview and apply.
+        access.dirty = true;
+        var dirty = gateway.removeLanguage("Demo", "CommonTemplate.Notice", "en", null, true, true);
+        assertFalse(dirty.ok);
+        assertFalse(dirty.writeAttempted);
+        assertTrue(dirty.message.contains("unsaved template editor"), dirty.message);
+        access.dirty = false;
+
+        // Read-only Template.htmldoc refuses removal.
+        access.documentReadOnly = true;
+        var readOnlyDoc = gateway.removeLanguage("Demo", "CommonTemplate.Notice", "en", null, true, true);
+        assertFalse(readOnlyDoc.ok);
+        assertFalse(readOnlyDoc.writeAttempted);
+        assertTrue(readOnlyDoc.message.contains("read-only"), readOnlyDoc.message);
+        access.documentReadOnly = false;
+
+        // Stale expectedHash refuses removal.
+        var stale = gateway.removeLanguage("Demo", "CommonTemplate.Notice", "en",
+                ExactTextReplacement.hash("different"), true, true);
+        assertFalse(stale.ok);
+        assertFalse(stale.writeAttempted);
+        assertTrue(stale.message.contains("expectedHash"), stale.message);
+
+        // Last remaining language page is refused.
+        access.htmlLanguages = new java.util.ArrayList<>(List.of("ru"));
+        var last = gateway.removeLanguage("Demo", "CommonTemplate.Notice", "ru", null, true, true);
+        assertFalse(last.ok);
+        assertTrue(last.found);
+        assertFalse(last.writeAttempted);
+        assertEquals(List.of("ru"), last.availableLanguages);
+        assertTrue(last.message.contains("last remaining language page"), last.message);
+        assertEquals(0, access.removals);
+    }
+
+    @Test void removeLanguageFlagsBusyAndReportsExportOrVerificationFailureAsPartial() {
+        var access = new MemoryAccess(); var gateway = new HtmlTemplateGateway(access);
+        access.onExclusive = () -> { throw new HtmlTemplateGateway.BusyException("project busy"); };
+        var busy = gateway.removeLanguage("Demo", "CommonTemplate.Notice", "en", null, true, true);
+        assertFalse(busy.ok);
+        assertTrue(busy.busy, busy.message);
+        assertFalse(busy.writeAttempted);
+        assertEquals(0, access.removals);
+
+        access.onExclusive = () -> {};
+        access.exportSucceeds = false;
+        var exportFailed = gateway.removeLanguage("Demo", "CommonTemplate.Notice", "en", null, true, true);
+        assertFalse(exportFailed.ok);
+        assertTrue(exportFailed.applied);
+        assertFalse(exportFailed.verified);
+        assertEquals(Boolean.FALSE, exportFailed.exported);
+        assertTrue(exportFailed.message.contains("export or verification failed"), exportFailed.message);
+    }
+
+    @Test void addLanguageDryRunAndApplyCreatePagePreservingExistingLanguages() {
+        var access = new MemoryAccess(); var gateway = new HtmlTemplateGateway(access);
+        access.htmlLanguages = new java.util.ArrayList<>(List.of("ru"));
+        access.htmlTexts = new LinkedHashMap<>(Map.of("ru", "<p>Русский</p>\r\n"));
+        String ruOriginalHash = ExactTextReplacement.hash(access.htmlTexts.get("ru"));
+        String enText = "\ufeff<html><body><p>Hello</p></body></html>\r\n";
+        String expectedEnHash = ExactTextReplacement.hash(enText);
+
+        var preview = gateway.addLanguage("Demo", "CommonTemplate.Notice", "en", enText, false);
+        assertTrue(preview.ok, preview.message);
+        assertTrue(preview.found);
+        assertTrue(preview.valid);
+        assertTrue(preview.applyPending);
+        assertFalse(preview.applied);
+        assertEquals(List.of("ru"), preview.availableLanguages);
+        assertEquals(List.of("ru", "en"), preview.projectLanguages);
+        assertEquals(List.of("ru", "en"), preview.resultingLanguages);
+        assertEquals("en", preview.language);
+        assertEquals("src/CommonTemplates/Notice/en.html", preview.path);
+        assertEquals("src/CommonTemplates/Notice/Template.htmldoc", preview.documentPath);
+        assertEquals(expectedEnHash, preview.resultHash);
+        assertEquals(2, preview.changes.size());
+        assertEquals(0, access.additions);
+        assertEquals(0, access.exports);
+
+        var applied = gateway.addLanguage("Demo", "CommonTemplate.Notice", "en", enText, true);
+        assertTrue(applied.ok, applied.message);
+        assertTrue(applied.applied);
+        assertTrue(applied.verified);
+        assertEquals(Boolean.TRUE, applied.exported);
+        assertEquals(Boolean.TRUE, applied.revalidated);
+        assertEquals(List.of("ru", "en"), applied.availableLanguages);
+        assertEquals(List.of("ru", "en"), applied.resultingLanguages);
+        assertEquals(expectedEnHash, applied.sourceHash);
+        assertEquals(expectedEnHash, applied.resultHash);
+        assertEquals(1, access.additions);
+        assertEquals(1, access.exports);
+        assertEquals(enText, access.htmlTexts.get("en"));
+        assertEquals(ruOriginalHash, ExactTextReplacement.hash(access.htmlTexts.get("ru")));
+    }
+
+    @Test void addLanguageDefaultsTextToEmptyAndRefusesDuplicateUnconfiguredDirtyAndExistingFile() {
+        var access = new MemoryAccess(); var gateway = new HtmlTemplateGateway(access);
+        access.htmlLanguages = new java.util.ArrayList<>(List.of("ru"));
+        access.htmlTexts = new LinkedHashMap<>(Map.of("ru", "<p>Русский</p>\r\n"));
+
+        // Duplicate language suggests edt_replace_html_template.
+        var duplicate = gateway.addLanguage("Demo", "CommonTemplate.Notice", "ru", "<p>New</p>", false);
+        assertFalse(duplicate.ok);
+        assertTrue(duplicate.found);
+        assertTrue(duplicate.message.contains("already exists"), duplicate.message);
+        assertTrue(duplicate.message.contains("edt_replace_html_template"), duplicate.message);
+
+        // Language not configured in project is refused.
+        var unconfigured = gateway.addLanguage("Demo", "CommonTemplate.Notice", "de", "<p>Hallo</p>", true);
+        assertFalse(unconfigured.ok);
+        assertFalse(unconfigured.writeAttempted);
+        assertTrue(unconfigured.message.contains("not configured"), unconfigured.message);
+
+        // Dirty editor refuses addition.
+        access.dirty = true;
+        var dirty = gateway.addLanguage("Demo", "CommonTemplate.Notice", "en", "<p>Hello</p>", true);
+        assertFalse(dirty.ok);
+        assertFalse(dirty.writeAttempted);
+        assertTrue(dirty.message.contains("unsaved template editor"), dirty.message);
+        access.dirty = false;
+
+        // Pre-existing orphaned file on disk refuses addition.
+        access.pageFileAlreadyExists = true;
+        var existingFile = gateway.addLanguage("Demo", "CommonTemplate.Notice", "en", "<p>Hello</p>", true);
+        assertFalse(existingFile.ok);
+        assertFalse(existingFile.writeAttempted);
+        assertTrue(existingFile.message.contains("already exists on disk"), existingFile.message);
+        access.pageFileAlreadyExists = false;
+
+        // Omitted text creates an empty page with exact SHA-256 of empty string.
+        var emptyAdded = gateway.addLanguage("Demo", "CommonTemplate.Notice", "en", null, true);
+        assertTrue(emptyAdded.ok, emptyAdded.message);
+        assertEquals(ExactTextReplacement.hash(""), emptyAdded.sourceHash);
+        assertEquals("", access.htmlTexts.get("en"));
+    }
+
+    @Test void addAndRemoveFileFailuresCompensateModelAndCleanupCreatedFile() {
+        var document = HtmlDocumentFactory.eINSTANCE.createHtmlDocument();
+        var ru = HtmlDocumentFactory.eINSTANCE.createHtmlDocumentPage(); ru.setLang("ru");
+        var en = HtmlDocumentFactory.eINSTANCE.createHtmlDocumentPage(); en.setLang("en");
+        document.getPages().add(ru);
+        document.getPages().add(en);
+
+        // 1. Add rollback when file already exists on disk: model page removed, existing file NOT deleted.
+        int[] deletes = {0};
+        boolean[] exists = {true};
+        boolean[] failSetCharset = {false};
+        IFile file = (IFile) Proxy.newProxyInstance(IFile.class.getClassLoader(), new Class<?>[] {IFile.class},
+                (proxy, method, arguments) -> switch (method.getName()) {
+                    case "getProjectRelativePath" -> new Path("src/CommonTemplates/Notice/en.html");
+                    case "exists" -> exists[0];
+                    case "create" -> { exists[0] = true; yield null; }
+                    case "getCharset" -> "Cp1251";
+                    case "setCharset" -> {
+                        if (failSetCharset[0]) throw new IllegalStateException("charset write failed");
+                        yield null;
+                    }
+                    case "delete" -> { deletes[0]++; exists[0] = false; yield null; }
+                    default -> null;
+                });
+        assertThrows(IllegalStateException.class, () -> HtmlTemplateGateway.createPageFileWithRollback(
+                file, "<p>en</p>".getBytes(StandardCharsets.UTF_8),
+                () -> HtmlTemplateGateway.rollbackAddedPage(document, "en")));
+        assertEquals(List.of("ru"), document.getPages().stream().map(p -> p.getLang()).toList());
+        assertEquals(0, deletes[0]);
+
+        // 2. Add rollback when setCharset fails after file.create: both created file and model page are rolled back.
+        var enAgain = HtmlDocumentFactory.eINSTANCE.createHtmlDocumentPage(); enAgain.setLang("en");
+        document.getPages().add(enAgain);
+        exists[0] = false;
+        failSetCharset[0] = true;
+        assertThrows(IllegalStateException.class, () -> HtmlTemplateGateway.createPageFileWithRollback(
+                file, "<p>en</p>".getBytes(StandardCharsets.UTF_8),
+                () -> HtmlTemplateGateway.rollbackAddedPage(document, "en")));
+        assertEquals(List.of("ru"), document.getPages().stream().map(p -> p.getLang()).toList());
+        assertEquals(1, deletes[0]);
+
+        // 3. Remove rollback when pageFile.delete fails: page is restored at its original index.
+        var de = HtmlDocumentFactory.eINSTANCE.createHtmlDocumentPage(); de.setLang("de");
+        document.getPages().add(0, de); // [de, ru]
+        int removedIndex = document.getPages().indexOf(de);
+        document.getPages().remove(de); // [ru]
+        IFile lockedFile = (IFile) Proxy.newProxyInstance(IFile.class.getClassLoader(), new Class<?>[] {IFile.class},
+                (proxy, method, arguments) -> {
+                    if ("delete".equals(method.getName())) throw new IllegalStateException("file is locked");
+                    return null;
+                });
+        assertThrows(IllegalStateException.class, () -> HtmlTemplateGateway.deletePageFileWithRollback(
+                lockedFile, null, () -> HtmlTemplateGateway.restoreRemovedPage(document, "de", removedIndex)));
+        assertEquals(List.of("de", "ru"), document.getPages().stream().map(p -> p.getLang()).toList());
     }
 }
