@@ -857,10 +857,12 @@ _QUESTION_DIALOG_INSPECT_JS = r"""
 
     for (const {node: root} of leafCandidates) {
         const isError = Boolean(root.matches(".errorWindow") || root.querySelector("[id$=_ErrorInfo], .errorWindow"));
+        const ownerWin = root.closest("[id^=ps][id$=win]");
+        const headerScope = (ownerWin && !isShell(ownerWin)) ? ownerWin : root;
 
-        // Find optional header close (X) button.
+        // Find optional header close (X) button across the enclosing dialog window when root is formContent.
         let closeBtn = null;
-        for (const candidate of root.querySelectorAll(CLOSE_SEL)) {
+        for (const candidate of headerScope.querySelectorAll(CLOSE_SEL)) {
             if (!shown(candidate)) continue;
             if (candidate.disabled || candidate.classList.contains("pressDisabled")
                     || candidate.getAttribute("aria-disabled") === "true") continue;
@@ -868,9 +870,11 @@ _QUESTION_DIALOG_INSPECT_JS = r"""
             break;
         }
         if (!closeBtn) {
-            for (const header of root.querySelectorAll(HEADER_SEL)) {
+            for (const header of headerScope.querySelectorAll(HEADER_SEL)) {
                 for (const btn of header.querySelectorAll("button, a, [role=button]")) {
                     if (!shown(btn)) continue;
+                    if (btn.disabled || btn.classList.contains("pressDisabled")
+                            || btn.getAttribute("aria-disabled") === "true") continue;
                     const txt = clean(btn.innerText);
                     const ttl = clean(btn.getAttribute("title") || btn.getAttribute("aria-label") || "").toLowerCase();
                     if (txt === "" || txt === "×" || txt === "✕" || txt === "✖" || txt.toLowerCase() === "x"
@@ -905,7 +909,8 @@ _QUESTION_DIALOG_INSPECT_JS = r"""
         }
 
         // Extract dialog title.
-        const titleNode = root.querySelector("[id$=headerTopLine_title], [id$=captionText], .dialogTitle, .boxTitle, [role=heading]");
+        const TITLE_SEL = "[id$=headerTopLine_title], [id$=captionText], .dialogTitle, .boxTitle, [role=heading]";
+        const titleNode = root.querySelector(TITLE_SEL) || headerScope.querySelector(TITLE_SEL);
         const title = titleNode && shown(titleNode)
             ? clean(titleNode.getAttribute("title") || titleNode.innerText)
             : "";

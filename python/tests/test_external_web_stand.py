@@ -341,3 +341,32 @@ def test_external_web_stand_named_scenarios_with_navigation(mock_stand_url, monk
     assert answer["scenarios"][0]["webForm"]["title"] == "Настройки"
     assert answer["scenarios"][1]["webForm"]["title"] == "Товары"
     assert "StandSecret!99" not in json.dumps(answer, ensure_ascii=False)
+
+
+def test_form_run_external_stand_forwards_auto_number_and_collapse_empty():
+    captured = {}
+
+    def fake_runner(args):
+        captured["web_auto_number"] = args.web_auto_number
+        captured["collapse_empty"] = args.collapse_empty
+        captured["web_client"] = args.web_client
+        captured["web_url"] = args.web_url
+        return {"ok": True, "status": "scenario_completed", "clientType": "web", "externalStand": True}
+
+    res = form_run.run_tool(
+        {
+            "webUrl": "http://127.0.0.1:9999/app/",
+            "allowExternalStand": True,
+            "form": "CommonForm.Settings",
+            "steps": [{"action": "read_form"}],
+            "autoNumber": True,
+            "collapseEmpty": True,
+        },
+        runner=fake_runner,
+        environ={},
+    )
+    assert res["ok"] is True
+    assert captured["web_client"] is True
+    assert captured["web_url"] == "http://127.0.0.1:9999/app/"
+    assert captured["web_auto_number"] is True
+    assert captured["collapse_empty"] is not None

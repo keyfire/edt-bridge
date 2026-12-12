@@ -931,7 +931,7 @@ Function FindQuestionButtons(Dialog, RequestedAnswer)
 EndFunction
 
 Function TryWebQuestionDialog(ExpectedQuestion, Observation, Request, Report)
-    ActionName = "question-" + String(CurrentUniversalDateInMilliseconds()) + "-" + String(Report.step);
+    ActionName = "question-" + Format(CurrentUniversalDateInMilliseconds(), "NG=") + "-" + Format(Report.step, "NG=");
     Payload = New Structure("expectQuestion", ExpectedQuestion);
     WebResult = RequestHostActionResult(Request.webActionDir, ActionName, Payload, Request.waitSeconds);
     If WebResult = Undefined Or TypeOf(WebResult) <> Type("Structure") Then
