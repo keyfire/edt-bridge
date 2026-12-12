@@ -108,6 +108,11 @@ ym(110620738, "init", { clickmap: true, trackLinks: true, accurateTrackBounce: t
         icon: "upload-cloud",
       },
       {
+        label: "Devflowctl",
+        href: "https://docs.keyfire.ru/devflowctl/ru/",
+        icon: "workflow",
+      },
+      {
         label: "Contributing",
         href: "https://github.com/keyfire/edt-bridge/blob/main/CONTRIBUTING.md",
         icon: "git-pull-request",
