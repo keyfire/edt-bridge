@@ -344,6 +344,12 @@ MESSAGES = {
         "en": "Run non-interactive 1cedtcli -command validate with closed stdin, automatic JDK "
               "selection and a hard timeout that terminates the process tree.",
     },
+    "validate.workspace": {
+        "ru": "рабочая область EDT; обязательна для --project. При --project-path без флага "
+              "и EDT_BRIDGE_WORKSPACE создается и удаляется временная рабочая область",
+        "en": "EDT workspace path; required for --project. With --project-path and no "
+              "EDT_BRIDGE_WORKSPACE, a temporary workspace is created and removed automatically",
+    },
     "validate.output": {
         "ru": "файл отчета проверки, передаваемый в --file команды validate",
         "en": "validation report file passed to validate --file",

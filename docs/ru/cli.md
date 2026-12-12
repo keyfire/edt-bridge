@@ -375,7 +375,7 @@ usage: edt-bridge-mcp validate [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR]
 | Параметр | Описание |
 |---|---|
 | `-h, --help` | показать эту справку и выйти |
-| `--workspace WORKSPACE` | рабочая область EDT для автозапуска headless |
+| `--workspace WORKSPACE` | рабочая область EDT; обязательна для `--project`. При `--project-path` без флага и EDT_BRIDGE_WORKSPACE создается и удаляется временная рабочая область |
 | `--edt-dir EDT_DIR` | каталог установки EDT (папка с 1cedtcli и dropins); без флага определяется сам |
 | `--output PATH` | файл отчета проверки, передаваемый в `--file` команды validate |
 | `--project NAME` | имя проекта в рабочей области для проверки (`--project-name-list`); можно повторять |

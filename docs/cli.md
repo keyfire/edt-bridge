@@ -375,7 +375,7 @@ usage: edt-bridge-mcp validate [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR]
 | Option | Description |
 |---|---|
 | `-h, --help` | show this help message and exit |
-| `--workspace WORKSPACE` | EDT workspace path for the headless auto-start |
+| `--workspace WORKSPACE` | EDT workspace path; required for `--project`. With `--project-path` and no EDT_BRIDGE_WORKSPACE, a temporary workspace is created and removed automatically |
 | `--edt-dir EDT_DIR` | EDT install dir (the folder with 1cedtcli and dropins); auto-detected when omitted |
 | `--output PATH` | validation report file passed to validate `--file` |
 | `--project NAME` | project name in the workspace to validate (`--project-name-list`); repeatable |
