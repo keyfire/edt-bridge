@@ -12,7 +12,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
-from . import highlights as form_highlights
+from . import highlights as form_highlights, native_scenario
 from ._file_copy import fast_copyfile
 
 
@@ -728,6 +728,357 @@ def dismiss_extension_prompts(page, deadline):
             break
         dismissed.extend(closed)
     return dismissed
+
+
+_QUESTION_DIALOG_INSPECT_JS = r"""
+() => {
+    const clean = text => String(text || "").replace(/\s+/g, " ").trim();
+    const cleanMultiline = text => String(text || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+    const shown = node => {
+        if (!node || !node.isConnected) return false;
+        const style = getComputedStyle(node);
+        if (style.display === "none" || style.visibility !== "visible") return false;
+        if (Number(style.opacity || "1") === 0) return false;
+        const rects = node.getClientRects();
+        if (!rects.length) return false;
+        const box = node.getBoundingClientRect();
+        return box.width > 0 && box.height > 0;
+    };
+    for (const el of document.querySelectorAll("[data-edt-bridge-qdialog], [data-edt-bridge-qbtn], [data-edt-bridge-qclose]")) {
+        el.removeAttribute("data-edt-bridge-qdialog");
+        el.removeAttribute("data-edt-bridge-qbtn");
+        el.removeAttribute("data-edt-bridge-qclose");
+    }
+    const effectiveZ = node => {
+        let best = 0;
+        for (let cur = node; cur && cur !== document.body && cur !== document.documentElement; cur = cur.parentElement) {
+            const z = Number(getComputedStyle(cur).zIndex);
+            if (!Number.isNaN(z) && z > best) best = z;
+        }
+        return best;
+    };
+    const isShell = node => Boolean(node.querySelector(
+        "#themesCell, #captionbar, #openedCell, #sidebar, #sidebarCell, #openbar, #openbarCell, #mainWorkArea"
+    ));
+    const modalSurface = document.getElementById("modalSurface");
+    const taxiModalVisible = shown(modalSurface);
+    const modalSurfaceZ = taxiModalVisible ? effectiveZ(modalSurface) : 0;
+
+    const candidates = [];
+    const seen = new Set();
+    const addCandidate = (node, priority) => {
+        if (!node || seen.has(node) || !shown(node) || isShell(node)) return;
+        seen.add(node);
+        candidates.push({node, priority, z: effectiveZ(node), order: candidates.length});
+    };
+
+    // 1. Version 8.5 modal windows (.surfaceBlack backdrop containing a dialog card).
+    for (const win of document.querySelectorAll("[id^=ps][id$=win].surfaceBlack")) {
+        if (!shown(win)) continue;
+        const inner = win.querySelector(".messageBox, .msgBox, [role=dialog], [role=alertdialog], .cloud.modal, .box, [id$=formContent]");
+        if (inner && shown(inner)) {
+            addCandidate(inner, 3);
+        } else {
+            addCandidate(win, 2);
+        }
+    }
+    // 2. Explicit modal dialog classes and ARIA dialogs (Taxi and Version 8.5).
+    for (const node of document.querySelectorAll(".messageBox, .msgBox, .cloud.modal, [role=dialog], [role=alertdialog]")) {
+        addCandidate(node, 3);
+    }
+    // 3. Taxi floating windows over #modalSurface.
+    if (taxiModalVisible) {
+        for (const win of document.querySelectorAll("[id^=ps][id$=win]")) {
+            if (!shown(win)) continue;
+            if (effectiveZ(win) >= modalSurfaceZ) {
+                addCandidate(win, 2);
+            }
+        }
+    }
+    // 4. Generic .box overlays (must be positioned overlay or inside a modal wrapper).
+    for (const box of document.querySelectorAll(".box")) {
+        if (!shown(box)) continue;
+        const pos = getComputedStyle(box).position;
+        if (box.classList.contains("modal") || pos === "fixed" || pos === "absolute"
+                || box.closest("#modalSurface, .surfaceBlack, [id^=ps][id$=win]")) {
+            addCandidate(box, 1);
+        }
+    }
+
+    if (!candidates.length) return null;
+
+    // Prefer innermost dialog card when one candidate wraps another, then highest z-index, then priority and DOM order.
+    const leafCandidates = candidates.filter(entry =>
+        !candidates.some(other => other.node !== entry.node && entry.node.contains(other.node))
+    );
+    leafCandidates.sort((a, b) => (b.z - a.z) || (b.priority - a.priority) || (b.order - a.order));
+
+    const HEADER_SEL = "[id$=headerTopLine], .dialogHeader, .boxHeader, .winHeader, .modalHeader";
+    const CLOSE_SEL = [
+        "[id$=headerTopLine_close]", "[id$=captionClose]", "[id$=CloseButton]",
+        ".closeBtn", ".dialogClose", ".winClose", ".modalClose",
+        "[data-action=close]", "button[aria-label=Close]", "button[aria-label='Закрыть']",
+    ].join(", ");
+    const BUTTON_SEL = "a.press, .press, button, [role=button], input[type=button], input[type=submit]";
+    const MSG_SEL = [
+        "[id$=_ErrorInfo]", "[id$=_Message]", "[id$='_Message#text']", "[id$=_Message_div]",
+        ".messageBoxText", ".msgBoxText", ".dialogMessage", ".questionText", "[data-role=question-text]",
+    ].join(", ");
+
+    for (const {node: root} of leafCandidates) {
+        const isError = Boolean(root.matches(".errorWindow") || root.querySelector("[id$=_ErrorInfo], .errorWindow"));
+
+        // Find optional header close (X) button.
+        let closeBtn = null;
+        for (const candidate of root.querySelectorAll(CLOSE_SEL)) {
+            if (!shown(candidate)) continue;
+            if (candidate.disabled || candidate.classList.contains("pressDisabled")
+                    || candidate.getAttribute("aria-disabled") === "true") continue;
+            closeBtn = candidate;
+            break;
+        }
+        if (!closeBtn) {
+            for (const header of root.querySelectorAll(HEADER_SEL)) {
+                for (const btn of header.querySelectorAll("button, a, [role=button]")) {
+                    if (!shown(btn)) continue;
+                    const txt = clean(btn.innerText);
+                    const ttl = clean(btn.getAttribute("title") || btn.getAttribute("aria-label") || "").toLowerCase();
+                    if (txt === "" || txt === "×" || txt === "✕" || txt === "✖" || txt.toLowerCase() === "x"
+                            || ttl === "close" || ttl === "закрыть") {
+                        closeBtn = btn;
+                        break;
+                    }
+                }
+                if (closeBtn) break;
+            }
+        }
+
+        // Collect visible answer buttons (excluding header controls and close button).
+        const rawButtons = [...root.querySelectorAll(BUTTON_SEL)].filter(el => shown(el));
+        const buttons = [];
+        for (const el of rawButtons) {
+            if (el === closeBtn || (closeBtn && closeBtn.contains(el))) continue;
+            if (el.closest(HEADER_SEL)) continue;
+            if (rawButtons.some(other => other !== el && other.contains(el))) continue;
+            let caption = "";
+            if (el.matches("input[type=button], input[type=submit]")) {
+                caption = clean(el.value);
+            } else {
+                caption = clean(el.innerText) || clean(el.getAttribute("title") || "")
+                    || clean(el.getAttribute("aria-label") || "");
+            }
+            if (!caption) continue;
+            const enabled = !el.disabled
+                && !el.classList.contains("pressDisabled")
+                && el.getAttribute("aria-disabled") !== "true";
+            buttons.push({el, caption, enabled});
+        }
+
+        // Extract dialog title.
+        const titleNode = root.querySelector("[id$=headerTopLine_title], [id$=captionText], .dialogTitle, .boxTitle, [role=heading]");
+        const title = titleNode && shown(titleNode)
+            ? clean(titleNode.getAttribute("title") || titleNode.innerText)
+            : "";
+
+        // Extract question message text.
+        const extractLeafTexts = selector => {
+            const nodes = [...root.querySelectorAll(selector)].filter(el =>
+                shown(el)
+                && !el.closest(HEADER_SEL)
+                && !buttons.some(btn => btn.el === el || btn.el.contains(el))
+            );
+            const leaves = nodes.filter(el => !nodes.some(other => other !== el && el.contains(other)));
+            return leaves.map(el => cleanMultiline(el.innerText)).filter(Boolean);
+        };
+        let textParts = extractLeafTexts(MSG_SEL);
+        if (!textParts.length) {
+            textParts = extractLeafTexts(".staticText");
+        }
+        if (!textParts.length) {
+            textParts = extractLeafTexts("p, .message, .dialogBody, .boxBody, .content");
+        }
+        const text = textParts.join("\n").trim();
+
+        if (!buttons.length && !text) continue;
+
+        root.setAttribute("data-edt-bridge-qdialog", "1");
+        if (closeBtn) closeBtn.setAttribute("data-edt-bridge-qclose", "1");
+        const buttonList = buttons.map((btn, index) => {
+            btn.el.setAttribute("data-edt-bridge-qbtn", String(index));
+            return {index, caption: btn.caption, enabled: btn.enabled};
+        });
+        const kind = isError ? "error" : (buttonList.length > 1 ? "question" : "warning");
+        return {
+            kind,
+            title,
+            text,
+            buttons: buttonList,
+            hasClose: Boolean(closeBtn),
+        };
+    }
+    return null;
+}
+"""
+
+_QUESTION_DIALOG_OPEN_JS = r"""
+() => {
+    const el = document.querySelector("[data-edt-bridge-qdialog='1']");
+    if (!el || !el.isConnected) return false;
+    const style = getComputedStyle(el);
+    if (style.display === "none" || style.visibility !== "visible") return false;
+    if (Number(style.opacity || "1") === 0) return false;
+    const box = el.getBoundingClientRect();
+    return el.getClientRects().length > 0 && box.width > 0 && box.height > 0;
+}
+"""
+
+
+def find_question_dialog(page):
+    """Inspect the topmost visible modal question dialog in the web client DOM, or return None."""
+    return page.evaluate(_QUESTION_DIALOG_INSPECT_JS)
+
+
+def _wait_question_dialog_closed(page, wait_limit, deadline, failure):
+    end = min(deadline, time.monotonic() + wait_limit)
+    while time.monotonic() < end:
+        if not page.evaluate(_QUESTION_DIALOG_OPEN_JS):
+            return True
+        wait_for_browser(page, min(0.05, max(0.01, end - time.monotonic())), failure)
+    return not page.evaluate(_QUESTION_DIALOG_OPEN_JS)
+
+
+def answer_question_dialog(page, expectation, deadline, *, wait_seconds=5.0):
+    """Verify a web-client modal question dialog BEFORE clicking, then answer or close it.
+
+    If the dialog does not appear or its text does not match ``expectation`` (exact ``text`` or
+    substring ``contains``), this stops without clicking any button or closing the dialog so the
+    underlying form stays untouched and the mismatch is reported with the actual text and buttons.
+    """
+    from playwright.sync_api import Error
+
+    wait_end = min(deadline, time.monotonic() + max(0.1, float(wait_seconds)))
+    found = None
+    try:
+        while True:
+            found = find_question_dialog(page)
+            if found is not None or time.monotonic() >= wait_end:
+                break
+            wait_for_browser(page, min(0.05, max(0.01, wait_end - time.monotonic())), Error)
+    except Error as error:
+        return {
+            "ok": False, "status": "driver_failed", "stage": "expected_question",
+            "error": f"Chromium could not inspect the question dialog: {error}",
+            "expectedQuestion": dict(expectation), "dialogClosed": False,
+        }
+
+    if found is None:
+        return {
+            "ok": False, "status": "assertion_failed", "stage": "expected_question",
+            "error": "The expected question dialog did not appear.",
+            "expectedQuestion": dict(expectation), "dialogClosed": False,
+        }
+
+    actual_text = str(found.get("text") or "")
+    buttons = found.get("buttons") or []
+    button_captions = [str(btn.get("caption") or "") for btn in buttons]
+    described = {"kind": str(found.get("kind") or "question"), "text": actual_text, "buttons": button_captions}
+
+    if described["kind"] == "error":
+        return {
+            "ok": False, "status": "unexpected_dialog", "stage": "expected_question",
+            "error": "An error dialog appeared instead of the expected question dialog.",
+            "dialog": described, "dialogClosed": False,
+        }
+
+    if not native_scenario.match_question_text(actual_text, expectation):
+        return {
+            "ok": False, "status": "assertion_failed", "stage": "expected_question",
+            "error": native_scenario.question_mismatch_error(actual_text, expectation, button_captions),
+            "questionDialog": actual_text, "expectedQuestion": dict(expectation),
+            "questionButtons": button_captions, "dialog": described, "dialogClosed": False,
+        }
+
+    requested_answer = str(expectation["answer"]).strip()
+    answer_info = native_scenario.normalize_question_answer(requested_answer)
+    close_timeout = min(max(0.5, float(wait_seconds)), max(0.1, deadline - time.monotonic()))
+
+    try:
+        if answer_info["kind"] == "close":
+            closed = False
+            if found.get("hasClose"):
+                close_loc = page.locator("[data-edt-bridge-qclose='1']")
+                if close_loc.count() > 0:
+                    close_loc.first.click(timeout=min(3_000, _milliseconds(deadline)))
+                    closed = _wait_question_dialog_closed(page, min(1.5, close_timeout), deadline, Error)
+            if not closed:
+                page.keyboard.press("Escape")
+                closed = _wait_question_dialog_closed(page, min(1.5, close_timeout), deadline, Error)
+            if not closed:
+                close_matches = [btn for btn in buttons if native_scenario.match_question_button(btn["caption"], requested_answer)]
+                if len(close_matches) == 1 and close_matches[0].get("enabled"):
+                    page.locator(f"[data-edt-bridge-qbtn='{close_matches[0]['index']}']").first.click(
+                        timeout=min(3_000, _milliseconds(deadline))
+                    )
+                    closed = _wait_question_dialog_closed(page, close_timeout, deadline, Error)
+            if not closed:
+                return {
+                    "ok": False, "status": "scenario_error", "stage": "expected_question",
+                    "error": "The question dialog did not close.",
+                    "questionDialog": actual_text, "expectedQuestion": dict(expectation),
+                    "questionButtons": button_captions, "dialog": described, "dialogClosed": False,
+                }
+            return {
+                "ok": True, "status": "question_answered",
+                "questionDialog": actual_text, "questionButtons": button_captions,
+                "questionAnswer": "close", "questionAction": "close", "dialogClosed": True,
+            }
+
+        matched = [btn for btn in buttons if native_scenario.match_question_button(btn["caption"], requested_answer)]
+        if not matched:
+            return {
+                "ok": False, "status": "scenario_error", "stage": "expected_question",
+                "error": (f"The requested answer button was not found in the question dialog: "
+                          f"{requested_answer!r}. Available buttons: {', '.join(button_captions)}."),
+                "questionDialog": actual_text, "expectedQuestion": dict(expectation),
+                "questionButtons": button_captions, "dialog": described, "dialogClosed": False,
+            }
+        if len(matched) > 1:
+            return {
+                "ok": False, "status": "scenario_error", "stage": "expected_question",
+                "error": f"The requested answer matches several buttons in the question dialog: {requested_answer!r}.",
+                "questionDialog": actual_text, "expectedQuestion": dict(expectation),
+                "questionButtons": button_captions, "dialog": described, "dialogClosed": False,
+            }
+        chosen = matched[0]
+        if not chosen.get("enabled"):
+            return {
+                "ok": False, "status": "scenario_error", "stage": "expected_question",
+                "error": f"The requested answer button in the question dialog is unavailable: {chosen['caption']!r}.",
+                "questionDialog": actual_text, "expectedQuestion": dict(expectation),
+                "questionButtons": button_captions, "dialog": described, "dialogClosed": False,
+            }
+        page.locator(f"[data-edt-bridge-qbtn='{chosen['index']}']").first.click(
+            timeout=min(3_000, _milliseconds(deadline))
+        )
+        if not _wait_question_dialog_closed(page, close_timeout, deadline, Error):
+            return {
+                "ok": False, "status": "scenario_error", "stage": "expected_question",
+                "error": "The question dialog did not close after pressing the answer button.",
+                "questionDialog": actual_text, "expectedQuestion": dict(expectation),
+                "questionButtons": button_captions, "dialog": described, "dialogClosed": False,
+            }
+        return {
+            "ok": True, "status": "question_answered",
+            "questionDialog": actual_text, "questionButtons": button_captions,
+            "questionAnswer": str(chosen["caption"]), "questionAction": "button", "dialogClosed": True,
+        }
+    except Error as error:
+        return {
+            "ok": False, "status": "scenario_error", "stage": "expected_question",
+            "error": f"Chromium failed while answering the question dialog: {error}",
+            "questionDialog": actual_text, "expectedQuestion": dict(expectation),
+            "questionButtons": button_captions, "dialog": described, "dialogClosed": False,
+        }
 
 
 def _dismiss_known_start_dialogs(page, deadline, failure):

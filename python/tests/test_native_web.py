@@ -881,3 +881,282 @@ def test_native_form_manager_bsl_dismisses_extension_prompt_on_activate():
     assert "DismissExtensionInstallPrompt" in bsl
     assert "IsExtensionInstallPromptTitle" in bsl
     assert "создать рабочее место без установки компоненты" in bsl
+
+
+def _question_form_html(mode: str, *, with_close_button: bool = True,
+                        question_text: str = "Оставить только первую строку из 3?",
+                        buttons: tuple[tuple[str, str], ...] = (("yes", "Да"), ("no", "Нет"))) -> str:
+    """Build a 1C web-client form fixture (Taxi or Version 8.5) with a 3-row table, counter and modal question."""
+    button_html = "".join(
+        f'<a class="press" data-code="{code}" href="#">{label}</a>'
+        for code, label in buttons
+    )
+    if mode == "taxi":
+        close_btn = (
+            '<a id="ps2_headerTopLine_close" class="closeBtn" title="Закрыть" href="#">×</a>'
+            if with_close_button else ""
+        )
+        modal_html = f"""
+        <div id="modalSurface" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.3); z-index:100;"></div>
+        <div id="ps2win" class="messageBox" style="display:none; position:fixed; left:240px; top:160px; width:420px; z-index:200; background:#fff; border:1px solid #888; padding:12px;">
+            <div id="ps2_headerTopLine" class="dialogHeader" style="display:flex; justify-content:space-between;">
+                <span id="ps2_headerTopLine_title">1С:Предприятие</span>
+                {close_btn}
+            </div>
+            <div id="ps2_formContent">
+                <div id="form2_mainGroup">
+                    <div id="form2_Message" class="staticText">{question_text}</div>
+                    <div class="btnBar" style="margin-top:12px; display:flex; gap:8px;">{button_html}</div>
+                </div>
+            </div>
+        </div>
+        """
+    else:
+        close_btn = (
+            '<button class="dialogClose" aria-label="Закрыть" type="button">×</button>'
+            if with_close_button else ""
+        )
+        modal_html = f"""
+        <div id="ps2win" class="surfaceBlack" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.4); z-index:200; align-items:center; justify-content:center;">
+            <div role="dialog" class="dialogCard" style="width:420px; background:#fff; border-radius:8px; padding:16px;">
+                <div class="dialogHeader" style="display:flex; justify-content:space-between;">
+                    <span id="ps2_captionText">Подтверждение</span>
+                    {close_btn}
+                </div>
+                <div id="form2_mainGroup">
+                    <div id="form2_Message" class="messageBoxText">{question_text}</div>
+                    <div class="btnBar" style="margin-top:12px; display:flex; gap:8px;">{button_html}</div>
+                </div>
+            </div>
+        </div>
+        """
+    return f"""<!doctype html>
+<html><head><meta charset="utf-8"><style>
+body {{ margin:0; font-family:Arial, sans-serif; }}
+.gridLine {{ display:flex; gap:12px; padding:4px; }}
+.press {{ display:inline-block; padding:6px 14px; border:1px solid #666; text-decoration:none; color:#000; background:#f2f2f2; }}
+</style></head><body>
+<div id="workAreaItem_1">
+    <div id="form1_headerTopLine_title">Список позиций</div>
+    <div id="form1_mainGroup" style="padding:16px; width:640px;">
+        <div id="form1_RowCount" class="field">
+            <span id="form1_RowCount#title_text">Строк:</span>
+            <input id="form1_RowCount_i0" type="text" value="3" />
+        </div>
+        <div id="form1_TrimRows_div">
+            <a id="form1_TrimRows" class="press" href="#">Оставить одну строку</a>
+        </div>
+        <div id="form1_Items" class="grid">
+            <div id="grid_form1_Items">
+                <div class="gridHead"><div class="gridLine">
+                    <div class="gridBox" colindex="0">Номер</div>
+                    <div class="gridBox" colindex="1">Наименование</div>
+                </div></div>
+                <div class="gridBody" id="itemsBody"></div>
+            </div>
+        </div>
+    </div>
+</div>
+{modal_html}
+<script>
+window.__rows = [["1", "Позиция А"], ["2", "Позиция Б"], ["3", "Позиция В"]];
+window.__answerLog = [];
+function renderRows() {{
+    const body = document.getElementById("itemsBody");
+    body.innerHTML = "";
+    for (const row of window.__rows) {{
+        const line = document.createElement("div");
+        line.className = "gridLine";
+        row.forEach((cell, idx) => {{
+            const box = document.createElement("div");
+            box.className = "gridBox";
+            box.setAttribute("colindex", String(idx));
+            box.textContent = cell;
+            line.appendChild(box);
+        }});
+        body.appendChild(line);
+    }}
+    document.getElementById("form1_RowCount_i0").value = String(window.__rows.length);
+}}
+function showModal() {{
+    const surface = document.getElementById("modalSurface");
+    if (surface) surface.style.display = "block";
+    const win = document.getElementById("ps2win");
+    win.style.display = "{ 'block' if mode == 'taxi' else 'flex' }";
+}}
+function hideModal() {{
+    const surface = document.getElementById("modalSurface");
+    if (surface) surface.style.display = "none";
+    document.getElementById("ps2win").style.display = "none";
+}}
+function handleAnswer(code) {{
+    window.__answerLog.push(code);
+    if (code === "yes" || code === "custom") {{
+        window.__rows = window.__rows.slice(0, 1);
+        renderRows();
+    }}
+    hideModal();
+}}
+document.getElementById("form1_TrimRows").addEventListener("click", e => {{ e.preventDefault(); showModal(); }});
+for (const btn of document.querySelectorAll("#ps2win a.press")) {{
+    btn.addEventListener("click", e => {{ e.preventDefault(); handleAnswer(btn.dataset.code); }});
+}}
+const closeEl = document.querySelector("#ps2win .closeBtn, #ps2win .dialogClose");
+if (closeEl) {{
+    closeEl.addEventListener("click", e => {{ e.preventDefault(); handleAnswer("close"); }});
+}}
+document.addEventListener("keydown", e => {{
+    if (e.key === "Escape" && getComputedStyle(document.getElementById("ps2win")).display !== "none") {{
+        handleAnswer("close");
+    }}
+}});
+renderRows();
+</script>
+</body></html>"""
+
+
+@pytest.mark.parametrize("mode", ["taxi", "v85"])
+def test_chromium_question_dialog_four_scenarios_taxi_and_v85(mode):
+    """Real Chromium checks for Taxi and Version 8.5 question dialogs:
+    1) Answer No -> 3 rows kept;
+    2) Close dialog -> 3 rows kept;
+    3) Answer Yes -> 1 row, counter = 1;
+    4) Negative control (unexpected text) -> stops BEFORE answering, rows untouched, actual text in error.
+    """
+    from edt_bridge_mcp import native_scenario
+
+    sync_api = pytest.importorskip("playwright.sync_api")
+    with sync_api.sync_playwright() as playwright:
+        try:
+            browser = playwright.chromium.launch()
+        except sync_api.Error:
+            pytest.skip("no Chromium for Playwright")
+        try:
+            html = _question_form_html(mode)
+
+            # 1. Answer "No" (EN alias matches RU "Нет") -> 3 rows preserved, counter = 3.
+            page = browser.new_page(viewport={"width": 1000, "height": 700})
+            page.set_content(html)
+            page.locator("#form1_TrimRows").click()
+            res_no = native_web.answer_question_dialog(
+                page, {"text": "Оставить только первую строку из 3?", "answer": "No"}, time.monotonic() + 10,
+            )
+            assert res_no["ok"] is True
+            assert res_no["questionAnswer"] == "Нет"
+            assert res_no["dialogClosed"] is True
+            assert page.evaluate("() => window.__answerLog") == ["no"]
+            form_after_no = native_web.read_form(page, pii.Filter(), "Список позиций")
+            assert len(form_after_no["tables"][0]["rows"]) == 3
+            assert any("RowCount | input | Строк: | 3 |" in line for line in form_after_no["items"])
+            ev_no = native_scenario.evaluate(
+                [{"action": "click", "button": "Оставить одну строку",
+                  "expect_question": {"text": "Оставить только первую строку из 3?", "answer": "No"}},
+                 {"action": "assert_field", "field": "RowCount", "equals": "3"}],
+                [{"action": "click", "completed": True, **res_no}, {"action": "assert_field", "actual": "3"}],
+            )
+            assert ev_no["ok"] is True and ev_no["assertions"][0]["answer"] == "Нет"
+            page.close()
+
+            # 2. Close window ("answer": "close") -> 3 rows preserved, counter = 3.
+            page = browser.new_page(viewport={"width": 1000, "height": 700})
+            page.set_content(html)
+            page.locator("#form1_TrimRows").click()
+            res_close = native_web.answer_question_dialog(
+                page, {"text": "Оставить только первую строку из 3?", "answer": "close"}, time.monotonic() + 10,
+            )
+            assert res_close["ok"] is True
+            assert res_close["questionAnswer"] == "close"
+            assert res_close["questionAction"] == "close"
+            assert res_close["dialogClosed"] is True
+            assert page.evaluate("() => window.__answerLog") == ["close"]
+            form_after_close = native_web.read_form(page, pii.Filter(), "Список позиций")
+            assert len(form_after_close["tables"][0]["rows"]) == 3
+            assert any("RowCount | input | Строк: | 3 |" in line for line in form_after_close["items"])
+            page.close()
+
+            # 3. Answer "Да" with contains -> rows reduced to 1, counter = 1.
+            page = browser.new_page(viewport={"width": 1000, "height": 700})
+            page.set_content(html)
+            page.locator("#form1_TrimRows").click()
+            res_yes = native_web.answer_question_dialog(
+                page, {"contains": "первую строку", "answer": "Да"}, time.monotonic() + 10,
+            )
+            assert res_yes["ok"] is True
+            assert res_yes["questionAnswer"] == "Да"
+            assert res_yes["dialogClosed"] is True
+            assert page.evaluate("() => window.__answerLog") == ["yes"]
+            form_after_yes = native_web.read_form(page, pii.Filter(), "Список позиций")
+            assert form_after_yes["tables"][0]["rows"] == ["1 | Позиция А"]
+            assert any("RowCount | input | Строк: | 1 |" in line for line in form_after_yes["items"])
+            page.close()
+
+            # 4. Negative control: unexpected question text -> stops BEFORE answering, rows untouched!
+            page = browser.new_page(viewport={"width": 1000, "height": 700})
+            page.set_content(html)
+            page.locator("#form1_TrimRows").click()
+            res_mismatch = native_web.answer_question_dialog(
+                page, {"text": "Удалить документ безвозвратно?", "answer": "Да"}, time.monotonic() + 10,
+            )
+            assert res_mismatch["ok"] is False
+            assert res_mismatch["status"] == "assertion_failed"
+            assert res_mismatch["dialogClosed"] is False
+            assert res_mismatch["questionDialog"] == "Оставить только первую строку из 3?"
+            assert res_mismatch["questionButtons"] == ["Да", "Нет"]
+            assert "Оставить только первую строку из 3?" in res_mismatch["error"]
+            assert "stopped before answering" in res_mismatch["error"]
+            # Must NOT have pressed Да, Нет, or close; modal remains visible; 3 rows stay untouched.
+            assert page.evaluate("() => window.__answerLog") == []
+            assert native_web.find_question_dialog(page) is not None
+            assert len(page.evaluate("() => window.__rows")) == 3
+            assert page.locator("#form1_RowCount_i0").input_value() == "3"
+            page.close()
+        finally:
+            browser.close()
+
+
+def test_chromium_question_dialog_missing_custom_button_and_escape_close():
+    sync_api = pytest.importorskip("playwright.sync_api")
+    with sync_api.sync_playwright() as playwright:
+        try:
+            browser = playwright.chromium.launch()
+        except sync_api.Error:
+            pytest.skip("no Chromium for Playwright")
+        try:
+            # Missing question dialog (button never clicked).
+            page = browser.new_page(viewport={"width": 1000, "height": 700})
+            page.set_content(_question_form_html("v85"))
+            missing = native_web.answer_question_dialog(
+                page, {"text": "Оставить только первую строку из 3?", "answer": "Да"},
+                time.monotonic() + 5, wait_seconds=0.25,
+            )
+            assert missing["ok"] is False and missing["status"] == "assertion_failed"
+            assert "did not appear" in missing["error"]
+            page.close()
+
+            # Custom button caption + Escape fallback when no X close button exists.
+            custom_html = _question_form_html(
+                "v85", with_close_button=False,
+                question_text="Обновить цены из прайс-листа?",
+                buttons=(("custom", "Продолжить без проверки"), ("cancel", "Отмена")),
+            )
+            page = browser.new_page(viewport={"width": 1000, "height": 700})
+            page.set_content(custom_html)
+            page.locator("#form1_TrimRows").click()
+            res_escape = native_web.answer_question_dialog(
+                page, {"contains": "прайс-листа", "answer": "Закрыть"}, time.monotonic() + 10,
+            )
+            assert res_escape["ok"] is True and res_escape["questionAction"] == "close"
+            assert page.evaluate("() => window.__answerLog") == ["close"]
+
+            page.locator("#form1_TrimRows").click()
+            res_custom = native_web.answer_question_dialog(
+                page, {"text": "Обновить цены из прайс-листа?", "answer": "Продолжить без проверки"},
+                time.monotonic() + 10,
+            )
+            assert res_custom["ok"] is True and res_custom["questionAnswer"] == "Продолжить без проверки"
+            assert page.evaluate("() => window.__answerLog") == ["close", "custom"]
+            assert len(page.evaluate("() => window.__rows")) == 1
+            page.close()
+        finally:
+            browser.close()
+

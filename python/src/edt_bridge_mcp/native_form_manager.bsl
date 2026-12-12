@@ -443,7 +443,7 @@ Function ScenarioTargetRequest(Request, Scenario)
     Return Copy;
 EndFunction
 
-Procedure RequestHostAction(CheckpointDir, ActionName, Payload, WaitSeconds)
+Function RequestHostActionResult(CheckpointDir, ActionName, Payload, WaitSeconds)
     ReadyFile = CheckpointDir + "/" + ActionName + ".ready";
     DoneFile = CheckpointDir + "/" + ActionName + ".done";
     SaveReport(Payload, ReadyFile);
@@ -455,10 +455,18 @@ Procedure RequestHostAction(CheckpointDir, ActionName, Payload, WaitSeconds)
     While CurrentUniversalDateInMilliseconds() < Deadline Do
         DoneCheck = New File(DoneFile);
         If DoneCheck.Exists() Then
-            Return;
+            Reader = New JSONReader;
+            Reader.OpenFile(DoneFile);
+            Result = ReadJSON(Reader);
+            Reader.Close();
+            Return Result;
         EndIf;
     EndDo;
     Raise NStr("en = 'Timed out waiting for host web client action: '; ru = 'Истекло время ожидания действия веб-клиента хоста: '") + ActionName;
+EndFunction
+
+Procedure RequestHostAction(CheckpointDir, ActionName, Payload, WaitSeconds)
+    RequestHostActionResult(CheckpointDir, ActionName, Payload, WaitSeconds);
 EndProcedure
 
 // Closes every window the previous scenario left: the form, a window over it and a form it opened. The
@@ -629,6 +637,17 @@ Procedure RunScenario(Application, Target, MessageWindow, Request, Steps, Report
                 If Observation.Property("warningDialog") Then
                     Target.Activate();
                 EndIf;
+            ElsIf Step.Property("expect_question") Then
+                If Not AnswerExpectedQuestion(Application, Target, Step.expect_question, Observation, Request, Report) Then
+                    Return;
+                EndIf;
+                If ReadClientError(Application, Report, "command_error") Then
+                    Return;
+                EndIf;
+                If UnexpectedDialog(Application, Target, Report) Then
+                    Return;
+                EndIf;
+                Target.Activate();
             ElsIf UnexpectedDialog(Application, Target, Report) Then
                 // A window over the form stops the next step anyway; its text tells what the solution did.
                 Return;
@@ -848,6 +867,207 @@ Function CloseExpectedWarning(Dialog, ExpectedText, Observation, Request, Report
     Return True;
 EndFunction
 
+Function NormalizeLineBreaks(Text)
+    Return StrReplace(StrReplace(Text, Chars.CR + Chars.LF, Chars.LF), Chars.CR, Chars.LF);
+EndFunction
+
+Function QuestionTextMatches(ActualText, ExpectedQuestion)
+    ActualNorm = NormalizeLineBreaks(ActualText);
+    If ExpectedQuestion.Property("text") Then
+        Return ExactWarningText(ActualNorm, NormalizeLineBreaks(ExpectedQuestion.text));
+    EndIf;
+    ExpectedSub = NormalizeLineBreaks(ExpectedQuestion.contains);
+    Return StrFind(ActualNorm, ExpectedSub) > 0;
+EndFunction
+
+Function QuestionMismatchError(ActualText, ExpectedQuestion, Buttons)
+    If ExpectedQuestion.Property("text") Then
+        Want = NStr("en = 'exact text '; ru = 'точное совпадение '") + """" + ExpectedQuestion.text + """";
+    Else
+        Want = NStr("en = 'substring '; ru = 'подстрока '") + """" + ExpectedQuestion.contains + """";
+    EndIf;
+    Message = NStr("en = 'Question dialog text did not match expectation; stopped before answering. Expected '; ru = 'Текст окна вопроса не совпал с ожидаемым; сценарий остановлен до выбора ответа. Ожидалось: '")
+        + Want + NStr("en = ', actual: '; ru = ', фактически: '") + """" + ActualText + """.";
+    If Buttons.Count() > 0 Then
+        Message = Message + NStr("en = ' Available buttons: '; ru = ' Доступные кнопки: '") + StrConcat(Buttons, ", ") + ".";
+    EndIf;
+    Return Message;
+EndFunction
+
+Function QuestionAnswerKey(Text)
+    Low = Lower(TrimAll(Text));
+    If Low = "yes" Or Low = "да" Then
+        Return "yes";
+    ElsIf Low = "no" Or Low = "нет" Then
+        Return "no";
+    ElsIf Low = "ok" Or Low = "ок" Then
+        Return "ok";
+    ElsIf Low = "cancel" Or Low = "отмена" Then
+        Return "cancel";
+    ElsIf Low = "abort" Or Low = "прервать" Then
+        Return "abort";
+    ElsIf Low = "retry" Or Low = "повторить" Then
+        Return "retry";
+    ElsIf Low = "ignore" Or Low = "пропустить" Then
+        Return "ignore";
+    EndIf;
+    Return Low;
+EndFunction
+
+Function IsQuestionCloseAnswer(Text)
+    Low = Lower(TrimAll(Text));
+    Return Low = "close" Or Low = "закрыть";
+EndFunction
+
+Function FindQuestionButtons(Dialog, RequestedAnswer)
+    WantKey = QuestionAnswerKey(RequestedAnswer);
+    Matched = New Array;
+    For Each Button In VisibleButtons(Dialog) Do
+        If QuestionAnswerKey(Button.TitleText) = WantKey Then
+            Matched.Add(Button);
+        EndIf;
+    EndDo;
+    Return Matched;
+EndFunction
+
+Function TryWebQuestionDialog(ExpectedQuestion, Observation, Request, Report)
+    ActionName = "question-" + String(CurrentUniversalDateInMilliseconds()) + "-" + String(Report.step);
+    Payload = New Structure("expectQuestion", ExpectedQuestion);
+    WebResult = RequestHostActionResult(Request.webActionDir, ActionName, Payload, Request.waitSeconds);
+    If WebResult = Undefined Or TypeOf(WebResult) <> Type("Structure") Then
+        Report.status = "driver_failed";
+        Report.Insert("error", NStr("en = 'The web client host returned an invalid question dialog result.'; ru = 'Хост веб-клиента вернул некорректный результат обработки окна вопроса.'"));
+        Return False;
+    EndIf;
+    If WebResult.Property("questionDialog") Then
+        Report.Insert("questionDialog", WebResult.questionDialog);
+    EndIf;
+    If WebResult.Property("questionButtons") Then
+        Report.Insert("questionButtons", WebResult.questionButtons);
+    EndIf;
+    If WebResult.Property("dialog") Then
+        Report.Insert("dialog", WebResult.dialog);
+    EndIf;
+    If WebResult.Property("ok") And WebResult.ok = True Then
+        Observation.Insert("questionDialog", WebResult.questionDialog);
+        If WebResult.Property("questionButtons") Then
+            Observation.Insert("questionButtons", WebResult.questionButtons);
+        EndIf;
+        Observation.Insert("questionAnswer", WebResult.questionAnswer);
+        If WebResult.Property("questionAction") Then
+            Observation.Insert("questionAction", WebResult.questionAction);
+        EndIf;
+        Observation.Insert("dialogClosed", True);
+        Return True;
+    EndIf;
+    If WebResult.Property("status") Then
+        Report.status = WebResult.status;
+    Else
+        Report.status = "assertion_failed";
+    EndIf;
+    If WebResult.Property("error") Then
+        Report.Insert("error", WebResult.error);
+    EndIf;
+    Return False;
+EndFunction
+
+Function AnswerExpectedQuestion(Application, Target, ExpectedQuestion, Observation, Request, Report)
+    Report.stage = "expected_question";
+    Report.Insert("expectedQuestion", ExpectedQuestion);
+    Deadline = CurrentUniversalDateInMilliseconds() + Request.waitSeconds * 1000;
+    Dialog = Undefined;
+    While True Do
+        Dialog = RaisedDialog(Application, Target);
+        If Dialog <> Undefined Or CurrentUniversalDateInMilliseconds() >= Deadline Then
+            Break;
+        EndIf;
+    EndDo;
+    If Dialog = Undefined Then
+        If Request.Property("webActionDir") Then
+            Return TryWebQuestionDialog(ExpectedQuestion, Observation, Request, Report);
+        EndIf;
+        Report.status = "assertion_failed";
+        Report.Insert("error", NStr("en = 'The expected question dialog did not appear.'; ru = 'Ожидаемое окно вопроса не появилось.'"));
+        Return False;
+    EndIf;
+    Described = DescribeDialog(Dialog);
+    If Not IsMessageBox(Dialog.FormName) Then
+        Report.status = "unexpected_dialog";
+        Report.Insert("dialog", Described);
+        Return False;
+    EndIf;
+    ActualText = Described.text;
+    Report.Insert("questionDialog", ActualText);
+    Report.Insert("questionButtons", Described.buttons);
+    If Not QuestionTextMatches(ActualText, ExpectedQuestion) Then
+        Report.status = "assertion_failed";
+        Report.Insert("dialog", Described);
+        Report.Insert("error", QuestionMismatchError(ActualText, ExpectedQuestion, Described.buttons));
+        Return False;
+    EndIf;
+    RequestedAnswer = TrimAll(ExpectedQuestion.answer);
+    If IsQuestionCloseAnswer(RequestedAnswer) Then
+        Closed = False;
+        ActiveWindow = Application.GetActiveWindow();
+        If ActiveWindow <> Undefined And Not ActiveWindow.IsMain Then
+            Try
+                ActiveWindow.Close();
+                Closed = Dialog.WaitForClosing(Request.waitSeconds);
+            Except
+                Closed = False;
+            EndTry;
+        EndIf;
+        If Not Closed And Request.Property("webActionDir") Then
+            Return TryWebQuestionDialog(ExpectedQuestion, Observation, Request, Report);
+        EndIf;
+        If Not Closed Then
+            CloseButtons = FindQuestionButtons(Dialog, RequestedAnswer);
+            If CloseButtons.Count() = 1 And CloseButtons[0].CurrentEnable() Then
+                CloseButtons[0].Click();
+                Closed = Dialog.WaitForClosing(Request.waitSeconds);
+            EndIf;
+        EndIf;
+        If Not Closed Then
+            Report.Insert("dialog", Described);
+            Raise NStr("en = 'The question dialog did not close.'; ru = 'Окно вопроса не закрылось.'");
+        EndIf;
+        Observation.Insert("questionDialog", ActualText);
+        Observation.Insert("questionButtons", Described.buttons);
+        Observation.Insert("questionAnswer", "close");
+        Observation.Insert("questionAction", "close");
+        Observation.Insert("dialogClosed", True);
+        Return True;
+    EndIf;
+    Matched = FindQuestionButtons(Dialog, RequestedAnswer);
+    If Matched.Count() = 0 Then
+        Report.Insert("dialog", Described);
+        Raise NStr("en = 'The requested answer button was not found in the question dialog: '; ru = 'Запрошенная кнопка ответа не найдена в окне вопроса: '")
+            + RequestedAnswer + " (" + StrConcat(Described.buttons, ", ") + ")";
+    ElsIf Matched.Count() > 1 Then
+        Report.Insert("dialog", Described);
+        Raise NStr("en = 'The requested answer matches several buttons in the question dialog: '; ru = 'Запрошенный ответ соответствует нескольким кнопкам окна вопроса: '")
+            + RequestedAnswer;
+    EndIf;
+    ChosenButton = Matched[0];
+    If Not ChosenButton.CurrentEnable() Then
+        Report.Insert("dialog", Described);
+        Raise NStr("en = 'The requested answer button in the question dialog is unavailable: '; ru = 'Запрошенная кнопка ответа в окне вопроса недоступна: '")
+            + ChosenButton.TitleText;
+    EndIf;
+    ActualAnswer = ChosenButton.TitleText;
+    ChosenButton.Click();
+    If Not Dialog.WaitForClosing(Request.waitSeconds) Then
+        Report.Insert("dialog", Described);
+        Raise NStr("en = 'The question dialog did not close after pressing the answer button.'; ru = 'Окно вопроса не закрылось после нажатия кнопки ответа.'");
+    EndIf;
+    Observation.Insert("questionDialog", ActualText);
+    Observation.Insert("questionButtons", Described.buttons);
+    Observation.Insert("questionAnswer", ActualAnswer);
+    Observation.Insert("questionAction", "button");
+    Observation.Insert("dialogClosed", True);
+    Return True;
+EndFunction
+
 Function UnexpectedDialog(Application, Target, Report)
     Dialog = RaisedDialog(Application, Target);
     If Dialog = Undefined Then
@@ -907,6 +1127,19 @@ Function DescribeDialog(Dialog)
         Texts = Dialog.FindObjects(Type("TestedFormDecoration"), , TextItem);
         If Texts.Count() = 1 Then
             Text = Texts[0].TitleText;
+        EndIf;
+    EndIf;
+    If Kind <> "form" And IsBlankString(Text) Then
+        FallbackTexts = New Array;
+        For Each Decoration In Dialog.FindObjects(Type("TestedFormDecoration")) Do
+            DecoName = TestedObjectName(Decoration);
+            DecoTitle = Decoration.TitleText;
+            If Decoration.CurrentVisible() And Not IsBlankString(DecoTitle) And DecoTitle <> DecoName Then
+                FallbackTexts.Add(DecoTitle);
+            EndIf;
+        EndDo;
+        If FallbackTexts.Count() > 0 Then
+            Text = StrConcat(FallbackTexts, Chars.LF);
         EndIf;
     EndIf;
     Described = New Structure("kind,formName,text,buttons", Kind, Dialog.FormName, Text, Buttons);

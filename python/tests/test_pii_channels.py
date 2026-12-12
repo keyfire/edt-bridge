@@ -146,3 +146,29 @@ def test_a_file_the_filter_cannot_read_is_not_kept(monkeypatch, tmp_path):
 
     assert report["filesWithheld"] == 1
     assert not (tmp_path / "result" / "allure-results" / "a-attachment.png").exists()
+
+
+def test_question_dialog_fields_pass_through_pii_filter():
+    flt = pii.Filter("redact")
+    report = {
+        "ok": True,
+        "status": "scenario_completed",
+        "questionDialog": f"Удалить клиента {PERSONAL}?",
+        "questionButtons": ["Да", "Нет"],
+        "expectedQuestion": {"contains": PERSONAL, "answer": "Да"},
+        "assertions": [{
+            "step": 1, "action": "expect_question", "match": "contains",
+            "expected": PERSONAL, "actual": f"Удалить клиента {PERSONAL}?",
+            "answer": "Да", "buttons": ["Да", "Нет"], "closedBy": "window", "ok": True,
+        }],
+        "dialog": {"kind": "question", "formName": "MessageBox",
+                   "text": f"Удалить клиента {PERSONAL}?", "buttons": ["Да", "Нет"]},
+    }
+    masked = pii.mask(report, flt)
+    assert "ivanov@example.com" not in json.dumps(masked, ensure_ascii=False)
+    assert "7707083893" not in json.dumps(masked, ensure_ascii=False)
+    assert "[email]" in masked["questionDialog"] and "[inn]" in masked["questionDialog"]
+    assert "[email]" in masked["assertions"][0]["actual"]
+    assert masked["assertions"][0]["match"] == "contains"
+    assert masked["assertions"][0]["closedBy"] == "window"
+

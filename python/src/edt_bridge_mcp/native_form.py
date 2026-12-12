@@ -853,6 +853,21 @@ def _service_web_checkpoints(checkpoint_dir, page, args, output, scenarios, per_
             _write_done_marker(done_path, {"ok": True})
 
 
+def _service_web_question_actions(web_action_dir, page, deadline):
+    for ready_path in sorted(web_action_dir.glob("question-*.ready")):
+        done_path = ready_path.with_suffix(".done")
+        if done_path.exists():
+            continue
+        payload = json.loads(ready_path.read_text(encoding="utf-8-sig"))
+        expectation = payload.get("expectQuestion")
+        if not isinstance(expectation, dict):
+            _write_done_marker(done_path, {"ok": False, "status": "driver_failed",
+                                           "error": "Invalid expectQuestion payload."})
+            continue
+        result = native_web.answer_question_dialog(page, expectation, deadline)
+        _write_done_marker(done_path, result)
+
+
 def _merge_scenario_web_states(report, per_scenario_web):
     if not per_scenario_web or not isinstance(report.get("scenarios"), list):
         return
@@ -906,6 +921,7 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
     screenshot_required = True
     web_nav_scenarios = bool(getattr(args, "_web_filter", None) is not None and external is None and scenarios is not None)
     checkpoint_dir = None
+    web_action_dir = None
     per_scenario_web = {}
     pause = time.sleep
     with contextlib.ExitStack() as stack:
@@ -967,6 +983,10 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
                            maxListed=native_scenario.MAX_LISTED)
             if page is not None:
                 payload.update(clientId=client_id, webLayout=native_web.WEB_OBSERVATION_LIMITS)
+                if native_scenario.has_question_expectation(steps, scenarios):
+                    web_action_dir = root / "web-actions"
+                    web_action_dir.mkdir(exist_ok=True)
+                    payload["webActionDir"] = str(web_action_dir)
             if steps is not None:
                 payload["steps"] = steps
             if scenarios is not None:
@@ -994,12 +1014,16 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
                     if checkpoint_dir is not None:
                         _service_web_checkpoints(checkpoint_dir, page, args, output, scenarios,
                                                  per_scenario_web, screenshot_required, deadline)
+                    if web_action_dir is not None:
+                        _service_web_question_actions(web_action_dir, page, deadline)
                     if client.poll() is not None or manager.poll() is not None:
                         raise _CheckError("session_exited", "A native session exited before reporting a result.")
                     pause(min(0.15, _seconds_left(deadline)))
                 if checkpoint_dir is not None:
                     _service_web_checkpoints(checkpoint_dir, page, args, output, scenarios,
                                              per_scenario_web, screenshot_required, deadline)
+                if web_action_dir is not None:
+                    _service_web_question_actions(web_action_dir, page, deadline)
                 if result.stat().st_size > 16_777_216:
                     raise _CheckError("driver_failed", "The test manager result exceeds 16 MiB.")
                 data = json.loads(result.read_text(encoding="utf-8-sig"))
@@ -1021,6 +1045,14 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
                     # A window over the form that no step expected: what the solution showed, not a failure
                     # of the check, so the caller can judge it.
                     report["dialog"] = data["dialog"]
+                for key in ("questionDialog", "expectedQuestion", "questionButtons"):
+                    if key in data:
+                        report[key] = data[key]
+                if isinstance(data.get("expectedQuestion"), dict) and data["status"] != "scenario_observed":
+                    if isinstance(data.get("error"), str) and "error" not in report:
+                        report["error"] = data["error"]
+                    if isinstance(data.get("step"), int) and "step" not in report:
+                        report["step"] = data["step"]
                 if (data["status"] == "driver_failed" and data.get("stage") == "form_lookup"
                         and page is not None and extension_prompt_retries < 2):
                     dismissed = native_web.dismiss_extension_prompts(page, deadline)
