@@ -4376,8 +4376,8 @@
     },
     {
       "name": "edt_role_rights",
-      "description": "Read the rights of a role on one object through the live model: every right the object has, in the order EDT shows them, with the English and Russian name and the value. value is null when the role leaves the right to the base configuration (an adopted role in an extension); explicit tells whether the role states the value itself. A right with a data access restriction carries restricted=true and its conditions. Without object, lists the objects the role has rights on and the role's flags.",
-      "descriptionRu": "Права роли на один объект по живой модели: каждое право объекта в порядке EDT, английское и русское имя и значение. value равно null, когда право решает базовая конфигурация (заимствованная роль в расширении); explicit показывает, задано ли значение в самой роли. У права с ограничением доступа к данным restricted=true и тексты условий. Без object – перечень объектов, на которые у роли есть права, и флаги роли.",
+      "description": "Read the rights of a role on one object (top-level or child metadata object) through the live model: every right the object has, in the order EDT shows them, with the English and Russian name and the value. value is null when the role leaves the right to the base configuration (an adopted role in an extension); explicit tells whether the role states the value itself. A right with a data access restriction (RLS) carries restricted=true, conditions, and restrictions (condition with optional fields). Also returns the role's flags (setForNewObjects, setForAttributesByDefault, independentRightsOfChildObjects) and restrictionTemplates. Without object, lists the objects the role has rights on.",
+      "descriptionRu": "Права роли на один объект метаданных (верхнего уровня или дочерний) по живой модели: каждое право объекта в порядке EDT, английское и русское имя и значение. value равно null, когда право решает базовая конфигурация (заимствованная роль в расширении); explicit показывает, задано ли значение в самой роли. У права с ограничением доступа к данным (RLS) заданы restricted=true, conditions и restrictions (условие и необязательный список полей). Также возвращает флаги роли (setForNewObjects, setForAttributesByDefault, independentRightsOfChildObjects) и restrictionTemplates. Без object – перечень объектов, на которые у роли есть права.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -4391,7 +4391,7 @@
           },
           "object": {
             "type": "string",
-            "description": "Metadata FQN such as Catalog.Products, Configuration, HTTPService.Payments.URLTemplate.Status.Method.GET, or WebService.Exchange.Operation.ReadOrder. Omit it to list the objects the role has rights on."
+            "description": "Metadata FQN such as Catalog.Products, Configuration, Catalog.Products.Attribute.Price, Catalog.Products.TabularSection.Goods.Attribute.Qty, Catalog.Products.StandardAttribute.Description, HTTPService.Payments.URLTemplate.Status.Method.GET, or WebService.Exchange.Operation.ReadOrder. Omit it to list the objects the role has rights on."
           }
         },
         "required": [
@@ -4507,8 +4507,8 @@
     },
     {
       "name": "edt_modify_role_rights",
-      "description": "WRITE: set rights for one object in a role through the live EDT model. Setting a right to its default value removes the explicit entry. The response lists only the rights whose values change. An unknown right is rejected with the list of valid rights for the object. Rights with a data access restriction (RLS) are read-only. Dry-run by default.",
-      "descriptionRu": "ЗАПИСЬ: задать права роли на один объект через модель EDT. Установка значения по умолчанию удаляет явную запись о праве. Ответ содержит только права, значения которых меняются. При неизвестном праве инструмент возвращает список допустимых прав объекта. Права с ограничением доступа к данным (RLS) доступны только для чтения. По умолчанию dry-run.",
+      "description": "WRITE: set role rights on one object (top-level or child metadata object), role-level flags, data access restrictions (RLS), and restriction templates through the live EDT model. Setting a right without RLS to its default value removes the explicit entry. Changing a right's boolean value when it carries RLS is refused unless the right is also addressed in restrictions or clearRestrictions. The response lists only changed items. An unknown right, flag, or RLS field is rejected with the list of valid names. Dry-run by default.",
+      "descriptionRu": "ЗАПИСЬ: задать права роли на один объект метаданных (верхнего уровня или дочерний), флаги роли, ограничения доступа к данным (RLS) и шаблоны ограничений через модель EDT. Установка права без RLS в значение по умолчанию удаляет явную запись. Изменение булева значения права с RLS без указания его в restrictions или clearRestrictions отклоняется для защиты от случайной потери ограничений. Ответ содержит только изменившиеся элементы. Неизвестное право, флаг или поле RLS отклоняется со списком допустимых имен. По умолчанию dry-run.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -4522,13 +4522,75 @@
           },
           "object": {
             "type": "string",
-            "description": "Metadata FQN such as Catalog.Products, Configuration, HTTPService.Payments.URLTemplate.Status.Method.GET, or WebService.Exchange.Operation.ReadOrder. In an extension, the object must belong to the extension or be adopted."
+            "description": "Metadata FQN such as Catalog.Products, Configuration, Catalog.Products.Attribute.Price, Catalog.Products.TabularSection.Goods.Attribute.Qty, Catalog.Products.StandardAttribute.Description, HTTPService.Payments.URLTemplate.Status.Method.GET, or WebService.Exchange.Operation.ReadOrder. Required when setting rights, restrictions, or clearRestrictions; omit to change only role-level flags or restrictionTemplates. In an extension, the object must belong to the extension or be adopted."
           },
           "rights": {
             "type": "object",
-            "description": "Right name to true or false, such as {\"Read\": true, \"View\": true}. English or Russian names as edt_role_rights shows them; case does not matter.",
+            "description": "Right name to true or false, such as {\"Read\": true, \"View\": true}. English or Russian names as edt_role_rights shows them; case does not matter. Changing the boolean value of a right that has RLS requires also naming it in restrictions or clearRestrictions.",
             "additionalProperties": {
               "type": "boolean"
+            }
+          },
+          "flags": {
+            "type": "object",
+            "description": "Role-level boolean flags to change: setForNewObjects, setForAttributesByDefault, independentRightsOfChildObjects.",
+            "properties": {
+              "setForNewObjects": {
+                "type": "boolean",
+                "description": "Set rights for new objects"
+              },
+              "setForAttributesByDefault": {
+                "type": "boolean",
+                "description": "Set rights for attributes and tabular sections by default"
+              },
+              "independentRightsOfChildObjects": {
+                "type": "boolean",
+                "description": "Independent rights of child objects"
+              }
+            },
+            "additionalProperties": false
+          },
+          "restrictions": {
+            "type": "object",
+            "description": "Data access restrictions (RLS) by right name (English or Russian, case-insensitive). Each right maps to an array of {condition, fields?} entries replacing its RLS list; pass [] to clear RLS on that right.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "condition": {
+                    "type": "string",
+                    "description": "Non-empty RLS query condition, such as \"WHERE Owner = &CurrentUser\""
+                  },
+                  "fields": {
+                    "type": "array",
+                    "description": "Optional field names the restriction applies to (English or Russian, e.g. [\"Price\", \"Goods.Amount\"]). Omit or pass [] for all/other fields.",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "condition"
+                ]
+              }
+            }
+          },
+          "clearRestrictions": {
+            "type": "array",
+            "description": "Right names (English or Russian, case-insensitive) whose data access restrictions (RLS) should be removed.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "restrictionTemplates": {
+            "type": "object",
+            "description": "Role-level RLS restriction templates to add, update, or remove: template name (such as \"ByOrg(OrgField)\") to a non-empty condition string, or null to remove.",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ]
             }
           },
           "apply": {
@@ -4538,9 +4600,7 @@
         },
         "required": [
           "projectName",
-          "role",
-          "object",
-          "rights"
+          "role"
         ]
       },
       "toolsets": [

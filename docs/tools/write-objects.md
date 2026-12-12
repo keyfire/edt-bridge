@@ -21,7 +21,7 @@ Changes need a token and are returned as a plan until `apply=true` is passed; se
 | `edt_rename` | Renames a method, metadata object or member and updates references through EDT's refactoring engine. The preview reports known affected files and the completeness of file and edit counts. Requires `force` because external uses of the old name may break. |
 | `edt_adopt_object` | Adopts an object of the base configuration into an extension project through EDT's own `IModelObjectAdopter`. Nothing in an extension can intercept that object until this happens, and it is the step that completes `edt_create_extension`. |
 | `edt_modify_object` · `edt_update_subsystem` | Sets typed settings of metadata objects (including `Configuration` settings `interfaceCompatibilityMode`, `compatibilityMode` and `briefInformationRu`; default and auxiliary forms `default*Form` / `auxiliary*Form` on objects with forms; `codeType`, `codeLength`, `descriptionLength`, `numberLength`, `posting`, `dataLockControlMode`, `dataLockFields`, Russian presentations, common-module execution flags and result reuse), sets typed root properties of a managed form (`autoTitle`, `titleRu`, `windowOpeningMode`, `scaleVariant`, `width`, `height`, `showCommandBar`, `createButtonsGroupTitleRu`, `createButtonsGroupPicture`, `useInInterfaceCompatibilityMode`, `interfaceType` and others), or adds/removes existing objects from a subsystem. Both validate the whole request before writing and show a plan. Removing members additionally requires `force=true`. `extendModule=true` enables an adopted common module for extension. |
-| `edt_modify_role_rights` | Sets rights of a role on one object the way the rights editor of EDT does: a value equal to the role's default removes the explicit entry. Exports the role and its `Rights.rights`; a role without its own `Rights.rights` gets one. An unknown right is refused with the rights the object has, and a right with a data access restriction is never changed. In an extension the role and the object must be the extension's own or adopted. Dry-run by default; apply needs a token. |
+| `edt_modify_role_rights` | Sets role rights on one top-level or child metadata object, role-level flags (`setForNewObjects`, `setForAttributesByDefault`, `independentRightsOfChildObjects`), data access restrictions (`restrictions` and `clearRestrictions`), and role restriction templates (`restrictionTemplates`). A right without RLS set to its default value removes the explicit entry. Changing the boolean value of a right that carries RLS is refused unless the right is also addressed in `restrictions` or `clearRestrictions`. Exports the role and its `Rights.rights`; a role without its own `Rights.rights` gets one. Unknown rights, flags, or RLS fields are refused with the allowed names. In an extension the role and the object must be the extension's own or adopted. Dry-run by default; apply needs a token. |
 | `edt_modify_command_interface` | Changes `CommandInterface.cmi` of a subsystem section: the visibility of a command in common and by role, its group within its panel, the order of a group, or a return to the default. Takes the names `edt_command_interface` prints. An adopted subsystem without its own `CommandInterface.cmi` gets one. Dry-run by default; apply needs a token. |
 | `edt_enable_configuration_editing` | Enables edits in a project on full support. Objects of suppliers converted from full support start locked. |
 | `edt_modify_configuration_support` | Changes support rules for selected objects of a connected supplier. |
@@ -177,9 +177,23 @@ the name the object gets, `namePrefix` is the prefix, and `requestedName` is the
 when the prefix was added.
 
 Set rights on objects with `edt_modify_role_rights`, one object per call, after the role exists.
-To address an HTTP method, pass `HTTPService.<Service>.URLTemplate.<Template>.Method.<Name>`.
-For a web service operation, pass `WebService.<Service>.Operation.<Name>`. Read the same target
-with `edt_role_rights`. The write response lists only changed rights in `changes`.
+Supported child metadata targets include attributes (`Catalog.<Name>.Attribute.<Attr>`), tabular
+sections and their attributes (`Catalog.<Name>.TabularSection.<TS>.Attribute.<Attr>`), standard
+attributes (`Catalog.<Name>.StandardAttribute.<Attr>`), commands, register dimensions and
+resources, HTTP methods (`HTTPService.<Service>.URLTemplate.<Template>.Method.<Name>`), and web
+service operations (`WebService.<Service>.Operation.<Name>`). Read the same target with
+`edt_role_rights`.
+
+`edt_modify_role_rights` also updates role-level boolean flags (`flags`: `setForNewObjects`,
+`setForAttributesByDefault`, `independentRightsOfChildObjects`), data access restrictions
+(`restrictions` mapping a right name to `[{"condition": "...", "fields": ["..."]}]`, or
+`clearRestrictions` to remove RLS), and role restriction templates (`restrictionTemplates` mapping
+a template name to a condition string, or `null` to remove). Omit `object` when changing only
+role-level `flags` or `restrictionTemplates`. Changing the boolean value of a right that carries
+RLS is refused unless the same call also addresses that right in `restrictions` or
+`clearRestrictions`. The write response lists only changed items in `changes`, `flagChanges`,
+`restrictionChanges`, and `templateChanges`.
+
 An own role of an extension sets rights on the extension's own and adopted objects, so adopt a
 base object with `edt_adopt_object` first. `edt_role_rights` and `edt_modify_role_rights` also
 accept a role without its own `Rights.rights`, such as a main role created by the New

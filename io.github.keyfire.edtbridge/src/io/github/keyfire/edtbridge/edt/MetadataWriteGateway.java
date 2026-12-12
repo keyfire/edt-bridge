@@ -86,6 +86,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.Document;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.Role;
+import com._1c.g5.v8.dt.metadata.mdclass.TabularSectionAttribute;
 import com._1c.g5.v8.dt.rights.IRightInfosService;
 import com._1c.g5.v8.dt.rights.model.Right;
 import io.github.keyfire.edtbridge.core.Versions;
@@ -1695,7 +1696,10 @@ public final class MetadataWriteGateway {
                     // Generated member types use either the root or immediate-owner class prefix.
                     // Never accept suffix fragments, infrastructure ancestors or a same-name wrong kind.
                     // External objects reuse DataProcessorForm and ReportForm in the forms containment.
-                    if ((formMember && candidate instanceof BasicForm) || type.equalsIgnoreCase(kind)
+                    if ((formMember && candidate instanceof BasicForm)
+                            || (current instanceof BasicTabularSection && "Attribute".equalsIgnoreCase(kind)
+                                    && candidate instanceof TabularSectionAttribute)
+                            || type.equalsIgnoreCase(kind)
                             || type.equalsIgnoreCase(rootClass + kind)
                             || type.equalsIgnoreCase(current.eClass().getName() + kind)) {
                         matches.add(candidate);
