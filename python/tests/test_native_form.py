@@ -15,11 +15,15 @@ def test_native_form_command_requires_explicit_test_base_and_scope():
     assert "test-form" in cli.COMMANDS
     parser = cli.build_parser("test-form")
     required = {action.dest for action in parser._actions if action.required}
-    assert {"test_infobase", "scope", "form", "output_dir", "platform_bin"} <= required
-    groups = [{action.dest for action in group._group_actions}
-              for group in parser._mutually_exclusive_groups if group.required]
-    assert {"epf", "erf", "navigation_link"} in groups
-    assert {"button", "scenario"} in groups
+    assert {"scope", "form", "output_dir"} <= required
+    option_dests = {action.dest for action in parser._actions}
+    assert {"test_infobase", "platform_bin", "web_url", "allow_external_stand", "password_env"} <= option_dests
+    all_groups = [{action.dest for action in group._group_actions}
+                  for group in parser._mutually_exclusive_groups]
+    req_groups = [{action.dest for action in group._group_actions}
+                  for group in parser._mutually_exclusive_groups if group.required]
+    assert {"epf", "erf", "navigation_link"} in all_groups
+    assert {"button", "scenario"} in req_groups
     scope = next(action for action in parser._actions if action.dest == "scope")
     assert set(scope.choices) == {"empty", "fixture", "application"}
 

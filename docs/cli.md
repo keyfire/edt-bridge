@@ -10,7 +10,7 @@ sidebar:
 
 The `edt-bridge-mcp` wrapper runs as a stdio MCP server for a client. From the command line, you can check bridge status, list tools, and call a tool without starting an agent.
 
-With no command, the wrapper runs as an MCP server. Bridge commands use the same EDT instance. `test-form` and `unit-tests` start separate platform sessions.
+With no command, the wrapper runs as an MCP server. Bridge commands use the same EDT instance. `check`, `run-update`, `test-form` and `unit-tests` run separate platform processes without starting EDT.
 
 For tool calls, exit code **1** means the bridge did not start or the arguments were invalid. Exit code **2** means the tool ran and returned an error.
 
@@ -53,6 +53,8 @@ usage: edt-bridge-mcp [options]           (no command: run as an MCP server)
 | `plugins` | list the wrapper's plugins and their tools |
 | `workspace` | pack, restore and compare an EDT workspace |
 | `validate` | validate projects via non-interactive 1cedtcli |
+| `check` | check a configuration or extension via ibcmd without starting EDT |
+| `run-update` | run infobase update handlers via 1cv8 ENTERPRISE |
 | `test-form` | check a form and scenario results in a test infobase |
 | `unit-tests` | run the YAXUnit tests of extensions in a copy of a test infobase |
 | `self-update` | refresh the plugin jar and this wrapper |
@@ -64,11 +66,11 @@ Run 'edt-bridge-mcp &lt;command&gt; `--help`' for a command's own options. Conne
 Call one bridge tool and print its result.
 
 ```bash
-usage: edt-bridge-mcp call [-h] [--json JSON | --json-file PATH | --stdin] [--raw]
-                           [--workspace WORKSPACE] [--edt-dir EDT_DIR] [--port PORT]
-                           [--start-timeout START_TIMEOUT] [--no-autostart]
-                           [--allow-empty-workspace] [--heap HEAP] [--vmargs OPTIONS]
-                           [--version] tool
+usage: edt-bridge-mcp call [-h] [--json JSON | --json-file PATH | --stdin]
+                           [--project-path PATH] [--ephemeral] [--raw] [--workspace
+                           WORKSPACE] [--edt-dir EDT_DIR] [--port PORT] [--start-timeout
+                           START_TIMEOUT] [--no-autostart] [--allow-empty-workspace]
+                           [--heap HEAP] [--vmargs OPTIONS] [--version] tool
 ```
 
 **Arguments**
@@ -85,6 +87,8 @@ usage: edt-bridge-mcp call [-h] [--json JSON | --json-file PATH | --stdin] [--ra
 | `--json JSON` | tool arguments as a JSON object |
 | `--json-file PATH` | read the JSON object from a UTF-8 file - the reliable route for arguments with non-ASCII text on Windows |
 | `--stdin` | read the JSON object from standard input |
+| `--project-path PATH` | project directory path for a one-off call without `--workspace`: attaches to a running bridge that already knows this project, or launches a temporary workspace when autostart or `--ephemeral` is enabled |
+| `--ephemeral` | explicitly start an isolated temporary workspace and bridge for `--project-path`, run the call, then gracefully shut down the bridge and remove the temporary directory |
 | `--raw` | print the raw JSON result instead of the text the tool returned |
 | `--workspace WORKSPACE` | EDT workspace path for the headless auto-start |
 | `--edt-dir EDT_DIR` | EDT install dir (the folder with 1cedtcli and dropins); auto-detected when omitted |
@@ -385,17 +389,77 @@ usage: edt-bridge-mcp validate [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR]
 | `--vmargs OPTIONS` | further JVM options of an auto-started headless EDT, separated by spaces; join them to the flag with = because they start with a dash |
 | `--version` | show the version and exit |
 
+## `edt-bridge-mcp check`
+
+Fast local configuration or extension check via ibcmd config check without starting EDT. Creates a disposable file infobase for an XML dump, .cf or .cfe and removes it afterwards.
+
+```bash
+usage: edt-bridge-mcp check [-h] [--xml-dir PATH | --cf PATH | --cfe PATH |
+                            --project-path PATH] [--infobase PATH] [--extension NAME]
+                            [--platform-bin PATH] [--user USER] [--password-env VAR]
+                            [--timeout TIMEOUT] [--version]
+```
+
+**Options**
+
+| Option | Description |
+|---|---|
+| `-h, --help` | show this help message and exit |
+| `--xml-dir PATH` | exported configuration XML directory containing Configuration.xml |
+| `--cf PATH` | configuration .cf file to load into a temporary infobase and check |
+| `--cfe PATH` | extension .cfe file to load into a temporary infobase (or a copy of `--infobase`) and check |
+| `--project-path PATH` | project directory containing Configuration.xml to check via ibcmd |
+| `--infobase PATH` | file infobase directory containing 1Cv8.1CD (checked directly, or copied when loading .cfe/.cf/XML) |
+| `--extension NAME` | extension name to check (defaults to the .cfe file stem when `--cfe` is passed) |
+| `--platform-bin PATH` | platform directory containing ibcmd; auto-detected from EDT_BRIDGE_TEST_PLATFORM or installed 1C versions when omitted |
+| `--user USER` | infobase user name for ibcmd |
+| `--password-env VAR` | environment variable name holding the infobase password; the secret value is never printed or returned |
+| `--timeout TIMEOUT` | hard time limit for ibcmd in seconds (default 300) |
+| `--version` | show the version and exit |
+
+## `edt-bridge-mcp run-update`
+
+Run infobase update handlers (or a custom /C command) through 1cv8 ENTERPRISE with /Out capture and a hard timeout without starting EDT.
+
+```bash
+usage: edt-bridge-mcp run-update [-h] [--platform-bin PATH] [--ib-path PATH]
+                                 [--ib-server HOST] [--ib-ref NAME] [--connection-string
+                                 STR] [--user USER] [--password-env VAR] [--command
+                                 TEXT] [--execute PATH] [--uc CODE] [--timeout TIMEOUT]
+                                 [--version]
+```
+
+**Options**
+
+| Option | Description |
+|---|---|
+| `-h, --help` | show this help message and exit |
+| `--platform-bin PATH` | platform directory containing 1cv8; auto-detected from EDT_BRIDGE_TEST_PLATFORM or installed 1C versions when omitted |
+| `--ib-path PATH` | file infobase directory (/F) |
+| `--ib-server HOST` | 1C cluster server address for a server infobase (with `--ib-ref`, /S) |
+| `--ib-ref NAME` | infobase name on the cluster server (with `--ib-server`, /S) |
+| `--connection-string STR` | arbitrary infobase connection string (/IBConnectionString) |
+| `--user USER` | infobase user name (/N) |
+| `--password-env VAR` | environment variable name holding the infobase password (/P); the secret value is redacted from output |
+| `--command TEXT` | startup command string passed to /C (defaults to ЗапуститьОбновлениеИнформационнойБазы; ЗавершитьРаботуСистемы) |
+| `--execute PATH` | path to an external data processor .epf to run on startup (/Execute) |
+| `--uc CODE` | unlock code for a locked infobase (/UC) |
+| `--timeout TIMEOUT` | hard time limit for 1cv8 in seconds (default 600) |
+| `--version` | show the version and exit |
+
 ## `edt-bridge-mcp test-form`
 
 Check an EPF, ERF or configuration object form in an explicitly selected file test infobase on isolated Linux.
 
 ```bash
-usage: edt-bridge-mcp test-form [-h] --platform-bin PLATFORM_BIN --test-infobase
-                                TEST_INFOBASE --scope {empty,fixture,application} (--epf
-                                EPF | --erf ERF | --navigation-link NAVIGATION_LINK)
-                                --form FORM [--form-title FORM_TITLE] (--button BUTTON |
-                                --scenario SCENARIO) [--expect-message EXPECT_MESSAGE]
-                                [--user USER] [--extension NAME=PATH] [--web-client]
+usage: edt-bridge-mcp test-form [-h] [--platform-bin PLATFORM_BIN] [--test-infobase
+                                TEST_INFOBASE] --scope {empty,fixture,application}
+                                [--epf EPF | --erf ERF | --navigation-link
+                                NAVIGATION_LINK] --form FORM [--form-title FORM_TITLE]
+                                (--button BUTTON | --scenario SCENARIO)
+                                [--expect-message EXPECT_MESSAGE] [--user USER]
+                                [--password-env VAR] [--extension NAME=PATH]
+                                [--web-client] [--web-url URL] [--allow-external-stand]
                                 [--interface {taxi,v85}] [--screen SCREEN] [--width
                                 WIDTH] [--height HEIGHT] [--crop-to-form] --output-dir
                                 OUTPUT_DIR [--timeout TIMEOUT] [--version]
@@ -417,9 +481,12 @@ usage: edt-bridge-mcp test-form [-h] --platform-bin PLATFORM_BIN --test-infobase
 | `--button BUTTON` | exact title of the button that invokes the command |
 | `--scenario SCENARIO` | JSON scenario containing inputs, commands and assertions of observed results |
 | `--expect-message EXPECT_MESSAGE` | exact new user message required to confirm the command result |
-| `--user USER` | test infobase user name for a login that does not require a password |
+| `--user USER` | user name for the test infobase or external web stand |
+| `--password-env VAR` | environment variable name holding the password for an external web stand (`--web-url`); the value is never printed |
 | `--extension NAME=PATH` | configuration extension (.cfe) to load into a copy of the test infobase before starting the client: its name in the project and the path of its .cfe; repeatable |
 | `--web-client` | open the form in the web client: describe it as text in webForm and save a screenshot, masked with EDT_BRIDGE_PII |
+| `--web-url URL` | URL of an already published external 1C web stand (http:// or https:// without embedded credentials); requires `--allow-external-stand` and `--scenario` |
+| `--allow-external-stand` | explicit opt-in to connect to an external web stand via `--web-url` without copying a local infobase or starting Apache |
 | `--interface {taxi,v85}` | client interface mode: taxi (Taxi) or v85 (Version 8.5); omit to use the configuration default |
 | `--screen SCREEN` | display resolution or desktop preset (desktop/fhd 1920x1080, laptop/hd 1366x768, wxga 1280x800, sxga 1280x1024, wxga+ 1440x900, hd+ 1600x900, wuxga 1920x1200, qhd/2k 2560x1440, uhd/4k 3840x2160, or WxH such as 390x844) |
 | `--width WIDTH` | web client viewport or Xvfb display width in pixels, 240 to 7680 (default 1280; overrides `--screen` width) |

@@ -584,7 +584,8 @@ def test_help_for_a_wrapper_tool_outside_the_set_says_so(serve, monkeypatch):
     schema = form_payload["inputSchema"]
     assert schema["required"] == ["form"]
     assert [branch["required"] for branch in schema["oneOf"]] == [
-        ["path"], ["navigationLink", "webClient", "steps"], ["webClient", "scenarios"]]
+        ["path"], ["navigationLink", "webClient", "steps"], ["webClient", "scenarios"],
+        ["webUrl", "allowExternalStand"]]
 
 
 def test_help_for_a_plugin_tool_is_answered_by_the_wrapper(serve, monkeypatch):

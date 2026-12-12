@@ -10,7 +10,7 @@ sidebar:
 
 Обвязка `edt-bridge-mcp` работает как stdio MCP-сервер для клиента. Из командной строки можно проверить состояние моста, получить список инструментов и вызвать инструмент без запуска агента.
 
-Без команды обвязка работает как MCP-сервер. Команды работы с мостом используют тот же экземпляр EDT. `test-form` и `unit-tests` запускают отдельные сеансы платформы.
+Без команды обвязка работает как MCP-сервер. Команды работы с мостом используют тот же экземпляр EDT. `check`, `run-update`, `test-form` и `unit-tests` запускают отдельные процессы платформы без старта EDT.
 
 Для вызовов инструментов код возврата **1** означает, что мост не запустился или аргументы неверны. Код **2** означает, что инструмент выполнился и вернул ошибку.
 
@@ -53,6 +53,8 @@ usage: edt-bridge-mcp [опции]                   (без команды: з�
 | `plugins` | перечислить плагины обвязки и их инструменты |
 | `workspace` | упаковать, восстановить и сверить рабочую область EDT |
 | `validate` | проверить проекты через неинтерактивный запуск 1cedtcli |
+| `check` | быстро проверить конфигурацию или расширение через ibcmd без EDT |
+| `run-update` | запустить обработчики обновления ИБ через 1cv8 ENTERPRISE |
 | `test-form` | проверить форму и результат сценария в тестовой базе |
 | `unit-tests` | выполнить тесты YAXUnit расширений в копии тестовой базы |
 | `self-update` | обновить jar плагина и саму обвязку |
@@ -64,11 +66,11 @@ usage: edt-bridge-mcp [опции]                   (без команды: з�
 Вызвать один инструмент моста и напечатать результат.
 
 ```bash
-usage: edt-bridge-mcp call [-h] [--json JSON | --json-file PATH | --stdin] [--raw]
-                           [--workspace WORKSPACE] [--edt-dir EDT_DIR] [--port PORT]
-                           [--start-timeout START_TIMEOUT] [--no-autostart]
-                           [--allow-empty-workspace] [--heap HEAP] [--vmargs OPTIONS]
-                           [--version] tool
+usage: edt-bridge-mcp call [-h] [--json JSON | --json-file PATH | --stdin]
+                           [--project-path PATH] [--ephemeral] [--raw] [--workspace
+                           WORKSPACE] [--edt-dir EDT_DIR] [--port PORT] [--start-timeout
+                           START_TIMEOUT] [--no-autostart] [--allow-empty-workspace]
+                           [--heap HEAP] [--vmargs OPTIONS] [--version] tool
 ```
 
 **Аргументы**
@@ -85,6 +87,8 @@ usage: edt-bridge-mcp call [-h] [--json JSON | --json-file PATH | --stdin] [--ra
 | `--json JSON` | аргументы инструмента объектом JSON |
 | `--json-file PATH` | читать объект JSON из файла в UTF-8; этот способ подходит для аргументов с неанглийским текстом на Windows |
 | `--stdin` | читать объект JSON из потока ввода |
+| `--project-path PATH` | путь к каталогу проекта для разового вызова без `--workspace`: ищет запущенный мост с этим проектом или (при включенном автозапуске либо `--ephemeral`) поднимает временную рабочую область |
+| `--ephemeral` | явно разрешить временную изолированную рабочую область и мост для `--project-path`, выполнить вызов, затем штатно остановить мост и удалить временный каталог |
 | `--raw` | напечатать сырой JSON-результат вместо текста, который вернул инструмент |
 | `--workspace WORKSPACE` | рабочая область EDT для автозапуска headless |
 | `--edt-dir EDT_DIR` | каталог установки EDT (папка с 1cedtcli и dropins); без флага определяется сам |
@@ -385,17 +389,77 @@ usage: edt-bridge-mcp validate [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR]
 | `--vmargs OPTIONS` | другие параметры JVM для автозапуска headless EDT через пробел; присоединять к флагу знаком =, потому что они начинаются с дефиса |
 | `--version` | показать версию и выйти |
 
+## `edt-bridge-mcp check`
+
+Быстрая локальная проверка конфигурации или расширения через ibcmd config check без запуска EDT. Для XML-выгрузки, .cf или .cfe создается одноразовая файловая база, которая удаляется после проверки.
+
+```bash
+usage: edt-bridge-mcp check [-h] [--xml-dir PATH | --cf PATH | --cfe PATH |
+                            --project-path PATH] [--infobase PATH] [--extension NAME]
+                            [--platform-bin PATH] [--user USER] [--password-env VAR]
+                            [--timeout TIMEOUT] [--version]
+```
+
+**Параметры**
+
+| Параметр | Описание |
+|---|---|
+| `-h, --help` | показать эту справку и выйти |
+| `--xml-dir PATH` | каталог XML-выгрузки конфигурации с файлом Configuration.xml |
+| `--cf PATH` | файл конфигурации .cf для загрузки во временную базу и проверки |
+| `--cfe PATH` | файл расширения .cfe для загрузки во временную базу (или копию `--infobase`) и проверки |
+| `--project-path PATH` | каталог проекта с выгруженным Configuration.xml для проверки через ibcmd |
+| `--infobase PATH` | каталог файловой информационной базы с 1Cv8.1CD (проверяется напрямую или копируется при загрузке .cfe/.cf/XML) |
+| `--extension NAME` | имя расширения для проверки (для `--cfe` по умолчанию берется имя файла без расширения) |
+| `--platform-bin PATH` | каталог платформы с ibcmd; без флага выбирается из EDT_BRIDGE_TEST_PLATFORM или установленных версий 1С |
+| `--user USER` | имя пользователя информационной базы для ibcmd |
+| `--password-env VAR` | имя переменной окружения с паролем пользователя ИБ; значение пароля не попадает в вывод и отчет |
+| `--timeout TIMEOUT` | предел времени выполнения ibcmd в секундах (по умолчанию 300) |
+| `--version` | показать версию и выйти |
+
+## `edt-bridge-mcp run-update`
+
+Запустить обработчики обновления информационной базы (или произвольную команду /C) через 1cv8 ENTERPRISE с перехватом /Out и жестким ограничением времени без запуска EDT.
+
+```bash
+usage: edt-bridge-mcp run-update [-h] [--platform-bin PATH] [--ib-path PATH]
+                                 [--ib-server HOST] [--ib-ref NAME] [--connection-string
+                                 STR] [--user USER] [--password-env VAR] [--command
+                                 TEXT] [--execute PATH] [--uc CODE] [--timeout TIMEOUT]
+                                 [--version]
+```
+
+**Параметры**
+
+| Параметр | Описание |
+|---|---|
+| `-h, --help` | показать эту справку и выйти |
+| `--platform-bin PATH` | каталог платформы с 1cv8; без флага выбирается из EDT_BRIDGE_TEST_PLATFORM или установленных версий 1С |
+| `--ib-path PATH` | каталог файловой информационной базы (/F) |
+| `--ib-server HOST` | адрес сервера кластера 1С для клиент-серверной базы (вместе с `--ib-ref`, ключ /S) |
+| `--ib-ref NAME` | имя информационной базы на сервере кластера (вместе с `--ib-server`, ключ /S) |
+| `--connection-string STR` | произвольная строка соединения с информационной базой (/IBConnectionString) |
+| `--user USER` | имя пользователя информационной базы (/N) |
+| `--password-env VAR` | имя переменной окружения с паролем пользователя ИБ (/P); значение пароля маскируется в отчете |
+| `--command TEXT` | строка параметра запуска /C (по умолчанию ЗапуститьОбновлениеИнформационнойБазы; ЗавершитьРаботуСистемы) |
+| `--execute PATH` | путь к внешней обработке .epf для запуска при старте (/Execute) |
+| `--uc CODE` | код разрешения начала работы заблокированной базы (/UC) |
+| `--timeout TIMEOUT` | предел времени выполнения 1cv8 в секундах (по умолчанию 600) |
+| `--version` | показать версию и выйти |
+
 ## `edt-bridge-mcp test-form`
 
 В изолированном Linux проверить форму EPF, ERF или объекта конфигурации в явно выбранной файловой тестовой базе.
 
 ```bash
-usage: edt-bridge-mcp test-form [-h] --platform-bin PLATFORM_BIN --test-infobase
-                                TEST_INFOBASE --scope {empty,fixture,application} (--epf
-                                EPF | --erf ERF | --navigation-link NAVIGATION_LINK)
-                                --form FORM [--form-title FORM_TITLE] (--button BUTTON |
-                                --scenario SCENARIO) [--expect-message EXPECT_MESSAGE]
-                                [--user USER] [--extension NAME=PATH] [--web-client]
+usage: edt-bridge-mcp test-form [-h] [--platform-bin PLATFORM_BIN] [--test-infobase
+                                TEST_INFOBASE] --scope {empty,fixture,application}
+                                [--epf EPF | --erf ERF | --navigation-link
+                                NAVIGATION_LINK] --form FORM [--form-title FORM_TITLE]
+                                (--button BUTTON | --scenario SCENARIO)
+                                [--expect-message EXPECT_MESSAGE] [--user USER]
+                                [--password-env VAR] [--extension NAME=PATH]
+                                [--web-client] [--web-url URL] [--allow-external-stand]
                                 [--interface {taxi,v85}] [--screen SCREEN] [--width
                                 WIDTH] [--height HEIGHT] [--crop-to-form] --output-dir
                                 OUTPUT_DIR [--timeout TIMEOUT] [--version]
@@ -417,9 +481,12 @@ usage: edt-bridge-mcp test-form [-h] --platform-bin PLATFORM_BIN --test-infobase
 | `--button BUTTON` | точный заголовок кнопки, выполняющей команду |
 | `--scenario SCENARIO` | файл JSON со сценарием ввода, команд и проверок наблюдаемого результата |
 | `--expect-message EXPECT_MESSAGE` | точное новое сообщение после команды для подтверждения результата |
-| `--user USER` | имя пользователя тестовой базы, если оно необходимо для входа без пароля |
+| `--user USER` | имя пользователя тестовой базы или внешнего веб-стенда |
+| `--password-env VAR` | имя переменной окружения с паролем для входа на внешний веб-стенд (`--web-url`); само значение не выводится |
 | `--extension NAME=PATH` | расширение конфигурации (.cfe) для загрузки в копию тестовой базы перед запуском клиента: имя расширения в проекте и путь к .cfe; можно повторять |
 | `--web-client` | открыть форму в веб-клиенте: описать ее текстом в webForm и сохранить снимок, с маской при EDT_BRIDGE_PII |
+| `--web-url URL` | адрес уже опубликованного внешнего веб-стенда 1С (http:// или https:// без учетных данных в адресе); требует `--allow-external-stand` и `--scenario` |
+| `--allow-external-stand` | явное согласие на подключение к внешнему веб-стенду по `--web-url` без копирования локальной базы и запуска Apache |
 | `--interface {taxi,v85}` | вариант интерфейса клиента: taxi (Такси) или v85 (Версия 8.5); без флага используется настройка конфигурации |
 | `--screen SCREEN` | разрешение экрана или профиль настольного экрана (desktop/fhd 1920x1080, laptop/hd 1366x768, wxga 1280x800, sxga 1280x1024, wxga+ 1440x900, hd+ 1600x900, wuxga 1920x1200, qhd/2k 2560x1440, uhd/4k 3840x2160 либо ШxВ, например 390x844) |
 | `--width WIDTH` | ширина области просмотра веб-клиента или экрана Xvfb в пикселях, от 240 до 7680 (по умолчанию 1280; переопределяет ширину из `--screen`) |

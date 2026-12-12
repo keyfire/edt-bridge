@@ -1,6 +1,7 @@
 """An isolated Apache publication, form layout and Chromium screenshots."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import secrets
@@ -8,9 +9,10 @@ import shutil
 import socket
 import tempfile
 import time
+import weakref
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit, urlunsplit
 
 from . import highlights as form_highlights
 from ._file_copy import fast_copyfile
@@ -451,6 +453,34 @@ def client_url(port, client_id, navigation_link, language, user, interface=None)
     query = "&".join([*flags, urlencode({"TestClientID": client_id, **({"N": user} if user else {})})])
     fragment = "#" + quote(navigation_link, safe="/.:?=&") if navigation_link else ""
     return f"http://127.0.0.1:{port}/test/{locale}/?{query}{fragment}"
+
+
+def validate_external_url(url):
+    """Validate an external published 1C web client URL (http/https, no embedded credentials)."""
+    if not isinstance(url, str) or not url.strip() or any(ch in url for ch in " \t\r\n\x00"):
+        raise ValueError("webUrl must be a valid http:// or https:// URL without whitespace.")
+    cleaned = url.strip()
+    parts = urlsplit(cleaned)
+    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+        raise ValueError("webUrl must start with http:// or https:// and include a host name.")
+    if parts.username is not None or parts.password is not None:
+        raise ValueError("Do not embed credentials in webUrl; pass user and passwordEnv instead.")
+    return cleaned
+
+
+def external_stand_url(base_url, navigation_link=None, *, interface=None):
+    """Build the target URL for an external published web stand without embedding secrets."""
+    cleaned = validate_external_url(base_url)
+    parts = urlsplit(cleaned)
+    query_items = [item for item in parts.query.split("&") if item]
+    if interface is not None:
+        if interface not in INTERFACE_FLAGS:
+            raise ValueError("interface must be taxi or v85.")
+        flag = INTERFACE_FLAGS[interface]
+        if flag not in query_items:
+            query_items.append(flag)
+    fragment = quote(navigation_link, safe="/.:?=&") if navigation_link else parts.fragment
+    return urlunsplit((parts.scheme, parts.netloc, parts.path or "/", "&".join(query_items), fragment))
 
 
 def mask_indexes(rows, flt):
@@ -932,8 +962,18 @@ def start(stack, paths, platform, navigation_link, external, user, language, dea
     return process, page, client_id, answered
 
 
+_CDP_SESSIONS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
 def _set_script_execution(page, disabled):
-    page.context.new_cdp_session(page).send("Emulation.setScriptExecutionDisabled", {"value": disabled})
+    session = _CDP_SESSIONS.get(page)
+    if session is None:
+        session = page.context.new_cdp_session(page)
+        try:
+            _CDP_SESSIONS[page] = session
+        except TypeError:
+            pass
+    session.send("Emulation.setScriptExecutionDisabled", {"value": disabled})
 
 
 def _freeze(page):
@@ -1378,3 +1418,569 @@ def capture(page, output, flt, deadline, *, highlights=None, title="", crop_to_f
     if warnings:
         result["warnings"] = warnings
     return result
+
+
+_LOGIN_USER_SELECTORS = (
+    "#userName",
+    'input[name="user"]',
+    'input[name="username"]',
+    'input[autocomplete="username"]',
+)
+_LOGIN_PASSWORD_SELECTORS = (
+    "#userPassword",
+    'input[name="password"]',
+    'input[type="password"]',
+)
+_LOGIN_SUBMIT_SELECTORS = (
+    "#okButton",
+    'button[type="submit"]',
+    'input[type="submit"]',
+)
+_LOGIN_SUBMIT_CAPTIONS = ("Войти", "ОК", "OK", "Log in", "Sign in")
+
+
+def _first_visible(page, selectors):
+    for selector in selectors:
+        locator = page.locator(selector)
+        if locator.count():
+            first = getattr(locator, "first", locator)
+            try:
+                if first.is_visible():
+                    return first
+            except Exception:
+                continue
+    return None
+
+
+def _has_open_form(page):
+    try:
+        return bool(page.evaluate(
+            '() => [...document.querySelectorAll("[id^=form][id$=_mainGroup]")]'
+            '.some(n => getComputedStyle(n).display !== "none" && getComputedStyle(n).visibility === "visible" '
+            '&& n.getClientRects().length > 0)'
+        ))
+    except Exception:
+        return False
+
+
+def _authenticate_web_login(page, user, password, deadline, failure):
+    """Detect and submit a 1C web client / HTML login form when shown on an external stand."""
+    user_field = _first_visible(page, _LOGIN_USER_SELECTORS)
+    pass_field = _first_visible(page, _LOGIN_PASSWORD_SELECTORS)
+    if user_field is None and pass_field is None:
+        return False
+    if not user and not password:
+        raise WebError(
+            "access_denied",
+            "The external web stand shows a login form; pass user and passwordEnv.",
+        )
+    timeout_ms = min(10_000, _milliseconds(deadline))
+    try:
+        if user_field is not None and user:
+            user_field.fill(user, timeout=timeout_ms)
+        if pass_field is not None and password is not None:
+            pass_field.fill(password, timeout=timeout_ms)
+        submit = _first_visible(page, _LOGIN_SUBMIT_SELECTORS)
+        if submit is None:
+            submit = _find_button_by_captions(page, _LOGIN_SUBMIT_CAPTIONS)
+            if submit is not None:
+                submit = getattr(submit, "first", submit)
+        if submit is not None:
+            submit.click(timeout=timeout_ms)
+        elif pass_field is not None:
+            pass_field.press("Enter", timeout=timeout_ms)
+        elif user_field is not None:
+            user_field.press("Enter", timeout=timeout_ms)
+    except failure as error:
+        raise WebError("access_denied", "Could not submit the external web stand login form.") from error
+
+    wait_until = min(deadline, time.monotonic() + 10)
+    while time.monotonic() < wait_until:
+        if _has_open_form(page):
+            return True
+        if _first_visible(page, _LOGIN_USER_SELECTORS) is None and _first_visible(page, _LOGIN_PASSWORD_SELECTORS) is None:
+            return True
+        wait_for_browser(page, min(0.25, max(0.05, wait_until - time.monotonic())), failure)
+    if _first_visible(page, _LOGIN_PASSWORD_SELECTORS) is not None and not _has_open_form(page):
+        raise WebError("access_denied", "Authentication failed on the external web stand.")
+    return True
+
+
+_DEFAULT_PORTS = {"http": 80, "ws": 80, "https": 443, "wss": 443}
+
+
+def _normalized_origin(url):
+    """Return (scheme, hostname, effective_port) for http/https/ws/wss URLs, or None."""
+    try:
+        parts = urlsplit(str(url))
+        scheme = parts.scheme.lower()
+        host = (parts.hostname or "").lower()
+        port = parts.port
+    except ValueError:
+        return None
+    default_port = _DEFAULT_PORTS.get(scheme)
+    if default_port is None or not host:
+        return None
+    return scheme, host, port or default_port
+
+
+def _external_origins(url):
+    """Return (http_origin, ws_origin) normalized tuples for routing an external stand."""
+    http_origin = _normalized_origin(url)
+    if http_origin is None:
+        raise ValueError("webUrl must start with http:// or https:// and include a host name.")
+    scheme, host, port = http_origin
+    ws_scheme = "wss" if scheme == "https" else "ws"
+    return http_origin, (ws_scheme, host, port)
+
+
+def connect_external(
+    stack,
+    web_url,
+    navigation_link,
+    *,
+    user=None,
+    password=None,
+    interface=None,
+    viewport=None,
+    deadline=None,
+):
+    """Open an already published external 1C web stand in Chromium without local Apache."""
+    if deadline is None:
+        deadline = time.monotonic() + 120
+    try:
+        from playwright.sync_api import Error, sync_playwright
+    except ImportError as error:
+        raise WebError("dependency_missing", "The web client requires Playwright and its Chromium browser.") from error
+
+    target_url = external_stand_url(web_url, navigation_link, interface=interface)
+    http_origin, ws_origin = _external_origins(target_url)
+    vp_width, vp_height = viewport if viewport is not None else DEFAULT_VIEWPORT
+
+    try:
+        playwright = stack.enter_context(sync_playwright())
+        browser = playwright.chromium.launch(timeout=_milliseconds(deadline))
+        stack.callback(browser.close)
+        context_kwargs = {
+            "viewport": {"width": vp_width, "height": vp_height},
+            "accept_downloads": False,
+            "service_workers": "block",
+        }
+        if user:
+            context_kwargs["http_credentials"] = {"username": user, "password": password or ""}
+        context = browser.new_context(**context_kwargs)
+        stack.callback(context.close)
+        page = context.new_page()
+        page.route(
+            "**/*",
+            lambda route: route.continue_()
+            if _normalized_origin(route.request.url) == http_origin
+            else route.abort(),
+        )
+        page.route_web_socket(
+            "**/*",
+            lambda route: route.connect_to_server()
+            if _normalized_origin(route.url) == ws_origin
+            else route.close(),
+        )
+        response = page.goto(target_url, wait_until="domcontentloaded", timeout=_milliseconds(deadline))
+    except Error as error:
+        raise WebError("web_publication_failed", "Chromium could not open the external web stand.") from error
+
+    if response is None:
+        raise WebError("web_publication_failed", "The external web stand returned no HTTP response.")
+    if response.status in (401, 403):
+        raise WebError("access_denied", f"The external web stand refused access (HTTP {response.status}).")
+    if not response.ok:
+        raise WebError("web_publication_failed", f"The external web stand returned HTTP {response.status}.")
+
+    _authenticate_web_login(page, user, password, deadline, Error)
+    answered = _dismiss_known_start_dialogs(page, deadline, Error)
+    wait_until = min(deadline, time.monotonic() + 15.0)
+    while not _has_open_form(page) and time.monotonic() < wait_until:
+        answered.extend(_dismiss_known_start_dialogs(page, deadline, Error))
+        if _has_open_form(page):
+            break
+        wait_for_browser(page, min(0.25, max(0.05, wait_until - time.monotonic())), Error)
+    return page, answered
+
+
+_WEB_FORM_ACTION_JS = r"""
+({title: wanted, op, field, button, buttonName, cell, maxRows, maxColumns, maxItems}) => {
+""" + _TARGET_HELPERS_JS + r"""
+    const found = findTarget(wanted);
+    if (!found) return {ok: false, status: "form_not_found", titles: []};
+    const {target, forms} = found;
+    const {items} = collectElements(target);
+    const panel = document.getElementById((target.floating ? target.floating.id.slice(0, -3) : "") + "messageCell");
+    const readMessages = () => shown(panel)
+        ? [...panel.querySelectorAll(".gridBody .gridLine")].filter(shown).map(n => clean(n.innerText)).filter(Boolean)
+        : [];
+    const selected = node => Boolean(node) && (node.classList.contains("select") || node.classList.contains("checked")
+                                               || node.getAttribute("aria-checked") === "true");
+    const observedFields = () => {
+        const out = {};
+        for (const [name, parts] of items) {
+            const main = parts[""] || parts["#text"] || parts["#image"];
+            const caption = parts["#title_text"];
+            if (main && shown(main)) {
+                out[name] = caption && shown(caption) ? clean(caption.innerText) : name;
+            }
+        }
+        return out;
+    };
+    const readFieldValue = parts => {
+        const main = parts[""] || parts["#text"] || parts["#image"];
+        const input = parts["_i0"] || (main && main.querySelector("input, textarea, select"));
+        if (input) {
+            if (input.type === "checkbox") return input.checked ? "on" : "off";
+            if (input.tagName === "SELECT") return [...input.selectedOptions].map(o => o.label).join(", ");
+            return String(input.value ?? "");
+        }
+        if (main && (main.classList.contains("checkbox") || main.classList.contains("switch"))) {
+            return selected(main) ? "on" : "off";
+        }
+        if (main && (main.classList.contains("frameTumbler") || main.classList.contains("frameRadio"))) {
+            const nodes = [...main.querySelectorAll(".tumblerItem, .radioItem")].filter(shown);
+            return nodes.filter(selected).map(o => clean(o.innerText)).join(", ");
+        }
+        return main ? clean(main.innerText) : "";
+    };
+    const readTableData = (name, parts) => {
+        const main = parts[""] || parts["#text"];
+        const grid = document.getElementById("grid_" + target.prefix + name) || main;
+        if (!grid) return null;
+        const indexed = cells => new Map([...cells].filter(shown).map(
+            (c, pos) => [Number(c.getAttribute("colindex") ?? pos), clean(c.innerText)]));
+        const headCells = grid.querySelectorAll(".gridHead:not(.gridFoot) .gridBox");
+        const bodyRows = [...grid.querySelectorAll(".gridBody .gridLine")].filter(shown);
+        if (headCells.length || bodyRows.length) {
+            const headers = indexed(headCells);
+            const sample = bodyRows.slice(0, maxRows);
+            const cells = sample.map(r => indexed(r.querySelectorAll(".gridBox")));
+            const indexes = new Set(headers.keys());
+            for (const row of cells) for (const k of row.keys()) indexes.add(k);
+            const colIds = [...indexes].sort((a, b) => a - b).slice(0, maxColumns);
+            const columns = colIds.map((idx, pos) => ({
+                name: `Column${pos + 1}`,
+                title: headers.get(idx) || `Column${pos + 1}`,
+            }));
+            const rows = cells.map(row => colIds.map(idx => row.get(idx) || ""));
+            return {columns, rows, totalRows: bodyRows.length, totalColumns: indexes.size,
+                    truncated: bodyRows.length > maxRows || indexes.size > maxColumns};
+        }
+        const trs = [...grid.querySelectorAll("tr")].filter(shown);
+        if (trs.length) {
+            const rows = trs.slice(0, maxRows).map(tr =>
+                [...tr.querySelectorAll("th, td")].slice(0, maxColumns).map(td => clean(td.innerText)));
+            const colCount = rows.reduce((m, r) => Math.max(m, r.length), 0);
+            const padded = rows.map(r => r.concat(Array(Math.max(0, colCount - r.length)).fill("")));
+            return {columns: null, rows: padded, totalRows: trs.length, totalColumns: colCount,
+                    truncated: trs.length > maxRows};
+        }
+        return {columns: [], rows: [], totalRows: 0, totalColumns: 0, truncated: false};
+    };
+    const readSheetCell = (main, rowIdx, colIdx) => {
+        const docs = [document];
+        for (const frame of main.querySelectorAll("iframe")) {
+            try { if (frame.contentDocument) docs.push(frame.contentDocument); } catch (e) {}
+        }
+        for (const doc of docs) {
+            const scope = doc === document ? main : doc.body;
+            if (!scope) continue;
+            const node = scope.querySelector(`div[y="${rowIdx}"] > div[x="${colIdx}"]`);
+            if (node) return clean(node.innerText);
+            const tr = scope.querySelectorAll("tr")[rowIdx];
+            if (tr) {
+                const td = tr.querySelectorAll("th, td")[colIdx];
+                if (td) return clean(td.innerText);
+            }
+        }
+        return "";
+    };
+    if (op === "messages") {
+        return {ok: true, title: target.title, messages: readMessages()};
+    }
+    if (op === "locate_input") {
+        const parts = items.get(field);
+        if (!parts) return {ok: false, status: "field_not_found", observedFields: observedFields()};
+        const main = parts[""] || parts["#text"];
+        const input = parts["_i0"] || (main && main.querySelector("input, textarea, select"));
+        if (!input || !shown(input)) return {ok: false, status: "field_not_found", observedFields: observedFields()};
+        if (!input.id) input.id = "edt_bridge_tmp_input_" + Math.random().toString(36).slice(2);
+        return {ok: true, id: input.id, title: target.title};
+    }
+    if (op === "locate_button") {
+        const allButtons = [];
+        const seenNodes = new Set();
+        for (const [name, parts] of items) {
+            const main = parts[""];
+            if (!main || !shown(main)) continue;
+            const press = main.classList.contains("press") ? main
+                : (main.tagName === "BUTTON" ? main : main.querySelector(":scope > a.press, :scope > button"));
+            if (!press || !shown(press) || seenNodes.has(press)) continue;
+            seenNodes.add(press);
+            const caption = clean(press.innerText) || clean(press.getAttribute("title")) || clean(main.getAttribute("title"));
+            allButtons.push({name, caption, node: press});
+        }
+        const matched = buttonName
+            ? allButtons.filter(b => b.name === buttonName)
+            : allButtons.filter(b => b.caption === button);
+        if (matched.length === 0) {
+            return {ok: false, status: "button_not_found",
+                    observedButtons: allButtons.map(b => ({name: b.name, title: b.caption}))};
+        }
+        if (matched.length > 1) {
+            return {ok: false, status: "ambiguous_button",
+                    matchedButtons: matched.map(b => ({name: b.name, title: b.caption}))};
+        }
+        const node = matched[0].node;
+        if (!node.id) node.id = "edt_bridge_tmp_btn_" + Math.random().toString(36).slice(2);
+        return {ok: true, id: node.id, title: target.title};
+    }
+    if (op === "read_field") {
+        const parts = items.get(field);
+        if (!parts) return {ok: false, status: "field_not_found", observedFields: observedFields()};
+        return {ok: true, value: readFieldValue(parts), title: target.title};
+    }
+    if (op === "read_cell") {
+        const parts = items.get(field);
+        const main = parts && (parts[""] || parts["#text"]);
+        if (!main) return {ok: false, status: "field_not_found", observedFields: observedFields()};
+        const m = /^R(\d+)C(\d+)$/.exec(cell || "");
+        if (!m) return {ok: false, status: "invalid_input"};
+        return {ok: true, value: readSheetCell(main, Number(m[1]) - 1, Number(m[2]) - 1), title: target.title};
+    }
+    if (op === "read_table") {
+        const parts = items.get(field);
+        if (!parts) return {ok: false, status: "field_not_found", observedFields: observedFields()};
+        const data = readTableData(field, parts);
+        return {ok: true, ...data, title: target.title};
+    }
+    if (op === "read_form") {
+        const fields = [], tables = [], spreadsheets = [];
+        let truncated = false;
+        for (const [name, parts] of items) {
+            if (fields.length + tables.length + spreadsheets.length >= maxItems) {
+                truncated = true;
+                break;
+            }
+            const main = parts[""] || parts["#text"] || parts["#image"];
+            const caption = parts["#title_text"];
+            const titleText = caption && shown(caption) ? clean(caption.innerText) : name;
+            const input = parts["_i0"] || (main && main.querySelector("input, textarea, select"));
+            const box = [main, parts["_div"], input].find(shown);
+            if (!box) continue;
+            if (main && main.classList.contains("grid")) {
+                const td = readTableData(name, parts);
+                tables.push({name, title: titleText, columns: td.columns || [], rows: td.rows, truncated: td.truncated});
+            } else if (input || (main && (main.classList.contains("field") || main.classList.contains("checkbox")
+                       || main.classList.contains("switch") || main.classList.contains("staticText")
+                       || main.classList.contains("frameTumbler") || main.classList.contains("frameRadio")))) {
+                fields.push({name, title: titleText, presentation: readFieldValue(parts)});
+            }
+        }
+        return {ok: true, actual: {fields, tables, spreadsheets, truncated}, title: target.title};
+    }
+    if (op === "top_dialog") {
+        const over = forms.filter(f => f.z > target.z).sort((a, b) => b.z - a.z);
+        if (!over.length) return {ok: true, dialog: null, title: target.title};
+        return {ok: true, dialog: {title: over[0].title, text: clean(over[0].group.innerText)}, title: target.title};
+    }
+    return {ok: false, status: "driver_failed"};
+}
+"""
+
+
+def execute_web_steps(page, steps, form_title, deadline):
+    """Execute bounded native_scenario steps directly against the 1C web client DOM via Playwright."""
+    from playwright.sync_api import Error
+
+    from . import native_scenario
+
+    observations = []
+    observed_title = form_title or ""
+    baseline_messages = []
+
+    def _run_op(op, **extra):
+        payload = {
+            "title": form_title or "",
+            "op": op,
+            "maxRows": native_scenario.MAX_ROWS,
+            "maxColumns": native_scenario.MAX_COLUMNS,
+            "maxItems": native_scenario.MAX_ITEMS,
+            **extra,
+        }
+        return page.evaluate(_WEB_FORM_ACTION_JS, payload)
+
+    try:
+        probe = _run_op("messages")
+        if not probe.get("ok"):
+            return {
+                "status": "form_not_found",
+                "stage": "form_lookup",
+                "error": "Target form was not found in the external web client DOM.",
+                "observedTitles": _window_titles(page),
+            }
+        observed_title = probe.get("title") or observed_title
+        baseline_messages = list(probe.get("messages") or [])
+
+        for index, step in enumerate(steps):
+            action = step["action"]
+            if action == "input":
+                res = _run_op("locate_input", field=step["field"])
+                if not res.get("ok"):
+                    return {
+                        "status": res.get("status", "field_not_found"),
+                        "stage": "step",
+                        "step": index + 1,
+                        "error": f"Field {step['field']!r} not found on form.",
+                        "observedFields": res.get("observedFields") or {},
+                        "observedTitle": observed_title,
+                        "observations": observations,
+                    }
+                loc = page.locator(f"[id={json.dumps(res['id'])}]")
+                loc.fill(step["text"], timeout=min(10_000, _milliseconds(deadline)))
+                loc.dispatch_event("change")
+                loc.blur()
+                wait_for_browser(page, min(0.1, max(0.02, deadline - time.monotonic())), Error)
+                observations.append({"action": "input", "completed": True})
+            elif action == "click":
+                msg_probe = _run_op("messages")
+                if msg_probe.get("ok"):
+                    baseline_messages = list(msg_probe.get("messages") or [])
+                res = _run_op(
+                    "locate_button",
+                    button=step.get("button"),
+                    buttonName=step.get("button_name"),
+                )
+                if not res.get("ok"):
+                    out = {
+                        "status": res.get("status", "button_not_found"),
+                        "stage": "step",
+                        "step": index + 1,
+                        "error": f"Button {step.get('button') or step.get('button_name')!r} not found on form.",
+                        "observedTitle": observed_title,
+                        "observations": observations,
+                    }
+                    if "observedButtons" in res:
+                        out["observedButtons"] = res["observedButtons"]
+                    if "matchedButtons" in res:
+                        out["matchedButtons"] = res["matchedButtons"]
+                    return out
+                page.locator(f"[id={json.dumps(res['id'])}]").click(timeout=min(10_000, _milliseconds(deadline)))
+                wait_for_browser(page, min(0.25, max(0.05, deadline - time.monotonic())), Error)
+                obs = {"action": "click", "completed": True}
+                if "expect_error_dialog" in step or "expect_warning" in step:
+                    dlg_res = _run_op("top_dialog")
+                    dialog = dlg_res.get("dialog") if dlg_res.get("ok") else None
+                    if dialog is not None:
+                        text = dialog.get("text") or dialog.get("title") or ""
+                        page.keyboard.press("Escape")
+                        wait_for_browser(page, min(0.15, max(0.02, deadline - time.monotonic())), Error)
+                        if "expect_error_dialog" in step:
+                            obs.update(errorDialog=text, dialogClosed=True)
+                        else:
+                            obs.update(warningDialog=text, dialogClosed=True)
+                    elif "expect_error_dialog" in step:
+                        return {
+                            "status": "expected_error_dialog_missing",
+                            "stage": "step",
+                            "step": index + 1,
+                            "error": "Expected error dialog did not appear after click.",
+                            "expectedErrorDialog": step["expect_error_dialog"],
+                            "observedTitle": observed_title,
+                            "observations": observations,
+                        }
+                    else:
+                        after_probe = _run_op("messages")
+                        after_msgs = list(after_probe.get("messages") or []) if after_probe.get("ok") else []
+                        obs["warningPanel"] = {"before": list(baseline_messages), "actual": after_msgs}
+                observations.append(obs)
+            elif action == "assert_field":
+                res = _run_op("read_field", field=step["field"])
+                if not res.get("ok"):
+                    return {
+                        "status": res.get("status", "field_not_found"),
+                        "stage": "step",
+                        "step": index + 1,
+                        "error": f"Field {step['field']!r} not found on form.",
+                        "observedFields": res.get("observedFields") or {},
+                        "observedTitle": observed_title,
+                        "observations": observations,
+                    }
+                observations.append({"action": "assert_field", "actual": res.get("value", "")})
+            elif action == "assert_cell":
+                res = _run_op("read_cell", field=step["field"], cell=step["cell"])
+                if not res.get("ok"):
+                    return {
+                        "status": res.get("status", "field_not_found"),
+                        "stage": "step",
+                        "step": index + 1,
+                        "error": f"Spreadsheet field {step['field']!r} not found on form.",
+                        "observedFields": res.get("observedFields") or {},
+                        "observedTitle": observed_title,
+                        "observations": observations,
+                    }
+                observations.append({"action": "assert_cell", "actual": res.get("value", "")})
+            elif action in ("assert_table", "read_table"):
+                res = _run_op("read_table", field=step["field"])
+                if not res.get("ok"):
+                    return {
+                        "status": res.get("status", "field_not_found"),
+                        "stage": "step",
+                        "step": index + 1,
+                        "error": f"Table field {step['field']!r} not found on form.",
+                        "observedFields": res.get("observedFields") or {},
+                        "observedTitle": observed_title,
+                        "observations": observations,
+                    }
+                entry = {"action": action, "actual": res.get("rows") or [], "truncated": bool(res.get("truncated"))}
+                if res.get("columns") is not None:
+                    entry["columns"] = res["columns"]
+                observations.append(entry)
+            elif action == "assert_table_size":
+                res = _run_op("read_table", field=step["field"])
+                if not res.get("ok"):
+                    return {
+                        "status": res.get("status", "field_not_found"),
+                        "stage": "step",
+                        "step": index + 1,
+                        "error": f"Table field {step['field']!r} not found on form.",
+                        "observedFields": res.get("observedFields") or {},
+                        "observedTitle": observed_title,
+                        "observations": observations,
+                    }
+                observations.append({
+                    "action": "assert_table_size",
+                    "actual": {"rows": int(res.get("totalRows", 0)), "columns": int(res.get("totalColumns", 0))},
+                })
+            elif action == "assert_messages":
+                res = _run_op("messages")
+                after_msgs = list(res.get("messages") or []) if res.get("ok") else []
+                observations.append({
+                    "action": "assert_messages",
+                    "before": list(baseline_messages),
+                    "actual": after_msgs,
+                })
+            elif action == "read_form":
+                res = _run_op("read_form")
+                if not res.get("ok"):
+                    return {
+                        "status": res.get("status", "form_not_found"),
+                        "stage": "step",
+                        "step": index + 1,
+                        "error": "Could not read form fields from DOM.",
+                        "observedTitle": observed_title,
+                        "observations": observations,
+                    }
+                observations.append({"action": "read_form", "actual": res["actual"]})
+        final_msgs = _run_op("messages")
+        return {
+            "status": "scenario_observed",
+            "observations": observations,
+            "observedTitle": observed_title,
+            "messages": list(final_msgs.get("messages") or []) if final_msgs.get("ok") else [],
+        }
+    except Error as error:
+        raise WebError("session_exited", f"Browser interaction failed on external web stand: {error}") from error

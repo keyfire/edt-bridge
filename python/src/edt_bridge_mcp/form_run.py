@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 
 from . import (form_view, highlights as form_highlights, jobs, native_extensions,
-               native_form, native_reports, native_scenario, pii)
+               native_form, native_reports, native_scenario, native_web, pii)
 from ._file_copy import fast_copyfile
 
 ENV_INFOBASE = "EDT_BRIDGE_TEST_INFOBASE"
@@ -79,7 +79,11 @@ DESCRIPTOR = {
         "or Version 8.5 instead of the configuration default. Pass screen (a desktop preset such as "
         "desktop/fhd 1920x1080, laptop/hd 1366x768, sxga 1280x1024, qhd/2k 2560x1440, uhd/4k 3840x2160, or "
         "any WxH string) and/or custom width and height (240..7680 x 240..4320 px, default 1280x900) to size "
-        "the web client viewport or Xvfb display for desktop, tablet or mobile screens."
+        "the web client viewport or Xvfb display for desktop, tablet or mobile screens. "
+        "To run a web scenario directly against an already published external stand instead of copying a "
+        "local file infobase and starting Apache, pass webUrl together with explicit opt-in "
+        "allowExternalStand=true (plus optional user, passwordEnv and navigationLink, with steps or "
+        "scenarios); EDT_BRIDGE_PII masking, highlights and cropToForm apply in the same way."
     ),
     "descriptionRu": (
         "Запустить основную форму собранного .epf или .erf в свежей копии тестовой базы "
@@ -130,7 +134,11 @@ DESCRIPTOR = {
         "настройки конфигурации. Параметр screen (настольный профиль desktop/fhd 1920x1080, laptop/hd 1366x768, "
         "sxga 1280x1024, qhd/2k 2560x1440, uhd/4k 3840x2160 либо строка ШxВ) и произвольные width и height "
         "(240..7680 x 240..4320 пкс, по умолчанию 1280x900) задают размер области просмотра веб-клиента или "
-        "экрана Xvfb для настольных, планшетных и мобильных разрешений."
+        "экрана Xvfb для настольных, планшетных и мобильных разрешений. "
+        "Для запуска веб-сценария на уже опубликованном внешнем стенде без копирования локальной файловой "
+        "базы и запуска Apache передайте webUrl вместе с явным согласием allowExternalStand=true (и при "
+        "необходимости user, passwordEnv и navigationLink со steps или scenarios); фильтрация "
+        "EDT_BRIDGE_PII, highlights и cropToForm работают так же."
     ),
     "inputSchema": {
         "type": "object",
@@ -150,6 +158,18 @@ DESCRIPTOR = {
                           "description": "Use the web client: the answer adds webForm (the form as text) and a "
                                          "screenshot (blurred when EDT_BRIDGE_PII is enabled). Pass button, steps "
                                          "or scenarios (with path or navigationLink)"},
+            "webUrl": {"type": "string",
+                       "description": "URL of an already published external 1C web client stand (http:// or "
+                                      "https://, no embedded credentials). Requires allowExternalStand=true "
+                                      "and steps or scenarios; skips local infobase copying and Apache"},
+            "allowExternalStand": {"type": "boolean",
+                                   "description": "Explicit opt-in required to connect to an external published "
+                                                  "web stand via webUrl (default false)"},
+            "user": {"type": "string",
+                     "description": "Optional user name for authentication on an external web stand (webUrl)"},
+            "passwordEnv": {"type": "string",
+                            "description": "Optional environment variable name holding the password for an "
+                                           "external web stand (webUrl); the secret value is never returned"},
             "interface": {"type": "string", "enum": list(native_form.INTERFACE_FLAGS),
                           "description": "Client interface mode: taxi (\"Taxi\") or v85 (\"Version 8.5\"). "
                                          "Optional: omit to use EDT_BRIDGE_INTERFACE or the configuration default"},
@@ -267,6 +287,8 @@ DESCRIPTOR = {
              "not": {"required": ["path"]}},
             {"required": ["webClient", "scenarios"], "properties": {"webClient": {"const": True}},
              "not": {"required": ["path"]}},
+            {"required": ["webUrl", "allowExternalStand"], "properties": {"allowExternalStand": {"const": True}},
+             "not": {"required": ["path"]}},
         ],
     },
     # The tool sets that carry it (EDT_BRIDGE_TOOLSET): the jobs that build an .epf, .erf or .cfe.
@@ -281,6 +303,7 @@ VERDICTS = frozenset({"scenario_completed", "command_completed"}) | native_repor
 _ANSWER_KEYS = ("ok", "status", "error", "stage", "step", "assertions", "reads", "messages", "dialog",
                 "observedFields", "matchedButtons", "observedButtons", "matchedFields", "observedForms",
                 "observedTitles", "defaultForm", "scenarios", "summary", "piiFilter", "clientType",
+                "externalStand", "webUrl",
                 "display", "interfaceRequested", "loadedExtensions",
                 "webForm", "webFormError", "answeredWindows", "screenshotMasked", "screenshotWithheld",
                 "screenshotCropped", "screenshotCrop",
@@ -319,18 +342,64 @@ def answer(report: dict, details: bool = False) -> dict:
 
 
 def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_stage=None) -> dict:
-    """Validate the call, copy the test infobase and run the native check on the copy."""
-    infobase, platform = environ.get(ENV_INFOBASE), environ.get(ENV_PLATFORM)
-    if not infobase or not platform:
-        return _refusal("not_configured", f"{ENV_INFOBASE} and {ENV_PLATFORM} must name the test "
-                        "infobase directory and the platform bin directory of this host")
-    source = Path(infobase)
-    if not (source / DATA_FILE).is_file():
-        return _refusal("not_configured", f"{ENV_INFOBASE} points to {source}, which has no {DATA_FILE}")
+    """Validate the call, copy the test infobase (or connect to webUrl) and run the check."""
+    raw_web_url = arguments.get("webUrl")
+    raw_allow_external = arguments.get("allowExternalStand")
+    if raw_allow_external is not None and not isinstance(raw_allow_external, bool):
+        return _refusal("invalid_input", "allowExternalStand must be a boolean")
+    allow_external = raw_allow_external is True
+    external_stand = raw_web_url is not None
+    raw_user = arguments.get("user")
+    raw_password_env = arguments.get("passwordEnv")
+
+    source = None
+    platform = None
+    web_url = None
+    if external_stand:
+        if not allow_external:
+            return _refusal(
+                "invalid_input",
+                "webUrl requires explicit opt-in allowExternalStand=true to connect to an external web stand",
+            )
+        try:
+            web_url = native_web.validate_external_url(raw_web_url)
+        except ValueError as error:
+            return _refusal("invalid_input", str(error))
+        if arguments.get("webClient") is False:
+            return _refusal("invalid_input", "webUrl requires the web client (do not pass webClient=false)")
+        if arguments.get("path") is not None:
+            return _refusal("invalid_input", "path cannot be combined with webUrl")
+        if arguments.get("extensions") is not None:
+            return _refusal("invalid_input", "extensions cannot be combined with webUrl")
+        if raw_user is not None and (not isinstance(raw_user, str) or not raw_user.strip()):
+            return _refusal("invalid_input", "user must be a nonempty string")
+        if raw_password_env is not None:
+            if not isinstance(raw_password_env, str) or not raw_password_env.strip():
+                return _refusal("invalid_input", "passwordEnv must be an environment variable name")
+            if raw_password_env.strip() not in environ:
+                return _refusal(
+                    "not_configured",
+                    f"environment variable {raw_password_env.strip()} (from passwordEnv) is not set",
+                )
+    else:
+        if allow_external:
+            return _refusal("invalid_input", "allowExternalStand requires webUrl")
+        if raw_password_env is not None:
+            return _refusal("invalid_input", "passwordEnv requires webUrl")
+        if raw_user is not None:
+            return _refusal("invalid_input", "user is only supported with webUrl (local mode uses EDT_BRIDGE_TEST_USER)")
+        infobase, platform = environ.get(ENV_INFOBASE), environ.get(ENV_PLATFORM)
+        if not infobase or not platform:
+            return _refusal("not_configured", f"{ENV_INFOBASE} and {ENV_PLATFORM} must name the test "
+                            "infobase directory and the platform bin directory of this host")
+        source = Path(infobase)
+        if not (source / DATA_FILE).is_file():
+            return _refusal("not_configured", f"{ENV_INFOBASE} points to {source}, which has no {DATA_FILE}")
+
     raw_path = arguments.get("path")
     has_path = raw_path is not None
     path = Path(str(raw_path or ""))
-    web_client = arguments.get("webClient") is True
+    web_client = True if external_stand else (arguments.get("webClient") is True)
     interface = arguments.get("interface")
     if interface is None:
         env_interface = (environ.get(ENV_INTERFACE) or "").strip()
@@ -354,7 +423,13 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
     navigation_link = arguments.get("navigationLink")
     suffix = path.suffix.lower() if has_path else ""
     button, steps, scenarios = arguments.get("button"), arguments.get("steps"), arguments.get("scenarios")
-    navigation_mode = navigation_link is not None or (not has_path and web_client and scenarios is not None)
+    if external_stand and button is not None:
+        return _refusal("invalid_input", "webUrl requires steps or scenarios (button is not supported)")
+    navigation_mode = (
+        external_stand
+        or navigation_link is not None
+        or (not has_path and web_client and scenarios is not None)
+    )
     if navigation_link is not None:
         if (not web_client or has_path or not isinstance(navigation_link, str)
                 or (steps is None and scenarios is None)):
@@ -407,12 +482,14 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
                 form_title=None if arguments.get("formTitle") is None else str(arguments["formTitle"]),
             )
             try:
-                resolved_scenarios = native_form._prepare_web_navigation_scenarios(check_ns, scenarios)
+                resolved_scenarios = native_form._prepare_web_navigation_scenarios(
+                    check_ns, scenarios, require_navigation_link=not external_stand,
+                )
             except native_form._CheckError as error:
                 return _refusal("invalid_input", str(error))
             content = {"version": 1, "scenarios": resolved_scenarios}
             if navigation_link is None:
-                navigation_link = resolved_scenarios[0]["navigationLink"]
+                navigation_link = resolved_scenarios[0].get("navigationLink")
     try:
         timeout = int(arguments.get("timeoutSeconds") or 300)
     except (TypeError, ValueError):
@@ -442,30 +519,39 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
     with tempfile.TemporaryDirectory(prefix="edt-bridge-form-run-") as temporary:
         root = Path(temporary)
         copy = root / "infobase"
-        if on_stage is not None:
-            on_stage("infobaseCopy")
-        copy_started = time.monotonic()
-        if not web_client:
-            copy.mkdir()
-            fast_copyfile(source / DATA_FILE, copy / DATA_FILE)
-        copy_seconds = time.monotonic() - copy_started
+        copy_seconds = 0.0
+        if not external_stand:
+            if on_stage is not None:
+                on_stage("infobaseCopy")
+            copy_started = time.monotonic()
+            if not web_client:
+                copy.mkdir()
+                fast_copyfile(source / DATA_FILE, copy / DATA_FILE)
+            copy_seconds = time.monotonic() - copy_started
         scenario = None
         if content is not None:
             scenario = root / "scenario.json"
             # The scenario check of the native run requires the format version.
             scenario.write_text(json.dumps(content, ensure_ascii=False), encoding="utf-8", newline="")
         args = argparse.Namespace(
-            platform_bin=Path(platform), test_infobase=source if web_client else copy,
+            platform_bin=None if external_stand else Path(platform),
+            test_infobase=None if external_stand else (source if web_client else copy),
             scope="application" if not has_path else "fixture",
             epf=path if suffix == ".epf" else None, erf=path if suffix == ".erf" else None,
-            web_client=web_client, interface=interface,
+            web_client=web_client,
+            web_url=web_url,
+            allow_external_stand=external_stand,
+            password_env=None if raw_password_env is None else raw_password_env.strip(),
+            _environ=environ,
+            interface=interface,
             screen=raw_screen, width=raw_width, height=raw_height,
             _display_size=(disp_w, disp_h), _display_screen=disp_screen,
             navigation_link=navigation_link,
             form=form_fqn,
             form_title=None if arguments.get("formTitle") is None else str(arguments["formTitle"]),
             button=button, scenario=scenario,
-            expect_message=arguments.get("expectMessage"), user=environ.get(ENV_USER),
+            expect_message=arguments.get("expectMessage"),
+            user=raw_user.strip() if external_stand and isinstance(raw_user, str) else environ.get(ENV_USER),
             extension=extension_specs, _infobase_is_copy=not web_client,
             output_dir=root / "output", timeout=timeout, _on_stage=on_stage,
             web_screenshot=arguments.get("screenshot") is not False,

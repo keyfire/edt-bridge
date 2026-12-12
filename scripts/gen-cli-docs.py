@@ -26,7 +26,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "python" / "src"
-COMMANDS = ["call", "tools", "start", "status", "doctor", "wait-ready", "shutdown", "gui", "plugins", "workspace", "validate", "test-form", "unit-tests", "self-update"]
+COMMANDS = ["call", "tools", "start", "status", "doctor", "wait-ready", "shutdown", "gui", "plugins", "workspace", "validate", "check", "run-update", "test-form", "unit-tests", "self-update"]
 
 TEXT = {
     "ru": {
@@ -40,7 +40,8 @@ TEXT = {
             "строки можно проверить состояние моста, получить список инструментов и вызвать "
             "инструмент без запуска агента.\n\n"
             "Без команды обвязка работает как MCP-сервер. Команды работы с мостом используют тот же "
-            "экземпляр EDT. `test-form` и `unit-tests` запускают отдельные сеансы платформы.\n\n"
+            "экземпляр EDT. `check`, `run-update`, `test-form` и `unit-tests` запускают отдельные "
+            "процессы платформы без старта EDT.\n\n"
             "Для вызовов инструментов код возврата **1** означает, что мост не запустился или "
             "аргументы неверны. Код **2** означает, что инструмент выполнился и вернул ошибку."
         ),
@@ -99,7 +100,8 @@ TEXT = {
             "command line, you can check bridge status, list tools, and call a tool without "
             "starting an agent.\n\n"
             "With no command, the wrapper runs as an MCP server. Bridge commands use the "
-            "same EDT instance. `test-form` and `unit-tests` start separate platform sessions.\n\n"
+            "same EDT instance. `check`, `run-update`, `test-form` and `unit-tests` run separate "
+            "platform processes without starting EDT.\n\n"
             "For tool calls, exit code **1** means the bridge did not start or "
             "the arguments were invalid. Exit code **2** means the tool ran and returned an error."
         ),
