@@ -1649,3 +1649,15 @@ def test_question_dialog_mismatch_and_web_action_service(monkeypatch, tmp_path):
     assert done["ok"] is True and done["questionAnswer"] == "Да"
 
 
+def test_manager_filters_v85_dialog_chrome_buttons():
+    """Version 8.5 MessageBox windows expose FormCustomizeForm/FormHelp buttons; VisibleButtons must skip them."""
+    bsl = (Path(native_form.__file__).resolve().parent / "native_form_manager.bsl").read_text(encoding="utf-8")
+    assert "Function IsDialogChromeButton(Button)" in bsl
+    assert '"формаизменитьформу"' in bsl
+    assert '"формасправка"' in bsl
+    assert '"formcustomizeform"' in bsl
+    assert '"formhelp"' in bsl
+    assert "Not IsDialogChromeButton(Button)" in bsl
+
+
+

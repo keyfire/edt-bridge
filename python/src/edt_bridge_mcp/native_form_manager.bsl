@@ -1176,10 +1176,25 @@ Function TestedObjectName(TestedObject)
     EndTry;
 EndFunction
 
+// Version 8.5 exposes form-header chrome buttons ("ФормаИзменитьФорму", "ФормаСправка") as visible
+// TestedFormButton entries inside MessageBox windows; exclude them so a single-button warning box
+// is classified as "warning" rather than a multi-button "question".
+Function IsDialogChromeButton(Button)
+    BtnName = Lower(TrimAll(TestedObjectName(Button)));
+    BtnTitle = Lower(TrimAll(Button.TitleText));
+    If BtnName = "формаизменитьформу" Or BtnName = "формасправка"
+            Or BtnName = "formcustomizeform" Or BtnName = "formhelp"
+            Or BtnTitle = "формаизменитьформу" Or BtnTitle = "формасправка"
+            Or BtnTitle = "formcustomizeform" Or BtnTitle = "formhelp" Then
+        Return True;
+    EndIf;
+    Return False;
+EndFunction
+
 Function VisibleButtons(Dialog)
     Buttons = New Array;
     For Each Button In Dialog.FindObjects(Type("TestedFormButton")) Do
-        If Button.CurrentVisible() Then
+        If Button.CurrentVisible() And Not IsDialogChromeButton(Button) Then
             Buttons.Add(Button);
         EndIf;
     EndDo;

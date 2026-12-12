@@ -137,10 +137,9 @@ final class ToolJson {
     /** Render a form-item outcome as the tool's JSON result. */
     static String renderItem(FormWriteGateway.FormItemResult res) {
         JsonObject o = new JsonObject();
-        o.add("properties", new GsonBuilder().create().toJsonTree(res.properties));
-        if (res.structural) o.addProperty("structural", true);
         o.addProperty("ok", res.ok);
         o.addProperty("applied", res.applied);
+        if (res.structural) o.addProperty("structural", true);
         o.addProperty("formFqn", res.formFqn);
         if (res.kind != null && !res.kind.isBlank()) {
             o.addProperty("kind", res.kind);
@@ -192,6 +191,7 @@ final class ToolJson {
         if (res.message != null) {
             o.addProperty("message", res.message);
         }
+        o.add("properties", new GsonBuilder().create().toJsonTree(res.properties));
         return new GsonBuilder().setPrettyPrinting().create().toJson(o);
     }
 

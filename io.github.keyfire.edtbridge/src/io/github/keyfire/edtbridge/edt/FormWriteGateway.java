@@ -3278,17 +3278,19 @@ public final class FormWriteGateway {
                     }
                     Map<String, String> title = new LinkedHashMap<>();
                     // A table generates its columns from the bound attribute, and EDT hands the
-                    // SAME descriptor to every one of them: a table titled "Курсы валют" came out
-                    // with that caption repeated on all seven columns. So a table is created
-                    // untitled and gets its title afterwards - the columns then keep the default
-                    // EDT gives them (verified against a table added without a title: no <title>
-                    // element at all, so the platform shows the column's own name).
-                    boolean titleAfterwards = "table".equals(itemKind);
-                    if (titleRu != null && !titleRu.isBlank() && !titleAfterwards) {
+                    // SAME descriptor (both name and title) to every one of them: a table titled
+                    // "Exchange rates" repeated that caption on every column, and a table named
+                    // "ResultTable" generated columns named "ResultTableResultTable",
+                    // "ResultTableResultTable1", ... So a table is created with an empty descriptor
+                    // (null name, empty title) and gets its requested name (plus child prefix
+                    // rename) and title afterwards - the columns then keep "<TableName><Column>".
+                    boolean isTable = "table".equals(itemKind);
+                    if (titleRu != null && !titleRu.isBlank() && !isTable) {
                         title.put("ru", titleRu);
                     }
+                    String requestedName = (name == null || name.isBlank()) ? null : name;
                     FormNewItemDescriptor descriptor = new FormNewItemDescriptor(
-                            (name == null || name.isBlank()) ? null : name, title, false);
+                            isTable ? null : requestedName, title, false);
                     if (!"button".equals(itemKind)) FormIdentifierService.INSTANCE.clearCaches(form);
                     FormItem created;
                     switch (itemKind) {
@@ -3299,14 +3301,14 @@ public final class FormWriteGateway {
                             alignElementCurrentDataPath(created, form, dataPath, dsService);
                             break;
                         }
-                        case "table":
-                            Table table = items.addTable(parent, dataPathOf(dataPath), true, form,
-                                    descriptor);
+                        case "table": {
+                            Table table = addTableWithName(items, parent, dataPath, form, requestedName, descriptor);
                             created = table;
                             if (table != null) {
                                 collectItemNames(table.getItems(), r.createdColumns);
                             }
                             break;
+                        }
                         case "button":
                             created = addButtonWithName(items, parent, findCommand(form, command), form,
                                     descriptor);
@@ -3324,7 +3326,7 @@ public final class FormWriteGateway {
                         failure[0] = "EDT's form item service returned nothing for kind " + itemKind;
                         return null;
                     }
-                    if (titleAfterwards && titleRu != null && !titleRu.isBlank()
+                    if (isTable && titleRu != null && !titleRu.isBlank()
                             && created instanceof Titled) {
                         ((Titled) created).getTitle().put("ru", titleRu);
                     }
@@ -3675,6 +3677,54 @@ public final class FormWriteGateway {
         }
         finishItem(result, manager, model, formFqn, "moved item \"" + name + "\" in ");
         return result;
+    }
+
+    /**
+     * EDT passes the same FormNewItemDescriptor to every column it auto-generates for a table, so
+     * a non-null descriptor name turns columns into {@code <Name><Name>}, {@code <Name><Name>1}, ...
+     * Create the table with a null descriptor name, then rename the table and its own children while
+     * keeping every renamed identifier unique within the form.
+     */
+    static Table addTableWithName(IFormItemManagementService items, FormItemContainer parent,
+            String dataPath, Form form, String requestedName, FormNewItemDescriptor descriptor) {
+        List<String> existingList = new ArrayList<>();
+        collectEveryItemName(form, existingList);
+        java.util.Set<String> existingLower = new java.util.HashSet<>();
+        for (String n : existingList) {
+            existingLower.add(n.toLowerCase(java.util.Locale.ROOT));
+        }
+        Table table = items.addTable(parent, dataPathOf(dataPath), true, form, descriptor);
+        if (table != null && requestedName != null && !requestedName.isBlank()
+                && !requestedName.equals(table.getName())) {
+            String previousName = table.getName();
+            table.setName(requestedName);
+            existingLower.add(requestedName.toLowerCase(java.util.Locale.ROOT));
+            if (previousName != null && !previousName.isBlank()) {
+                renameOwnChildrenUnique(table, previousName, requestedName, existingLower);
+            }
+        }
+        return table;
+    }
+
+    private static void renameOwnChildrenUnique(EObject item, String oldName, String newName,
+            java.util.Set<String> takenLower) {
+        for (EObject child : item.eContents()) {
+            if (child instanceof FormItem) {
+                FormItem nested = (FormItem) child;
+                String current = nested.getName();
+                if (current != null && current.startsWith(oldName)) {
+                    String candidate = newName + current.substring(oldName.length());
+                    String chosen = candidate;
+                    int suffix = 1;
+                    while (takenLower.contains(chosen.toLowerCase(java.util.Locale.ROOT))) {
+                        chosen = candidate + suffix++;
+                    }
+                    nested.setName(chosen);
+                    takenLower.add(chosen.toLowerCase(java.util.Locale.ROOT));
+                }
+                renameOwnChildrenUnique(nested, oldName, newName, takenLower);
+            }
+        }
     }
 
     /** EDT derives button names from the command, ignoring the descriptor's explicit name. */

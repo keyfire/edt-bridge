@@ -588,3 +588,56 @@ def test_web_crop_skips_first_start_and_crops_modal_card_inside_surface_black(tm
             assert any("cropToForm" in w for w in res2.get("warnings", []))
         finally:
             browser.close()
+
+
+def test_web_crop_resets_horizontal_scroll_unless_highlight_requires_it(tmp_path):
+    playwright_mod = pytest.importorskip("playwright.sync_api")
+    with playwright_mod.sync_playwright() as playwright:
+        browser = _chromium_page(playwright)
+        if browser is None:
+            pytest.skip("no Chromium for Playwright")
+        try:
+            page = browser.new_page(viewport={"width": 1000, "height": 600})
+            page.set_content("""
+                <style>
+                    body { margin: 0; }
+                    #workAreaItem_0 { position: fixed; left: 80px; top: 40px; width: 800px; height: 500px; background: #fff; }
+                    #workAreaItem_0formContent { width: 800px; height: 460px; overflow-x: auto; }
+                    #form1_mainGroup { width: 1400px; height: 420px; position: relative; }
+                    #form1_LeftField { position: absolute; left: 10px; top: 20px; width: 120px; height: 30px; background: #ff0000; }
+                    #form1_RightField { position: absolute; left: 1100px; top: 20px; width: 120px; height: 30px; background: #0000ff; }
+                </style>
+                <div id="workAreaItem_0">
+                    <div id="workAreaItem_0headerTopLine"><span id="workAreaItem_0headerTopLine_title">Заказ покупателя</span></div>
+                    <div id="workAreaItem_0formContent">
+                        <div id="form1_mainGroup">
+                            <div id="form1_LeftField">Left</div>
+                            <div id="form1_RightField">Right</div>
+                        </div>
+                    </div>
+                </div>
+            """)
+            # Simulate horizontal scroll shifted right by an earlier input step.
+            page.evaluate("() => { document.getElementById('workAreaItem_0formContent').scrollLeft = 400; }")
+            out_reset = tmp_path / "reset"
+            out_reset.mkdir()
+            res = native_web.capture(
+                page, out_reset, pii.Filter(), time.monotonic() + 30,
+                title="Заказ покупателя", crop_to_form=True,
+            )
+            assert res["screenshotCropped"] is True
+            assert page.evaluate("() => document.getElementById('workAreaItem_0formContent').scrollLeft") == 0
+
+            # If a highlight targets an element on the far right, keep the scroll that shows it.
+            page.evaluate("() => { document.getElementById('workAreaItem_0formContent').scrollLeft = 450; }")
+            out_keep = tmp_path / "keep"
+            out_keep.mkdir()
+            res_keep = native_web.capture(
+                page, out_keep, pii.Filter(), time.monotonic() + 30,
+                title="Заказ покупателя", crop_to_form=True, highlights=[{"item": "RightField"}],
+            )
+            assert res_keep["screenshotCropped"] is True
+            assert page.evaluate("() => document.getElementById('workAreaItem_0formContent').scrollLeft") == 450
+            assert not res_keep["highlights"]["missing"]
+        finally:
+            browser.close()

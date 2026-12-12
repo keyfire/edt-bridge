@@ -13,7 +13,7 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
-## 2026-12-12 – 0.71.0
+## 2026-12-12 – 0.71.0, 0.71.1
 
 ### Added
 
@@ -55,6 +55,18 @@ to the code and the reasoning behind it.
   lists for `FunctionalOption` and `ExchangePlan`. `edt_add_attribute`, `edt_modify_attribute`, and
   `edt_modify_object` now also support `fullTextSearch`, `fillChecking`, `denyIncompleteValues`,
   `choiceParameters`, and `choiceParameterLinks`.
+
+### Fixed
+
+- `edt_add_form_item` with `kind="table"` and an explicit `name` now gives auto-generated columns
+  proper `<TableName><Column>` names instead of repeating the table name in every column.
+- `edt_test_form` now skips 1C 8.5 dialog header buttons (`ФормаИзменитьФорму`, `ФормаСправка`)
+  when classifying dialogs in both the thin client and the web client, so single-button warning
+  boxes (`ShowMessageBox`) match `expect_warning` instead of failing as unexpected questions.
+- `edt_test_form` with `cropToForm=true` now resets horizontal form scroll before taking a web
+  screenshot so left-edge fields are not clipped, unless a requested highlight sits off to the right.
+- Form-item write tools now place `ok`, `applied`, and `message` at the top of the JSON reply
+  before `properties`, keeping dry-run results immediately visible.
 
 ## 2026-12-09 – 0.69.0, 0.69.1, 0.70.0, 0.70.1
 

@@ -1160,3 +1160,41 @@ def test_chromium_question_dialog_missing_custom_button_and_escape_close():
         finally:
             browser.close()
 
+
+def test_chromium_v85_warning_dialog_ignores_form_chrome_buttons():
+    """Version 8.5 MessageBox windows expose FormCustomizeForm/FormHelp buttons alongside OK."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    with sync_api.sync_playwright() as playwright:
+        try:
+            browser = playwright.chromium.launch()
+        except sync_api.Error:
+            pytest.skip("no Chromium for Playwright")
+        try:
+            page = browser.new_page(viewport={"width": 1000, "height": 700})
+            page.set_content("""
+                <style>
+                    body { margin: 0; font-family: sans-serif; }
+                    #ps2_win { position: fixed; inset: 0; z-index: 300; background: rgba(0,0,0,0.4); }
+                    #ps2_formContent { position: fixed; left: 260px; top: 180px; width: 420px; height: 200px; background: #fff; padding: 16px; }
+                </style>
+                <div id="ps2_win" class="surfaceBlack">
+                    <div id="ps2_formContent">
+                        <div class="dialogBody">
+                            <a id="form2_ФормаИзменитьФорму" class="press" role="button">ФормаИзменитьФорму</a>
+                            <a id="form2_ФормаСправка" class="press" role="button">ФормаСправка</a>
+                            <div id="form2_Message" class="messageBoxText">Плановая дата отгрузки раньше даты заказа.</div>
+                            <a id="form2_OK" class="press" role="button">OK</a>
+                        </div>
+                    </div>
+                </div>
+            """)
+            found = native_web.find_question_dialog(page)
+            assert found is not None
+            assert found["kind"] == "warning"
+            assert [b["caption"] for b in found["buttons"]] == ["OK"]
+            assert found["text"] == "Плановая дата отгрузки раньше даты заказа."
+            page.close()
+        finally:
+            browser.close()
+
+

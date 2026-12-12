@@ -887,7 +887,10 @@ _QUESTION_DIALOG_INSPECT_JS = r"""
             }
         }
 
-        // Collect visible answer buttons (excluding header controls and close button).
+        // Collect visible answer buttons (excluding header controls, v85 dialog chrome, and close button).
+        const CHROME_BUTTONS = new Set([
+            "формаизменитьформу", "формасправка", "formcustomizeform", "formhelp",
+        ]);
         const rawButtons = [...root.querySelectorAll(BUTTON_SEL)].filter(el => shown(el));
         const buttons = [];
         for (const el of rawButtons) {
@@ -902,6 +905,12 @@ _QUESTION_DIALOG_INSPECT_JS = r"""
                     || clean(el.getAttribute("aria-label") || "");
             }
             if (!caption) continue;
+            const idLow = String(el.id || "").toLowerCase();
+            const capLow = caption.toLowerCase();
+            if (CHROME_BUTTONS.has(capLow)
+                    || [...CHROME_BUTTONS].some(name => idLow.endsWith("_" + name))) {
+                continue;
+            }
             const enabled = !el.disabled
                 && !el.classList.contains("pressDisabled")
                 && el.getAttribute("aria-disabled") !== "true";
@@ -1981,6 +1990,48 @@ _MEASURE_HIGHLIGHTS_WEB = r"""
 """
 
 
+_RESET_FORM_HSCROLL_JS = r"""
+({title: wanted, restore = null}) => {
+    if (Array.isArray(restore)) {
+        for (const entry of restore) {
+            const node = document.querySelector(`[data-edt-bridge-hscroll='${entry.token}']`);
+            if (node) {
+                node.scrollLeft = entry.scrollLeft;
+                node.removeAttribute("data-edt-bridge-hscroll");
+            }
+        }
+        return [];
+    }
+""" + _TARGET_HELPERS_JS + r"""
+    const found = findTarget(wanted);
+    if (!found) return [];
+    const {target} = found;
+    const saved = [];
+    let token = 0;
+    const resetNode = node => {
+        if (!node || !shown(node)) return;
+        if (node.scrollLeft > 0) {
+            token += 1;
+            const t = String(token);
+            node.setAttribute("data-edt-bridge-hscroll", t);
+            saved.push({token: t, scrollLeft: node.scrollLeft});
+            node.scrollLeft = 0;
+        }
+    };
+    for (let cur = target.group; cur && cur !== document.body && cur !== document.documentElement; cur = cur.parentElement) {
+        resetNode(cur);
+        if (cur.id === "mainWorkArea") break;
+    }
+    for (const child of target.group.querySelectorAll("*")) {
+        if (child.scrollLeft > 0 && !child.closest("[class*=grid], [id$=_grid]")) {
+            resetNode(child);
+        }
+    }
+    return saved;
+}
+"""
+
+
 def _normalize_clip(raw):
     if not isinstance(raw, dict):
         return None
@@ -2016,7 +2067,18 @@ def capture(page, output, flt, deadline, *, highlights=None, title="", crop_to_f
         _freeze(page)
         options = {"animations": "disabled", "caret": "hide", "timeout": _milliseconds(deadline)}
         if crop_to_form:
+            # Reset horizontal scroll shifted by earlier input/focus steps so left-edge fields are
+            # not clipped, reverting if any requested highlight would move outside the cropped frame.
+            saved_hscroll = page.evaluate(_RESET_FORM_HSCROLL_JS, {"title": title or ""})
             clip = _normalize_clip(page.evaluate(_FORM_CROP_BOX, {"title": title or ""}))
+            if saved_hscroll and highlights is not None and clip is not None:
+                probe = page.evaluate(
+                    _MEASURE_HIGHLIGHTS_WEB,
+                    {"specs": highlights, "title": title or "", "clip": clip},
+                )
+                if isinstance(probe, dict) and probe.get("missing"):
+                    page.evaluate(_RESET_FORM_HSCROLL_JS, {"title": title or "", "restore": saved_hscroll})
+                    clip = _normalize_clip(page.evaluate(_FORM_CROP_BOX, {"title": title or ""}))
             if clip is not None:
                 options["clip"] = clip
             else:
