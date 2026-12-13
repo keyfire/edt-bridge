@@ -123,7 +123,7 @@ to the code and the reasoning behind it.
   (`?ref=00000000000000000000000000000000`), pointing to a real object ref or
   `e1cib/command/<Kind>.<Name>.StandardCommand.Create`.
 
-## 2026-12-12 – 0.71.0, 0.71.1, 0.71.2, 0.71.3
+## 2026-12-12 – 0.71.3
 
 ### Added
 
