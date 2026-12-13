@@ -85,6 +85,12 @@ public final class WriteScope {
             "edt_create_external_object", "name",
             "edt_import_project", "name");
 
+    /**
+     * Creating tools that add to an existing project instead when {@code projectName} names one: the
+     * call then writes into that project, and the name argument names the new object, not a project.
+     */
+    private static final Set<String> ADDS_WITH_PROJECT_NAME = Set.of("edt_create_external_object");
+
     /** WRITE tools that change no project source: reading the project they name is enough. */
     private static final Set<String> PROJECT_READS = Set.of(
             "edt_update_infobase", "edt_clean_project", "edt_debug_attach");
@@ -209,7 +215,9 @@ public final class WriteScope {
 
     private String projectRefusal(String tool, boolean writeTool, Collection<String> declared,
             Map<String, String> arguments) {
-        String created = CREATES.get(tool);
+        String project = arguments.get("projectName");
+        boolean adds = ADDS_WITH_PROJECT_NAME.contains(tool) && project != null && !project.isBlank();
+        String created = adds ? null : CREATES.get(tool);
         if (created != null) {
             String name = arguments.get(created);
             String importMode = arguments.getOrDefault("mode", "").strip();
@@ -228,10 +236,9 @@ public final class WriteScope {
         if (base != null && !base.isBlank() && !readable(base)) {
             return "base project " + base + " is outside the scope; readable projects: " + list(readableSet());
         }
-        if (!declared.contains("projectName")) {
+        if (!declared.contains("projectName") || created != null) {
             return null;
         }
-        String project = arguments.get("projectName");
         boolean writes = writeTool && !PROJECT_READS.contains(tool)
                 || WRITES_ON_APPLY.contains(tool) && "true".equals(arguments.get("apply"));
         if (project == null || project.isBlank()) {

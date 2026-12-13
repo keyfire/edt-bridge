@@ -22,6 +22,13 @@ to the code and the reasoning behind it.
   section of `Объект`, carries them in `additionalColumns` with the table's `tablePath`. Every column
   comes with its name and value type. Before, a column and its type could only be read from
   `Form.form`. ([#133](https://github.com/keyfire/edt-bridge/pull/133))
+- `edt_create_external_object` takes `projectName` to add a processor or report to an existing
+  external objects project instead of creating a project for it. The object gets the project's
+  base configuration, platform version and script variant, and the name must be free among the
+  project's objects; `baseProjectName` and `scriptVariant` may only repeat the project's own.
+  `synonymRu` sets the object's Russian synonym in either case. Under a write scope the project
+  named by `projectName` has to be open for writing.
+  ([#130](https://github.com/keyfire/edt-bridge/pull/130))
 
 ### Fixed
 
