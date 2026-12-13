@@ -934,5 +934,72 @@ def test_form_not_found_surfaces_error_window_dialog_text_single_and_multi():
     assert "Не удалось перейти по навигационной ссылке." in single["error"]
 
 
+def test_in_place_skips_copy_and_preserves_source_infobase(monkeypatch, tmp_path):
+    source = tmp_path / "disposable_ib"
+    source.mkdir()
+    data_file = source / "1Cv8.1CD"
+    data_file.write_bytes(b"disposable-data")
+    epf = tmp_path / "Tool.epf"
+    epf.write_bytes(b"epf")
+    env = {form_run.ENV_INFOBASE: str(source), form_run.ENV_PLATFORM: str(tmp_path)}
+
+    copied = []
+    real_copy = form_run.fast_copyfile
+
+    def tracked_copy(src, dst):
+        copied.append((src, dst))
+        return real_copy(src, dst)
+
+    monkeypatch.setattr(form_run, "fast_copyfile", tracked_copy)
+
+    seen_in_place = []
+
+    def run_in_place(args):
+        seen_in_place.append((args.test_infobase, args.in_place, args._infobase_is_copy))
+        return {"ok": True, "status": "command_completed", "timings": {"totalSeconds": 1.0, "stages": {"manager": 1.0}}}
+
+    res = form_run.run_tool(
+        {"path": str(epf), "form": "ExternalDataProcessor.Tool.Form.Form", "button": "Run", "inPlace": True},
+        runner=run_in_place, environ=env,
+    )
+    assert res["ok"] is True
+    assert copied == []
+    assert seen_in_place == [(source, True, True)]
+    assert data_file.is_file() and data_file.read_bytes() == b"disposable-data"
+    assert "infobaseCopy" not in (res.get("timings") or {}).get("stages", {})
+
+    # Default (inPlace omitted / False) keeps copying into a temporary directory.
+    seen_default = []
+
+    def run_default(args):
+        seen_default.append((args.test_infobase, args.in_place, args._infobase_is_copy))
+        return {"ok": True, "status": "command_completed", "timings": {"totalSeconds": 1.0, "stages": {"manager": 1.0}}}
+
+    res_default = form_run.run_tool(
+        {"path": str(epf), "form": "ExternalDataProcessor.Tool.Form.Form", "button": "Run"},
+        runner=run_default, environ=env,
+    )
+    assert res_default["ok"] is True
+    assert len(copied) == 1 and copied[0][0] == data_file
+    assert seen_default[0][0] != source
+    assert seen_default[0][1] is False
+    assert data_file.is_file()
+
+    # Validation checks.
+    bad_type = form_run.run_tool(
+        {"path": str(epf), "form": "ExternalDataProcessor.Tool.Form.Form", "button": "Run", "inPlace": "yes"},
+        runner=run_in_place, environ=env,
+    )
+    assert bad_type["ok"] is False and bad_type["status"] == "invalid_input"
+
+    bad_combo = form_run.run_tool(
+        {"webUrl": "https://stand.example.invalid/base", "allowExternalStand": True,
+         "form": "Catalog.Items.Form.ItemForm", "steps": [{"action": "read_form"}], "inPlace": True},
+        runner=run_in_place, environ=env,
+    )
+    assert bad_combo["ok"] is False and bad_combo["status"] == "invalid_input"
+
+
+
 
 

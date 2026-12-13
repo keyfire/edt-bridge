@@ -1331,4 +1331,103 @@ def test_navigate_falls_back_to_hash_when_shift_f11_dialog_absent(monkeypatch):
     assert ("evaluate", link) in events
 
 
+def test_use_infobase_in_place_skips_copy_and_keeps_source_after_cleanup(monkeypatch, tmp_path):
+    import contextlib
+
+    source = tmp_path / "disposable_ib"
+    source.mkdir()
+    data_file = source / "1Cv8.1CD"
+    data_file.write_bytes(b"in-place-payload")
+    copied = []
+    monkeypatch.setattr(native_web, "fast_copyfile", lambda src, dst: copied.append((src, dst)))
+
+    with contextlib.ExitStack() as stack:
+        root, base = native_web.use_infobase_in_place(stack, source)
+        assert copied == []
+        assert base == source.resolve()
+        assert root.is_dir() and root != base
+
+    assert not root.exists()
+    assert data_file.is_file() and data_file.read_bytes() == b"in-place-payload"
+
+
+def test_bpo_workplace_dialog_is_dismissed_regardless_of_title(tmp_path):
+    bpo_modal = {"title": "Создание рабочего места", "answer": "Создать рабочее место без установки компоненты"}
+    page = _StartPage([bpo_modal], v85_modal=True, text_only_answers=True)
+    dismissed = native_web._dismiss_known_start_dialogs(page, time.monotonic() + 60, _Refused)
+    assert dismissed == ["Создание рабочего места"]
+    assert ("answer", "Создать рабочее место без установки компоненты") in _clicks(page)
+    assert page.windows == []
+
+    # Also dismissed during File - Open start window loop even when the title is generic.
+    bpo_generic = {"title": "Подключаемое оборудование", "answer": "Создать рабочее место без установки компоненты"}
+    ext_page = _StartPage([bpo_generic], v85_modal=True, shortcut_opens=True, wait_for_ok_ready=True)
+    answered = native_web._open_external(ext_page, tmp_path / "Sample.epf", time.monotonic() + 60, _Refused,
+                                         interface="v85")
+    assert answered == ["Подключаемое оборудование"]
+    assert ("answer", "Создать рабочее место без установки компоненты") in _clicks(ext_page)
+
+
+def test_moved_infobase_banner_and_titled_fallback_are_dismissed_safely():
+    # Step 1 ("Это копия информационной базы") followed by step 2 ("ОК") inside a moved-infobase dialog.
+    two_step = _StartPage(
+        [
+            {"title": "Информационная база была перемещена", "answer": "Это копия информационной базы"},
+            {"title": "Работа с внешними ресурсами", "answer": "ОК"},
+        ],
+        v85_modal=True,
+        text_only_answers=True,
+    )
+    dismissed = native_web._dismiss_known_start_dialogs(two_step, time.monotonic() + 60, _Refused)
+    assert dismissed == ["Информационная база была перемещена"]
+    assert _clicks(two_step) == [("answer", "Это копия информационной базы"), ("answer", "ОК")]
+    assert two_step.windows == []
+
+    # Titled moved-infobase window showing only "Продолжить" is dismissed, while an unrelated dialog with "ОК" is kept.
+    titled_only = _StartPage(
+        [{"title": "Информационная база была перемещена", "answer": "Продолжить"}],
+        v85_modal=True,
+    )
+    assert native_web._dismiss_known_start_dialogs(titled_only, time.monotonic() + 60, _Refused) == [
+        "Информационная база была перемещена"
+    ]
+    assert titled_only.windows == []
+
+    unrelated = _StartPage([{"title": "Документ Заказ покупателя", "answer": "ОК"}], v85_modal=True)
+    assert native_web._dismiss_known_start_dialogs(unrelated, time.monotonic() + 60, _Refused) == []
+    assert len(unrelated.windows) == 1
+
+
+def test_first_visible_match_skips_hidden_dom_clone():
+    clicked = []
+
+    class _Item:
+        def __init__(self, visible, idx):
+            self._visible = visible
+            self._idx = idx
+
+        def is_visible(self):
+            return self._visible
+
+        def click(self, timeout=None):
+            clicked.append(self._idx)
+
+    class _MultiLocator:
+        def __init__(self, items):
+            self._items = items
+            self.first = items[0]
+
+        def count(self):
+            return len(self._items)
+
+        def nth(self, idx):
+            return self._items[idx]
+
+    match = native_web._first_visible_match(_MultiLocator([_Item(False, 0), _Item(True, 1)]))
+    assert match is not None
+    match.click()
+    assert clicked == [1]
+
+
+
 

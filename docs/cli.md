@@ -461,8 +461,8 @@ usage: edt-bridge-mcp test-form [-h] [--platform-bin PLATFORM_BIN] [--test-infob
                                 [--expect-message EXPECT_MESSAGE] [--user USER]
                                 [--password-env VAR] [--extension NAME=PATH]
                                 [--web-client] [--web-url URL] [--allow-external-stand]
-                                [--interface {taxi,v85}] [--screen SCREEN] [--width
-                                WIDTH] [--height HEIGHT] [--crop-to-form]
+                                [--in-place] [--interface {taxi,v85}] [--screen SCREEN]
+                                [--width WIDTH] [--height HEIGHT] [--crop-to-form]
                                 [--collapse-empty] --output-dir OUTPUT_DIR [--timeout
                                 TIMEOUT] [--version]
 ```
@@ -489,6 +489,7 @@ usage: edt-bridge-mcp test-form [-h] [--platform-bin PLATFORM_BIN] [--test-infob
 | `--web-client` | open the form in the web client: describe it as text in webForm and save a screenshot, masked with EDT_BRIDGE_PII |
 | `--web-url URL` | URL of an already published external 1C web stand (http:// or https:// without embedded credentials); requires `--allow-external-stand` and `--scenario` |
 | `--allow-external-stand` | explicit opt-in to connect to an external web stand via `--web-url` without copying a local infobase or starting Apache |
+| `--in-place` | use `--test-infobase` directly without copying 1Cv8.1CD (ONLY for an already isolated throwaway copy of an infobase; modified in place and not deleted) |
 | `--interface {taxi,v85}` | client interface mode: taxi (Taxi) or v85 (Version 8.5); omit to use the configuration default |
 | `--screen SCREEN` | display resolution or desktop preset (desktop/fhd 1920x1080, laptop/hd 1366x768, wxga 1280x800, sxga 1280x1024, wxga+ 1440x900, hd+ 1600x900, wuxga 1920x1200, qhd/2k 2560x1440, uhd/4k 3840x2160, or WxH such as 390x844) |
 | `--width WIDTH` | web client viewport or Xvfb display width in pixels, 240 to 7680 (default 1280; overrides `--screen` width) |

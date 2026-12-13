@@ -547,6 +547,17 @@ def copy_infobase(stack, source):
     return root, base
 
 
+def use_infobase_in_place(stack, source):
+    """Prepare a temporary Apache root while serving an already isolated throwaway infobase in place."""
+    root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix=COPY_PREFIX)))
+    base = Path(source).resolve()
+    ids = _worker_ids()
+    if ids is not None:
+        root.chmod(0o711)
+        allow_worker_tree(base)
+    return root, base
+
+
 def _quote_config(path):
     value = str(path)
     if any(char in value for char in '\r\n"\\$'):
@@ -642,6 +653,34 @@ def _lock(stack):
 #: and lacks its check file, as every copy of a test run does: "This is a copy of the infobase" keeps the scheduled
 #: work with external resources of the copy blocked, the answer a test run needs.
 START_ANSWERS = ("Это копия информационной базы", "This is a copy of the infobase")
+#: Confirmation buttons shown after acknowledging a BSP moved/copied infobase prompt.
+START_CONFIRM_ANSWERS = ("Продолжить", "Continue", "ОК", "OK", "Закрыть", "Close")
+#: Titles of BSP moved/copied infobase dialogs where a safe fallback button may appear without START_ANSWERS.
+MOVED_INFOBASE_TITLES = (
+    "информационная база была перемещена",
+    "информационная база перемещена",
+    "это копия информационной базы",
+    "работа с внешними ресурсами",
+    "подтверждение перемещения информационной базы",
+    "infobase was moved",
+    "infobase moved",
+    "this is a copy of the infobase",
+)
+#: Fallback buttons for a BSP moved-infobase dialog identified by title when START_ANSWERS is not present.
+MOVED_INFOBASE_FALLBACK_ANSWERS = (
+    "Продолжить",
+    "Continue",
+    "ОК",
+    "OK",
+    "Закрыть",
+    "Close",
+    "Информационная база перемещена",
+    "The infobase was moved",
+)
+#: Unique button captions of the 1C BPO (UNF) workplace creation dialog when no equipment add-in is installed.
+BPO_WORKPLACE_ANSWERS = (
+    "Создать рабочее место без установки компоненты",
+)
 #: Floating browser-extension install prompts that the 1C web client may open automatically on large configs.
 EXTENSION_PROMPT_TITLES = (
     "установка расширения",
@@ -692,22 +731,102 @@ def _modal(page):
     return bool(first.is_visible())
 
 
+def _first_visible_match(locator):
+    """Return the first visible element of a Playwright locator (or locator.first for test stubs)."""
+    try:
+        total = locator.count()
+    except Exception:  # noqa: BLE001
+        return None
+    if not total:
+        return None
+    nth = getattr(locator, "nth", None)
+    if callable(nth):
+        for index in range(min(total, 10)):
+            candidate = nth(index)
+            vis = getattr(candidate, "is_visible", None)
+            try:
+                if not callable(vis) or vis():
+                    return candidate
+            except Exception:  # noqa: BLE001
+                continue
+        return None
+    first = getattr(locator, "first", locator)
+    vis = getattr(first, "is_visible", None)
+    try:
+        if callable(vis) and not vis():
+            return None
+    except Exception:  # noqa: BLE001
+        return None
+    return first
+
+
 def _find_button_by_captions(page, captions):
     for caption in captions:
-        locator = page.get_by_title(caption, exact=True)
-        if locator.count():
-            return locator
+        match = _first_visible_match(page.get_by_title(caption, exact=True))
+        if match is not None:
+            return match
+    get_by_role = getattr(page, "get_by_role", None)
+    if callable(get_by_role):
+        for role in ("button", "link"):
+            for caption in captions:
+                match = _first_visible_match(get_by_role(role, name=caption, exact=True))
+                if match is not None:
+                    return match
     get_by_text = getattr(page, "get_by_text", None)
     if callable(get_by_text):
         for caption in captions:
-            locator = get_by_text(caption, exact=True)
-            if locator.count():
-                return locator
+            match = _first_visible_match(get_by_text(caption, exact=True))
+            if match is not None:
+                return match
     return None
 
 
 def _find_start_answer(page):
     return _find_button_by_captions(page, START_ANSWERS)
+
+
+def _moved_infobase_title(titles):
+    for title in titles or ():
+        low = title.casefold()
+        if any(marker in low for marker in MOVED_INFOBASE_TITLES):
+            return title
+    return None
+
+
+def _is_moved_infobase_prompt(titles):
+    return _moved_infobase_title(titles) is not None
+
+
+def _dismiss_bpo_workplace_dialog(page, titles, deadline, failure):
+    """Dismiss the 1C BPO (UNF) workplace creation dialog regardless of its window title."""
+    button = _find_button_by_captions(page, BPO_WORKPLACE_ANSWERS)
+    if button is None:
+        return []
+    first = getattr(button, "first", button)
+    try:
+        first.click(timeout=min(3_000, _milliseconds(deadline)))
+        wait_for_browser(page, 0.4, failure)
+        return [titles[0] if titles else BPO_WORKPLACE_ANSWERS[0]]
+    except failure:
+        return []
+
+
+def _click_moved_infobase_confirm(page, deadline, failure):
+    """Click a follow-up confirmation button after acknowledging a BSP moved/copied infobase prompt."""
+    captions = (
+        START_CONFIRM_ANSWERS
+        if (_modal(page) or _is_moved_infobase_prompt(_window_titles(page)))
+        else ("Продолжить", "Continue")
+    )
+    confirm = _find_button_by_captions(page, captions)
+    if confirm is None:
+        return False
+    try:
+        getattr(confirm, "first", confirm).click(timeout=min(3_000, _milliseconds(deadline)))
+        wait_for_browser(page, 0.4, failure)
+        return True
+    except failure:
+        return False
 
 
 def _extension_prompt_title(titles):
@@ -745,19 +864,17 @@ def _dismiss_extension_prompt(page, titles, deadline, failure):
 
 
 def dismiss_extension_prompts(page, deadline):
-    """Dismiss any late-appearing browser-extension install prompts over an open form."""
+    """Dismiss any late-appearing extension, BPO workplace, or moved-infobase prompts over an open form."""
+    return dismiss_known_start_dialogs(page, deadline)
+
+
+def dismiss_known_start_dialogs(page, deadline):
+    """Public best-effort dismissal of known platform/SSL/BPO start prompts on a live web client page."""
+    if not hasattr(page, "get_by_title") or not hasattr(page, "locator"):
+        return []
     from playwright.sync_api import Error
 
-    dismissed = []
-    for _ in range(3):
-        titles = _window_titles(page)
-        if not _is_extension_prompt(titles):
-            break
-        closed = _dismiss_extension_prompt(page, titles, deadline, Error)
-        if not closed:
-            break
-        dismissed.extend(closed)
-    return dismissed
+    return _dismiss_known_start_dialogs(page, deadline, Error)
 
 
 _QUESTION_DIALOG_INSPECT_JS = r"""
@@ -1126,26 +1243,33 @@ def answer_question_dialog(page, expectation, deadline, *, wait_seconds=5.0):
 
 
 def _dismiss_known_start_dialogs(page, deadline, failure):
-    """Best-effort dismissal of known platform/SSL start prompts when navigating directly without File - Open."""
+    """Best-effort dismissal of known platform/SSL/BPO start prompts when navigating directly without File - Open."""
+    if not hasattr(page, "get_by_title") or not hasattr(page, "locator"):
+        return []
     answered = []
-    for _ in range(3):
+    for _ in range(5):
         titles = _window_titles(page)
         if _is_extension_prompt(titles):
             dismissed = _dismiss_extension_prompt(page, titles, deadline, failure)
             if dismissed:
                 answered.extend(dismissed)
                 continue
+        bpo = _dismiss_bpo_workplace_dialog(page, titles, deadline, failure)
+        if bpo:
+            answered.extend(bpo)
+            continue
         if _modal(page):
             button = _find_start_answer(page)
             if button is not None:
                 try:
-                    button.first.click(timeout=min(5_000, _milliseconds(deadline)))
-                    answered.append(titles[0] if titles else "")
+                    getattr(button, "first", button).click(timeout=min(5_000, _milliseconds(deadline)))
+                    answered.append(titles[0] if titles else START_ANSWERS[0])
                     wait_for_browser(page, 0.5, failure)
+                    _click_moved_infobase_confirm(page, deadline, failure)
                     continue
                 except failure:
                     pass
-        banner = _dismiss_bsp_copy_banner(page, deadline, failure)
+        banner = _dismiss_bsp_copy_banner(page, deadline, failure, titles=titles)
         if banner:
             answered.extend(banner)
             continue
@@ -1153,32 +1277,30 @@ def _dismiss_known_start_dialogs(page, deadline, failure):
     return answered
 
 
-def _dismiss_bsp_copy_banner(page, deadline, failure):
-    """Dismiss a non-modal BSP 'infobase moved / copy' form on Version 8.5 start workspace if visible."""
+def _dismiss_bsp_copy_banner(page, deadline, failure, *, titles=None):
+    """Dismiss a BSP 'infobase moved / copy' form or non-modal banner on Version 8.5 workspace if visible."""
+    current_titles = _window_titles(page) if titles is None else titles
+    moved_title = _moved_infobase_title(current_titles)
     button = _find_start_answer(page)
-    if button is None:
-        return []
-    first = getattr(button, "first", button)
-    try:
-        vis = getattr(first, "is_visible", None)
-        if callable(vis) and not vis():
+    if button is not None:
+        first = getattr(button, "first", button)
+        try:
+            first.click(timeout=min(3_000, _milliseconds(deadline)))
+            wait_for_browser(page, 0.4, failure)
+            _click_moved_infobase_confirm(page, deadline, failure)
+            return [moved_title or START_ANSWERS[0]]
+        except failure:
             return []
-        first.click(timeout=min(3_000, _milliseconds(deadline)))
-        wait_for_browser(page, 0.4, failure)
-        for cont in ("Продолжить", "Continue"):
-            cont_loc = page.get_by_title(cont, exact=True)
-            if not cont_loc.count() and callable(getattr(page, "get_by_text", None)):
-                cont_loc = page.get_by_text(cont, exact=True)
-            if cont_loc.count():
-                cont_btn = getattr(cont_loc, "first", cont_loc)
-                cvis = getattr(cont_btn, "is_visible", None)
-                if not callable(cvis) or cvis():
-                    cont_btn.click(timeout=min(3_000, _milliseconds(deadline)))
-                    wait_for_browser(page, 0.4, failure)
-                    break
-        return ["Это копия информационной базы"]
-    except failure:
-        return []
+    if moved_title is not None:
+        fallback = _find_button_by_captions(page, MOVED_INFOBASE_FALLBACK_ANSWERS)
+        if fallback is not None:
+            try:
+                getattr(fallback, "first", fallback).click(timeout=min(3_000, _milliseconds(deadline)))
+                wait_for_browser(page, 0.4, failure)
+                return [moved_title]
+            except failure:
+                return []
+    return []
 
 
 def _answer_start_windows(page, deadline, failure):
@@ -1194,13 +1316,28 @@ def _answer_start_windows(page, deadline, failure):
         button = _find_start_answer(page)
         if button is not None and len(answered) < 3:
             try:
-                button.first.click(timeout=min(5_000, _milliseconds(deadline)))
+                getattr(button, "first", button).click(timeout=min(5_000, _milliseconds(deadline)))
                 answered.append(titles[0] if titles else "")
+                wait_for_browser(page, 0.4, failure)
+                _click_moved_infobase_confirm(page, deadline, failure)
+                continue
             except failure:
                 # A window over it takes the click, such as a list a navigation link opened: Escape closes that one.
                 page.keyboard.press("Escape")
         elif _is_extension_prompt(titles) and len(answered) < 5:
             answered.extend(_dismiss_extension_prompt(page, titles, deadline, failure))
+        elif len(answered) < 5 and _find_button_by_captions(page, BPO_WORKPLACE_ANSWERS) is not None:
+            answered.extend(_dismiss_bpo_workplace_dialog(page, titles, deadline, failure))
+        elif len(answered) < 5 and _is_moved_infobase_prompt(titles):
+            closed = _dismiss_bsp_copy_banner(page, deadline, failure, titles=titles)
+            if closed:
+                answered.extend(closed)
+            elif waited >= UNKNOWN_WINDOW_SECONDS or _milliseconds(deadline) <= 1_000:
+                raise WebError("web_start_window", "A window over the main window of the web client blocks File - Open"
+                               + (": " + "; ".join(titles) if titles else "") + ".",
+                               {"blockingWindows": titles, "answeredWindows": answered})
+            else:
+                waited += 1
         elif waited >= UNKNOWN_WINDOW_SECONDS or _milliseconds(deadline) <= 1_000:
             raise WebError("web_start_window", "A window over the main window of the web client blocks File - Open"
                            + (": " + "; ".join(titles) if titles else "") + ".",
@@ -1208,11 +1345,7 @@ def _answer_start_windows(page, deadline, failure):
         else:
             waited += 1
         wait_for_browser(page, 1, failure)
-    if not answered:
-        answered.extend(_dismiss_bsp_copy_banner(page, deadline, failure))
-    titles = _window_titles(page)
-    if _is_extension_prompt(titles):
-        answered.extend(_dismiss_extension_prompt(page, titles, deadline, failure))
+    answered.extend(_dismiss_known_start_dialogs(page, deadline, failure))
     return answered
 
 

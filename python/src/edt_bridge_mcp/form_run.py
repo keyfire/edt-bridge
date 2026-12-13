@@ -93,7 +93,10 @@ DESCRIPTOR = {
         "To run a web scenario directly against an already published external stand instead of copying a "
         "local file infobase and starting Apache, pass webUrl together with explicit opt-in "
         "allowExternalStand=true (plus optional user, passwordEnv and navigationLink, with steps or "
-        "scenarios); EDT_BRIDGE_PII masking, highlights and cropToForm apply in the same way."
+        "scenarios); EDT_BRIDGE_PII masking, highlights and cropToForm apply in the same way. "
+        "Pass inPlace=true ONLY when EDT_BRIDGE_TEST_INFOBASE already points to an isolated throwaway "
+        "copy (e.g. a per-job work copy in CI) to skip copying 1Cv8.1CD and modify it directly without "
+        "deleting it afterward (default false)."
     ),
     "descriptionRu": (
         "Запустить основную форму собранного .epf или .erf в свежей копии тестовой базы "
@@ -154,7 +157,10 @@ DESCRIPTOR = {
         "Для запуска веб-сценария на уже опубликованном внешнем стенде без копирования локальной файловой "
         "базы и запуска Apache передайте webUrl вместе с явным согласием allowExternalStand=true (и при "
         "необходимости user, passwordEnv и navigationLink со steps или scenarios); фильтрация "
-        "EDT_BRIDGE_PII, highlights и cropToForm работают так же."
+        "EDT_BRIDGE_PII, highlights и cropToForm работают так же. "
+        "Параметр inPlace=true используйте ТОЛЬКО если EDT_BRIDGE_TEST_INFOBASE уже указывает на "
+        "изолированную одноразовую копию базы (например, рабочий каталог задачи в CI), чтобы не "
+        "копировать 1Cv8.1CD и работать с базой напрямую без ее удаления после проверки (по умолчанию false)."
     ),
     "inputSchema": {
         "type": "object",
@@ -181,6 +187,11 @@ DESCRIPTOR = {
             "allowExternalStand": {"type": "boolean",
                                    "description": "Explicit opt-in required to connect to an external published "
                                                   "web stand via webUrl (default false)"},
+            "inPlace": {"type": "boolean",
+                        "description": "Use the configured test infobase directly without copying 1Cv8.1CD into a "
+                                       "temporary directory (default false). Use ONLY for an already isolated "
+                                       "throwaway copy of an infobase (e.g. a per-job CI copy): extensions are "
+                                       "installed directly into it and the infobase is NOT deleted afterward"},
             "user": {"type": "string",
                      "description": "Optional user name for authentication on an external web stand (webUrl)"},
             "passwordEnv": {"type": "string",
@@ -724,6 +735,10 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
     if raw_allow_external is not None and not isinstance(raw_allow_external, bool):
         return _refusal("invalid_input", "allowExternalStand must be a boolean")
     allow_external = raw_allow_external is True
+    raw_in_place = arguments.get("inPlace")
+    if raw_in_place is not None and not isinstance(raw_in_place, bool):
+        return _refusal("invalid_input", "inPlace must be a boolean")
+    in_place = raw_in_place is True
     external_stand = raw_web_url is not None
     raw_user = arguments.get("user")
     raw_password_env = arguments.get("passwordEnv")
@@ -747,6 +762,8 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
             return _refusal("invalid_input", "path cannot be combined with webUrl")
         if arguments.get("extensions") is not None:
             return _refusal("invalid_input", "extensions cannot be combined with webUrl")
+        if in_place:
+            return _refusal("invalid_input", "inPlace cannot be combined with webUrl")
         if raw_user is not None and (not isinstance(raw_user, str) or not raw_user.strip()):
             return _refusal("invalid_input", "user must be a nonempty string")
         if raw_password_env is not None:
@@ -905,7 +922,7 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
         root = Path(temporary)
         copy = root / "infobase"
         copy_seconds = 0.0
-        if not external_stand:
+        if not external_stand and not in_place:
             if on_stage is not None:
                 on_stage("infobaseCopy")
             copy_started = time.monotonic()
@@ -920,12 +937,13 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
             scenario.write_text(json.dumps(content, ensure_ascii=False), encoding="utf-8", newline="")
         args = argparse.Namespace(
             platform_bin=None if external_stand else Path(platform),
-            test_infobase=None if external_stand else (source if web_client else copy),
+            test_infobase=None if external_stand else (source if (web_client or in_place) else copy),
             scope="application" if not has_path else "fixture",
             epf=path if suffix == ".epf" else None, erf=path if suffix == ".erf" else None,
             web_client=web_client,
             web_url=web_url,
             allow_external_stand=external_stand,
+            in_place=in_place,
             password_env=None if raw_password_env is None else raw_password_env.strip(),
             _environ=environ,
             interface=interface,
@@ -937,7 +955,7 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
             button=button, scenario=scenario,
             expect_message=arguments.get("expectMessage"),
             user=raw_user.strip() if external_stand and isinstance(raw_user, str) else environ.get(ENV_USER),
-            extension=extension_specs, _infobase_is_copy=not web_client,
+            extension=extension_specs, _infobase_is_copy=(not web_client) or in_place,
             output_dir=root / "output", timeout=timeout, _on_stage=on_stage,
             web_screenshot=arguments.get("screenshot") is not False,
             web_highlights=highlight_specs,
@@ -984,7 +1002,7 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
     # The screenshot lay in the output of the run, which is gone with the copy as well.
     report.pop("screenshot", None)
     timings = report.get("timings")
-    if not web_client and isinstance(timings, dict) and isinstance(timings.get("stages"), dict):
+    if not web_client and not in_place and isinstance(timings, dict) and isinstance(timings.get("stages"), dict):
         # The copy of a large infobase is part of the run the caller waits for.
         timings["stages"] = {"infobaseCopy": round(copy_seconds, 2), **timings["stages"]}
         timings["totalSeconds"] = round(timings.get("totalSeconds", 0) + copy_seconds, 2)

@@ -162,6 +162,8 @@ def add_arguments(parser):
     parser.add_argument("--web-url", metavar="URL", help=i18n.t("test-form.web-url"))
     parser.add_argument("--allow-external-stand", action="store_true",
                         help=i18n.t("test-form.allow-external-stand"))
+    parser.add_argument("--in-place", action="store_true",
+                        help=i18n.t("test-form.in-place"))
     parser.add_argument("--interface", choices=INTERFACE_FLAGS, help=i18n.t("test-form.interface"))
     parser.add_argument("--screen", help=i18n.t("test-form.screen"))
     parser.add_argument("--width", type=int, help=i18n.t("test-form.width"))
@@ -509,6 +511,8 @@ def _validated_paths(args):
             raise _CheckError("invalid_input", "--epf and --erf cannot be combined with --web-url.")
         if getattr(args, "extension", None):
             raise _CheckError("invalid_input", "--extension cannot be combined with --web-url.")
+        if getattr(args, "in_place", False):
+            raise _CheckError("invalid_input", "--in-place cannot be combined with --web-url.")
         if args.button is not None or args.expect_message is not None:
             raise _CheckError("invalid_input", "--web-url requires --scenario (button checks are not supported).")
         if not args.scenario:
@@ -838,9 +842,14 @@ def _prepare_web_navigation_scenarios(args, scenarios, *, require_navigation_lin
 
 
 def _capture_web_state(page, args, output, target_title, web_observations, layout_error, target_form,
-                       ok, screenshot_required, deadline, timeline=None):
+                       ok, screenshot_required, deadline, timeline=None, *, preserve_dialog=False):
     """Read webForm and optionally capture screenshot for the current browser page state."""
     state = {}
+    if not preserve_dialog:
+        with contextlib.suppress(Exception):
+            dismissed = native_web.dismiss_known_start_dialogs(page, deadline)
+            if dismissed:
+                state["answeredWindows"] = dismissed
     if timeline is not None:
         timeline.enter("formText")
     try:
@@ -929,6 +938,7 @@ def _service_web_checkpoints(checkpoint_dir, page, args, output, scenarios, per_
             state = _capture_web_state(
                 page, args, scenario_out, target_title, web_obs,
                 bool(payload.get("webLayoutError")), target_form, ok, want_shot, deadline,
+                preserve_dialog=bool(not ok and (payload.get("dialog") or payload.get("expectedQuestion"))),
             )
             per_scenario_web[index] = state
             try:
@@ -973,6 +983,8 @@ def _merge_scenario_web_states(report, per_scenario_web):
                 entry[key] = state[key]
         if state.get("warnings"):
             entry.setdefault("warnings", []).extend(state["warnings"])
+        if state.get("answeredWindows"):
+            report.setdefault("answeredWindows", []).extend(state["answeredWindows"])
         if "webForm" in state or "webFormError" in state:
             last_web_form = state
         if any(k in state for k in ("screenshot", "screenshotWithheld", "screenshotError")):
@@ -1098,6 +1110,7 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
             while True:
                 _seconds_left(deadline)
                 attempt_started = time.monotonic()
+                last_overlay_check = attempt_started
                 manager = _spawn(manager_stack, manager_args, manager_env, manager_process_log)
                 report["connectAttempts"] += 1
                 while not result.is_file():
@@ -1106,6 +1119,12 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
                                                  per_scenario_web, screenshot_required, deadline)
                     if web_action_dir is not None:
                         _service_web_question_actions(web_action_dir, page, deadline)
+                    if page is not None and time.monotonic() - last_overlay_check >= 1.5:
+                        last_overlay_check = time.monotonic()
+                        with contextlib.suppress(Exception):
+                            dismissed = native_web.dismiss_known_start_dialogs(page, deadline)
+                            if dismissed:
+                                report.setdefault("answeredWindows", []).extend(dismissed)
                     if client.poll() is not None or manager.poll() is not None:
                         raise _CheckError("session_exited", "A native session exited before reporting a result.")
                     pause(min(0.15, _seconds_left(deadline)))
@@ -1143,7 +1162,8 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
                         report["error"] = data["error"]
                     if isinstance(data.get("step"), int) and "step" not in report:
                         report["step"] = data["step"]
-                if (data["status"] == "driver_failed" and data.get("stage") == "form_lookup"
+                if (data["status"] in ("driver_failed", "form_not_found")
+                        and data.get("stage") == "form_lookup"
                         and page is not None and extension_prompt_retries < 2):
                     dismissed = native_web.dismiss_extension_prompts(page, deadline)
                     if dismissed:
@@ -1226,7 +1246,11 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
                 state = _capture_web_state(
                     page, args, output, target_title, web_observations, layout_error,
                     args.form, report.get("ok"), screenshot_required, deadline, timeline=timeline,
+                    preserve_dialog=bool(not report.get("ok") and (report.get("dialog") or report.get("expectedQuestion"))),
                 )
+                capture_answered = state.pop("answeredWindows", None)
+                if capture_answered:
+                    report.setdefault("answeredWindows", []).extend(capture_answered)
                 warnings = state.pop("warnings", None)
                 if warnings:
                     report.setdefault("warnings", []).extend(warnings)
@@ -1658,7 +1682,8 @@ def _native_check(args, base, external, output, report):
     if extensions is None:
         extensions = native_extensions.parse_extension_specs(
             getattr(args, "extension", None), error_cls=_CheckError, is_regular_file=_is_regular_file)
-    needs_copy = not web_client and bool(extensions) and not getattr(args, "_infobase_is_copy", False)
+    in_place = bool(getattr(args, "in_place", False))
+    needs_copy = not web_client and bool(extensions) and not getattr(args, "_infobase_is_copy", False) and not in_place
     if not web_client and not needs_copy:
         _require_client_environment(args, platform, base, external, report)
 
@@ -1671,11 +1696,15 @@ def _native_check(args, base, external, output, report):
         try:
             if web_client:
                 report["stage"] = "web_publication"
-                timeline.enter("infobaseCopy")
                 started = datetime.datetime.now()
-                args._web_paths = native_web.copy_infobase(stack, base)
-                base = args._web_paths[1]
-                owns_copy = True
+                if in_place:
+                    args._web_paths = native_web.use_infobase_in_place(stack, base)
+                    base = args._web_paths[1]
+                else:
+                    timeline.enter("infobaseCopy")
+                    args._web_paths = native_web.copy_infobase(stack, base)
+                    base = args._web_paths[1]
+                    owns_copy = True
                 report["stage"] = "client_environment"
                 _require_client_environment(args, platform, base, external, report)
                 args._web_language = report["clientEnvironment"]["systemLanguage"]["value"] or "en"
@@ -1878,6 +1907,7 @@ def _external_web_check(args, output, report):
                     per_scenario_web[index] = _capture_web_state(
                         page, args, scen_out, target_title, {}, False, eff_form, ok_part, want_shot, deadline,
                         timeline=timeline,
+                        preserve_dialog=bool(not ok_part and (data.get("dialog") or data.get("expectedQuestion"))),
                     )
                 results = native_scenario.scenario_results(scenarios, parts)
                 report.update(native_scenario.scenarios_verdict(results))
@@ -1916,10 +1946,14 @@ def _external_web_check(args, output, report):
                     state = _capture_web_state(
                         page, args, phase_out, target_title, {}, False, args.form,
                         phase_report["ok"], screenshot_required, deadline, timeline=timeline,
+                        preserve_dialog=bool(not phase_report["ok"] and (data.get("dialog") or data.get("expectedQuestion"))),
                     )
                     warnings = state.pop("warnings", None)
                     if warnings:
                         phase_report.setdefault("warnings", []).extend(warnings)
+                    capture_answered = state.pop("answeredWindows", None)
+                    if capture_answered:
+                        report.setdefault("answeredWindows", []).extend(capture_answered)
                     phase_report.update(state)
                     report["phases"].append(dict(name=phase_name, **phase_report))
                     report.update(phase_report)

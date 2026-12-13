@@ -218,6 +218,12 @@ Function IsExtensionInstallPromptTitle(Title)
         Or StrStartsWith(Low, "extension installation");
 EndFunction
 
+Function IsKnownSystemDismissButton(Caption)
+    Return Caption = "создать рабочее место без установки компоненты"
+        Or Caption = "это копия информационной базы"
+        Or Caption = "this is a copy of the infobase";
+EndFunction
+
 Function DismissExtensionInstallPrompt(Application, Target, WaitSeconds)
     CloseWait = WaitSeconds;
     If CloseWait > 5 Then
@@ -258,6 +264,18 @@ Function DismissExtensionInstallPrompt(Application, Target, WaitSeconds)
         EndTry;
         Return False;
     EndIf;
+    For Each Candidate In Application.FindObjects(Type("TestedForm")) Do
+        If NormalizeFormName(Candidate.FormName) <> NormalizeFormName(Target.FormName) Then
+            For Each Button In VisibleButtons(Candidate) Do
+                Caption = Lower(TrimAll(Button.TitleText));
+                If IsKnownSystemDismissButton(Caption) And Button.CurrentEnable() Then
+                    Button.Click();
+                    Candidate.WaitForClosing(CloseWait);
+                    Return True;
+                EndIf;
+            EndDo;
+        EndIf;
+    EndDo;
     Try
         ActiveWindow = Application.GetActiveWindow();
         If ActiveWindow <> Undefined And Not ActiveWindow.IsMain

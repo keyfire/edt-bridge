@@ -13,9 +13,15 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
-## 2026-12-13 – 0.71.4, 0.71.5, 0.72.0
+## 2026-12-13 – 0.71.4, 0.71.5, 0.72.0, 0.72.1
 
 ### Added
+
+- `edt_test_form` and `edt-bridge-mcp test-form` now accept opt-in `inPlace` (`--in-place`,
+  default `false`) to run directly against an already isolated throwaway file infobase without
+  copying `1Cv8.1CD` into a temporary directory. Extensions are installed into that infobase in
+  place, and only temporary Apache/launcher/manager files are removed on cleanup while the
+  infobase itself is preserved.
 
 - Offline hybrid semantic search over BSL APIs, Gherkin `.feature` scenarios and Markdown docs
   without starting EDT: new tools `edt_semantic_search` and `edt_semantic_index` (with
@@ -62,6 +68,12 @@ to the code and the reasoning behind it.
 
 ### Fixed
 
+- `edt_test_form` in web-client mode now reliably dismisses late-appearing BSP moved-infobase
+  dialogs and Version 8.5 non-modal copy banners ("Это копия информационной базы" / "Информационная
+  база была перемещена" and their confirmation buttons), as well as the BPO workplace prompt
+  ("Создать рабочее место без установки компоненты") regardless of its window title – during
+  startup, while waiting for the test manager, on `form_lookup` retries, and before capturing the
+  final screenshot (without disturbing expected or failed dialogs).
 - `edt_add_method` now writes a module it creates, or one that is still empty, with the line breaks
   of its owner's metadata: the `Form.form` beside a form module or the object's `.mdo`. When those
   files show none, the line delimiter EDT's preferences give new files of the project decides. Before,

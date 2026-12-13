@@ -461,8 +461,8 @@ usage: edt-bridge-mcp test-form [-h] [--platform-bin PLATFORM_BIN] [--test-infob
                                 [--expect-message EXPECT_MESSAGE] [--user USER]
                                 [--password-env VAR] [--extension NAME=PATH]
                                 [--web-client] [--web-url URL] [--allow-external-stand]
-                                [--interface {taxi,v85}] [--screen SCREEN] [--width
-                                WIDTH] [--height HEIGHT] [--crop-to-form]
+                                [--in-place] [--interface {taxi,v85}] [--screen SCREEN]
+                                [--width WIDTH] [--height HEIGHT] [--crop-to-form]
                                 [--collapse-empty] --output-dir OUTPUT_DIR [--timeout
                                 TIMEOUT] [--version]
 ```
@@ -489,6 +489,7 @@ usage: edt-bridge-mcp test-form [-h] [--platform-bin PLATFORM_BIN] [--test-infob
 | `--web-client` | открыть форму в веб-клиенте: описать ее текстом в webForm и сохранить снимок, с маской при EDT_BRIDGE_PII |
 | `--web-url URL` | адрес уже опубликованного внешнего веб-стенда 1С (http:// или https:// без учетных данных в адресе); требует `--allow-external-stand` и `--scenario` |
 | `--allow-external-stand` | явное согласие на подключение к внешнему веб-стенду по `--web-url` без копирования локальной базы и запуска Apache |
+| `--in-place` | работать с `--test-infobase` напрямую без копирования 1Cv8.1CD (ТОЛЬКО для уже изолированной одноразовой копии базы; база меняется на месте и не удаляется) |
 | `--interface {taxi,v85}` | вариант интерфейса клиента: taxi (Такси) или v85 (Версия 8.5); без флага используется настройка конфигурации |
 | `--screen SCREEN` | разрешение экрана или профиль настольного экрана (desktop/fhd 1920x1080, laptop/hd 1366x768, wxga 1280x800, sxga 1280x1024, wxga+ 1440x900, hd+ 1600x900, wuxga 1920x1200, qhd/2k 2560x1440, uhd/4k 3840x2160 либо ШxВ, например 390x844) |
 | `--width WIDTH` | ширина области просмотра веб-клиента или экрана Xvfb в пикселях, от 240 до 7680 (по умолчанию 1280; переопределяет ширину из `--screen`) |

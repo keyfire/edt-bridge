@@ -1660,4 +1660,165 @@ def test_manager_filters_v85_dialog_chrome_buttons():
     assert "Not IsDialogChromeButton(Button)" in bsl
 
 
+def test_cli_parser_supports_in_place_flag(tmp_path):
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    native_form.add_arguments(parser)
+    default_args = parser.parse_args([
+        "--platform-bin", str(tmp_path),
+        "--test-infobase", str(tmp_path),
+        "--scope", "fixture",
+        "--epf", str(tmp_path / "A.epf"),
+        "--form", "ExternalDataProcessor.A.Form.Form",
+        "--button", "Run",
+        "--output-dir", str(tmp_path / "out"),
+    ])
+    assert default_args.in_place is False
+
+    in_place_args = parser.parse_args([
+        "--platform-bin", str(tmp_path),
+        "--test-infobase", str(tmp_path),
+        "--scope", "fixture",
+        "--epf", str(tmp_path / "A.epf"),
+        "--form", "ExternalDataProcessor.A.Form.Form",
+        "--button", "Run",
+        "--in-place",
+        "--output-dir", str(tmp_path / "out"),
+    ])
+    assert in_place_args.in_place is True
+
+    # --in-place cannot be combined with --web-url.
+    scenario = tmp_path / "s.json"
+    scenario.write_text('{"version": 1, "steps": [{"action": "read_form"}]}', encoding="utf-8")
+    combo_args = parser.parse_args([
+        "--web-url", "https://stand.example.invalid/base",
+        "--allow-external-stand",
+        "--in-place",
+        "--scope", "application",
+        "--form", "Catalog.Items.Form.ItemForm",
+        "--scenario", str(scenario),
+        "--output-dir", str(tmp_path / "out2"),
+    ])
+    with pytest.raises(native_form._CheckError) as exc:
+        native_form._validated_paths(combo_args)
+    assert exc.value.status == "invalid_input"
+    assert "--in-place" in str(exc.value)
+
+
+def test_native_check_in_place_web_client_uses_source_without_copy_or_deletion(monkeypatch, tmp_path):
+    from edt_bridge_mcp import native_web, pii
+
+    platform = tmp_path / "bin"
+    platform.mkdir()
+    for exe in ("1cv8", "ibcmd"):
+        (platform / exe).write_text("stub", encoding="utf-8")
+    source = tmp_path / "work_ib"
+    source.mkdir()
+    data_file = source / "1Cv8.1CD"
+    data_file.write_bytes(b"work-copy")
+    ext_file = tmp_path / "Ext.cfe"
+    ext_file.write_bytes(b"cfe")
+    output = tmp_path / "out"
+    output.mkdir()
+
+    copy_called = []
+    in_place_called = []
+    loaded_into = []
+
+    def fail_copy(stack, src):
+        copy_called.append(src)
+        raise AssertionError("copy_infobase must not be called when in_place=True")
+
+    real_in_place = native_web.use_infobase_in_place
+
+    def tracked_in_place(stack, src):
+        in_place_called.append(src)
+        return real_in_place(stack, src)
+
+    monkeypatch.setattr(native_form.shutil, "which", lambda name: "/usr/bin/Xvfb" if name == "Xvfb" else None)
+    monkeypatch.setattr(native_web, "copy_infobase", fail_copy)
+    monkeypatch.setattr(native_web, "use_infobase_in_place", tracked_in_place)
+    monkeypatch.setattr(native_web, "allow_worker_tree", lambda path: None)
+    monkeypatch.setattr(
+        native_form, "_require_client_environment",
+        lambda args, plat, base, ext, rep: rep.setdefault(
+            "clientEnvironment", {"systemLanguage": {"value": "ru"}}
+        ),
+    )
+    monkeypatch.setattr(
+        native_form.native_extensions, "load_extensions",
+        lambda infobase, specs, error_cls: (loaded_into.append(infobase.copy), [{"name": "Ext"}])[1],
+    )
+    monkeypatch.setattr(native_form, "_display", lambda *a, **kw: {})
+    monkeypatch.setattr(native_form, "_prepare_manager", lambda *a, **kw: (tmp_path / "mgr", None))
+    monkeypatch.setattr(
+        native_form, "_run_session",
+        lambda *a, **kw: {"ok": True, "status": "scenario_completed"},
+    )
+
+    args = SimpleNamespace(
+        platform_bin=platform,
+        test_infobase=source,
+        user=None,
+        timeout=60,
+        in_place=True,
+        _web_filter=pii.Filter(),
+        _extensions=[("Ext", ext_file)],
+        _scenario={"version": 1, "steps": [{"action": "read_form"}]},
+    )
+    report = {"ok": False}
+    native_form._native_check(args, source, None, output, report)
+    assert report["ok"] is True
+    assert copy_called == []
+    assert in_place_called == [source]
+    assert loaded_into == [source.resolve()]
+    assert data_file.is_file() and data_file.read_bytes() == b"work-copy"
+
+
+def test_capture_web_state_dismisses_late_dialogs_before_screenshot(monkeypatch, tmp_path):
+    from edt_bridge_mcp import native_web, pii
+
+    dismiss_calls = []
+    order = []
+
+    def fake_dismiss(page, deadline):
+        dismiss_calls.append(True)
+        order.append("dismiss")
+        return ["Информационная база была перемещена"]
+
+    def fake_read(page, flt, title, **kw):
+        order.append("read")
+        return {"title": "Form", "items": []}
+
+    def fake_capture(page, out, flt, deadline, **kw):
+        order.append("capture")
+        shot = out / "screenshot.png"
+        shot.write_bytes(b"png")
+        return {"screenshot": str(shot), "screenshotMasked": False}
+
+    monkeypatch.setattr(native_web, "dismiss_known_start_dialogs", fake_dismiss)
+    monkeypatch.setattr(native_web, "read_form", fake_read)
+    monkeypatch.setattr(native_web, "capture", fake_capture)
+
+    args = SimpleNamespace(_web_filter=pii.Filter(), _web_screenshots=set(), crop_to_form=False)
+    state = native_form._capture_web_state(
+        object(), args, tmp_path, "Form", {}, False, "Catalog.A.Form.F", True, True, time.monotonic() + 10,
+    )
+    assert order == ["dismiss", "read", "capture"]
+    assert state["answeredWindows"] == ["Информационная база была перемещена"]
+
+    # When preserve_dialog=True (failed run with unexpected/mismatched dialog), dismissal is skipped.
+    dismiss_calls.clear()
+    order.clear()
+    state_preserved = native_form._capture_web_state(
+        object(), args, tmp_path, "Form", {}, False, "Catalog.A.Form.F", False, False, time.monotonic() + 10,
+        preserve_dialog=True,
+    )
+    assert dismiss_calls == []
+    assert order == ["read"]
+    assert "answeredWindows" not in state_preserved
+
+
+
 

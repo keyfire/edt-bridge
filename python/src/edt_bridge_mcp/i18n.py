@@ -117,6 +117,10 @@ MESSAGES = {
         "ru": "явное согласие на подключение к внешнему веб-стенду по --web-url без копирования локальной базы и запуска Apache",
         "en": "explicit opt-in to connect to an external web stand via --web-url without copying a local infobase or starting Apache",
     },
+    "test-form.in-place": {
+        "ru": "работать с --test-infobase напрямую без копирования 1Cv8.1CD (ТОЛЬКО для уже изолированной одноразовой копии базы; база меняется на месте и не удаляется)",
+        "en": "use --test-infobase directly without copying 1Cv8.1CD (ONLY for an already isolated throwaway copy of an infobase; modified in place and not deleted)",
+    },
     "test-form.interface": {
         "ru": "вариант интерфейса клиента: taxi (Такси) или v85 (Версия 8.5); без флага используется настройка конфигурации",
         "en": "client interface mode: taxi (Taxi) or v85 (Version 8.5); omit to use the configuration default",
