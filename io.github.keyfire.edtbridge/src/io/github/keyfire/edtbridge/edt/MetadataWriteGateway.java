@@ -83,10 +83,15 @@ import com._1c.g5.v8.dt.metadata.mdclass.BasicFeature;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicForm;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicTabularSection;
 import com._1c.g5.v8.dt.metadata.mdclass.Catalog;
+import com._1c.g5.v8.dt.metadata.mdclass.ChartOfCharacteristicTypes;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonForm;
 import com._1c.g5.v8.dt.metadata.mdclass.Document;
+import com._1c.g5.v8.dt.metadata.mdclass.HierarchyType;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
+import com._1c.g5.v8.dt.metadata.mdclass.extension.CatalogExtension;
+import com._1c.g5.v8.dt.metadata.mdclass.extension.ChartOfCharacteristicTypesExtension;
+import com._1c.g5.v8.dt.metadata.mdclass.extension.type.MdPropertyState;
 import com._1c.g5.v8.dt.metadata.mdclass.Role;
 import com._1c.g5.v8.dt.metadata.mdclass.TabularSectionAttribute;
 import com._1c.g5.v8.dt.metadata.mdclass.XDTOPackage;
@@ -2796,10 +2801,20 @@ public final class MetadataWriteGateway {
                 }
             });
             final EObject[] adopted = {null};
+            final boolean[] baseHierarchical = {false};
+            final HierarchyType[] baseHierarchyType = {null};
+            final String hierarchyTargetFqn = r.nested ? r.ownerFqn : fqn;
             baseModel.executeReadonlyTask(new AbstractBmTask<Object>("edt-bridge.adopt.read") {
                 @Override
                 public Object execute(IBmTransaction tx, IProgressMonitor monitor) {
                     adopted[0] = resolveAdoptTarget(tx, fqn);
+                    EObject topObj = r.nested && r.ownerFqn != null ? tx.getTopObjectByFqn(r.ownerFqn) : adopted[0];
+                    if (topObj instanceof Catalog baseCatalog && baseCatalog.isHierarchical()) {
+                        baseHierarchical[0] = true;
+                        baseHierarchyType[0] = baseCatalog.getHierarchyType();
+                    } else if (topObj instanceof ChartOfCharacteristicTypes baseChart && baseChart.isHierarchical()) {
+                        baseHierarchical[0] = true;
+                    }
                     return null;
                 }
             });
@@ -2810,11 +2825,14 @@ public final class MetadataWriteGateway {
             adoptionStarted = true;
             EObject result = adopter.adoptAndAttach(adopted[0], extension, new NullProgressMonitor());
             r.applied = result != null;
-            if (r.applied && !r.nested && (alphabetic[0] || extendModule)) {
+            if (r.applied && !r.nested && (alphabetic[0] || extendModule || baseHierarchical[0])) {
                 final List<AdoptedModuleExtension.Slot> appliedSlots = new ArrayList<>();
                 extensionModel.execute(new AbstractBmTask<Object>("edt-bridge.adopt.settings.apply") {
                     @Override public Object execute(IBmTransaction tx, IProgressMonitor monitor) {
                         EObject object = tx.getTopObjectByFqn(fqn);
+                        if (baseHierarchical[0]) {
+                            copyHierarchyControl(object, baseHierarchyType[0]);
+                        }
                         if (extendModule) {
                             if (!(object instanceof MdObject md)) {
                                 throw new IllegalStateException("Adopted object is not an MdObject: " + fqn);
@@ -2847,6 +2865,14 @@ public final class MetadataWriteGateway {
                 }
             }
             if (r.applied && r.nested) {
+                if (baseHierarchical[0] && hierarchyTargetFqn != null) {
+                    extensionModel.execute(new AbstractBmTask<Object>("edt-bridge.adopt.hierarchy.apply") {
+                        @Override public Object execute(IBmTransaction tx, IProgressMonitor monitor) {
+                            copyHierarchyControl(tx.getTopObjectByFqn(hierarchyTargetFqn), baseHierarchyType[0]);
+                            return null;
+                        }
+                    });
+                }
                 // A member lives in its owner's .mdo; a form also has its own Form.form with the model.
                 IDtProject targetProject = mm.getDtProject(extensionModel);
                 boolean exportedOwner = targetProject != null && mm.forceExport(targetProject, r.ownerFqn);
@@ -2870,6 +2896,38 @@ public final class MetadataWriteGateway {
                     : "Nothing adopted: ") + GatewaySupport.describeCause(ex);
         }
         return r;
+    }
+
+    /**
+     * Copy hierarchy settings and mark them Checked on an adopted hierarchical catalog or chart of
+     * characteristic types, so EDT's QL and BSL validators see standard fields like ЭтоГруппа /
+     * IsFolder and Родитель / Parent in the extension project.
+     */
+    private static void copyHierarchyControl(EObject adoptedObject, HierarchyType baseHierarchyType) {
+        if (adoptedObject instanceof Catalog catalog) {
+            if (!catalog.isHierarchical()) {
+                catalog.setHierarchical(true);
+            }
+            if (baseHierarchyType != null && catalog.getHierarchyType() != baseHierarchyType) {
+                catalog.setHierarchyType(baseHierarchyType);
+            }
+            if (catalog.getExtension() instanceof CatalogExtension ext) {
+                if (ext.getHierarchical() != MdPropertyState.CHECKED) {
+                    ext.setHierarchical(MdPropertyState.CHECKED);
+                }
+                if (baseHierarchyType != null && ext.getHierarchyType() != MdPropertyState.CHECKED) {
+                    ext.setHierarchyType(MdPropertyState.CHECKED);
+                }
+            }
+        } else if (adoptedObject instanceof ChartOfCharacteristicTypes chart) {
+            if (!chart.isHierarchical()) {
+                chart.setHierarchical(true);
+            }
+            if (chart.getExtension() instanceof ChartOfCharacteristicTypesExtension ext
+                    && ext.getHierarchical() != MdPropertyState.CHECKED) {
+                ext.setHierarchical(MdPropertyState.CHECKED);
+            }
+        }
     }
 
     /** EDT's adopt engine, from the md.extension plugin's Guice injector. */

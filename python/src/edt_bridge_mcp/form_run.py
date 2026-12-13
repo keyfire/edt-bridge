@@ -589,6 +589,12 @@ def _extract_failure_diagnostics(report: dict, steps: list | None = None) -> dic
                     diag["error"] = f"Scenario {failed_scen.get('name')!r} failed: {scen_err}"
                 if isinstance(failed_scen.get("hint"), str) and failed_scen["hint"].strip():
                     diag.setdefault("hint", failed_scen["hint"].strip())
+                scen_dlg = failed_scen.get("dialog")
+                if isinstance(scen_dlg, dict):
+                    diag.setdefault("actualDialog", scen_dlg)
+                    sd_text = scen_dlg.get("text") or scen_dlg.get("title")
+                    if isinstance(sd_text, str) and sd_text.strip():
+                        diag.setdefault("dialogText", sd_text.strip())
 
     # 3b. Actionable form_not_found diagnostics (especially for all-zero data refs).
     if status == "form_not_found":
@@ -596,6 +602,16 @@ def _extract_failure_diagnostics(report: dict, steps: list | None = None) -> dic
         hint = native_scenario.form_not_found_hint(nav_link)
         if hint:
             diag.setdefault("hint", hint)
+        fnf_dlg = report.get("dialog")
+        if not isinstance(fnf_dlg, dict) and interaction:
+            fnf_dlg = interaction.get("dialog")
+        fnf_dlg_text = ""
+        if isinstance(fnf_dlg, dict):
+            diag.setdefault("actualDialog", fnf_dlg)
+            raw_text = fnf_dlg.get("text") or fnf_dlg.get("title")
+            if isinstance(raw_text, str) and raw_text.strip():
+                fnf_dlg_text = raw_text.strip()
+                diag.setdefault("dialogText", fnf_dlg_text)
         if not (isinstance(diag.get("error"), str) and diag["error"].strip()) and not (
             isinstance(report.get("error"), str) and report["error"].strip()
         ):
@@ -608,12 +624,13 @@ def _extract_failure_diagnostics(report: dict, steps: list | None = None) -> dic
                 if isinstance(observed, list) and observed
                 else "no matching form opened"
             )
+            dlg_note = f": {fnf_dlg_text!r}" if fnf_dlg_text else ""
             if expected_form and nav_link:
-                diag["error"] = f"Form {expected_form!r} did not open for {nav_link!r} ({obs_note})."
+                diag["error"] = f"Form {expected_form!r} did not open for {nav_link!r}{dlg_note} ({obs_note})."
             elif expected_form:
-                diag["error"] = f"Form {expected_form!r} did not open ({obs_note})."
+                diag["error"] = f"Form {expected_form!r} did not open{dlg_note} ({obs_note})."
             elif nav_link:
-                diag["error"] = f"Target form did not open for {nav_link!r} ({obs_note})."
+                diag["error"] = f"Target form did not open for {nav_link!r}{dlg_note} ({obs_note})."
 
     # 4. Field/button lookup diagnostics (visibleFields & similarFields).
     effective_error = str(diag.get("error") or report.get("error") or "")

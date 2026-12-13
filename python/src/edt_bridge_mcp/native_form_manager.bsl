@@ -179,12 +179,22 @@ Function OpenedTarget(Application, Request, Report)
         Report.status = "form_not_found";
         Names = New Array;
         Titles = New Array;
+        ErrorDialog = Undefined;
         For Each OpenForm In Application.FindObjects(FormType) Do
             Names.Add(OpenForm.FormName);
             Titles.Add(OpenForm.TitleText);
+            If ErrorDialog = Undefined And (OpenForm.FormName = "ErrorWindow" Or IsMessageBox(OpenForm.FormName)) Then
+                Try
+                    ErrorDialog = DescribeDialog(OpenForm);
+                Except
+                EndTry;
+            EndIf;
         EndDo;
         Report.Insert("observedForms", Names);
         Report.Insert("observedTitles", Titles);
+        If ErrorDialog <> Undefined Then
+            Report.Insert("dialog", ErrorDialog);
+        EndIf;
         Return Undefined;
     EndIf;
     Report.Insert("observedForm", Target.FormName);

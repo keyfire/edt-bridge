@@ -13,7 +13,7 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
-## 2026-12-13 – 0.71.4
+## 2026-12-13 – 0.71.4, 0.71.5
 
 ### Added
 
@@ -24,13 +24,23 @@ to the code and the reasoning behind it.
 
 ### Fixed
 
+- `edt_adopt_object` now copies `hierarchical` (and `hierarchyType` for catalogs) with `Checked`
+  extension property control when adopting a hierarchical catalog or chart of characteristic types
+  (or any member of one) from the base configuration, so EDT's QL and BSL validators recognize
+  standard fields like `ЭтоГруппа` / `IsFolder` and `Родитель` / `Parent` in the extension project.
+- `edt_validate_query` now returns a `hint` pointing to the base configuration project when query
+  validation fails on an extension project (including a specific note for `ЭтоГруппа` / `IsFolder`
+  and `Родитель` / `Parent` on unadopted or uncontrolled hierarchical objects).
 - `edt_test_form` in `webClient=true` multi-scenario navigation mode now switches between
   `e1cib/...` links through the built-in `Shift+F11` "Go to URL" dialog instead of assigning
-  `window.location.hash`, which the 1C 8.5 web client ignores after startup. Consecutive scenarios
-  on the same form FQN now open cleanly.
-- `edt_test_form` now reports an actionable `hint` and `error` when `form_not_found` occurs on an
-  all-zero `navigationLink` (`?ref=00000000000000000000000000000000`), pointing to a real object
-  ref or `e1cib/command/<Kind>.<Name>.StandardCommand.Create`.
+  `window.location.hash`, which the 1C 8.5 web client ignores after startup, and waits for dialog
+  initialization, verifies the filled input value, and commits it via `Tab` before clicking "Go".
+  Consecutive scenarios on the same form FQN now open cleanly.
+- `edt_test_form` now reads open `ErrorWindow` / `MessageBox` text on `form_not_found` and
+  surfaces it in `dialog`, `dialogText`, `actualDialog`, and `error`, and reports an actionable
+  `hint` when `form_not_found` occurs on an all-zero `navigationLink`
+  (`?ref=00000000000000000000000000000000`), pointing to a real object ref or
+  `e1cib/command/<Kind>.<Name>.StandardCommand.Create`.
 
 ## 2026-12-12 – 0.71.0, 0.71.1, 0.71.2, 0.71.3
 

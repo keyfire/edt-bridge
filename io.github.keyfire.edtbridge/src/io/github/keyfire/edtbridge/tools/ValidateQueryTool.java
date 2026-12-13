@@ -147,6 +147,10 @@ public final class ValidateQueryTool {
                 payload.addProperty("errorCount", v.errorCount + flow.size());
                 payload.addProperty("warningCount", v.warningCount);
                 payload.addProperty("issueCount", issues.size());
+                String hint = extensionScopeHint(project, v.baseProject, v.issues);
+                if (hint != null) {
+                    payload.addProperty("hint", hint);
+                }
                 payload.add("issues", issues);
                 return McpServer.textResult(new GsonBuilder().setPrettyPrinting().create().toJson(payload));
             }
@@ -182,6 +186,7 @@ public final class ValidateQueryTool {
         boolean allValid = true;
         int errors = 0;
         int warnings = 0;
+        String firstHint = null;
         for (QueryLiterals.Candidate candidate : found) {
             BslGateway.QueryValidation v = gateway.validateQuery(project, candidate.text);
             if (v.error != null) {
@@ -195,6 +200,13 @@ public final class ValidateQueryTool {
             one.addProperty("valid", v.valid);
             one.addProperty("errorCount", v.errorCount);
             one.addProperty("warningCount", v.warningCount);
+            String hint = extensionScopeHint(project, v.baseProject, v.issues);
+            if (hint != null) {
+                one.addProperty("hint", hint);
+                if (firstHint == null) {
+                    firstHint = hint;
+                }
+            }
             JsonArray issues = issuesOf(v);
             // Inside a module the literal is not necessarily the whole batch: the table may come
             // from a shared temporary table manager or from another literal, so this is a note,
@@ -220,6 +232,9 @@ public final class ValidateQueryTool {
         payload.addProperty("valid", allValid);
         payload.addProperty("errorCount", errors);
         payload.addProperty("warningCount", warnings);
+        if (firstHint != null) {
+            payload.addProperty("hint", firstHint);
+        }
         payload.add("queries", queries);
         if (queries.size() == 0) {
             payload.addProperty("message",
@@ -232,6 +247,46 @@ public final class ValidateQueryTool {
                     "module text was capped, literals beyond the cap were not scanned");
         }
         return McpServer.textResult(new GsonBuilder().setPrettyPrinting().create().toJson(payload));
+    }
+
+    /**
+     * When a query fails validation in an extension project, explain that extension QL scope only
+     * sees own/adopted metadata and controlled properties (such as hierarchical/hierarchyType for
+     * ЭтоГруппа/IsFolder and Родитель/Parent) and point to the base configuration project.
+     */
+    static String extensionScopeHint(String projectName, String baseProject, List<BslGateway.QueryIssue> issues) {
+        if (baseProject == null || baseProject.isBlank() || issues == null || issues.isEmpty()) {
+            return null;
+        }
+        boolean hasError = false;
+        boolean mentionsHierarchyField = false;
+        for (BslGateway.QueryIssue qi : issues) {
+            if (!"ERROR".equalsIgnoreCase(qi.severity)) {
+                continue;
+            }
+            hasError = true;
+            if (qi.message != null) {
+                String lower = qi.message.toLowerCase(java.util.Locale.ROOT);
+                if (lower.contains("этогруппа") || lower.contains("isfolder")
+                        || lower.contains("родитель") || lower.contains("parent")) {
+                    mentionsHierarchyField = true;
+                }
+            }
+        }
+        if (!hasError) {
+            return null;
+        }
+        if (mentionsHierarchyField) {
+            return "Query was validated against extension project \"" + projectName
+                    + "\": adopted catalogs/charts without controlled hierarchical/hierarchyType properties "
+                    + "do not expose ЭтоГруппа/IsFolder or Родитель/Parent in the extension scope. "
+                    + "Validate queries against base tables with projectName=\"" + baseProject
+                    + "\", or enable hierarchical control on the adopted object.";
+        }
+        return "Query was validated against extension project \"" + projectName
+                + "\": only own and adopted metadata/attributes are visible in extension scope. "
+                + "For queries referencing base-configuration tables or unadopted fields, validate with "
+                + "projectName=\"" + baseProject + "\".";
     }
 
     /** A temporary-table finding in the shape of the validator's own issues. */

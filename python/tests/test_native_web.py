@@ -1232,6 +1232,11 @@ def test_navigate_uses_shift_f11_goto_url_dialog_and_fills_raw_link(monkeypatch)
 
         def fill(self, value, timeout=0):
             events.append(("fill", value))
+            input_val["value"] = value
+
+        def input_value(self, timeout=0):
+            events.append(("input_value", input_val["value"]))
+            return input_val["value"]
 
         def click(self, **kwargs):
             events.append(("click", self.selector))
@@ -1240,6 +1245,8 @@ def test_navigate_uses_shift_f11_goto_url_dialog_and_fills_raw_link(monkeypatch)
 
         def press(self, key, timeout=0):
             events.append(("input_press", key))
+
+    input_val = {"value": ""}
 
     class FakeKeyboard:
         def press(self, key):
@@ -1265,9 +1272,14 @@ def test_navigate_uses_shift_f11_goto_url_dialog_and_fills_raw_link(monkeypatch)
     link = "e1cib/data/Catalog.Номенклатура?ref=807374d02b7dfd8c11e547e1f8c9ef4c"
     native_web.navigate(FakePage(), link, time.monotonic() + 10)
 
+    assert ("click", "#captionbar") in events
     assert ("key", "Shift+F11") in events
+    assert ("click", native_web._GOTO_URL_INPUT_SEL) in events
     assert ("fill", link) in events
+    assert ("input_value", link) in events
+    assert ("input_press", "Tab") in events
     assert ("click", native_web._GOTO_URL_BUTTON_SEL) in events
+    assert events.index(("fill", link)) < events.index(("input_press", "Tab")) < events.index(("click", native_web._GOTO_URL_BUTTON_SEL))
     assert not any(ev[0] == "evaluate" for ev in events)
 
 

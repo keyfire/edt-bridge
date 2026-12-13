@@ -890,4 +890,49 @@ def test_form_not_found_on_all_zero_ref_reports_actionable_hint_in_scenario_and_
     assert "Catalog.Products.Form.ListForm" in real_ref["error"]
 
 
+def test_form_not_found_surfaces_error_window_dialog_text_single_and_multi():
+    from edt_bridge_mcp import native_scenario
+
+    err_dlg = {
+        "kind": "error",
+        "formName": "ErrorWindow",
+        "text": "Не удалось перейти по навигационной ссылке.",
+        "buttons": ["OK"],
+    }
+    link = "e1cib/data/Catalog.Номенклатура?ref=" + "c" * 32
+    # Multi-scenario
+    scenarios = [
+        {"name": "Second", "form": "Catalog.Номенклатура.Form.ФормаЭлемента",
+         "navigationLink": link, "steps": [{"action": "read_form"}]},
+    ]
+    parts = [
+        {"name": "Second", "status": "form_not_found", "finished": True,
+         "observedForms": ["ErrorWindow"], "observedTitles": ["Ошибка"],
+         "dialog": err_dlg},
+    ]
+    results = native_scenario.scenario_results(scenarios, parts)
+    assert results[0]["dialog"] == err_dlg
+    assert "Не удалось перейти по навигационной ссылке." in results[0]["error"]
+
+    out = form_run.answer(native_scenario.scenarios_verdict(results))
+    assert out["actualDialog"] == err_dlg
+    assert out["dialogText"] == err_dlg["text"]
+    assert "Не удалось перейти по навигационной ссылке." in out["error"]
+
+    # Single-scenario
+    single = form_run.answer({
+        "ok": False,
+        "status": "form_not_found",
+        "stage": "form_lookup",
+        "form": "Catalog.Номенклатура.Form.ФормаЭлемента",
+        "navigationLink": link,
+        "observedForms": ["ErrorWindow"],
+        "dialog": err_dlg,
+    })
+    assert single["actualDialog"] == err_dlg
+    assert single["dialogText"] == err_dlg["text"]
+    assert "Не удалось перейти по навигационной ссылке." in single["error"]
+
+
+
 

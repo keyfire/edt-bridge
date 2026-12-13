@@ -111,8 +111,11 @@ import com._1c.g5.v8.dt.core.operations.ProjectPipelineJob;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
 import com._1c.g5.v8.dt.core.platform.IConfigurationProvider;
 import com._1c.g5.v8.dt.core.platform.IDtProject;
+import com._1c.g5.v8.dt.core.platform.IExtensionProject;
 import com._1c.g5.v8.dt.core.platform.IExtensionProjectManager;
 import com._1c.g5.v8.dt.core.platform.IExternalObjectProjectManager;
+import com._1c.g5.v8.dt.core.platform.IV8Project;
+import com._1c.g5.v8.dt.core.platform.IV8ProjectManager;
 import com._1c.g5.v8.dt.platform.services.core.dump.IExternalObjectDumpSupport;
 import com._1c.g5.v8.dt.platform.services.core.dump.IExternalObjectDumper;
 import com._1c.g5.v8.dt.platform.services.core.infobases.IInfobaseAssociationManager;
@@ -246,6 +249,8 @@ public final class BslGateway {
         public int errorCount;
         public int warningCount;
         public List<QueryIssue> issues = new ArrayList<>();
+        /** Name of the base configuration project when {@code projectName} is an extension project. */
+        public String baseProject;
         /** Infrastructure-level failure (injector/parse); null when validation actually ran. */
         public String error;
     }
@@ -265,6 +270,11 @@ public final class BslGateway {
             return r;
         }
         r.projectFound = true;
+        IV8ProjectManager pm = ServiceAccess.get(IV8ProjectManager.class);
+        IV8Project v8 = (pm == null) ? null : pm.getProject(p);
+        if (v8 instanceof IExtensionProject ext && ext.getParentProject() != null) {
+            r.baseProject = ext.getParentProject().getName();
+        }
         try {
             Injector injector = qlInjector();
             if (injector == null) {

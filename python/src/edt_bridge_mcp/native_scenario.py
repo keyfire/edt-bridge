@@ -712,12 +712,15 @@ def scenario_results(scenarios, parts, *, stopped=None):
                         if isinstance(observed, list) and observed
                         else "no matching form opened"
                     )
+                    dlg = result.get("dialog") if isinstance(result.get("dialog"), dict) else None
+                    dlg_text = dlg.get("text") if dlg and isinstance(dlg.get("text"), str) and dlg["text"].strip() else ""
+                    dlg_note = f": {dlg_text.strip()!r}" if dlg_text else ""
                     if expected_form and nav_link:
-                        result["error"] = f"Form {expected_form!r} did not open for {nav_link!r} ({obs_note})."
+                        result["error"] = f"Form {expected_form!r} did not open for {nav_link!r}{dlg_note} ({obs_note})."
                     elif expected_form:
-                        result["error"] = f"Form {expected_form!r} did not open ({obs_note})."
+                        result["error"] = f"Form {expected_form!r} did not open{dlg_note} ({obs_note})."
                     elif nav_link:
-                        result["error"] = f"Target form did not open for {nav_link!r} ({obs_note})."
+                        result["error"] = f"Target form did not open for {nav_link!r}{dlg_note} ({obs_note})."
             if part.get("observations"):
                 # The steps before the one that failed: what the form showed up to there.
                 result["observations"] = part["observations"]

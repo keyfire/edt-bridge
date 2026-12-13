@@ -1380,18 +1380,18 @@ def _open_goto_url_dialog(page, deadline, failure):
                 page.keyboard.press("Escape")
             except failure:
                 pass
-            for selector in ("#captionbar", "#mainWorkArea", "body"):
-                try:
-                    target = page.locator(selector).first
-                    if target.count():
-                        target.click(
-                            position={"x": 8, "y": 8},
-                            timeout=min(1_000, _milliseconds(deadline)),
-                            force=True,
-                        )
-                        break
-                except failure:
-                    continue
+        for selector in ("#captionbar", "#mainWorkArea", "body"):
+            try:
+                target = page.locator(selector).first
+                if target.count():
+                    target.click(
+                        position={"x": 8, "y": 8},
+                        timeout=min(1_000, _milliseconds(deadline)),
+                        force=True,
+                    )
+                    break
+            except failure:
+                continue
         try:
             page.keyboard.press("Shift+F11")
             wait_for = getattr(url_input, "wait_for", None)
@@ -1399,6 +1399,8 @@ def _open_goto_url_dialog(page, deadline, failure):
                 wait_for(state="visible", timeout=min(3_000, _milliseconds(deadline)))
             elif not url_input.is_visible():
                 continue
+            # Let the 1C web client finish dialog OnOpen/focus initialization before typing.
+            wait_for_browser(page, min(0.5, max(0.05, deadline - time.monotonic())), failure)
             return url_input
         except failure:
             continue
@@ -1419,7 +1421,25 @@ def navigate(page, navigation_link, deadline):
         _dismiss_known_start_dialogs(page, deadline, Error)
         url_input = _open_goto_url_dialog(page, deadline, Error)
         if url_input is not None:
-            url_input.fill(navigation_link, timeout=min(5_000, _milliseconds(deadline)))
+            timeout_ms = min(5_000, _milliseconds(deadline))
+            try:
+                url_input.click(timeout=timeout_ms)
+            except Error:
+                pass
+            url_input.fill(navigation_link, timeout=timeout_ms)
+            # Verify 1C dialog initialization did not clear the input, then commit via Tab before clicking GotoUrl.
+            input_value_fn = getattr(url_input, "input_value", None)
+            if callable(input_value_fn):
+                try:
+                    if input_value_fn(timeout=min(1_000, _milliseconds(deadline))) != navigation_link:
+                        url_input.fill(navigation_link, timeout=timeout_ms)
+                except Error:
+                    pass
+            try:
+                url_input.press("Tab", timeout=min(1_000, _milliseconds(deadline)))
+            except Error:
+                pass
+            wait_for_browser(page, min(0.2, max(0.05, deadline - time.monotonic())), Error)
             goto_btn = page.locator(_GOTO_URL_BUTTON_SEL).last
             clicked = False
             try:
@@ -1431,7 +1451,7 @@ def navigate(page, navigation_link, deadline):
                             wait_ready(state="visible", timeout=min(2_000, _milliseconds(deadline)))
                         except Error:
                             pass
-                    goto_btn.click(timeout=min(5_000, _milliseconds(deadline)))
+                    goto_btn.click(timeout=timeout_ms)
                     clicked = True
             except Error:
                 clicked = False
