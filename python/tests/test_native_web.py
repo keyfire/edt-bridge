@@ -1429,5 +1429,54 @@ def test_first_visible_match_skips_hidden_dom_clone():
     assert clicked == [1]
 
 
+def test_test_ports_default_when_no_testcfg(tmp_path):
+    platform = tmp_path / "opt" / "1cv8" / "x86_64" / "8.5.1.1621"
+    platform.mkdir(parents=True)
+    assert native_web._test_ports(platform) == (1538, 1539)
+
+
+def test_test_ports_reads_testcfg_range(tmp_path):
+    platform = tmp_path / "opt" / "1cv8" / "x86_64" / "8.5.1.1621"
+    conf = platform / "conf"
+    conf.mkdir(parents=True)
+    (conf / "testcfg.xml").write_text(
+        '<config xmlns="http://v8.1c.ru/v8/testcfg"><testports range="1538:1541"/></config>',
+        encoding="utf-8",
+    )
+    assert native_web._test_ports(platform) == (1538, 1539, 1540, 1541)
+
+
+def test_wait_test_port_picks_port_owned_by_process(monkeypatch):
+    checked = []
+
+    class Apache:
+        def poll(self):
+            return None
+
+    apache = Apache()
+    monkeypatch.setattr(native_web, "_accepting", lambda port: port == 1538 or (port == 1539 and bool(checked)))
+
+    def owns(proc, port):
+        assert proc is apache
+        return port == 1539 and bool(checked)
+
+    port = native_web._wait_test_port(apache, (1538, 1539), time.monotonic() + 2, owns_listener=owns, pause=checked.append)
+    assert port == 1539
+    assert len(checked) == 1
+
+
+def test_wait_slot_waits_for_free_port_and_errors_on_timeout(monkeypatch):
+    waits = []
+    monkeypatch.setattr(native_web, "_accepting", lambda port: not (port == 1539 and len(waits) >= 2))
+    native_web._wait_slot((1538, 1539), time.monotonic() + 2, pause=waits.append)
+    assert len(waits) == 2
+
+    monkeypatch.setattr(native_web, "_accepting", lambda port: True)
+    with pytest.raises(native_web.WebError) as exc_info:
+        native_web._wait_slot((1538, 1539), time.monotonic() - 1, pause=lambda _s: None)
+    assert exc_info.value.status == "web_publication_failed"
+
+
+
 
 

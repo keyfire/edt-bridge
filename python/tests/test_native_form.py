@@ -1820,5 +1820,45 @@ def test_capture_web_state_dismisses_late_dialogs_before_screenshot(monkeypatch,
     assert "answeredWindows" not in state_preserved
 
 
+def test_web_session_forwards_discovered_test_port_to_manager(monkeypatch, tmp_path):
+    from edt_bridge_mcp import native_web, pii
+
+    args = _fixture_args(tmp_path)
+    args.output_dir.mkdir()
+    args.expect_message = "Done"
+    args._web_filter = pii.Filter()
+    args._web_paths = (tmp_path, args.test_infobase)
+    args._web_language = "ru"
+    args._web_screenshots = set()
+    args.web_screenshot = False
+    seen_ports = []
+
+    def fake_start(*_pos, **_kw):
+        return SimpleNamespace(poll=lambda: None), object(), "EdtClient2", [], 1539
+
+    def spawn(_stack, argv, _env, _log):
+        if "/TestManager" in argv:
+            request = json.loads(Path(next(arg[2:] for arg in argv if arg.startswith("/C")))
+                                 .read_text(encoding="utf-8"))
+            seen_ports.append(request["port"])
+            Path(request["result"]).write_text(json.dumps(
+                {"status": "command_completed", "clickReturned": True, "messages": ["Done"]}), encoding="utf-8")
+        return SimpleNamespace(poll=lambda: None)
+
+    monkeypatch.setattr(native_web, "start", fake_start)
+    monkeypatch.setattr(native_web, "wait_for_browser", lambda page, seconds: None)
+    monkeypatch.setattr(native_web, "read_form", lambda *a, **kw: {"title": "Form", "items": []})
+    monkeypatch.setattr(native_form, "_spawn", spawn)
+
+    report = native_form._run_session(
+        args, args.test_infobase, args.epf, args.output_dir,
+        tmp_path / "session", tmp_path / "manager", {},
+        ["1cv8", "ENTERPRISE"], "Xvfb", time.monotonic() + 30, None,
+    )
+    assert report["ok"] is True
+    assert seen_ports == [1539]
+
+
+
 
 

@@ -20,6 +20,8 @@ from ._file_copy import fast_copyfile
 
 ENV_HTTPD = "EDT_BRIDGE_TEST_WEB_HTTPD"
 TEST_PORT = 1538
+DEFAULT_TEST_PORTS = (TEST_PORT, TEST_PORT + 1)
+_MAX_TEST_PORTS = 64
 COPY_PREFIX = "edt-bridge-web-"
 DEFAULT_VIEWPORT = (1280, 900)
 INTERFACE_FLAGS = {"taxi": "iTaxi", "v85": "i85"}
@@ -636,16 +638,76 @@ def _milliseconds(deadline):
     return max(1, int((deadline - time.monotonic()) * 1000))
 
 
-def _lock(stack):
-    # Apache needs 1538 for its single worker. Reserving the other standard port serializes runs
-    # before Apache opens the test listener, without leaving a lock file from an interrupted run.
-    guard = stack.enter_context(socket.socket())
+def _parse_test_ports(text):
     try:
-        guard.bind(("127.0.0.1", TEST_PORT + 1))
-    except OSError as error:
-        raise WebError("web_publication_failed", "The standard web test port 1539 is already in use.") from error
-    if _accepting(TEST_PORT):
-        raise WebError("web_publication_failed", "The standard web test ports 1538–1539 are already in use.")
+        root = ET.fromstring(text)
+    except ET.ParseError:
+        return ()
+    ports = []
+    seen = set()
+    for elem in root.iter():
+        tag = elem.tag.rsplit("}", 1)[-1]
+        if tag != "testports":
+            continue
+        raw = (elem.attrib.get("range") or "").strip()
+        for chunk in re.split(r"[,;\s]+", raw):
+            if not chunk:
+                continue
+            match = re.fullmatch(r"(\d+)(?:[:-](\d+))?", chunk)
+            if not match:
+                continue
+            start = int(match.group(1))
+            end = int(match.group(2)) if match.group(2) else start
+            if not (1 <= start <= end <= 65535):
+                continue
+            for port in range(start, end + 1):
+                if port not in seen:
+                    seen.add(port)
+                    ports.append(port)
+                    if len(ports) >= _MAX_TEST_PORTS:
+                        return tuple(ports)
+    return tuple(ports)
+
+
+def _test_ports(platform):
+    platform_path = Path(platform)
+    candidates = [
+        platform_path / "conf" / "testcfg.xml",
+        platform_path.parent.parent / "conf" / "testcfg.xml",
+        Path("/opt/1cv8/conf/testcfg.xml"),
+    ]
+    for candidate in candidates:
+        try:
+            if candidate.is_file():
+                parsed = _parse_test_ports(candidate.read_text(encoding="utf-8", errors="replace"))
+                if parsed:
+                    return parsed
+        except OSError:
+            continue
+    return DEFAULT_TEST_PORTS
+
+
+def _wait_slot(ports, deadline, pause=time.sleep):
+    while True:
+        if any(not _accepting(port) for port in ports):
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            span = f"{ports[0]}–{ports[-1]}" if len(ports) > 1 else str(ports[0])
+            raise WebError("web_publication_failed", f"All web test ports ({span}) are already in use.")
+        pause(min(0.25, remaining))
+
+
+def _wait_test_port(process, ports, deadline, owns_listener=None, pause=time.sleep):
+    while process.poll() is None and time.monotonic() < deadline:
+        for port in ports:
+            if (owns_listener is None or owns_listener(process, port)) and _accepting(port):
+                return port
+        pause(min(0.1, max(0.0, deadline - time.monotonic())))
+    if process.poll() is not None:
+        raise WebError("web_publication_failed", f"Apache exited with code {process.returncode} while opening a web test port.")
+    span = f"{ports[0]}–{ports[-1]}" if len(ports) > 1 else str(ports[0])
+    raise WebError("web_publication_failed", f"Apache did not open a web test port ({span}) before the time limit.")
 
 
 #: The buttons that answer a window a configuration opens over the main window when a session starts. The
@@ -1414,7 +1476,8 @@ def start(stack, paths, platform, navigation_link, external, user, language, dea
         from playwright.sync_api import Error, sync_playwright
     except ImportError as error:
         raise WebError("dependency_missing", "The web client requires Playwright and its Chromium browser.") from error
-    _lock(stack)
+    test_ports = _test_ports(platform)
+    _wait_slot(test_ports, deadline)
     root, base = paths
     folder = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="apache-", dir=root)))
     folder.chmod(0o711)
@@ -1443,7 +1506,10 @@ def start(stack, paths, platform, navigation_link, external, user, language, dea
     if response is None or not response.ok:
         status = response.status if response is not None else "no response"
         raise WebError("web_publication_failed", f"The temporary publication returned HTTP {status}.")
-    _wait_port(process, TEST_PORT, deadline, pause=lambda seconds: wait_for_browser(page, seconds))
+    test_port = _wait_test_port(
+        process, test_ports, deadline,
+        owns_listener=owns_listener, pause=lambda seconds: wait_for_browser(page, seconds),
+    )
     answered = []
     if external:
         try:
@@ -1457,7 +1523,7 @@ def start(stack, paths, platform, navigation_link, external, user, language, dea
                            info) from error
     else:
         answered = _dismiss_known_start_dialogs(page, deadline, Error)
-    return process, page, client_id, answered
+    return process, page, client_id, answered, test_port
 
 
 _CDP_SESSIONS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()

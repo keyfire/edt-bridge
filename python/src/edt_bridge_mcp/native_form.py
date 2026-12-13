@@ -1045,16 +1045,17 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
             if getattr(args, "_web_filter", None):
                 report.update(stage="web_publication", clientType="web")
                 initial_link = scenarios[0]["navigationLink"] if web_nav_scenarios else args.navigation_link
-                client, page, client_id, answered = native_web.start(
+                started = native_web.start(
                     stack, args._web_paths, Path(enterprise[0]).parent, initial_link,
                     launch_external or external, args.user,
                     args._web_language, deadline, _spawn, _free_port, _owns_listener,
                     interface=interface, viewport=(disp_w, disp_h))
+                client, page, client_id, answered = started[:4]
+                port = started[4] if len(started) > 4 else native_web.TEST_PORT
                 if answered:
                     # Windows of the configuration over the main window that the bridge answered before File - Open.
                     report["answeredWindows"] = answered
                 screenshot_required = getattr(args, "web_screenshot", True)
-                port = native_web.TEST_PORT
                 pause = lambda seconds: native_web.wait_for_browser(page, seconds)
             else:
                 client_env = (_display(stack, xvfb, root / "client-display", deadline)
