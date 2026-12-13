@@ -13,6 +13,16 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
+## 2026-12-14 – 0.72.4
+
+### Fixed
+
+- `edt_test_form` with `webClient: true` now supports concurrent sessions instead of failing with
+  `The standard web test port 1539 is already in use.` The bridge drops the exclusive lock on port
+  `1539`, reads the platform `testcfg.xml` range (defaulting to `1538:1539`), waits for a free slot
+  when all ports are busy, and passes the actual port opened by its own Apache worker to the test
+  manager.
+
 ## 2026-12-13 – 0.72.3
 
 ### Added
