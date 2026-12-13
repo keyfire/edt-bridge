@@ -13,7 +13,7 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
-## 2026-12-13 – 0.71.4, 0.71.5, 0.72.0, 0.72.1, 0.72.2, 0.72.3
+## 2026-12-13 – 0.72.3
 
 ### Added
 
