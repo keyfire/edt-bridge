@@ -547,7 +547,7 @@ usage: edt-bridge-mcp semantic [-h] [--project-path PATH] [--feature-path PATH]
                                [--source {all,bsl,feature,docs}] [--visibility
                                {all,publicApi,internalApi,exported}] [--limit LIMIT]
                                [--no-embed] [--clear-vectors] [--model-dir PATH]
-                               [--version]
+                               [--base-url URL] [--version]
                                {status,build,reindex,search,clear,download-model}
 ```
 
@@ -574,6 +574,7 @@ usage: edt-bridge-mcp semantic [-h] [--project-path PATH] [--feature-path PATH]
 | `--no-embed` | for build or reindex, build only the SQLite FTS5 keyword index without computing vectors |
 | `--clear-vectors` | for clear, also remove the machine-wide vector cache |
 | `--model-dir PATH` | destination directory for download-model (defaults to the model directory in the cache) |
+| `--base-url URL` | mirror base URL for download-model (overrides EDT_BRIDGE_SEMANTIC_MODEL_URL) |
 | `--version` | show the version and exit |
 
 ## `edt-bridge-mcp self-update`

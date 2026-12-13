@@ -54,6 +54,7 @@ flag twin, documented in [Commands](/cli).
 | `EDT_BRIDGE_PLUGIN_INDEX` | – | – | the package index URL `self-update` names to pip for plugins installed by project name. A plugin installed from git records its source |
 | `EDT_BRIDGE_SEMANTIC_CACHE` | – | `~/.cache/edt-bridge/semantic` | directory storing SQLite FTS5 semantic search indexes, the shared content-hash vector cache and downloaded ONNX models |
 | `EDT_BRIDGE_SEMANTIC_MODEL_DIR` | – | `~/.cache/edt-bridge/semantic/models/user2-1c-code-int8` | directory containing `model-int8.onnx` and `tokenizer.json` for local ONNX embeddings in `edt_semantic_search` and `edt_semantic_index` |
+| `EDT_BRIDGE_SEMANTIC_MODEL_URL` | `--base-url` | `keyfire/edt-bridge` release `semantic-model-user2-1c-code-int8-v1` | mirror base URL used by `edt-bridge-mcp semantic download-model` (SHA-256 verification still applies) |
 | `EDT_BRIDGE_SEMANTIC_API_URL` | – | – | base URL of an OpenAI-compatible `/embeddings` server; takes precedence over the local ONNX model when set |
 | `EDT_BRIDGE_SEMANTIC_API_KEY` | – | – | optional bearer token sent to `EDT_BRIDGE_SEMANTIC_API_URL`; never logged |
 | `EDT_BRIDGE_SEMANTIC_MODEL` | – | `user2-1c-code` | model identifier passed in requests to `EDT_BRIDGE_SEMANTIC_API_URL` |

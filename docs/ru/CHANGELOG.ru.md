@@ -11,9 +11,16 @@
 Записи о выпущенных версиях заканчиваются ссылкой на пул-реквест, в котором внесли изменение –
 `([#12](https://github.com/keyfire/edt-bridge/pull/12))`. В пул-реквесте можно найти код и причину изменения.
 
-## 13.12.2026 – 0.71.4, 0.71.5, 0.72.0, 0.72.1
+## 13.12.2026 – 0.71.4, 0.71.5, 0.72.0, 0.72.1, 0.72.2
 
 ### Добавлено
+
+- Команда `edt-bridge-mcp semantic download-model` теперь загружает int8 ONNX-экспорт модели
+  `PruhaNLP/USER2-1C-code` (Apache-2.0) напрямую из релизов `keyfire/edt-bridge`
+  (`semantic-model-user2-1c-code-int8-v1`, собирается воспроизводимо с Hugging Face скриптом
+  `scripts/export-semantic-model.py` и workflow `.github/workflows/export-semantic-model.yml`)
+  вместо стороннего репозитория GitHub, а также поддерживает `--base-url` и переменную
+  `EDT_BRIDGE_SEMANTIC_MODEL_URL` для корпоративных зеркал.
 
 - `edt_test_form` и `edt-bridge-mcp test-form` получили явный флаг `inPlace` (`--in-place`, по
   умолчанию `false`) для работы с уже изолированной одноразовой файловой базой напрямую без

@@ -404,6 +404,15 @@ def test_http_embedder_and_explicit_model_download_sha_check(tmp_path, monkeypat
         res2 = semantic_embed.download_default_model(dest, base_url=base)
         assert res2["skipped"] == ["model-int8.onnx"]
 
+        # Mirror override via EDT_BRIDGE_SEMANTIC_MODEL_URL environment variable
+        env_dest = tmp_path / "model-env"
+        res_env = semantic_embed.download_default_model(
+            env_dest, environ={semantic_embed.ENV_MODEL_URL: base}
+        )
+        assert res_env["downloaded"] == ["model-int8.onnx"]
+        assert "github.com/keyfire/edt-bridge/" in semantic_embed.MODEL_RELEASE_BASE
+        assert "DitriXNew" not in semantic_embed.MODEL_RELEASE_BASE
+
         # Negative control: corrupted payload must fail SHA-256 and leave no file behind
         payload_box["data"] = b"corrupted"
         bad_dest = tmp_path / "model-bad"

@@ -157,6 +157,7 @@ def build_parser(command: str) -> argparse.ArgumentParser:
         parser.add_argument("--no-embed", action="store_true", help=i18n.t("semantic.no-embed"))
         parser.add_argument("--clear-vectors", action="store_true", help=i18n.t("semantic.clear-vectors"))
         parser.add_argument("--model-dir", metavar="PATH", help=i18n.t("semantic.model-dir"))
+        parser.add_argument("--base-url", metavar="URL", help=i18n.t("semantic.base-url"))
     elif command == "validate":
         parser.add_argument("--workspace", help=i18n.t("validate.workspace"))
         parser.add_argument("--edt-dir", help=i18n.t("conn.edt-dir"))
@@ -885,7 +886,9 @@ def _run_semantic(args: argparse.Namespace) -> int:
         dest = Path(args.model_dir) if args.model_dir else None
         try:
             report = semantic_embed.download_default_model(
-                dest, progress=lambda line: print(line, file=sys.stderr)
+                dest,
+                base_url=args.base_url,
+                progress=lambda line: print(line, file=sys.stderr),
             )
         except Exception as exc:
             print(f"model download failed: {exc}", file=sys.stderr)

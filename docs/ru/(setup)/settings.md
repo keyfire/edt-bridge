@@ -53,6 +53,7 @@ sidebar:
 | `EDT_BRIDGE_PLUGIN_INDEX` | – | – | адрес реестра пакетов, который `self-update` передает pip для плагинов, установленных по имени проекта. У плагина, поставленного из git, источник свой |
 | `EDT_BRIDGE_SEMANTIC_CACHE` | – | `~/.cache/edt-bridge/semantic` | каталог для индексов SQLite FTS5, общего кэша векторов по хэшу содержимого и загруженных моделей ONNX |
 | `EDT_BRIDGE_SEMANTIC_MODEL_DIR` | – | `~/.cache/edt-bridge/semantic/models/user2-1c-code-int8` | каталог с файлами `model-int8.onnx` и `tokenizer.json` для локальных эмбеддингов ONNX в `edt_semantic_search` и `edt_semantic_index` |
+| `EDT_BRIDGE_SEMANTIC_MODEL_URL` | `--base-url` | релиз `keyfire/edt-bridge` `semantic-model-user2-1c-code-int8-v1` | базовый URL зеркала для `edt-bridge-mcp semantic download-model` (проверка SHA-256 сохраняется) |
 | `EDT_BRIDGE_SEMANTIC_API_URL` | – | – | базовый URL OpenAI-совместимого сервера `/embeddings`; при указании имеет приоритет над локальной моделью ONNX |
 | `EDT_BRIDGE_SEMANTIC_API_KEY` | – | – | необязательный токен Bearer для `EDT_BRIDGE_SEMANTIC_API_URL`; не выводится в журнал |
 | `EDT_BRIDGE_SEMANTIC_MODEL` | – | `user2-1c-code` | идентификатор модели для запросов к `EDT_BRIDGE_SEMANTIC_API_URL` |

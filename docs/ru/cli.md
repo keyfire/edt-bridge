@@ -547,7 +547,7 @@ usage: edt-bridge-mcp semantic [-h] [--project-path PATH] [--feature-path PATH]
                                [--source {all,bsl,feature,docs}] [--visibility
                                {all,publicApi,internalApi,exported}] [--limit LIMIT]
                                [--no-embed] [--clear-vectors] [--model-dir PATH]
-                               [--version]
+                               [--base-url URL] [--version]
                                {status,build,reindex,search,clear,download-model}
 ```
 
@@ -574,6 +574,7 @@ usage: edt-bridge-mcp semantic [-h] [--project-path PATH] [--feature-path PATH]
 | `--no-embed` | при build или reindex построить только ключевой индекс SQLite FTS5 без вычисления векторов |
 | `--clear-vectors` | при clear дополнительно удалить общий кэш векторов машины |
 | `--model-dir PATH` | каталог назначения для download-model (по умолчанию каталог модели в кэше) |
+| `--base-url URL` | базовый URL зеркала для download-model (переопределяет EDT_BRIDGE_SEMANTIC_MODEL_URL) |
 | `--version` | показать версию и выйти |
 
 ## `edt-bridge-mcp self-update`

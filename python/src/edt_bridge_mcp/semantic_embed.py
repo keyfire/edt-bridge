@@ -26,6 +26,7 @@ from typing import Callable, Iterable, Sequence
 
 ENV_CACHE = "EDT_BRIDGE_SEMANTIC_CACHE"
 ENV_MODEL_DIR = "EDT_BRIDGE_SEMANTIC_MODEL_DIR"
+ENV_MODEL_URL = "EDT_BRIDGE_SEMANTIC_MODEL_URL"
 ENV_API_URL = "EDT_BRIDGE_SEMANTIC_API_URL"
 ENV_API_KEY = "EDT_BRIDGE_SEMANTIC_API_KEY"
 ENV_API_MODEL = "EDT_BRIDGE_SEMANTIC_MODEL"
@@ -38,14 +39,15 @@ DOC_PREFIX = "search_document: "
 QUERY_PREFIX = "search_query: "
 
 MODEL_RELEASE_BASE = (
-    "https://github.com/DitriXNew/EDT-MCP/releases/download/"
-    "semantic-model-user2-1c-onnx-int8-1.0.0"
+    "https://github.com/keyfire/edt-bridge/releases/download/"
+    "semantic-model-user2-1c-code-int8-v1"
 )
 MODEL_FILES: dict[str, str] = {
-    "model-int8.onnx": "ebe09d5019c837861cf75d609c79483ec62f4dc479e08a7a1c6c72ed1799102d",
+    "model-int8.onnx": "31f8f821f692627d72523c883542bc82c04235f99a625ca3cff76362f332cb13",
     "tokenizer.json": "80d0433a2cfc55a4561b0e98b6f822decc48c9d457db498837223f9385ef3aff",
-    "tokenizer_config.json": "6704427deaeea92491c59a391728c046474824d6d91be3dab596163e0d4bc9e6",
-    "export_manifest.json": "d905a71ca5f3dfe0c3ffc3c3bfa99212af1c5dba31a8f4d6dc8af1e8b1e02b13",
+    "tokenizer_config.json": "32ec27720c82ffd7390633b9c5264bbe1ee16b548f5fa277f12f7d35cb92bd55",
+    "export_manifest.json": "8f933bbac4edaf831bc764c4eceefe38b08cf1b033d2e771c5f8f279cbe39eef",
+    "LICENSE": "c71283eb3591ac8bd0573b880e5d385a277d7d0a9be8e1c8bcb5063696ca3c4b",
 }
 
 
@@ -450,10 +452,11 @@ def download_default_model(
     target_dir: Path | None = None,
     *,
     environ=os.environ,
-    base_url: str = MODEL_RELEASE_BASE,
+    base_url: str | None = None,
     progress: Callable[[str], None] | None = None,
 ) -> dict:
     """Explicitly download and SHA-256 verify the pinned USER2-1C-code int8 ONNX model."""
+    effective_base = (base_url or environ.get(ENV_MODEL_URL) or MODEL_RELEASE_BASE).strip()
     dest = (target_dir or default_model_dir(environ)).expanduser()
     dest.mkdir(parents=True, exist_ok=True)
     downloaded: list[str] = []
@@ -465,7 +468,7 @@ def download_default_model(
             if progress:
                 progress(f"ok (cached): {filename}")
             continue
-        url = f"{base_url.rstrip('/')}/{filename}"
+        url = f"{effective_base.rstrip('/')}/{filename}"
         tmp_path = dest / f"{filename}.part"
         if progress:
             progress(f"downloading {filename}...")

@@ -682,6 +682,10 @@ MESSAGES = {
         "ru": "каталог назначения для download-model (по умолчанию каталог модели в кэше)",
         "en": "destination directory for download-model (defaults to the model directory in the cache)",
     },
+    "semantic.base-url": {
+        "ru": "базовый URL зеркала для download-model (переопределяет EDT_BRIDGE_SEMANTIC_MODEL_URL)",
+        "en": "mirror base URL for download-model (overrides EDT_BRIDGE_SEMANTIC_MODEL_URL)",
+    },
     "update.epilog": {
         "ru": """С параметром --version команда берет jar по тегу vX.Y.Z на GitHub и обвязку с PyPI.
 Параметры --version и --from нельзя сочетать с --plugins-only.

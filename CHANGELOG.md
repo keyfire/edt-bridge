@@ -13,9 +13,16 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
-## 2026-12-13 – 0.71.4, 0.71.5, 0.72.0, 0.72.1
+## 2026-12-13 – 0.71.4, 0.71.5, 0.72.0, 0.72.1, 0.72.2
 
 ### Added
+
+- `edt-bridge-mcp semantic download-model` now downloads its int8 ONNX export of
+  `PruhaNLP/USER2-1C-code` (Apache-2.0) from `keyfire/edt-bridge` releases
+  (`semantic-model-user2-1c-code-int8-v1`, built reproducibly from Hugging Face via
+  `scripts/export-semantic-model.py` and `.github/workflows/export-semantic-model.yml`) instead of
+  a third-party GitHub repository, and accepts `--base-url` / `EDT_BRIDGE_SEMANTIC_MODEL_URL` for
+  private mirrors.
 
 - `edt_test_form` and `edt-bridge-mcp test-form` now accept opt-in `inPlace` (`--in-place`,
   default `false`) to run directly against an already isolated throwaway file infobase without
