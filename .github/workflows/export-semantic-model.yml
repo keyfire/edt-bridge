@@ -1,0 +1,75 @@
+name: Export semantic ONNX model
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag name for the exported ONNX model assets
+        required: true
+        default: semantic-model-user2-1c-code-int8-v1
+      hf_repo:
+        description: Source Hugging Face model repository (Apache-2.0)
+        required: true
+        default: PruhaNLP/USER2-1C-code
+      hf_revision:
+        description: Optional Hugging Face commit SHA or tag (empty = default branch head)
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  export-and-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install export dependencies (CPU-only PyTorch + ONNX Runtime)
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch
+          python -m pip install transformers huggingface-hub onnx onnxruntime tokenizers numpy
+
+      - name: Export and smoke-test int8 ONNX model
+        run: |
+          REV_ARGS=""
+          if [ -n "${{ inputs.hf_revision }}" ]; then
+            REV_ARGS="--revision ${{ inputs.hf_revision }}"
+          fi
+          python scripts/export-semantic-model.py \
+            --repo "${{ inputs.hf_repo }}" \
+            $REV_ARGS \
+            --out build/semantic-model
+
+      - name: Publish GitHub Release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          HF_REPO: ${{ inputs.hf_repo }}
+        run: |
+          NOTES=$(cat <<EOF
+          Offline int8 ONNX export of \`${HF_REPO}\` (Apache-2.0) for \`edt-bridge-mcp semantic download-model\`.
+
+          Built reproducibly from Hugging Face via \`scripts/export-semantic-model.py\`.
+
+          \`\`\`
+          $(cat build/semantic-model/SHA256SUMS.txt)
+          \`\`\`
+          EOF
+          )
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" build/semantic-model/* --clobber
+            gh release edit "$TAG" --notes "$NOTES"
+          else
+            gh release create "$TAG" build/semantic-model/* \
+              --title "Semantic model: USER2-1C-code (ONNX int8)" \
+              --notes "$NOTES" \
+              --latest=false
+          fi
