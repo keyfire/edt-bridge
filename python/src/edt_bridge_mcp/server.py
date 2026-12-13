@@ -53,7 +53,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
 from . import __version__
-from . import cli, form_render, form_run, headless, i18n, job_events, jobs, plugins, scope, toolsets, unit_run
+from . import cli, form_render, form_run, headless, i18n, job_events, jobs, plugins, scope, semantic_tools, toolsets, unit_run
 
 PROTOCOL_FALLBACK = "2024-11-05"
 
@@ -1804,6 +1804,8 @@ LOCAL_TOOLS = [
     # Shadows the bridge's own edt_form_render: the client look is drawn here, from the layout the
     # bridge hands over, and engine "edt" is passed on to the bridge unchanged.
     form_render.DESCRIPTOR,
+    semantic_tools.SEARCH_DESCRIPTOR,
+    semantic_tools.INDEX_DESCRIPTOR,
 ]
 LOCAL_TOOL_NAMES = {tool["name"] for tool in LOCAL_TOOLS}
 
@@ -2393,11 +2395,21 @@ class StdioServer:
         if name == form_render.NAME:
             self._call_form_render(req_id, arguments)
             return
-        runners = {form_run.DESCRIPTOR["name"]: form_run.run_tool, unit_run.DESCRIPTOR["name"]: unit_run.run_tool}
+        runners = {
+            form_run.DESCRIPTOR["name"]: form_run.run_tool,
+            unit_run.DESCRIPTOR["name"]: unit_run.run_tool,
+            semantic_tools.SEARCH_NAME: semantic_tools.run_search,
+            semantic_tools.INDEX_NAME: semantic_tools.run_index,
+        }
+        async_capable = {
+            form_run.DESCRIPTOR["name"],
+            unit_run.DESCRIPTOR["name"],
+            semantic_tools.INDEX_NAME,
+        }
         if name in runners:
-            # The form run and the unit tests need the platform, not EDT: they never touch the backend.
+            # These wrapper tools run directly against the platform or saved sources without EDT.
             arguments = dict(arguments)
-            if arguments.pop("async", False) is True:
+            if name in async_capable and arguments.pop("async", False) is True:
                 self._start_local_job(req_id, name, arguments)
                 return
             try:
@@ -2405,7 +2417,11 @@ class StdioServer:
             except Exception as exc:  # a failed run must not take the server loop down
                 self._tool_error(req_id, f"{name} failed: {exc}")
                 return
-            self._json_result(req_id, report)
+            is_err = isinstance(report, dict) and report.get("ok") is False and name in (
+                semantic_tools.SEARCH_NAME,
+                semantic_tools.INDEX_NAME,
+            )
+            self._json_result(req_id, report, is_error=is_err)
             return
         try:
             seconds = max(1, int(arguments.get("timeoutSeconds")))

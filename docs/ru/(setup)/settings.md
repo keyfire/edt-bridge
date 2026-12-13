@@ -51,6 +51,11 @@ sidebar:
 | `EDT_BRIDGE_TOOLSET` | – | все инструменты | набор инструментов или несколько через запятую: `processor`, `report`, `extension`. Обвязка перечисляет и вызывает только их инструменты, включая свои и инструменты плагинов. Неизвестное имя приводит к отказу в списке и в каждом вызове |
 | `EDT_BRIDGE_WRITE_PROJECTS`, `EDT_BRIDGE_READ_PROJECTS`, `EDT_BRIDGE_OUTPUT_DIR` | – | – | [граница записи](#граница-записи), которую ждет обвязка. EDT, запущенная обвязкой, получает ее по наследству, а вызов к EDT с другой границей получает отказ, пока они не совпадут |
 | `EDT_BRIDGE_PLUGIN_INDEX` | – | – | адрес реестра пакетов, который `self-update` передает pip для плагинов, установленных по имени проекта. У плагина, поставленного из git, источник свой |
+| `EDT_BRIDGE_SEMANTIC_CACHE` | – | `~/.cache/edt-bridge/semantic` | каталог для индексов SQLite FTS5, общего кэша векторов по хэшу содержимого и загруженных моделей ONNX |
+| `EDT_BRIDGE_SEMANTIC_MODEL_DIR` | – | `~/.cache/edt-bridge/semantic/models/user2-1c-code-int8` | каталог с файлами `model-int8.onnx` и `tokenizer.json` для локальных эмбеддингов ONNX в `edt_semantic_search` и `edt_semantic_index` |
+| `EDT_BRIDGE_SEMANTIC_API_URL` | – | – | базовый URL OpenAI-совместимого сервера `/embeddings`; при указании имеет приоритет над локальной моделью ONNX |
+| `EDT_BRIDGE_SEMANTIC_API_KEY` | – | – | необязательный токен Bearer для `EDT_BRIDGE_SEMANTIC_API_URL`; не выводится в журнал |
+| `EDT_BRIDGE_SEMANTIC_MODEL` | – | `user2-1c-code` | идентификатор модели для запросов к `EDT_BRIDGE_SEMANTIC_API_URL` |
 
 **Читает плагин внутри EDT**
 

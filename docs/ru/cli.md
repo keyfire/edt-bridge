@@ -57,6 +57,7 @@ usage: edt-bridge-mcp [опции]                   (без команды: з�
 | `run-update` | запустить обработчики обновления ИБ через 1cv8 ENTERPRISE |
 | `test-form` | проверить форму и результат сценария в тестовой базе |
 | `unit-tests` | выполнить тесты YAXUnit расширений в копии тестовой базы |
+| `semantic` | локальный семантический индекс и поиск по BSL и Gherkin без EDT |
 | `self-update` | обновить jar плагина и саму обвязку |
 
 Опции команды: edt-bridge-mcp &lt;команда&gt; `--help`. Опции подключения относятся к серверу MCP и командам работы с мостом.
@@ -533,6 +534,46 @@ usage: edt-bridge-mcp unit-tests [-h] --platform-bin PLATFORM_BIN --test-infobas
 Запускайте команду в том же изолированном Linux-окружении, что и `test-form`. В тестовой базе заранее должен быть загружен YAXUnit (расширение `YAXUNIT`). Команда копирует `1Cv8.1CD` базы, загружает в копию расширения `--extension` и выполняет их тесты, сама база не меняется. `NAME` – имя расширения в его проекте.
 
 Команда записывает `result.json`, отчеты `junit.xml` и `allure-results/` и лог `yaxunit.log`. Успех – хотя бы один выполненный тест и ни одного упавшего; иначе код **2**. Подготовка базы и поля результата описаны на странице [тестов YAXUnit](/ru/native-forms/unit-tests).
+
+## `edt-bridge-mcp semantic`
+
+Построение локального индекса, поиск по методам BSL и сценариям Gherkin и загрузка локальной модели эмбеддингов без запуска EDT.
+
+```bash
+usage: edt-bridge-mcp semantic [-h] [--project-path PATH] [--feature-path PATH]
+                               [--doc-path PATH] [--scope {export_no_forms,export,all}]
+                               [--query TEXT] [--mode {auto,hybrid,vector,keyword}]
+                               [--source {all,bsl,feature,docs}] [--visibility
+                               {all,publicApi,internalApi,exported}] [--limit LIMIT]
+                               [--no-embed] [--clear-vectors] [--model-dir PATH]
+                               [--version]
+                               {status,build,reindex,search,clear,download-model}
+```
+
+**Аргументы**
+
+| Параметр | Описание |
+|---|---|
+| `{status,build,reindex,search,clear,download-model}` | действие: status, build, reindex, search, clear или download-model |
+
+**Параметры**
+
+| Параметр | Описание |
+|---|---|
+| `-h, --help` | показать эту справку и выйти |
+| `--project-path PATH` | каталог проекта 1С (можно указывать несколько раз); без флага используются проекты из EDT_BRIDGE_WORKSPACE |
+| `--feature-path PATH` | каталог со сценариями Gherkin .feature (можно указывать несколько раз) |
+| `--doc-path PATH` | каталог с документацией Markdown .md (можно указывать несколько раз) |
+| `--scope {export_no_forms,export,all}` | охват методов BSL: export_no_forms (по умолчанию), export или all |
+| `--query TEXT` | текст поискового запроса для действия search |
+| `--mode {auto,hybrid,vector,keyword}` | режим ранжирования для search: auto (по умолчанию), hybrid, vector или keyword |
+| `--source {all,bsl,feature,docs}` | фильтр источника: all (по умолчанию), bsl, feature или docs |
+| `--visibility {all,publicApi,internalApi,exported}` | фильтр видимости BSL: all (по умолчанию), publicApi, internalApi или exported |
+| `--limit LIMIT` | максимум результатов для search, 1-50 (по умолчанию 10) |
+| `--no-embed` | при build или reindex построить только ключевой индекс SQLite FTS5 без вычисления векторов |
+| `--clear-vectors` | при clear дополнительно удалить общий кэш векторов машины |
+| `--model-dir PATH` | каталог назначения для download-model (по умолчанию каталог модели в кэше) |
+| `--version` | показать версию и выйти |
 
 ## `edt-bridge-mcp self-update`
 

@@ -57,6 +57,7 @@ usage: edt-bridge-mcp [options]           (no command: run as an MCP server)
 | `run-update` | run infobase update handlers via 1cv8 ENTERPRISE |
 | `test-form` | check a form and scenario results in a test infobase |
 | `unit-tests` | run the YAXUnit tests of extensions in a copy of a test infobase |
+| `semantic` | offline semantic index and search over BSL methods and Gherkin tests |
 | `self-update` | refresh the plugin jar and this wrapper |
 
 Run 'edt-bridge-mcp &lt;command&gt; `--help`' for a command's own options. Connection options apply to the MCP server mode and the bridge commands.
@@ -533,6 +534,46 @@ usage: edt-bridge-mcp unit-tests [-h] --platform-bin PLATFORM_BIN --test-infobas
 Run the command in the same isolated Linux environment as `test-form`. The test infobase needs YAXUnit loaded beforehand (the `YAXUNIT` extension). The command copies the infobase's `1Cv8.1CD`, loads the `--extension` files into the copy and runs their tests; the infobase itself is not changed. `NAME` is the name the extension has in its project.
 
 The command writes `result.json`, the `junit.xml` and `allure-results/` reports and the `yaxunit.log` log. Success means at least one test ran and none failed; otherwise the exit code is **2**. See the [YAXUnit tests](/native-forms/unit-tests) page for preparing the infobase and the result fields.
+
+## `edt-bridge-mcp semantic`
+
+Build the offline index, search BSL methods and Gherkin scenarios, and download the local embeddings model without starting EDT.
+
+```bash
+usage: edt-bridge-mcp semantic [-h] [--project-path PATH] [--feature-path PATH]
+                               [--doc-path PATH] [--scope {export_no_forms,export,all}]
+                               [--query TEXT] [--mode {auto,hybrid,vector,keyword}]
+                               [--source {all,bsl,feature,docs}] [--visibility
+                               {all,publicApi,internalApi,exported}] [--limit LIMIT]
+                               [--no-embed] [--clear-vectors] [--model-dir PATH]
+                               [--version]
+                               {status,build,reindex,search,clear,download-model}
+```
+
+**Arguments**
+
+| Option | Description |
+|---|---|
+| `{status,build,reindex,search,clear,download-model}` | action: status, build, reindex, search, clear, or download-model |
+
+**Options**
+
+| Option | Description |
+|---|---|
+| `-h, --help` | show this help message and exit |
+| `--project-path PATH` | 1C project directory (repeatable); defaults to projects discovered in EDT_BRIDGE_WORKSPACE |
+| `--feature-path PATH` | directory with Gherkin .feature files (repeatable) |
+| `--doc-path PATH` | directory with Markdown .md files (repeatable) |
+| `--scope {export_no_forms,export,all}` | BSL indexing scope: export_no_forms (default), export, or all |
+| `--query TEXT` | search query text for the search action |
+| `--mode {auto,hybrid,vector,keyword}` | ranking mode for search: auto (default), hybrid, vector, or keyword |
+| `--source {all,bsl,feature,docs}` | source filter: all (default), bsl, feature, or docs |
+| `--visibility {all,publicApi,internalApi,exported}` | BSL visibility filter: all (default), publicApi, internalApi, or exported |
+| `--limit LIMIT` | maximum results for search, 1-50 (default 10) |
+| `--no-embed` | for build or reindex, build only the SQLite FTS5 keyword index without computing vectors |
+| `--clear-vectors` | for clear, also remove the machine-wide vector cache |
+| `--model-dir PATH` | destination directory for download-model (defaults to the model directory in the cache) |
+| `--version` | show the version and exit |
 
 ## `edt-bridge-mcp self-update`
 

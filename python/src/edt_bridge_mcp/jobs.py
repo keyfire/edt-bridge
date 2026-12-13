@@ -158,11 +158,17 @@ def _running(folder: Path) -> bool:
     return pid is not None and started is not None and _started(pid) == started
 
 
-def _runners(on_stage) -> dict:
-    from . import form_run, unit_run
+def _runners(on_stage, cancel_check=None) -> dict:
+    from . import form_run, semantic_tools, unit_run
 
-    return {module.DESCRIPTOR["name"]: partial(module.run_tool, on_stage=on_stage)
-            for module in (form_run, unit_run)}
+    table = {
+        module.DESCRIPTOR["name"]: partial(module.run_tool, on_stage=on_stage)
+        for module in (form_run, unit_run)
+    }
+    table[semantic_tools.INDEX_NAME] = partial(
+        semantic_tools.run_index, on_stage=on_stage, cancel_check=cancel_check
+    )
+    return table
 
 
 def _spawn(folder: Path):
@@ -244,7 +250,7 @@ def run(folder: Path, *, runners=None) -> int:
     in_main_thread = threading.current_thread() is threading.main_thread()
     previous = signal.signal(signal.SIGTERM, stop) if os.name != "nt" and in_main_thread else None
     tool = request.get("tool")
-    runner = (runners or _runners(report_stage)).get(tool)
+    runner = (runners or _runners(report_stage, cancel_check=lambda: (folder / "cancel").exists())).get(tool)
     try:
         if runner is None:
             raise ValueError(f"no background run for {tool!r}")

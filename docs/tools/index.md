@@ -50,7 +50,7 @@ waits for a tool. These tools accept `async=true`:
 <!-- async-tools:start -->
 `edt_compare_configurations`, `edt_project_errors`, `edt_clean_project`, `edt_import_project`, `edt_build_extension`,
 `edt_dump_external_object`, `edt_create_infobase`, `edt_update_infobase`,
-`edt_update_database_config`, `edt_infobase_dump`, `edt_test_form`, `edt_unit_tests`.
+`edt_update_database_config`, `edt_infobase_dump`, `edt_test_form`, `edt_unit_tests`, `edt_semantic_index`.
 <!-- async-tools:end -->
 
 Such a call answers with a `jobId` at once. A call that is refused, or a dry run that returns a

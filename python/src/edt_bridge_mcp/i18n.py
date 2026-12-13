@@ -218,6 +218,7 @@ MESSAGES = {
               "  run-update          запустить обработчики обновления ИБ через 1cv8 ENTERPRISE\n"
               "  test-form           проверить форму и результат сценария в тестовой базе\n"
               "  unit-tests          выполнить тесты YAXUnit расширений в копии тестовой базы\n"
+              "  semantic            локальный семантический индекс и поиск по BSL и Gherkin без EDT\n"
               "  self-update         обновить jar плагина и саму обвязку\n"
               "\n"
               "Опции команды: edt-bridge-mcp <команда> --help.\n"
@@ -238,6 +239,7 @@ MESSAGES = {
               "  run-update    run infobase update handlers via 1cv8 ENTERPRISE\n"
               "  test-form     check a form and scenario results in a test infobase\n"
               "  unit-tests    run the YAXUnit tests of extensions in a copy of a test infobase\n"
+              "  semantic      offline semantic index and search over BSL methods and Gherkin tests\n"
               "  self-update   refresh the plugin jar and this wrapper\n"
               "\n"
               "Run 'edt-bridge-mcp <command> --help' for a command's own options.\n"
@@ -617,6 +619,62 @@ MESSAGES = {
     "update.version-mode": {
         "ru": "--version несовместим с --plugins-only",
         "en": "--version cannot be combined with --plugins-only",
+    },
+    "semantic.description": {
+        "ru": "Построение локального индекса, поиск по методам BSL и сценариям Gherkin и загрузка локальной модели эмбеддингов без запуска EDT.",
+        "en": "Build the offline index, search BSL methods and Gherkin scenarios, and download the local embeddings model without starting EDT.",
+    },
+    "semantic.action": {
+        "ru": "действие: status, build, reindex, search, clear или download-model",
+        "en": "action: status, build, reindex, search, clear, or download-model",
+    },
+    "semantic.project-path": {
+        "ru": "каталог проекта 1С (можно указывать несколько раз); без флага используются проекты из EDT_BRIDGE_WORKSPACE",
+        "en": "1C project directory (repeatable); defaults to projects discovered in EDT_BRIDGE_WORKSPACE",
+    },
+    "semantic.feature-path": {
+        "ru": "каталог со сценариями Gherkin .feature (можно указывать несколько раз)",
+        "en": "directory with Gherkin .feature files (repeatable)",
+    },
+    "semantic.doc-path": {
+        "ru": "каталог с документацией Markdown .md (можно указывать несколько раз)",
+        "en": "directory with Markdown .md files (repeatable)",
+    },
+    "semantic.scope": {
+        "ru": "охват методов BSL: export_no_forms (по умолчанию), export или all",
+        "en": "BSL indexing scope: export_no_forms (default), export, or all",
+    },
+    "semantic.query": {
+        "ru": "текст поискового запроса для действия search",
+        "en": "search query text for the search action",
+    },
+    "semantic.mode": {
+        "ru": "режим ранжирования для search: auto (по умолчанию), hybrid, vector или keyword",
+        "en": "ranking mode for search: auto (default), hybrid, vector, or keyword",
+    },
+    "semantic.source": {
+        "ru": "фильтр источника: all (по умолчанию), bsl, feature или docs",
+        "en": "source filter: all (default), bsl, feature, or docs",
+    },
+    "semantic.visibility": {
+        "ru": "фильтр видимости BSL: all (по умолчанию), publicApi, internalApi или exported",
+        "en": "BSL visibility filter: all (default), publicApi, internalApi, or exported",
+    },
+    "semantic.limit": {
+        "ru": "максимум результатов для search, 1-50 (по умолчанию 10)",
+        "en": "maximum results for search, 1-50 (default 10)",
+    },
+    "semantic.no-embed": {
+        "ru": "при build или reindex построить только ключевой индекс SQLite FTS5 без вычисления векторов",
+        "en": "for build or reindex, build only the SQLite FTS5 keyword index without computing vectors",
+    },
+    "semantic.clear-vectors": {
+        "ru": "при clear дополнительно удалить общий кэш векторов машины",
+        "en": "for clear, also remove the machine-wide vector cache",
+    },
+    "semantic.model-dir": {
+        "ru": "каталог назначения для download-model (по умолчанию каталог модели в кэше)",
+        "en": "destination directory for download-model (defaults to the model directory in the cache)",
     },
     "update.epilog": {
         "ru": """С параметром --version команда берет jar по тегу vX.Y.Z на GitHub и обвязку с PyPI.

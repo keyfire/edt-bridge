@@ -171,12 +171,17 @@ CATALOG = [
 
 @pytest.mark.parametrize("toolset, expected", [
     (None, ["edt_projects", "edt_add_form", "edt_adopt_object", "edt_delete_project",
-            "edt_open_gui", "edt_test_form", "edt_unit_tests", "edt_form_render"]),
-    ("processor", ["edt_projects", "edt_add_form", "edt_test_form", "edt_form_render"]),
-    ("report", ["edt_projects", "edt_add_form", "edt_test_form", "edt_form_render"]),
-    ("extension", ["edt_projects", "edt_adopt_object", "edt_test_form", "edt_unit_tests", "edt_form_render"]),
+            "edt_open_gui", "edt_test_form", "edt_unit_tests", "edt_form_render",
+            "edt_semantic_search", "edt_semantic_index"]),
+    ("processor", ["edt_projects", "edt_add_form", "edt_test_form", "edt_form_render",
+                   "edt_semantic_search", "edt_semantic_index"]),
+    ("report", ["edt_projects", "edt_add_form", "edt_test_form", "edt_form_render",
+                "edt_semantic_search", "edt_semantic_index"]),
+    ("extension", ["edt_projects", "edt_adopt_object", "edt_test_form", "edt_unit_tests",
+                   "edt_form_render", "edt_semantic_search", "edt_semantic_index"]),
     ("extension,processor", ["edt_projects", "edt_add_form", "edt_adopt_object", "edt_test_form",
-                             "edt_unit_tests", "edt_form_render"]),
+                             "edt_unit_tests", "edt_form_render",
+                             "edt_semantic_search", "edt_semantic_index"]),
 ])
 def test_the_list_served_while_edt_is_starting_is_narrowed(serve, monkeypatch, toolset, expected):
     srv, sent = serve(toolset)
@@ -189,7 +194,10 @@ def test_a_catalog_without_the_field_is_listed_whole(serve, monkeypatch):
     so nothing is hidden - the wrapper's own tools still follow the selection."""
     srv, sent = serve("extension")
     offline(srv, monkeypatch, [{"name": "edt_projects"}, {"name": "edt_add_form"}])
-    assert listed(srv, sent) == ["edt_projects", "edt_add_form", "edt_test_form", "edt_unit_tests", "edt_form_render"]
+    assert listed(srv, sent) == [
+        "edt_projects", "edt_add_form", "edt_test_form", "edt_unit_tests",
+        "edt_form_render", "edt_semantic_search", "edt_semantic_index",
+    ]
 
 
 def test_a_live_list_of_a_bridge_started_without_the_variable_is_narrowed(serve, monkeypatch):
@@ -197,7 +205,10 @@ def test_a_live_list_of_a_bridge_started_without_the_variable_is_narrowed(serve,
     monkeypatch.setattr(srv.backend, "is_up", lambda: True)
     monkeypatch.setattr(srv.backend, "forward", lambda _payload: {
         "jsonrpc": "2.0", "id": 1, "result": {"tools": [dict(tool) for tool in CATALOG]}})
-    assert listed(srv, sent) == ["edt_projects", "edt_add_form", "edt_test_form", "edt_form_render"]
+    assert listed(srv, sent) == [
+        "edt_projects", "edt_add_form", "edt_test_form", "edt_form_render",
+        "edt_semantic_search", "edt_semantic_index",
+    ]
 
 
 def test_live_description_and_hint_follow_the_wrapper_toolset(serve, monkeypatch):
@@ -450,7 +461,10 @@ def test_a_live_list_without_the_field_is_listed_whole(serve, monkeypatch):
     monkeypatch.setattr(srv.backend, "forward", lambda _payload: {
         "jsonrpc": "2.0", "id": 1, "result": {"tools": [{"name": "edt_projects"},
                                                         {"name": "edt_add_form"}]}})
-    assert listed(srv, sent) == ["edt_projects", "edt_add_form", "edt_test_form", "edt_unit_tests", "edt_form_render"]
+    assert listed(srv, sent) == [
+        "edt_projects", "edt_add_form", "edt_test_form", "edt_unit_tests",
+        "edt_form_render", "edt_semantic_search", "edt_semantic_index",
+    ]
 
 
 # -- plugin tools -------------------------------------------------------------
@@ -459,8 +473,10 @@ def test_a_live_list_without_the_field_is_listed_whole(serve, monkeypatch):
 def test_a_plugin_tool_that_declares_nothing_is_served_under_any_set(serve, monkeypatch):
     srv, sent = serve("extension", [probe()])
     offline(srv, monkeypatch, CATALOG)
-    assert listed(srv, sent) == ["edt_projects", "edt_adopt_object", "edt_test_form", "edt_unit_tests",
-                                  "edt_form_render", "edt_probe_echo"]
+    assert listed(srv, sent) == [
+        "edt_projects", "edt_adopt_object", "edt_test_form", "edt_unit_tests",
+        "edt_form_render", "edt_semantic_search", "edt_semantic_index", "edt_probe_echo",
+    ]
     sent.clear()
     answer = call(srv, sent, "edt_probe_echo", {"text": "привет"})
     assert json.loads(answer["content"][0]["text"]) == {"echo": {"text": "привет"}}

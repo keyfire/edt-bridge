@@ -1,0 +1,759 @@
+"""SQLite FTS5 index, incremental file refresh and calibrated hybrid RRF search.
+
+Index files live under the semantic cache directory (never inside project trees).
+Vectors live in a separate machine-wide content-hash cache (semantic_embed.VectorCache),
+so multiple git worktrees or re-indexes reuse embeddings for unchanged methods.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import sqlite3
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Sequence
+
+from . import semantic_embed, semantic_extract
+
+VALID_SCOPES = ("export_no_forms", "export", "all")
+VALID_MODES = ("auto", "hybrid", "vector", "keyword")
+VALID_SOURCES = ("all", "bsl", "feature", "docs")
+VALID_VISIBILITIES = ("all", "publicApi", "internalApi", "exported")
+
+_SKIP_DIRS = frozenset((
+    ".git", ".hg", ".svn", ".metadata", ".venv", "venv", "node_modules",
+    "build", "dist", "target", "__pycache__",
+))
+_WORD_RE = re.compile(r"[A-Za-zА-Яа-яЁё0-9_]+")
+_STOPWORDS = frozenset((
+    "в", "и", "на", "по", "из", "к", "с", "у", "для", "от", "до", "ли", "что",
+    "как", "все", "или", "при", "после", "перед", "через", "не", "без", "под",
+    "the", "and", "for", "from", "with", "into", "that", "this", "are", "was",
+))
+
+# Calibrated on real 1C configuration + Gherkin benchmark:
+# strong dense vector weight, meaningful boost for full-match AND FTS5, gentle OR tie-breaker.
+_RRF_K = 40.0
+_RRF_W_VEC = 3.0
+_RRF_W_FTS_AND = 1.0
+_RRF_W_FTS_OR = 0.25
+_CANDIDATE_POOL = 80
+
+
+@dataclass(frozen=True)
+class IndexTarget:
+    """Resolved directories that form one semantic search index."""
+
+    project_paths: tuple[Path, ...]
+    feature_paths: tuple[Path, ...] = ()
+    doc_paths: tuple[Path, ...] = ()
+    scope: str = "export_no_forms"
+
+    @property
+    def key(self) -> str:
+        payload = "\n".join([
+            f"scope={self.scope}",
+            *(f"bsl={p.resolve()}" for p in self.project_paths),
+            *(f"feature={p.resolve()}" for p in self.feature_paths),
+            *(f"docs={p.resolve()}" for p in self.doc_paths),
+        ])
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:20]
+
+    def db_path(self, environ=os.environ) -> Path:
+        return semantic_embed.cache_root(environ) / "indexes" / f"{self.key}.sqlite"
+
+
+def discover_workspace_projects(workspace: str | Path) -> list[Path]:
+    """Find EDT project directories inside an Eclipse workspace directory."""
+    ws = Path(workspace).expanduser()
+    if not ws.is_dir():
+        return []
+    found: list[Path] = []
+    for child in sorted(ws.iterdir()):
+        if not child.is_dir() or child.name.startswith("."):
+            continue
+        if (child / "src").is_dir() or (child / ".project").is_file():
+            found.append(child)
+    return found
+
+
+def resolve_target(
+    *,
+    project_paths: Sequence[str | Path] | None = None,
+    feature_paths: Sequence[str | Path] | None = None,
+    doc_paths: Sequence[str | Path] | None = None,
+    scope: str = "export_no_forms",
+    environ=os.environ,
+) -> IndexTarget:
+    """Validate and normalize paths for indexing or searching."""
+    if scope not in VALID_SCOPES:
+        raise ValueError(f"invalid scope '{scope}'; expected one of: {', '.join(VALID_SCOPES)}")
+
+    projects = [Path(p).expanduser().resolve() for p in (project_paths or ()) if str(p).strip()]
+    features = [Path(p).expanduser().resolve() for p in (feature_paths or ()) if str(p).strip()]
+    docs = [Path(p).expanduser().resolve() for p in (doc_paths or ()) if str(p).strip()]
+
+    if not projects and not features and not docs:
+        ws = (environ.get("EDT_BRIDGE_WORKSPACE") or "").strip()
+        if ws:
+            projects = [p.resolve() for p in discover_workspace_projects(ws)]
+
+    if not projects and not features and not docs:
+        raise ValueError(
+            "no projectPaths, featurePaths or docPaths provided and EDT_BRIDGE_WORKSPACE has no projects; "
+            "pass projectPaths (e.g. [\"/path/to/MyConfig\"])"
+        )
+
+    for label, group in (("projectPaths", projects), ("featurePaths", features), ("docPaths", docs)):
+        for folder in group:
+            if not folder.is_dir():
+                raise ValueError(f"{label} directory does not exist: {folder}")
+
+    return IndexTarget(
+        project_paths=tuple(projects),
+        feature_paths=tuple(features),
+        doc_paths=tuple(docs),
+        scope=scope,
+    )
+
+
+def _init_db(conn: sqlite3.Connection) -> None:
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS meta (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS files (
+            file_key TEXT PRIMARY KEY,
+            source TEXT NOT NULL,
+            project TEXT NOT NULL,
+            mtime_ns INTEGER NOT NULL,
+            size INTEGER NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            file_key TEXT NOT NULL,
+            source TEXT NOT NULL,
+            project TEXT NOT NULL,
+            path TEXT NOT NULL,
+            line INTEGER NOT NULL,
+            call_path TEXT NOT NULL,
+            owner_fqn TEXT NOT NULL,
+            module_kind TEXT NOT NULL,
+            name TEXT NOT NULL,
+            name_tokens TEXT NOT NULL,
+            signature TEXT NOT NULL,
+            directive TEXT NOT NULL,
+            visibility TEXT NOT NULL,
+            deprecated INTEGER NOT NULL,
+            doc TEXT NOT NULL,
+            first_doc TEXT NOT NULL,
+            embed_text TEXT NOT NULL,
+            content_hash TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE VIRTUAL TABLE IF NOT EXISTS items_fts USING fts5(
+            call_path,
+            name_tokens,
+            signature,
+            doc,
+            content='items',
+            content_rowid='id',
+            tokenize='unicode61 remove_diacritics 0'
+        )
+        """
+    )
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_items_file ON items(file_key)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_items_filter ON items(source, visibility, module_kind, deprecated)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_items_hash ON items(content_hash)")
+    conn.commit()
+
+
+def _walk_files(root: Path, suffix: str) -> list[Path]:
+    found: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in _SKIP_DIRS]
+        for fname in filenames:
+            if fname.lower().endswith(suffix):
+                found.append(Path(dirpath) / fname)
+    found.sort()
+    return found
+
+
+def _scan_sources(target: IndexTarget) -> list[tuple[str, str, str, Path, Path]]:
+    """Collect (file_key, source, project, root, file_path) for every configured directory."""
+    entries: list[tuple[str, str, str, Path, Path]] = []
+    for root in target.project_paths:
+        project = root.name
+        for fpath in _walk_files(root, ".bsl"):
+            rel = fpath.relative_to(root).as_posix()
+            entries.append((f"bsl|{root}|{rel}", "bsl", project, root, fpath))
+    for root in target.feature_paths:
+        project = root.name
+        for fpath in _walk_files(root, ".feature"):
+            rel = fpath.relative_to(root).as_posix()
+            entries.append((f"feature|{root}|{rel}", "feature", project, root, fpath))
+    for root in target.doc_paths:
+        project = root.name
+        for fpath in _walk_files(root, ".md"):
+            rel = fpath.relative_to(root).as_posix()
+            entries.append((f"docs|{root}|{rel}", "docs", project, root, fpath))
+    return entries
+
+
+def _extract_file(source: str, root: Path, fpath: Path, project: str, scope: str) -> list[semantic_extract.IndexedItem]:
+    if source == "bsl":
+        return semantic_extract.extract_bsl_methods(root, fpath, project, scope=scope)
+    if source == "feature":
+        return semantic_extract.extract_feature_scenarios(root, fpath, project)
+    if source == "docs":
+        return semantic_extract.extract_markdown_sections(root, fpath, project)
+    return []
+
+
+def _vector_cache_path(environ=os.environ) -> Path:
+    return semantic_embed.cache_root(environ) / "vectors.sqlite"
+
+
+def build_index(
+    target: IndexTarget,
+    *,
+    reindex: bool = False,
+    embed: bool = True,
+    environ=os.environ,
+    provider: semantic_embed.Embedder | None = None,
+    provider_status: semantic_embed.ProviderStatus | None = None,
+    on_stage: Callable[[str], None] | None = None,
+    cancel_check: Callable[[], bool] | None = None,
+    checkpoint_size: int = 256,
+) -> dict:
+    """Build or incrementally update the FTS5 index and optionally populate vector embeddings."""
+    t0 = time.perf_counter()
+    db_path = target.db_path(environ)
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    if reindex and db_path.exists():
+        db_path.unlink()
+
+    if on_stage:
+        on_stage("scanning_files")
+
+    conn = sqlite3.connect(str(db_path), timeout=30.0)
+    try:
+        _init_db(conn)
+        existing = {
+            row[0]: (int(row[1]), int(row[2]))
+            for row in conn.execute("SELECT file_key, mtime_ns, size FROM files").fetchall()
+        }
+        scanned = _scan_sources(target)
+        seen_keys: set[str] = set()
+        files_updated = 0
+        files_unchanged = 0
+        dirty = False
+
+        for file_key, source, project, root, fpath in scanned:
+            if cancel_check and cancel_check():
+                break
+            seen_keys.add(file_key)
+            try:
+                st = fpath.stat()
+            except OSError:
+                continue
+            sig = (st.st_mtime_ns, st.st_size)
+            if existing.get(file_key) == sig:
+                files_unchanged += 1
+                continue
+
+            items = _extract_file(source, root, fpath, project, target.scope)
+            conn.execute("DELETE FROM items WHERE file_key = ?", (file_key,))
+            if items:
+                conn.executemany(
+                    """
+                    INSERT INTO items (
+                        file_key, source, project, path, line, call_path, owner_fqn,
+                        module_kind, name, name_tokens, signature, directive, visibility,
+                        deprecated, doc, first_doc, embed_text, content_hash
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    [
+                        (
+                            file_key, it.source, it.project, it.path, it.line, it.call_path,
+                            it.owner_fqn, it.module_kind, it.name, it.name_tokens,
+                            it.signature, it.directive, it.visibility, it.deprecated,
+                            it.doc, it.first_doc, it.embed_text, it.content_hash,
+                        )
+                        for it in items
+                    ],
+                )
+            conn.execute(
+                "INSERT OR REPLACE INTO files (file_key, source, project, mtime_ns, size) VALUES (?, ?, ?, ?, ?)",
+                (file_key, source, project, sig[0], sig[1]),
+            )
+            files_updated += 1
+            dirty = True
+
+        removed = [k for k in existing if k not in seen_keys]
+        if removed:
+            for key in removed:
+                conn.execute("DELETE FROM items WHERE file_key = ?", (key,))
+                conn.execute("DELETE FROM files WHERE file_key = ?", (key,))
+            dirty = True
+
+        if dirty:
+            if on_stage:
+                on_stage("rebuilding_fts")
+            conn.execute("INSERT INTO items_fts(items_fts) VALUES('rebuild')")
+            conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('scope', ?)", (target.scope,))
+            conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('updated_at', ?)", (str(int(time.time())),))
+            conn.commit()
+
+        total_items = int(conn.execute("SELECT COUNT(*) FROM items").fetchone()[0])
+        by_source = dict(conn.execute("SELECT source, COUNT(*) FROM items GROUP BY source").fetchall())
+
+        # Optional vector population into the machine-wide VectorCache
+        if provider is None and provider_status is None:
+            provider, provider_status = semantic_embed.resolve_provider(environ)
+        assert provider_status is not None
+
+        embedded_total = 0
+        newly_embedded = 0
+        cache_hits = 0
+        cancelled = bool(cancel_check and cancel_check())
+
+        if embed and provider is not None and not cancelled and total_items > 0:
+            rows = conn.execute(
+                "SELECT DISTINCT content_hash, embed_text FROM items"
+            ).fetchall()
+            all_hashes = [r[0] for r in rows]
+            with semantic_embed.VectorCache(_vector_cache_path(environ)) as vcache:
+                cached = vcache.get_many(provider.model_id, provider.dims, all_hashes)
+                cache_hits = len(cached)
+                missing = [(h, txt) for h, txt in rows if h not in cached]
+                embedded_total = cache_hits
+                if missing:
+                    total_missing = len(missing)
+                    for start in range(0, total_missing, max(1, checkpoint_size)):
+                        if cancel_check and cancel_check():
+                            cancelled = True
+                            break
+                        chunk = missing[start : start + max(1, checkpoint_size)]
+                        if on_stage:
+                            on_stage(f"embedding {start}/{total_missing}")
+                        blobs = provider.encode_documents(
+                            [txt for _h, txt in chunk],
+                            cancel_check=cancel_check,
+                        )
+                        pairs = [(chunk[i][0], blobs[i]) for i in range(len(blobs))]
+                        newly_embedded += vcache.put_many(provider.model_id, provider.dims, pairs)
+                        embedded_total += len(pairs)
+                        if len(blobs) < len(chunk):
+                            cancelled = True
+                            break
+        elif provider is not None and total_items > 0:
+            all_hashes = [r[0] for r in conn.execute("SELECT DISTINCT content_hash FROM items").fetchall()]
+            with semantic_embed.VectorCache(_vector_cache_path(environ)) as vcache:
+                embedded_total = len(vcache.get_many(provider.model_id, provider.dims, all_hashes))
+    finally:
+        conn.close()
+
+    elapsed = round(time.perf_counter() - t0, 2)
+    return {
+        "ok": True,
+        "action": "reindex" if reindex else "build",
+        "indexPath": str(db_path),
+        "scope": target.scope,
+        "projects": [p.name for p in target.project_paths],
+        "filesScanned": len(scanned),
+        "filesUpdated": files_updated,
+        "filesUnchanged": files_unchanged,
+        "filesRemoved": len(removed),
+        "totalItems": total_items,
+        "bySource": by_source,
+        "provider": provider_status.provider,
+        "modelId": provider_status.model_id,
+        "vectorsAvailable": provider_status.available and embedded_total > 0,
+        "vectorCoverage": f"{embedded_total}/{total_items}",
+        "vectorsCached": cache_hits,
+        "vectorsNewlyComputed": newly_embedded,
+        "vectorUnavailableReason": provider_status.reason,
+        "cancelled": cancelled,
+        "elapsedSeconds": elapsed,
+    }
+
+
+def index_status(
+    target: IndexTarget,
+    *,
+    environ=os.environ,
+    provider: semantic_embed.Embedder | None = None,
+    provider_status: semantic_embed.ProviderStatus | None = None,
+) -> dict:
+    """Report current index readiness, item counts and vector coverage without rebuilding."""
+    db_path = target.db_path(environ)
+    if provider is None and provider_status is None:
+        provider, provider_status = semantic_embed.resolve_provider(environ)
+    assert provider_status is not None
+
+    if not db_path.is_file():
+        return {
+            "ok": True,
+            "ready": False,
+            "indexPath": str(db_path),
+            "scope": target.scope,
+            "projects": [p.name for p in target.project_paths],
+            "totalItems": 0,
+            "provider": provider_status.provider,
+            "modelId": provider_status.model_id,
+            "vectorCoverage": "0/0",
+            "vectorUnavailableReason": provider_status.reason,
+        }
+
+    conn = sqlite3.connect(str(db_path), timeout=15.0)
+    try:
+        total_items = int(conn.execute("SELECT COUNT(*) FROM items").fetchone()[0])
+        total_files = int(conn.execute("SELECT COUNT(*) FROM files").fetchone()[0])
+        by_source = dict(conn.execute("SELECT source, COUNT(*) FROM items GROUP BY source").fetchall())
+        by_vis = dict(conn.execute("SELECT visibility, COUNT(*) FROM items GROUP BY visibility").fetchall())
+        unique_hashes = [r[0] for r in conn.execute("SELECT DISTINCT content_hash FROM items").fetchall()]
+    finally:
+        conn.close()
+
+    embedded = 0
+    vcache_path = _vector_cache_path(environ)
+    if vcache_path.is_file() and unique_hashes:
+        with semantic_embed.VectorCache(vcache_path) as vcache:
+            embedded = len(vcache.get_many(provider_status.model_id, provider_status.dims, unique_hashes))
+
+    return {
+        "ok": True,
+        "ready": True,
+        "indexPath": str(db_path),
+        "scope": target.scope,
+        "projects": [p.name for p in target.project_paths],
+        "totalFiles": total_files,
+        "totalItems": total_items,
+        "uniqueItems": len(unique_hashes),
+        "bySource": by_source,
+        "byVisibility": by_vis,
+        "provider": provider_status.provider,
+        "modelId": provider_status.model_id,
+        "vectorsAvailable": provider_status.available and embedded > 0,
+        "vectorCoverage": f"{embedded}/{len(unique_hashes)}",
+        "vectorUnavailableReason": provider_status.reason,
+    }
+
+
+def clear_index(target: IndexTarget, *, clear_vectors: bool = False, environ=os.environ) -> dict:
+    """Remove the index SQLite file and optionally the shared vector cache."""
+    db_path = target.db_path(environ)
+    removed_index = False
+    for suffix in ("", "-wal", "-shm"):
+        p = Path(str(db_path) + suffix)
+        if p.exists():
+            p.unlink()
+            if suffix == "":
+                removed_index = True
+    removed_vectors = False
+    if clear_vectors:
+        vpath = _vector_cache_path(environ)
+        for suffix in ("", "-wal", "-shm"):
+            p = Path(str(vpath) + suffix)
+            if p.exists():
+                p.unlink()
+                if suffix == "":
+                    removed_vectors = True
+    return {
+        "ok": True,
+        "action": "clear",
+        "removedIndex": removed_index,
+        "removedVectors": removed_vectors,
+        "indexPath": str(db_path),
+    }
+
+
+def _query_terms(query: str) -> list[str]:
+    expanded = semantic_extract.split_camel(query)
+    words = [w.lower() for w in _WORD_RE.findall(expanded)]
+    deduped = list(dict.fromkeys(words))
+    filtered = [w for w in deduped if len(w) >= 2 and w not in _STOPWORDS]
+    return filtered or deduped
+
+
+def _fts_tokens(terms: Sequence[str]) -> list[str]:
+    tokens: list[str] = []
+    for term in terms:
+        if len(term) >= 6:
+            tokens.append(f'"{term[:-2]}"*')
+        elif len(term) >= 4:
+            tokens.append(f'"{term[:-1]}"*')
+        else:
+            tokens.append(f'"{term}"*')
+    return tokens
+
+
+def _build_where(
+    *,
+    source: str,
+    visibility: str,
+    projects: Sequence[str] | None,
+    module_kinds: Sequence[str] | None,
+    include_deprecated: bool,
+) -> tuple[str, list]:
+    clauses: list[str] = []
+    params: list = []
+    if source != "all":
+        clauses.append("i.source = ?")
+        params.append(source)
+    if visibility == "publicApi":
+        clauses.append("i.visibility = 'publicApi'")
+    elif visibility == "internalApi":
+        clauses.append("i.visibility IN ('publicApi', 'internalApi')")
+    elif visibility == "exported":
+        clauses.append("i.visibility != 'private'")
+    if projects:
+        placeholders = ",".join("?" for _ in projects)
+        clauses.append(f"i.project IN ({placeholders})")
+        params.extend(projects)
+    if module_kinds:
+        placeholders = ",".join("?" for _ in module_kinds)
+        clauses.append(f"i.module_kind IN ({placeholders})")
+        params.extend(module_kinds)
+    if not include_deprecated:
+        clauses.append("i.deprecated = 0")
+    return (" AND ".join(clauses) if clauses else "1=1"), params
+
+
+def search_index(
+    target: IndexTarget,
+    query: str,
+    *,
+    mode: str = "auto",
+    source: str = "all",
+    visibility: str = "all",
+    projects: Sequence[str] | None = None,
+    module_kinds: Sequence[str] | None = None,
+    include_deprecated: bool = False,
+    limit: int = 10,
+    offset: int = 0,
+    auto_build: bool = True,
+    environ=os.environ,
+    provider: semantic_embed.Embedder | None = None,
+    provider_status: semantic_embed.ProviderStatus | None = None,
+) -> dict:
+    """Search the indexed BSL methods, Gherkin scenarios and Markdown docs."""
+    query_clean = (query or "").strip()
+    if not query_clean:
+        raise ValueError("query must be a non-empty string")
+    if mode not in VALID_MODES:
+        raise ValueError(f"invalid mode '{mode}'; expected one of: {', '.join(VALID_MODES)}")
+    if source not in VALID_SOURCES:
+        raise ValueError(f"invalid source '{source}'; expected one of: {', '.join(VALID_SOURCES)}")
+    if visibility not in VALID_VISIBILITIES:
+        raise ValueError(f"invalid visibility '{visibility}'; expected one of: {', '.join(VALID_VISIBILITIES)}")
+    limit = max(1, min(int(limit), 50))
+    offset = max(0, int(offset))
+
+    if provider is None and provider_status is None:
+        provider, provider_status = semantic_embed.resolve_provider(environ)
+    assert provider_status is not None
+
+    db_path = target.db_path(environ)
+    if not db_path.is_file():
+        if not auto_build:
+            return {
+                "ok": False,
+                "error": "index has not been built yet; call edt_semantic_index with action='build'",
+                "indexPath": str(db_path),
+            }
+        # Fast keyword-only build on first search so the call returns promptly
+        build_index(
+            target,
+            reindex=False,
+            embed=False,
+            environ=environ,
+            provider=provider,
+            provider_status=provider_status,
+        )
+
+    where_sql, where_params = _build_where(
+        source=source,
+        visibility=visibility,
+        projects=projects,
+        module_kinds=module_kinds,
+        include_deprecated=include_deprecated,
+    )
+
+    conn = sqlite3.connect(str(db_path), timeout=15.0)
+    conn.row_factory = sqlite3.Row
+    try:
+        total_indexed = int(conn.execute("SELECT COUNT(*) FROM items").fetchone()[0])
+
+        # 1. Keyword (FTS5 BM25): strict AND and soft OR separately for calibrated fusion
+        terms = _query_terms(query_clean)
+        toks = _fts_tokens(terms)
+        fts_and: list[tuple[int, float]] = []
+        fts_or: list[tuple[int, float]] = []
+        if toks:
+            base_fts = (
+                f"SELECT i.id, bm25(items_fts, 3.0, 2.5, 1.5, 1.0) AS score "
+                f"FROM items_fts f JOIN items i ON i.id = f.rowid "
+                f"WHERE items_fts MATCH ? AND {where_sql} ORDER BY score LIMIT ?"
+            )
+            fts_and = [
+                (int(r["id"]), float(r["score"]))
+                for r in conn.execute(base_fts, [" AND ".join(toks), *where_params, _CANDIDATE_POOL]).fetchall()
+            ]
+            if len(fts_and) < _CANDIDATE_POOL:
+                fts_or = [
+                    (int(r["id"]), float(r["score"]))
+                    for r in conn.execute(base_fts, [" OR ".join(toks), *where_params, _CANDIDATE_POOL]).fetchall()
+                ]
+
+        # 2. Vector ranking if requested and available
+        vec_ranked: list[tuple[int, float]] = []
+        vector_reason = provider_status.reason
+        cand_total = 0
+        cand_embedded = 0
+
+        want_vectors = mode in ("auto", "hybrid", "vector")
+        if want_vectors and provider is not None:
+            cand_rows = conn.execute(
+                f"SELECT i.id, i.content_hash FROM items i WHERE {where_sql}",
+                where_params,
+            ).fetchall()
+            cand_total = len(cand_rows)
+            vcache_path = _vector_cache_path(environ)
+            if cand_rows and vcache_path.is_file():
+                with semantic_embed.VectorCache(vcache_path) as vcache:
+                    cached = vcache.get_many(
+                        provider.model_id,
+                        provider.dims,
+                        [r["content_hash"] for r in cand_rows],
+                    )
+                matched_ids: list[int] = []
+                matched_blobs: list[bytes] = []
+                for r in cand_rows:
+                    blob = cached.get(r["content_hash"])
+                    if blob is not None:
+                        matched_ids.append(int(r["id"]))
+                        matched_blobs.append(blob)
+                cand_embedded = len(matched_ids)
+                if matched_ids:
+                    qvec = provider.encode_query(query_clean)
+                    sims = semantic_embed.dot_score_matrix(qvec, matched_blobs)
+                    paired = sorted(zip(matched_ids, sims), key=lambda x: x[1], reverse=True)
+                    vec_ranked = paired[:_CANDIDATE_POOL]
+                else:
+                    vector_reason = (
+                        "no cached embeddings for indexed items yet; run edt_semantic_index "
+                        "with action='build' to compute vectors"
+                    )
+            elif cand_rows:
+                vector_reason = (
+                    "vector cache is empty; run edt_semantic_index with action='build' to compute vectors"
+                )
+
+        if mode == "vector" and not vec_ranked:
+            return {
+                "ok": False,
+                "error": f"vector search unavailable: {vector_reason or 'no matching embedded items'}",
+                "requestedMode": mode,
+                "vectorCoverage": f"{cand_embedded}/{cand_total}",
+            }
+
+        # 3. Combine scores according to actual mode
+        if mode == "keyword" or not vec_ranked:
+            actual_mode = "keyword"
+            seen: dict[int, float] = {}
+            ordered_ids: list[int] = []
+            for rank_list in (fts_and, fts_or):
+                for item_id, bm25_score in rank_list:
+                    if item_id not in seen:
+                        seen[item_id] = round(-bm25_score, 4)
+                        ordered_ids.append(item_id)
+            score_map = seen
+        elif mode == "vector":
+            actual_mode = "vector"
+            ordered_ids = [item_id for item_id, _s in vec_ranked]
+            score_map = {item_id: round(sim, 4) for item_id, sim in vec_ranked}
+        else:
+            actual_mode = "hybrid"
+            rrf: dict[int, float] = {}
+            for rank, (item_id, _s) in enumerate(vec_ranked, start=1):
+                rrf[item_id] = rrf.get(item_id, 0.0) + _RRF_W_VEC / (_RRF_K + rank)
+            if fts_and:
+                for rank, (item_id, _s) in enumerate(fts_and, start=1):
+                    rrf[item_id] = rrf.get(item_id, 0.0) + _RRF_W_FTS_AND / (_RRF_K + rank)
+            else:
+                for rank, (item_id, _s) in enumerate(fts_or, start=1):
+                    rrf[item_id] = rrf.get(item_id, 0.0) + _RRF_W_FTS_OR / (_RRF_K + rank)
+            ordered_ids = sorted(rrf.keys(), key=lambda x: rrf[x], reverse=True)
+            score_map = {item_id: round(rrf[item_id], 5) for item_id in ordered_ids}
+
+        total_matches = len(ordered_ids)
+        page_ids = ordered_ids[offset : offset + limit]
+        items_out: list[dict] = []
+        if page_ids:
+            placeholders = ",".join("?" for _ in page_ids)
+            by_id = {
+                int(r["id"]): r
+                for r in conn.execute(
+                    f"SELECT * FROM items WHERE id IN ({placeholders})", page_ids
+                ).fetchall()
+            }
+            for item_id in page_ids:
+                row = by_id.get(item_id)
+                if row is None:
+                    continue
+                entry = {
+                    "callPath": row["call_path"],
+                    "source": row["source"],
+                    "project": row["project"],
+                    "moduleKind": row["module_kind"],
+                    "visibility": row["visibility"],
+                    "signature": row["signature"],
+                    "path": row["path"],
+                    "line": int(row["line"]),
+                    "score": score_map.get(item_id, 0.0),
+                }
+                if row["first_doc"]:
+                    entry["summary"] = row["first_doc"]
+                if row["directive"]:
+                    entry["directive"] = row["directive"]
+                if row["deprecated"]:
+                    entry["deprecated"] = True
+                items_out.append(entry)
+    finally:
+        conn.close()
+
+    result = {
+        "ok": True,
+        "query": query_clean,
+        "requestedMode": mode,
+        "actualMode": actual_mode,
+        "indexScope": target.scope,
+        "indexedItems": total_indexed,
+        "vectorCoverage": f"{cand_embedded}/{cand_total}" if want_vectors else "skipped",
+        "totalMatches": total_matches,
+        "offset": offset,
+        "limit": limit,
+        "items": items_out,
+    }
+    if actual_mode == "keyword" and want_vectors and vector_reason:
+        result["vectorUnavailableReason"] = vector_reason
+    return result

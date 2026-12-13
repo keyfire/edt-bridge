@@ -34,7 +34,7 @@ from pathlib import Path
 from . import __version__, i18n
 
 BRIDGE_COMMANDS = ("call", "tools", "start", "status", "doctor", "wait-ready", "shutdown", "gui", "plugins")
-COMMANDS = (*BRIDGE_COMMANDS, "workspace", "validate", "check", "run-update", "test-form", "unit-tests")
+COMMANDS = (*BRIDGE_COMMANDS, "workspace", "validate", "check", "run-update", "test-form", "unit-tests", "semantic")
 
 _TOKEN_HINT = (
     "the bridge refused the request (401). Write tools - and, on a token-protected server, every "
@@ -135,6 +135,28 @@ def build_parser(command: str) -> argparse.ArgumentParser:
     elif command == "run-update":
         from . import platform_cli
         platform_cli.add_run_update_arguments(parser)
+    elif command == "semantic":
+        parser.add_argument(
+            "action",
+            choices=("status", "build", "reindex", "search", "clear", "download-model"),
+            help=i18n.t("semantic.action"),
+        )
+        parser.add_argument("--project-path", action="append", metavar="PATH", help=i18n.t("semantic.project-path"))
+        parser.add_argument("--feature-path", action="append", metavar="PATH", help=i18n.t("semantic.feature-path"))
+        parser.add_argument("--doc-path", action="append", metavar="PATH", help=i18n.t("semantic.doc-path"))
+        parser.add_argument("--scope", choices=("export_no_forms", "export", "all"), default="export_no_forms",
+                            help=i18n.t("semantic.scope"))
+        parser.add_argument("--query", metavar="TEXT", help=i18n.t("semantic.query"))
+        parser.add_argument("--mode", choices=("auto", "hybrid", "vector", "keyword"), default="auto",
+                            help=i18n.t("semantic.mode"))
+        parser.add_argument("--source", choices=("all", "bsl", "feature", "docs"), default="all",
+                            help=i18n.t("semantic.source"))
+        parser.add_argument("--visibility", choices=("all", "publicApi", "internalApi", "exported"), default="all",
+                            help=i18n.t("semantic.visibility"))
+        parser.add_argument("--limit", type=int, default=10, help=i18n.t("semantic.limit"))
+        parser.add_argument("--no-embed", action="store_true", help=i18n.t("semantic.no-embed"))
+        parser.add_argument("--clear-vectors", action="store_true", help=i18n.t("semantic.clear-vectors"))
+        parser.add_argument("--model-dir", metavar="PATH", help=i18n.t("semantic.model-dir"))
     elif command == "validate":
         parser.add_argument("--workspace", help=i18n.t("validate.workspace"))
         parser.add_argument("--edt-dir", help=i18n.t("conn.edt-dir"))
@@ -858,6 +880,61 @@ def _start_ephemeral_project_bridge(backend, project_dir: Path) -> tuple[bool, s
         raise
 
 
+def _run_semantic(args: argparse.Namespace) -> int:
+    """Offline semantic index, search and explicit model download without EDT."""
+    from . import semantic_embed, semantic_tools
+
+    if args.action == "download-model":
+        dest = Path(args.model_dir) if args.model_dir else None
+        try:
+            report = semantic_embed.download_default_model(
+                dest, progress=lambda line: print(line, file=sys.stderr)
+            )
+        except Exception as exc:
+            print(f"model download failed: {exc}", file=sys.stderr)
+            return 1
+        _emit(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0
+
+    payload: dict = {"scope": args.scope}
+    if args.project_path:
+        payload["projectPaths"] = args.project_path
+    if args.feature_path:
+        payload["featurePaths"] = args.feature_path
+    if args.doc_path:
+        payload["docPaths"] = args.doc_path
+
+    if args.action == "search":
+        if not args.query:
+            print("semantic search requires --query TEXT", file=sys.stderr)
+            return 1
+        payload.update({
+            "query": args.query,
+            "mode": args.mode,
+            "source": args.source,
+            "visibility": args.visibility,
+            "limit": args.limit,
+        })
+        report = semantic_tools.run_search(payload)
+    else:
+        payload["action"] = args.action
+        if args.action in ("build", "reindex") and args.no_embed:
+            payload["embed"] = False
+        if args.action == "clear" and args.clear_vectors:
+            payload["clearVectors"] = True
+        report = semantic_tools.run_index(
+            payload,
+            on_stage=lambda stage: print(f"[semantic] {stage}", file=sys.stderr),
+        )
+
+    _emit(json.dumps(report, ensure_ascii=False, indent=2))
+    if report.get("ok") is False:
+        if report.get("error"):
+            print(report["error"], file=sys.stderr)
+        return 2
+    return 0
+
+
 def _run(command: str, argv: list[str]) -> int:
     args = _parse(command, argv)
 
@@ -873,6 +950,9 @@ def _run(command: str, argv: list[str]) -> int:
         if result["ok"]:
             return 0
         return 1 if result.get("stage") in ("validation", "discovery") else 2
+
+    if command == "semantic":
+        return _run_semantic(args)
 
     if command in ("test-form", "unit-tests"):
         if command == "test-form":
@@ -930,6 +1010,41 @@ def _run(command: str, argv: list[str]) -> int:
             descriptors = [tool for tool in bridge_tools() if tool["name"] not in local_names] + served
             _print_result({"content": [{"type": "text", "text": toolsets.list_help(descriptors, selection)}]}, args.raw)
             return 0
+
+    if command == "call" and args.tool in ("edt_semantic_search", "edt_semantic_index"):
+        from . import semantic_tools
+
+        descriptor = (
+            semantic_tools.SEARCH_DESCRIPTOR
+            if args.tool == semantic_tools.SEARCH_NAME
+            else semantic_tools.INDEX_DESCRIPTOR
+        )
+        if not selection.shows(descriptor):
+            print(selection.refusal(descriptor), file=sys.stderr)
+            return 2
+        try:
+            if arguments is None:
+                arguments = _tool_arguments(args)
+        except (ValueError, OSError) as bad:
+            print(str(bad), file=sys.stderr)
+            return 1
+        from .server import unknown_arguments
+        misnamed = unknown_arguments(args.tool, arguments)
+        if misnamed:
+            print(misnamed, file=sys.stderr)
+            return 2
+        if args.tool == semantic_tools.SEARCH_NAME:
+            report = semantic_tools.run_search(arguments)
+        else:
+            report = semantic_tools.run_index(arguments)
+        _print_result(
+            {
+                "content": [{"type": "text", "text": json.dumps(report, ensure_ascii=False, indent=2)}],
+                "isError": report.get("ok") is False,
+            },
+            args.raw,
+        )
+        return 2 if report.get("ok") is False else 0
 
     if command == "call" and args.tool in plugin_tools:
         descriptor = plugin_tools[args.tool].descriptor()
