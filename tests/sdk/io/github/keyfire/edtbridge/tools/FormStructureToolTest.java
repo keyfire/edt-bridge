@@ -91,4 +91,48 @@ class FormStructureToolTest {
         assertEquals("NestedGroup", third.get("parent").getAsString());
         assertFalse(third.has("items"));
     }
+
+    @Test
+    void attributesCarryTheirColumnsAndTheColumnsTheFormAddsToTheirTables() {
+        FormGateway.FormDetails details = new FormGateway.FormDetails();
+        FormGateway.FormAttr table = new FormGateway.FormAttr();
+        table.name = "Таблица";
+        table.valueType = "ТаблицаЗначений";
+        table.columns.add(column("Номенклатура", "Строка(100)"));
+        table.columns.add(column("Отметка", null));
+        FormGateway.FormAttr object = new FormGateway.FormAttr();
+        object.name = "Объект";
+        object.main = true;
+        FormGateway.FormAttrAdditionalColumns added = new FormGateway.FormAttrAdditionalColumns();
+        added.tablePath = "Объект.Состав";
+        added.columns.add(column("Картинка", "Число(10)"));
+        object.additionalColumns.add(added);
+        FormGateway.FormAttr plain = new FormGateway.FormAttr();
+        plain.name = "Период";
+        details.attributes.addAll(List.of(table, object, plain));
+
+        JsonArray attributes = FormStructureTool.attributesJson(details);
+
+        JsonArray columns = attributes.get(0).getAsJsonObject().getAsJsonArray("columns");
+        assertEquals(2, columns.size());
+        assertEquals("Номенклатура", columns.get(0).getAsJsonObject().get("name").getAsString());
+        assertEquals("Строка(100)", columns.get(0).getAsJsonObject().get("valueType").getAsString());
+        assertFalse(columns.get(1).getAsJsonObject().has("valueType"));
+        assertFalse(attributes.get(0).getAsJsonObject().has("additionalColumns"));
+        JsonObject tableColumns = attributes.get(1).getAsJsonObject().getAsJsonArray("additionalColumns")
+                .get(0).getAsJsonObject();
+        assertEquals("Объект.Состав", tableColumns.get("tablePath").getAsString());
+        assertEquals("Картинка", tableColumns.getAsJsonArray("columns").get(0).getAsJsonObject().get("name")
+                .getAsString());
+        assertFalse(attributes.get(1).getAsJsonObject().has("columns"));
+        assertFalse(attributes.get(2).getAsJsonObject().has("columns"));
+        assertFalse(attributes.get(2).getAsJsonObject().has("additionalColumns"));
+    }
+
+    private static FormGateway.FormAttrColumn column(String name, String valueType) {
+        FormGateway.FormAttrColumn column = new FormGateway.FormAttrColumn();
+        column.name = name;
+        column.valueType = valueType;
+        return column;
+    }
 }
