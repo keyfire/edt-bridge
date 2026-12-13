@@ -13,7 +13,7 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
-## 2026-12-13 – 0.71.4, 0.71.5, 0.72.0, 0.72.1, 0.72.2
+## 2026-12-13 – 0.71.4, 0.71.5, 0.72.0, 0.72.1, 0.72.2, 0.72.3
 
 ### Added
 
@@ -75,6 +75,11 @@ to the code and the reasoning behind it.
 
 ### Fixed
 
+- `OnnxEmbedder` in `edt_bridge_mcp.semantic_embed` now reuses a pool of `InferenceSession`
+  instances across `encode_documents()` checkpoints instead of keeping sessions in `threading.local`
+  of short-lived `ThreadPoolExecutor` workers (which previously reloaded and re-optimized the
+  143 MB ONNX model on every 256-item checkpoint – over a thousand times on a full configuration),
+  and scales `intra_op_num_threads` to use available CPU cores.
 - `edt_test_form` in web-client mode now reliably dismisses late-appearing BSP moved-infobase
   dialogs and Version 8.5 non-modal copy banners ("Это копия информационной базы" / "Информационная
   база была перемещена" and their confirmation buttons), as well as the BPO workplace prompt

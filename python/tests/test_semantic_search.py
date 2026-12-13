@@ -474,3 +474,127 @@ def test_mcp_local_tools_async_job_and_cli_without_edt(tmp_path, monkeypatch, ca
     assert not failed
     assert status["status"] == "succeeded"
     assert status["result"]["ok"] is True
+
+
+def test_onnx_embedder_reuses_sessions_across_checkpoints(tmp_path, monkeypatch):
+    import sys
+    import types
+
+    created_sessions = []
+    lock = threading.Lock()
+
+    class _FakeArray:
+        def __init__(self, shape):
+            self.shape = shape
+
+        def __setitem__(self, _key, _val):
+            return None
+
+        def __getitem__(self, _key):
+            return self
+
+        def __mul__(self, _other):
+            return self
+
+        def __truediv__(self, _other):
+            return self
+
+        def astype(self, _dtype):
+            return self
+
+        def sum(self, axis=None):
+            return self
+
+        def tobytes(self):
+            return b"\x00\x3c" * 4
+
+    class _FakeNp(types.ModuleType):
+        int64 = int
+        float32 = float
+        float16 = float
+
+        class linalg:
+            @staticmethod
+            def norm(arr, axis=None, keepdims=False):
+                return arr
+
+        @staticmethod
+        def zeros(shape, dtype=None):
+            return _FakeArray(shape)
+
+        @staticmethod
+        def zeros_like(arr, dtype=None):
+            return _FakeArray(arr.shape)
+
+        @staticmethod
+        def clip(arr, _lo, _hi):
+            return arr
+
+    class _FakeEnc:
+        def __init__(self, n):
+            self.ids = list(range(1, n + 1))
+            self.attention_mask = [1] * n
+
+    class _FakeTokenizer:
+        @classmethod
+        def from_file(cls, _path):
+            return cls()
+
+        def enable_truncation(self, max_length=128):
+            pass
+
+        def no_padding(self):
+            pass
+
+        def encode_batch(self, texts):
+            return [_FakeEnc(4 + (i % 5)) for i, _t in enumerate(texts)]
+
+        def encode(self, _text):
+            return _FakeEnc(5)
+
+    class _FakePort:
+        def __init__(self, name):
+            self.name = name
+
+    class _FakeSession:
+        def __init__(self, _path, sess_options=None, providers=None):
+            with lock:
+                created_sessions.append(sess_options.intra_op_num_threads)
+
+        def get_inputs(self):
+            return [_FakePort("input_ids"), _FakePort("attention_mask")]
+
+        def get_outputs(self):
+            return [_FakePort("last_hidden_state")]
+
+        def run(self, _outs, feeds):
+            batch = feeds["input_ids"].shape[0]
+            time.sleep(0.005)
+            return [_FakeArray((batch, 4))]
+
+    fake_ort = types.ModuleType("onnxruntime")
+    fake_ort.SessionOptions = lambda: types.SimpleNamespace(
+        intra_op_num_threads=1, inter_op_num_threads=1, graph_optimization_level=None
+    )
+    fake_ort.GraphOptimizationLevel = types.SimpleNamespace(ORT_ENABLE_ALL="all")
+    fake_ort.InferenceSession = _FakeSession
+
+    fake_tok = types.ModuleType("tokenizers")
+    fake_tok.Tokenizer = _FakeTokenizer
+
+    monkeypatch.setitem(sys.modules, "onnxruntime", fake_ort)
+    monkeypatch.setitem(sys.modules, "tokenizers", fake_tok)
+    monkeypatch.setitem(sys.modules, "numpy", _FakeNp("numpy"))
+
+    model_dir = tmp_path / "model"
+    model_dir.mkdir()
+    (model_dir / "model-int8.onnx").write_bytes(b"fake")
+    (model_dir / "tokenizer.json").write_text("{}", encoding="utf-8", newline="\n")
+
+    embedder = semantic_embed.OnnxEmbedder(model_dir, dims=4, workers=3, batch_size=2)
+    # Simulate 5 consecutive build_index checkpoints: sessions must be reused, never recreated per chunk.
+    for _ in range(5):
+        out = embedder.encode_documents([f"method_{i}" for i in range(10)])
+        assert len(out) == 10
+    assert len(created_sessions) <= 3
+    assert len(created_sessions) >= 1

@@ -20,8 +20,10 @@ import threading
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+import queue
 from typing import Callable, Iterable, Sequence
 
 ENV_CACHE = "EDT_BRIDGE_SEMANTIC_CACHE"
@@ -288,30 +290,40 @@ class OnnxEmbedder(Embedder):
         self.dims = dims
         self.max_len = max_len
         self.batch_size = max(1, batch_size)
-        self.workers = workers or min(4, max(1, (os.cpu_count() or 4) // 2))
+        cpus = os.cpu_count() or 4
+        self.workers = workers or min(4, max(1, cpus // 2))
+        self._intra_threads = max(1, min(4, cpus // self.workers))
         self._ort = ort
         self._tokenizer = Tokenizer.from_file(str(model_dir / "tokenizer.json"))
         self._tokenizer.enable_truncation(max_length=max_len)
         self._tokenizer.no_padding()
-        self._tls = threading.local()
-        probe = self._session()
+        self._session_pool: queue.LifoQueue = queue.LifoQueue()
+        probe = self._create_session()
         self._input_names = [inp.name for inp in probe.get_inputs()]
         self._output_name = probe.get_outputs()[0].name
+        self._session_pool.put(probe)
 
-    def _session(self):
-        sess = getattr(self._tls, "session", None)
-        if sess is None:
-            opts = self._ort.SessionOptions()
-            opts.intra_op_num_threads = 2
-            opts.inter_op_num_threads = 1
-            opts.graph_optimization_level = self._ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-            sess = self._ort.InferenceSession(
-                str(self.model_path),
-                sess_options=opts,
-                providers=["CPUExecutionProvider"],
-            )
-            self._tls.session = sess
-        return sess
+    def _create_session(self):
+        opts = self._ort.SessionOptions()
+        opts.intra_op_num_threads = self._intra_threads
+        opts.inter_op_num_threads = 1
+        opts.graph_optimization_level = self._ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        return self._ort.InferenceSession(
+            str(self.model_path),
+            sess_options=opts,
+            providers=["CPUExecutionProvider"],
+        )
+
+    @contextmanager
+    def _borrow_session(self):
+        try:
+            sess = self._session_pool.get_nowait()
+        except queue.Empty:
+            sess = self._create_session()
+        try:
+            yield sess
+        finally:
+            self._session_pool.put(sess)
 
     def _run_batch(self, batch_encs):
         import numpy as np
@@ -326,7 +338,8 @@ class OnnxEmbedder(Embedder):
         feeds = {"input_ids": ids, "attention_mask": mask}
         if "token_type_ids" in self._input_names:
             feeds["token_type_ids"] = np.zeros_like(ids, dtype=np.int64)
-        hidden = self._session().run([self._output_name], feeds)[0]
+        with self._borrow_session() as sess:
+            hidden = sess.run([self._output_name], feeds)[0]
         weight = mask[:, :, None].astype(np.float32)
         pooled = (hidden * weight).sum(axis=1) / np.clip(weight.sum(axis=1), 1e-9, None)
         pooled = pooled[:, : self.dims]
