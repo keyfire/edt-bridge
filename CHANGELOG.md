@@ -13,6 +13,16 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
+## Unreleased
+
+### Fixed
+
+- `edt_add_method` now writes a module it creates, or one that is still empty, with the line breaks
+  of its owner's metadata: the `Form.form` beside a form module or the object's `.mdo`. When those
+  files show none, the line delimiter EDT's preferences give new files of the project decides. Before,
+  such a module got `\n` even where EDT writes the project's files with `\r\n`.
+  ([#128](https://github.com/keyfire/edt-bridge/pull/128))
+
 ## 2026-12-13 – 0.71.4, 0.71.5
 
 ### Added
