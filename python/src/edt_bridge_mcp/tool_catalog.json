@@ -2413,8 +2413,8 @@
             "type": "string",
             "description": "Fill checking of the attribute or column: ShowError - the form's fill check reports it while it is empty, DontCheck - it is not checked. The platform checks attributes of primitive and reference types, StandardPeriod, ValueList, ValueTree and ValueTable. Optional.",
             "enum": [
-              "ShowError",
-              "DontCheck"
+              "DontCheck",
+              "ShowError"
             ]
           },
           "settingsSavedData": {
@@ -6207,5 +6207,5 @@
       ]
     }
   ],
-  "version": "0.71.5"
+  "version": "0.72.0"
 }

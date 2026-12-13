@@ -13,10 +13,21 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
-## Unreleased
+## 2026-12-13 – 0.71.4, 0.71.5, 0.72.0
 
 ### Added
 
+- Offline hybrid semantic search over BSL APIs, Gherkin `.feature` scenarios and Markdown docs
+  without starting EDT: new tools `edt_semantic_search` and `edt_semantic_index` (with
+  `async=true` background jobs and checkpointed cancellation), plus the `edt-bridge-mcp semantic`
+  CLI command (`status`, `build`, `reindex`, `search`, `clear`, `download-model`). Search combines
+  SQLite FTS5 BM25 with optional dense vectors (`edt-bridge-mcp[semantic]` local ONNX
+  `USER2-1C-code` int8 or an OpenAI-compatible `/embeddings` endpoint) over a shared machine-wide
+  content-hash vector cache, and degrades cleanly to keyword search when no provider is configured.
+- `edt-bridge-mcp validate` no longer requires `--output`: when omitted, the wrapper creates a
+  temporary TSV file for `1cedtcli validate`, returns the report in JSON stdout (`report`,
+  `reportLines`, `reportExists`, `temporaryOutput: true`) and removes the temporary directory
+  afterward. Explicit `--output` keeps its previous behavior.
 - `edt_form_structure` lists the columns of form attributes: a value table or value tree attribute
   carries its columns in `columns`, and an attribute the form adds columns to, such as a tabular
   section of `Объект`, carries them in `additionalColumns` with the table's `tablePath`. Every column
@@ -44,6 +55,10 @@ to the code and the reasoning behind it.
   and `edt_modify_object` now sets the form's `autoSaveDataInSettings` and `saveDataInSettings`.
   `edt_form_structure` shows both properties of an attribute (and `fillChecking` on its columns).
   ([#129](https://github.com/keyfire/edt-bridge/pull/129))
+- `edt_metadata_details` now reports `hierarchical` and `hierarchyType` in `properties` for
+  catalogs (and `hierarchical` for charts of characteristic types), plus `use` (`ForItem`,
+  `ForFolder`, or `ForFolderAndItem`) on attributes and tabular sections of folder-hierarchical
+  objects. This shows upfront which fields belong only to items and cannot be assigned on folders.
 
 ### Fixed
 
@@ -66,18 +81,6 @@ to the code and the reasoning behind it.
 - `edt_dump_external_object` answered `ok: true` when EDT's own dumper refused and no disk route
   followed. It now answers `ok: false`, and with `route=edt` the message points at the disk route and
   `infobase`. ([#131](https://github.com/keyfire/edt-bridge/pull/131))
-
-## 2026-12-13 – 0.71.4, 0.71.5
-
-### Added
-
-- `edt_metadata_details` now reports `hierarchical` and `hierarchyType` in `properties` for
-  catalogs (and `hierarchical` for charts of characteristic types), plus `use` (`ForItem`,
-  `ForFolder`, or `ForFolderAndItem`) on attributes and tabular sections of folder-hierarchical
-  objects. This shows upfront which fields belong only to items and cannot be assigned on folders.
-
-### Fixed
-
 - `edt_adopt_object` now copies `hierarchical` (and `hierarchyType` for catalogs) with `Checked`
   extension property control when adopting a hierarchical catalog or chart of characteristic types
   (or any member of one) from the base configuration, so EDT's QL and BSL validators recognize
