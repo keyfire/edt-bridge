@@ -107,6 +107,19 @@ class PlatformBuildProbeTest {
         assertEmpty(temp);
     }
 
+    @Test
+    void aTemplateBecomesTheInitialContentOfTheNewInfobase() {
+        Path base = Path.of("C:", "bases", "with space");
+        Path log = Path.of("C:", "logs", "create.log");
+        Path template = Path.of("C:", "templates", "base.cf");
+        assertEquals(List.of("CREATEINFOBASE", "File=\"" + base + "\"", "/DisableStartupDialogs",
+                "/DisableStartupMessages", "/UseTemplate", template.toString(), "/Out", log.toString()),
+                PlatformBuildProbe.createInfobaseArgs(base, log, template));
+        assertEquals(PlatformBuildProbe.createInfobaseArgs(base, log),
+                PlatformBuildProbe.createInfobaseArgs(base, log, null));
+        assertFalse(PlatformBuildProbe.createInfobaseArgs(base, log).contains("/UseTemplate"));
+    }
+
     private static PlatformProcess.Result exited(int code) {
         return new PlatformProcess.Result(PlatformProcess.End.EXITED, code, new byte[0]);
     }

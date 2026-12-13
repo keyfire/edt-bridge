@@ -66,6 +66,9 @@ public final class WriteScope {
             Map.entry("edt_import_external_object", Set.of("file")),
             Map.entry("edt_import_project", Set.of("path")),
             Map.entry("edt_infobase_dump", Set.of("databasePath")),
+            // The on-disk build copies the data file of this infobase and builds in the copy.
+            Map.entry("edt_dump_external_object", Set.of("infobase")),
+            Map.entry("edt_build_extension", Set.of("infobase")),
             Map.entry("edt_extension_properties", Set.of("databasePath")),
             Map.entry("edt_platform_help", Set.of("path")),
             Map.entry("edt_form_identifiers", Set.of("itemPaths")),

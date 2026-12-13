@@ -29,6 +29,15 @@ to the code and the reasoning behind it.
   `synonymRu` sets the object's Russian synonym in either case. Under a write scope the project
   named by `projectName` has to be open for writing.
   ([#130](https://github.com/keyfire/edt-bridge/pull/130))
+- `edt_dump_external_object` and `edt_build_extension` take `infobase`: a file infobase that carries
+  the base configuration, by its name or uuid in `edt_infobases` or by path. The on-disk build runs
+  in a copy of it, so a form attribute of a catalog or enumeration type of the base configuration no
+  longer fails the `.epf` with an XDTO exception. Until now only `EDT_BRIDGE_DUMP_INFOBASE` named that
+  infobase, read from the environment of the EDT process, so a call could not choose it; the variable
+  stays the default. For the dump, `infobase` takes the build to the on-disk route. A server
+  infobase, or a path without `1Cv8.1CD`, is refused in the dry-run, and an unusable
+  `EDT_BRIDGE_DUMP_INFOBASE` is reported there too.
+  ([#131](https://github.com/keyfire/edt-bridge/pull/131))
 
 ### Fixed
 
@@ -44,6 +53,13 @@ to the code and the reasoning behind it.
   whole data path in EDT and names an unknown property or a collection column that no table of the
   form shows; before, such a field passed the dry run and failed on apply.
   ([#132](https://github.com/keyfire/edt-bridge/pull/132))
+- `edt_create_infobase` ignored `cf` when it created the base with a full install found on disk, and
+  the base came out empty. That install now loads the `.cf` as the initial configuration, and a `cf`
+  that is not a file is refused in the dry-run.
+  ([#131](https://github.com/keyfire/edt-bridge/pull/131))
+- `edt_dump_external_object` answered `ok: true` when EDT's own dumper refused and no disk route
+  followed. It now answers `ok: false`, and with `route=edt` the message points at the disk route and
+  `infobase`. ([#131](https://github.com/keyfire/edt-bridge/pull/131))
 
 ## 2026-12-13 – 0.71.4, 0.71.5
 
