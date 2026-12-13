@@ -37,6 +37,13 @@ to the code and the reasoning behind it.
   files show none, the line delimiter EDT's preferences give new files of the project decides. Before,
   such a module got `\n` even where EDT writes the project's files with `\r\n`.
   ([#128](https://github.com/keyfire/edt-bridge/pull/128))
+- `edt_add_form_item` now adds a field bound to a property of an attribute's value, such as
+  `Период.ДатаНачала` of a `СтандартныйПериод` attribute. EDT's item service took the property for
+  a table column and failed with a bare `IllegalStateException`. The field is now created unbound
+  and bound to `Период.StartDate`, and EDT still picks its kind and name. The dry run resolves the
+  whole data path in EDT and names an unknown property or a collection column that no table of the
+  form shows; before, such a field passed the dry run and failed on apply.
+  ([#132](https://github.com/keyfire/edt-bridge/pull/132))
 
 ## 2026-12-13 – 0.71.4, 0.71.5
 

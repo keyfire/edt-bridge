@@ -46,7 +46,9 @@ public final class AddFormItemTool {
         props.add("parent", ToolJson.strProp("Container item to place it in (a group or table). "
                 + "Optional - omitted puts it at the form root."));
         props.add("dataPath", ToolJson.strProp("What a field or table binds to: a form attribute, "
-                + "attribute.column for a table column (e.g. ДатаКурсов or Курсы.Курс), or "
+                + "attribute.column for a table column (e.g. ДатаКурсов or Курсы.Курс), a property of an "
+                + "attribute's value (e.g. Период.ДатаНачала of a СтандартныйПериод attribute, stored as "
+                + "Период.StartDate), or "
                 + "Items.<Table>.CurrentData.<Field> / Элементы.<Таблица>.ТекущиеДанные.<Поле> for "
                 + "master-detail fields bound to a table's current row. Required for field and table."));
         props.add("command", ToolJson.strProp("Form command a button runs. Required for button."));

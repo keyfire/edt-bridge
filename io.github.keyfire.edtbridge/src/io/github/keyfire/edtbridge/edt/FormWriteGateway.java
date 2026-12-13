@@ -97,12 +97,14 @@ import com._1c.g5.v8.dt.form.model.Titled;
 import com._1c.g5.v8.dt.form.model.Visible;
 import com._1c.g5.v8.dt.form.service.FormIdentifierService;
 import com._1c.g5.v8.dt.form.service.FormItemInformationService;
+import com._1c.g5.v8.dt.form.service.datapath.IDataPathConverter;
 import com._1c.g5.v8.dt.form.service.datasourceinfo.IDataSourceInfoAssociationService;
 import com._1c.g5.v8.dt.form.service.item.FormNewItemDescriptor;
 import com._1c.g5.v8.dt.form.service.item.IFormItemManagementService;
 import com._1c.g5.v8.dt.form.service.item.IFormItemMovementService;
 import com._1c.g5.v8.dt.form.service.item.IFormItemTypeInformationService;
 import com._1c.g5.v8.dt.form.service.item.IFormItemTypeManagementService;
+import com._1c.g5.v8.dt.form.service.naming.IFormItemNamingService;
 import com._1c.g5.v8.dt.mcore.Event;
 import com._1c.g5.v8.dt.mcore.ParamSet;
 import com._1c.g5.v8.dt.mcore.Parameter;
@@ -3145,6 +3147,7 @@ public final class FormWriteGateway {
         final String[] problem = {null};
         final String[] placement = {null};
         final String[] buttonWarning = {null};
+        final String[] boundPath = {null};  // a field bound past EDT's path converter, by canonical name
         model.executeReadonlyTask(new AbstractBmTask<Object>("edt-bridge.addFormItem.validate") {
             @Override
             public Object execute(IBmTransaction tx, IProgressMonitor monitor) {
@@ -3178,6 +3181,15 @@ public final class FormWriteGateway {
                     FormItemEdits.Position destination = FormItemEdits.position(form, null, parentName,
                             index, beforeItem, afterItem);
                     placement[0] = destination.describe();
+                    FormFieldPaths.Route fieldRoute = null;
+                    if ("field".equals(itemKind) && problem[0] == null) {
+                        fieldRoute = fieldRoute(form, destination.parent, dataPath);
+                        if (fieldRoute.problem != null) {
+                            problem[0] = fieldRoute.problem;
+                        } else if (fieldRoute.direct) {
+                            boundPath[0] = String.join(".", fieldRoute.path.getSegments());
+                        }
+                    }
                     ManagedFormDecorationType decorationKind = null;
                     if (isDecoration) {
                         decorationKind = resolveDecorationType(requestedDecoration, destination.parent);
@@ -3185,8 +3197,8 @@ public final class FormWriteGateway {
                     }
                     if (!options.isEmpty() && problem[0] == null) {
                         Version version = GatewaySupport.projectVersion(p);
-                        FormItem prototype = itemPrototype(itemKind, group, decorationKind, dataPath, destination.parent,
-                                form, version);
+                        FormItem prototype = itemPrototype(itemKind, group, decorationKind, dataPath,
+                                fieldRoute != null ? fieldRoute.path : null, destination.parent, form, version);
                         Map<String, Object> resolvedOptions = FormColors.resolveSettings(
                                 FormPictures.resolve(options, tx, version), tx, version);
                         FormItemEdits.validateSettings(prototype, resolvedOptions);
@@ -3209,6 +3221,7 @@ public final class FormWriteGateway {
                 && problem[0] == null;
         r.plan = "Add " + itemKind + (name == null || name.isBlank() ? "" : " \"" + name + "\"")
                 + (dataPath != null && !dataPath.isBlank() ? " bound to " + dataPath : "")
+                + (boundPath[0] != null && !boundPath[0].equals(dataPath) ? " (as " + boundPath[0] + ")" : "")
                 + (command != null && !command.isBlank() ? " running " + command : "")
                 + (group != null ? " [" + group.getName() + "]" : "")
                 + " to " + formFqn
@@ -3271,10 +3284,18 @@ public final class FormWriteGateway {
                     Version version = GatewaySupport.projectVersion(p);
                     Map<String, Object> settings = FormColors.resolveSettings(
                             FormPictures.resolve(options, tx, version), tx, version);
+                    FormFieldPaths.Route fieldRoute = null;
+                    if ("field".equals(itemKind)) {
+                        fieldRoute = fieldRoute(form, parent, dataPath);
+                        if (fieldRoute.problem != null) {
+                            failure[0] = fieldRoute.problem;
+                            return null;
+                        }
+                    }
                     if (!settings.isEmpty()) {
                         FormItemEdits.validateSettings(itemPrototype(itemKind, group,
-                                isDecoration ? resolveDecorationType(requestedDecoration, parent) : null, dataPath, parent,
-                                form, version), settings);
+                                isDecoration ? resolveDecorationType(requestedDecoration, parent) : null, dataPath,
+                                fieldRoute != null ? fieldRoute.path : null, parent, form, version), settings);
                     }
                     Map<String, String> title = new LinkedHashMap<>();
                     // A table generates its columns from the bound attribute, and EDT hands the
@@ -3296,8 +3317,17 @@ public final class FormWriteGateway {
                     switch (itemKind) {
                         case "field": {
                             IDataSourceInfoAssociationService dsService = dataSourceInfoService();
-                            created = items.addField(parent, fieldDataPathForAdd(form, dataPath, dsService),
-                                    form, descriptor);
+                            if (fieldRoute.direct) {
+                                IFormItemTypeManagementService types = formTypeService();
+                                if (types == null) {
+                                    failure[0] = "form item type service unavailable";
+                                    return null;
+                                }
+                                created = FormFieldPaths.addBoundDirectly(items, types, formItemNamingService(),
+                                        dsService, parent, fieldRoute.path, form, descriptor, version);
+                                break;
+                            }
+                            created = items.addField(parent, fieldRoute.path, form, descriptor);
                             alignElementCurrentDataPath(created, form, dataPath, dsService);
                             break;
                         }
@@ -3390,12 +3420,14 @@ public final class FormWriteGateway {
     }
 
     private static FormItem itemPrototype(String kind, ManagedFormGroupType groupType,
-            ManagedFormDecorationType decorationType, String path, FormItemContainer parent, Form form,
-            Version version) {
+            ManagedFormDecorationType decorationType, String path, AbstractDataPath resolvedFieldPath,
+            FormItemContainer parent, Form form, Version version) {
         switch (kind) {
             case "field":
                 FormField field = FormFactory.eINSTANCE.createFormField();
-                field.setDataPath(fieldDataPathForAdd(form, path, dataSourceInfoService()));
+                field.setDataPath(resolvedFieldPath != null
+                        ? org.eclipse.emf.ecore.util.EcoreUtil.copy(resolvedFieldPath)
+                        : fieldDataPathForAdd(form, path, dataSourceInfoService()));
                 IFormItemTypeManagementService types = formTypeService();
                 if (types == null) { throw new IllegalStateException("form item type service unavailable"); }
                 types.setActualType(field, field.getDataPath(), parent, form, version);
@@ -3522,6 +3554,34 @@ public final class FormWriteGateway {
             }
         }
         return null;
+    }
+
+    /** How a field placed in {@code parent} binds to {@code dataPath}; see {@link FormFieldPaths}. */
+    private static FormFieldPaths.Route fieldRoute(Form form, FormItemContainer parent, String dataPath) {
+        IDataSourceInfoAssociationService sources = dataSourceInfoService();
+        AbstractDataPath path = fieldDataPathForAdd(form, dataPath, sources);
+        if (FormPropertyValues.parseElementCurrentDataPath(dataPath) != null) {
+            return FormFieldPaths.route(form, parent, path, null, null);  // the element route aligns it later
+        }
+        return FormFieldPaths.route(form, parent, path, sources, dataPathConverter());
+    }
+
+    private static IDataPathConverter dataPathConverter() {
+        Injector injector = formInjector();
+        try {
+            return injector == null ? null : injector.getInstance(IDataPathConverter.class);
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    private static IFormItemNamingService formItemNamingService() {
+        Injector injector = formInjector();
+        try {
+            return injector == null ? null : injector.getInstance(IFormItemNamingService.class);
+        } catch (RuntimeException ignored) {
+            return null;
+        }
     }
 
     static AbstractDataPath fieldDataPathForAdd(Form form, String dataPath,
@@ -4133,7 +4193,7 @@ public final class FormWriteGateway {
      * plain rename leaves them carrying the old name, which is exactly what the form editor does not
      * do. Renamed pieces are reported, so the answer shows what else moved.
      */
-    private static void renameOwnChildren(EObject item, String oldName, String newName, List<String> renamed) {
+    static void renameOwnChildren(EObject item, String oldName, String newName, List<String> renamed) {
         for (EObject child : item.eContents()) {
             if (child instanceof FormItem) {
                 FormItem nested = (FormItem) child;
