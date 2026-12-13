@@ -40,9 +40,7 @@ final class MetadataFieldToolOptions {
         JsonObject fts = ToolJson.strProp("Full-text search usage: Use or DontUse. Optional; rejected on fields that lack it.");
         JsonArray ftsValues = new JsonArray(); ftsValues.add("Use"); ftsValues.add("DontUse");
         fts.add("enum", ftsValues); props.add("fullTextSearch", fts);
-        JsonObject fillCheck = ToolJson.strProp("Fill checking mode: DontCheck or ShowError. Optional.");
-        JsonArray fillValues = new JsonArray(); fillValues.add("DontCheck"); fillValues.add("ShowError");
-        fillCheck.add("enum", fillValues); props.add("fillChecking", fillCheck);
+        props.add("fillChecking", fillChecking("Fill checking mode: DontCheck or ShowError. Optional."));
         props.add("denyIncompleteValues", ToolJson.boolProp("Deny incomplete values (register dimensions only). Optional."));
         props.add("format", ToolJson.strProp("Russian display format. An empty string removes the format for Russian."));
         props.add("editFormat", ToolJson.strProp("Russian edit format. An empty string removes the edit format for Russian."));
@@ -59,6 +57,14 @@ final class MetadataFieldToolOptions {
                 + "dataPath names a field of the owner (or parent for tabular sections); valueChange is Clear (default) or DontChange. "
                 + "Replaces the list; empty array clears it.");
         props.add("choiceParameterLinks", choiceLinks);
+    }
+
+    /** The fill checking property: the platform's two values, DontCheck and ShowError. */
+    static JsonObject fillChecking(String description) {
+        JsonObject property = ToolJson.strProp(description);
+        JsonArray values = new JsonArray(); values.add("DontCheck"); values.add("ShowError");
+        property.add("enum", values);
+        return property;
     }
     static Map<String, Object> values(JsonObject args) {
         Map<String, Object> result = new LinkedHashMap<>();

@@ -28,8 +28,8 @@ import com.google.gson.JsonPrimitive;
 
 /**
  * MCP tool: edt_modify_form_attribute - WRITE (Phase 2). Changes an existing form attribute's value
- * type, title or main flag. Renaming is not offered: item bindings address an attribute by name, so a
- * rename belongs to the refactoring engine, not a property edit.
+ * type, title, main flag, fill checking or saved-in-settings paths. Renaming is not offered: item
+ * bindings address an attribute by name, so a rename belongs to the refactoring engine, not a property edit.
  */
 public final class ModifyFormAttributeTool {
 
@@ -94,18 +94,25 @@ public final class ModifyFormAttributeTool {
         lsProps.add("filter", filterArr);
         listSettings.add("properties", lsProps);
         props.add("listSettings", listSettings);
+        props.add("fillChecking", MetadataFieldToolOptions.fillChecking(AddFormAttributeTool.FILL_CHECKING));
+        props.add("settingsSavedData", AddFormAttributeTool.settingsSavedData("Replace the paths of this "
+                + "attribute the form keeps in its saved settings: the attribute itself (Период), a field of it "
+                + "(Объект.Организация) or a short field name (Организация). An empty array clears them. "
+                + AddFormAttributeTool.SAVED_DATA_NOTE + " Optional; not for a column."));
         props.add("apply", ToolJson.boolProp("false (default) = dry-run: validate and return the plan, "
                 + "write nothing. true = apply the change and serialize Form.form (and ListSettings.dcss when changed)."));
         return ToolJson.descriptor(name(),
-                "WRITE (Phase 2): change an existing form attribute - value type, title, main flag or "
+                "WRITE (Phase 2): change an existing form attribute - value type, title, main flag, "
                 + "DynamicList settings (mainTable, customQuery, queryText, autoSaveUserSettings, useAlways "
-                + "and structured listSettings order/filter in ListSettings.dcss). "
+                + "and structured listSettings order/filter in ListSettings.dcss), fill checking or the paths "
+                + "kept in the form's saved settings. "
                 + "Renaming is deliberately not offered: form items address an attribute by name, so a "
                 + "rename is a refactoring, not a property edit. Dry-run by default; pass at least one "
                 + "property to change. Requires a configured token.",
                 "ЗАПИСЬ (Phase 2): изменить существующий реквизит формы – тип значения, заголовок, "
-                + "признак основного или настройки DynamicList (mainTable, customQuery, queryText, "
-                + "autoSaveUserSettings, useAlways и listSettings order/filter в ListSettings.dcss). "
+                + "признак основного, настройки DynamicList (mainTable, customQuery, queryText, "
+                + "autoSaveUserSettings, useAlways и listSettings order/filter в ListSettings.dcss), "
+                + "проверку заполнения или пути, которые форма сохраняет в настройках. "
                 + "Переименование намеренно не предлагается: элементы формы адресуют реквизит по имени, "
                 + "поэтому переименование – это рефакторинг, а не правка свойства. По умолчанию пробный запуск; "
                 + "нужно передать хотя бы одно изменяемое свойство. Требует токен.",
@@ -129,7 +136,8 @@ public final class ModifyFormAttributeTool {
             return McpServer.textResult(ToolJson.render(gateway.modifyFormAttribute(project, formFqn,
                     name, ToolJson.getStr(args, "type"), ToolJson.getStr(args, "titleRu"),
                     ToolJson.getBoolOrNull(args, "main"), ToolJson.getStr(args, "columnOf"),
-                    dynamicList, objectMap(args, "listSettings"), ToolJson.getBool(args, "apply"))));
+                    dynamicList, objectMap(args, "listSettings"), AddFormAttributeTool.attributeOptions(args),
+                    ToolJson.getBool(args, "apply"))));
         } catch (Exception e) {
             return McpServer.toolError("edt_modify_form_attribute failed: " + e.getMessage());
         }

@@ -35,6 +35,12 @@
   `infobase` ведет сборку на диск. Серверная база или путь без `1Cv8.1CD` отклоняются уже в пробном
   запуске, там же сообщается о негодной `EDT_BRIDGE_DUMP_INFOBASE`.
   ([#131](https://github.com/keyfire/edt-bridge/pull/131))
+- `edt_add_form_attribute` и `edt_modify_form_attribute` теперь принимают `fillChecking`
+  (`ShowError` или `DontCheck`), в том числе для колонки, и `settingsSavedData` – пути реквизита,
+  которые форма сохраняет в настройках. Пока форма не сохраняет данные в настройках, ответ
+  предупреждает об этом, а `edt_modify_object` теперь задает форме `autoSaveDataInSettings` и
+  `saveDataInSettings`. `edt_form_structure` показывает оба свойства реквизита (и `fillChecking` у
+  его колонок). ([#129](https://github.com/keyfire/edt-bridge/pull/129))
 
 ### Исправлено
 

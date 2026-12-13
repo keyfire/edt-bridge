@@ -264,6 +264,8 @@ A list in a custom order keeps that order and receives a new object at the end.
 `showCommandBar` (`true`, `false` or `"Auto"`), `useInInterfaceCompatibilityMode` (`Any`, `Taxi`,
 `Version85`), `interfaceType` (`Any`, `Taxi`, `Version8_5`), `windowOpeningMode` (`Independent`,
 `LockOwnerWindow`, `LockWholeInterface`), `scaleVariant` (`Auto`, `Compact`, `Normal`,
-`NormalIfPossible`), `width` and `height` (nonnegative integers).
+`NormalIfPossible`), `width` and `height` (nonnegative integers), `autoSaveDataInSettings`
+(`DontUse`, `Use`) and `saveDataInSettings` (`DontUse`, `UseList`), which decide whether the form
+saves the `settingsSavedData` of its attributes.
 Call `edt_property_reference` on the form FQN to inspect available properties and current values.
 `extendModule` applies to adopted metadata objects with BSL modules, not to forms.

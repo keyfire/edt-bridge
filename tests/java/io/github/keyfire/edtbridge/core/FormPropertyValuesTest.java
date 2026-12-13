@@ -124,6 +124,23 @@ class FormPropertyValuesTest {
     }
 
     @Test
+    void settingsSavedPathsNameTheAttributeItselfOrItsFields() {
+        assertEquals(List.of("Период"), FormPropertyValues.normalizeSettingsSavedPaths("Период", List.of("Период")));
+        assertEquals(List.of("Период.ДатаНачала", "Период", "Период.ДатаОкончания"),
+                FormPropertyValues.normalizeSettingsSavedPaths("Период",
+                        List.of("ДатаНачала", " период ", "Период.ДатаОкончания", "период.датаначала")));
+        assertEquals(List.of("Объект.Организация"),
+                FormPropertyValues.normalizeSettingsSavedPaths("Объект", List.of("Объект . Организация")));
+        assertEquals(List.of(), FormPropertyValues.normalizeSettingsSavedPaths("Период", List.of()));
+        assertThrows(IllegalArgumentException.class,
+                () -> FormPropertyValues.normalizeSettingsSavedPaths("Период", List.of("  ")));
+        assertThrows(IllegalArgumentException.class,
+                () -> FormPropertyValues.normalizeSettingsSavedPaths("Период", List.of("Период.")));
+        assertThrows(IllegalArgumentException.class,
+                () -> FormPropertyValues.normalizeSettingsSavedPaths(" ", List.of("Период")));
+    }
+
+    @Test
     void parsesAndFormatsTriStateShowCommandBar() {
         assertEquals(Boolean.TRUE, FormPropertyValues.parseShowCommandBar(Boolean.TRUE).value());
         assertEquals(Boolean.FALSE, FormPropertyValues.parseShowCommandBar(Boolean.FALSE).value());

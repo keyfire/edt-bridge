@@ -38,6 +38,12 @@ to the code and the reasoning behind it.
   infobase, or a path without `1Cv8.1CD`, is refused in the dry-run, and an unusable
   `EDT_BRIDGE_DUMP_INFOBASE` is reported there too.
   ([#131](https://github.com/keyfire/edt-bridge/pull/131))
+- `edt_add_form_attribute` and `edt_modify_form_attribute` now take `fillChecking` (`ShowError` or
+  `DontCheck`), on a column too, and `settingsSavedData`: the paths of the attribute that the form
+  keeps in its saved settings. While the form saves no data in settings the result warns about it,
+  and `edt_modify_object` now sets the form's `autoSaveDataInSettings` and `saveDataInSettings`.
+  `edt_form_structure` shows both properties of an attribute (and `fillChecking` on its columns).
+  ([#129](https://github.com/keyfire/edt-bridge/pull/129))
 
 ### Fixed
 

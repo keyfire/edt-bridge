@@ -270,6 +270,7 @@ sidebar:
 `useInInterfaceCompatibilityMode` (`Any`, `Taxi`, `Version85`), `interfaceType` (`Any`, `Taxi`,
 `Version8_5`), `windowOpeningMode` (`Independent`, `LockOwnerWindow`, `LockWholeInterface`),
 `scaleVariant` (`Auto`, `Compact`, `Normal`, `NormalIfPossible`), `width` и `height`
-(неотрицательные целые). Список свойств и текущие значения возвращает `edt_property_reference` по
-FQN формы. Параметр `extendModule` относится к заимствованным объектам метаданных с модулями BSL,
-но не к формам.
+(неотрицательные целые), `autoSaveDataInSettings` (`DontUse`, `Use`) и `saveDataInSettings`
+(`DontUse`, `UseList`): от них зависит, сохраняет ли форма `settingsSavedData` своих реквизитов.
+Список свойств и текущие значения возвращает `edt_property_reference` по FQN формы. Параметр
+`extendModule` относится к заимствованным объектам метаданных с модулями BSL, но не к формам.

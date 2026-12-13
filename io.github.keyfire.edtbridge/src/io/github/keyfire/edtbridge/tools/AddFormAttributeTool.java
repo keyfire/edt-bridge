@@ -30,6 +30,14 @@ import com.google.gson.JsonObject;
  */
 public final class AddFormAttributeTool {
 
+    static final String FILL_CHECKING = "Fill checking of the attribute or column: ShowError - the form's "
+            + "fill check reports it while it is empty, DontCheck - it is not checked. The platform checks "
+            + "attributes of primitive and reference types, StandardPeriod, ValueList, ValueTree and "
+            + "ValueTable. Optional.";
+    static final String SAVED_DATA_NOTE = "The platform keeps them only while the form saves its data in "
+            + "settings: set autoSaveDataInSettings=Use or saveDataInSettings=UseList on the form with "
+            + "edt_modify_object; the result warns when neither is set.";
+
     private final FormWriteGateway gateway = new FormWriteGateway();
 
     public String name() {
@@ -70,6 +78,10 @@ public final class AddFormAttributeTool {
                 + "(short field names such as Description or full paths such as Список.Description). "
                 + "Optional; DynamicList only.");
         props.add("useAlways", useAlways);
+        props.add("fillChecking", MetadataFieldToolOptions.fillChecking(FILL_CHECKING));
+        props.add("settingsSavedData", settingsSavedData("Paths of this attribute the form keeps in its "
+                + "saved settings: the attribute itself (Период), a field of it (Объект.Организация) or a short "
+                + "field name (Организация). " + SAVED_DATA_NOTE + " Optional; not for a column."));
         props.add("apply", ToolJson.boolProp("false (default) = dry-run: validate (form resolves, name "
                 + "free, type parses) and return the plan, write nothing. true = add the attribute and "
                 + "serialize Form.form."));
@@ -79,6 +91,8 @@ public final class AddFormAttributeTool {
                 + "attribute is indistinguishable from one added in the form editor. Supports "
                 + "DynamicList / ДинамическийСписок with optional mainTable, customQuery, queryText and "
                 + "autoSaveUserSettings, creating and serializing ListSettings.dcss automatically. "
+                + "fillChecking sets the fill checking, settingsSavedData the paths kept in the form's saved "
+                + "settings. "
                 + "Dry-run by default: validates and returns the plan WITHOUT writing. apply=true adds "
                 + "it and serializes Form.form. Additive - no force needed - but requires a configured token.",
                 "ЗАПИСЬ (Phase 2): добавить реквизит управляемой формы. Идентификатор выдает штатная "
@@ -86,6 +100,8 @@ public final class AddFormAttributeTool {
                 + "edt_add_attribute, поэтому реквизит неотличим от добавленного в редакторе формы. "
                 + "Поддерживает DynamicList / ДинамическийСписок с необязательными mainTable, customQuery, "
                 + "queryText и autoSaveUserSettings, автоматически создавая и сериализуя ListSettings.dcss. "
+                + "fillChecking задает проверку заполнения, settingsSavedData - пути, которые форма сохраняет "
+                + "в настройках. "
                 + "По умолчанию dry-run: проверяет и возвращает план БЕЗ записи. apply=true добавляет "
                 + "реквизит и сериализует Form.form. Аддитивно - force не нужен - но требует токен.",
                 props, "projectName", "formFqn", "name", "type");
@@ -108,10 +124,28 @@ public final class AddFormAttributeTool {
                     stringList(args, "useAlways"));
             return McpServer.textResult(ToolJson.render(gateway.addFormAttribute(project, formFqn, name,
                     type, ToolJson.getStr(args, "titleRu"), ToolJson.getBool(args, "main"),
-                    ToolJson.getStr(args, "columnOf"), dynamicList, ToolJson.getBool(args, "apply"))));
+                    ToolJson.getStr(args, "columnOf"), dynamicList, attributeOptions(args),
+                    ToolJson.getBool(args, "apply"))));
         } catch (Exception e) {
             return McpServer.toolError("edt_add_form_attribute failed: " + e.getMessage());
         }
+    }
+
+    /** The fill checking and saved-in-settings paths a call asks for. */
+    static FormWriteGateway.AttributeOptions attributeOptions(JsonObject args) {
+        return new FormWriteGateway.AttributeOptions(ToolJson.getStr(args, "fillChecking"),
+                stringList(args, "settingsSavedData"));
+    }
+
+    /** An array-of-strings property for the saved-in-settings paths. */
+    static JsonObject settingsSavedData(String description) {
+        JsonObject property = new JsonObject();
+        property.addProperty("type", "array");
+        JsonObject items = new JsonObject();
+        items.addProperty("type", "string");
+        property.add("items", items);
+        property.addProperty("description", description);
+        return property;
     }
 
     static List<String> stringList(JsonObject args, String key) {
