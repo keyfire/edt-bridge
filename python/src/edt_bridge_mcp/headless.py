@@ -361,7 +361,7 @@ def _remove_tree(path: Path, *, attempts: int = 10, delay: float = 0.2) -> str |
 def run_validate(
     cli: Path,
     workspace: Path | None,
-    output_file: Path,
+    output_file: Path | None = None,
     *,
     projects: list[str] | None = None,
     project_paths: list[str] | None = None,
@@ -373,30 +373,57 @@ def run_validate(
 
     When ``workspace`` is None and only ``project_paths`` are given, an isolated temporary
     workspace is created via ``tempfile.mkdtemp`` and removed in a ``finally`` block.
+    When ``output_file`` is None, a temporary TSV file is created for ``1cedtcli validate``,
+    read back into ``report`` / ``reportLines`` / ``reportExists`` and removed in ``finally``.
     """
-    output_file = Path(output_file)
     names = [name for name in (projects or []) if name]
     paths = [path for path in (project_paths or []) if path]
-    tokens = build_validate_command(output_file, projects=names, project_paths=paths)
+    if not names and not paths:
+        raise ValueError("validate requires at least one --project or --project-path")
+    if workspace is None and (names or not paths):
+        raise ValueError("validate requires --workspace when using --project")
+
     temp_workspace: Path | None = None
-    if workspace is None:
-        if names or not paths:
-            raise ValueError("validate requires --workspace when using --project")
-        output_file.parent.mkdir(parents=True, exist_ok=True)
-        temp_workspace = Path(tempfile.mkdtemp(prefix="edt-bridge-validate-"))
-        target_workspace = temp_workspace
-    else:
-        target_workspace = Path(workspace)
-        output_file.parent.mkdir(parents=True, exist_ok=True)
+    temp_output_dir: Path | None = None
+    cleanup_warnings: list[str] = []
     try:
+        if output_file is None:
+            temp_output_dir = Path(tempfile.mkdtemp(prefix="edt-bridge-validate-out-"))
+            target_output = temp_output_dir / "report.tsv"
+        else:
+            target_output = Path(output_file)
+            target_output.parent.mkdir(parents=True, exist_ok=True)
+
+        tokens = build_validate_command(target_output, projects=names, project_paths=paths)
+        if workspace is None:
+            temp_workspace = Path(tempfile.mkdtemp(prefix="edt-bridge-validate-"))
+            target_workspace = temp_workspace
+        else:
+            target_workspace = Path(workspace)
+
         result = run_cli_command(cli, target_workspace, tokens, timeout=timeout, vmargs=vmargs, env=env)
-        result["outputFile"] = str(output_file)
+        if temp_output_dir is None:
+            result["outputFile"] = str(target_output)
+        else:
+            result["temporaryOutput"] = True
+            exists = target_output.is_file()
+            report_text = target_output.read_text(encoding="utf-8-sig", errors="replace") if exists else ""
+            result["reportExists"] = exists
+            result["reportLines"] = sum(1 for line in report_text.splitlines() if line.strip())
+            result["report"] = report_text
         if temp_workspace is not None:
             result["temporaryWorkspace"] = True
     finally:
-        cleanup_error = _remove_tree(temp_workspace) if temp_workspace is not None else None
-    if cleanup_error:
-        result["cleanupWarning"] = f"could not fully remove temporary workspace {temp_workspace}: {cleanup_error}"
+        if temp_workspace is not None:
+            ws_err = _remove_tree(temp_workspace)
+            if ws_err:
+                cleanup_warnings.append(f"could not fully remove temporary workspace {temp_workspace}: {ws_err}")
+        if temp_output_dir is not None:
+            out_err = _remove_tree(temp_output_dir)
+            if out_err:
+                cleanup_warnings.append(f"could not fully remove temporary report directory {temp_output_dir}: {out_err}")
+    if cleanup_warnings:
+        result["cleanupWarning"] = "; ".join(cleanup_warnings)
     return result
 
 

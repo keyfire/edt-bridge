@@ -566,7 +566,7 @@ def test_cli_validate_command_options_and_exit_codes(monkeypatch, tmp_path, caps
     ws = tmp_path / "ws"
     ws.mkdir()
     assert cli.run("validate", ["--workspace", str(ws)]) == 1
-    assert "--output" in capsys.readouterr().err
+    assert "--project" in capsys.readouterr().err
 
     out_file = tmp_path / "report.tsv"
     assert cli.run("validate", ["--workspace", str(ws), "--output", str(out_file)]) == 1
@@ -743,10 +743,6 @@ def test_cli_validate_temp_workspace_and_explicit_workspace_modes(monkeypatch, t
     assert cli.run("validate", ["--output", str(out_file), "--project", "Demo", "--project-path", str(proj)]) == 1
     assert "--workspace" in capsys.readouterr().err
 
-    # --project-path without --output fails on --output without requiring --workspace.
-    assert cli.run("validate", ["--project-path", str(proj)]) == 1
-    assert "--output" in capsys.readouterr().err
-
     monkeypatch.setattr(server.Backend, "_find_cli", lambda _self: tmp_path / "1cedtcli")
     observed: list[Path] = []
 
@@ -803,3 +799,131 @@ def test_cli_validate_temp_workspace_and_explicit_workspace_modes(monkeypatch, t
     assert payload_env["workspace"] == str(env_ws)
     assert "temporaryWorkspace" not in payload_env
     assert (env_ws / "marker").exists()
+
+
+def test_run_validate_auto_creates_reads_and_removes_temp_output(monkeypatch, tmp_path):
+    proj = tmp_path / "ProbeProject"
+    proj.mkdir()
+    seen: dict[str, object] = {}
+
+    def fake_run_cli(cli_exe, workspace, tokens, *, timeout, vmargs, env):
+        report_path = Path(tokens[tokens.index("--file") + 1])
+        seen["report_path"] = report_path
+        seen["workspace"] = workspace
+        assert report_path.parent.name.startswith("edt-bridge-validate-out-")
+        report_path.write_text(
+            "ERROR\tCommonModule.Demo\tНеизвестная переменная\n"
+            "WARNING\tCatalog.Items\tНеиспользуемый параметр\n",
+            encoding="utf-8",
+        )
+        return {
+            "ok": True,
+            "timedOut": False,
+            "exitCode": 0,
+            "command": tokens,
+            "workspace": str(workspace),
+        }
+
+    monkeypatch.setattr(headless, "run_cli_command", fake_run_cli)
+    result = headless.run_validate(tmp_path / "1cedtcli", None, None, project_paths=[str(proj)])
+
+    report_path = seen["report_path"]
+    ws = seen["workspace"]
+    assert isinstance(report_path, Path) and isinstance(ws, Path)
+    assert result["ok"] is True
+    assert result["temporaryWorkspace"] is True
+    assert result["temporaryOutput"] is True
+    assert "outputFile" not in result
+    assert result["reportExists"] is True
+    assert result["reportLines"] == 2
+    assert "Неизвестная переменная" in result["report"]
+    assert "Неиспользуемый параметр" in result["report"]
+    assert "cleanupWarning" not in result
+    assert not report_path.exists()
+    assert not report_path.parent.exists()
+    assert not ws.exists()
+
+
+def test_run_validate_temp_output_missing_report_and_exception_cleanup(monkeypatch, tmp_path):
+    proj = tmp_path / "ProbeProject"
+    proj.mkdir()
+    created_dirs: list[Path] = []
+
+    def fail_without_file(cli_exe, workspace, tokens, **_kwargs):
+        report_path = Path(tokens[tokens.index("--file") + 1])
+        created_dirs.append(report_path.parent)
+        return {"ok": False, "timedOut": False, "exitCode": 2, "workspace": str(workspace)}
+
+    monkeypatch.setattr(headless, "run_cli_command", fail_without_file)
+    failed = headless.run_validate(tmp_path / "1cedtcli", tmp_path, None, projects=["Demo"])
+    assert failed["ok"] is False
+    assert failed["temporaryOutput"] is True
+    assert failed["reportExists"] is False
+    assert failed["reportLines"] == 0
+    assert failed["report"] == ""
+    assert not created_dirs[-1].exists()
+
+    def crash_cli(cli_exe, workspace, tokens, **_kwargs):
+        report_path = Path(tokens[tokens.index("--file") + 1])
+        created_dirs.append(report_path.parent)
+        raise RuntimeError("cli crashed")
+
+    monkeypatch.setattr(headless, "run_cli_command", crash_cli)
+    with pytest.raises(RuntimeError, match="cli crashed"):
+        headless.run_validate(tmp_path / "1cedtcli", tmp_path, None, projects=["Demo"])
+    assert not created_dirs[-1].exists()
+
+
+def test_cli_validate_without_output_emits_report_json_and_keeps_explicit_output(monkeypatch, tmp_path, capsys):
+    proj = tmp_path / "ProbeProject"
+    proj.mkdir()
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    monkeypatch.setattr(server.Backend, "_find_cli", lambda _self: tmp_path / "1cedtcli")
+    seen_files: list[Path] = []
+
+    def fake_run_cli(cli_exe, workspace, tokens, **_kwargs):
+        report_path = Path(tokens[tokens.index("--file") + 1])
+        seen_files.append(report_path)
+        report_path.write_text("ERROR\tDemo\tBroken reference\n", encoding="utf-8")
+        return {
+            "ok": True,
+            "timedOut": False,
+            "exitCode": 0,
+            "command": tokens,
+            "workspace": str(workspace),
+        }
+
+    monkeypatch.setattr(headless, "run_cli_command", fake_run_cli)
+
+    # Without --output and without --workspace: auto temp workspace + auto temp TSV report in JSON stdout
+    assert cli.run("validate", ["--project-path", str(proj)]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is True
+    assert payload["temporaryWorkspace"] is True
+    assert payload["temporaryOutput"] is True
+    assert payload["reportExists"] is True
+    assert payload["reportLines"] == 1
+    assert "Broken reference" in payload["report"]
+    assert "outputFile" not in payload
+    assert not seen_files[-1].parent.exists()
+
+    # With --workspace and --project but without --output
+    assert cli.run("validate", ["--workspace", str(ws), "--project", "Demo"]) == 0
+    payload_ws = json.loads(capsys.readouterr().out)
+    assert payload_ws["ok"] is True
+    assert payload_ws["temporaryOutput"] is True
+    assert "temporaryWorkspace" not in payload_ws
+    assert payload_ws["reportLines"] == 1
+    assert not seen_files[-1].parent.exists()
+
+    # With explicit --output: preserves existing behavior and leaves the file on disk
+    explicit_out = tmp_path / "explicit.tsv"
+    assert cli.run("validate", ["--workspace", str(ws), "--project", "Demo", "--output", str(explicit_out)]) == 0
+    payload_exp = json.loads(capsys.readouterr().out)
+    assert payload_exp["ok"] is True
+    assert payload_exp["outputFile"] == str(explicit_out)
+    assert "temporaryOutput" not in payload_exp
+    assert "report" not in payload_exp
+    assert explicit_out.is_file()
+

@@ -373,8 +373,10 @@ MESSAGES = {
               "EDT_BRIDGE_WORKSPACE, a temporary workspace is created and removed automatically",
     },
     "validate.output": {
-        "ru": "файл отчета проверки, передаваемый в --file команды validate",
-        "en": "validation report file passed to validate --file",
+        "ru": "файл отчета проверки, передаваемый в --file команды validate; без флага создается "
+              "временный TSV-файл, его содержимое возвращается в ответе и файл удаляется",
+        "en": "validation report file passed to validate --file; when omitted, a temporary TSV file "
+              "is created, its contents are returned in the JSON output and the file is removed",
     },
     "validate.project": {
         "ru": "имя проекта в рабочей области для проверки (--project-name-list); можно повторять",

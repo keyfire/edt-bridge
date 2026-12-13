@@ -685,9 +685,6 @@ def _validate(backend, args: argparse.Namespace) -> int:
         else:
             print("validate needs --workspace or EDT_BRIDGE_WORKSPACE", file=sys.stderr)
         return 1
-    if not args.output:
-        print("validate needs --output", file=sys.stderr)
-        return 1
     if not projects and not project_paths:
         print("validate needs at least one --project or --project-path", file=sys.stderr)
         return 1
@@ -704,7 +701,7 @@ def _validate(backend, args: argparse.Namespace) -> int:
     result = headless.run_validate(
         cli_exe,
         Path(backend.workspace) if backend.workspace else None,
-        Path(args.output),
+        Path(args.output) if args.output else None,
         projects=projects or None,
         project_paths=project_paths or None,
         timeout=args.timeout,
