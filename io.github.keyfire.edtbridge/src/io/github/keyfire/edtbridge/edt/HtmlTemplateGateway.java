@@ -367,7 +367,8 @@ public final class HtmlTemplateGateway {
             result.message = SCHEMA.equals(language)
                     ? "exact schema source replaced and reread; " + (Boolean.TRUE.equals(result.revalidated)
                             ? "EDT has taken the new schema and checked it" : "EDT takes the new schema in the background")
-                            + ", template metadata was not written" + problemSummary(result.problems)
+                            + "; Template.mdo metadata was left unchanged (schema file is up to date for build/dump)"
+                            + problemSummary(result.problems)
                     : LIST_SETTINGS.equals(language)
                     ? "exact list settings source replaced and reread; " + (Boolean.TRUE.equals(result.revalidated)
                             ? "EDT has taken the new ListSettings.dcss and checked it" : "EDT takes the new ListSettings.dcss in the background")

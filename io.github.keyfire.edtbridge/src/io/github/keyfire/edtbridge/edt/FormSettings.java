@@ -52,9 +52,10 @@ final class FormSettings {
     private static final String AUTO_COMMAND_BAR_AUTO_FILL = "autoCommandBarAutoFill";
     private static final String CREATE_BUTTONS_PICTURE = "createButtonsGroupPicture";
     private static final String USE_IN_INTERFACE_COMPAT = "useInInterfaceCompatibilityMode";
+    private static final String CONDITIONAL_APPEARANCE = "conditionalAppearance";
     private static final List<String> NAMES = List.of(
             "allowFormCustomize", "autoCommandBarAutoFill", "autoSaveDataInSettings", "autoTitle",
-            "createButtonsGroupPicture", "createButtonsGroupTitleRu", "height", "interfaceType",
+            "conditionalAppearance", "createButtonsGroupPicture", "createButtonsGroupTitleRu", "height", "interfaceType",
             "saveDataInSettings", "scaleVariant", "showCloseButton", "showCommandBar", "showTitle",
             "titleRu", "useInInterfaceCompatibilityMode", "width", "windowOpeningMode");
 
@@ -107,6 +108,13 @@ final class FormSettings {
                 else form.eSet(assignment.feature, tri.value());
                 continue;
             }
+            if (CONDITIONAL_APPEARANCE.equals(assignment.name)) {
+                @SuppressWarnings("unchecked")
+                List<FormConditionalAppearanceEdits.RuleSpec> rules =
+                        (List<FormConditionalAppearanceEdits.RuleSpec>) assignment.value;
+                FormConditionalAppearanceEdits.apply(form, rules);
+                continue;
+            }
             if ("showTitle".equals(assignment.name)) {
                 EStructuralFeature current = form.eClass().getEStructuralFeature("showTitle851");
                 if (use851Title && current != null && current.getEType() instanceof EEnum enumType) {
@@ -154,6 +162,9 @@ final class FormSettings {
                 entry.put("type", "enum");
                 entry.put("values", List.of("Auto", "true", "false"));
                 entry.put("note", "boolean or \"Auto\"");
+            } else if (CONDITIONAL_APPEARANCE.equals(name)) {
+                entry.put("type", "array");
+                entry.put("note", "Declarative form conditional appearance rules [{use, fields, filter, appearance}]; [] clears all rules");
             } else if (USE_IN_INTERFACE_COMPAT.equals(name)) {
                 BasicForm mdForm = form.getMdForm();
                 if (mdForm == null) continue;
@@ -243,6 +254,11 @@ final class FormSettings {
                 patch.add(new Assignment(name, form, feature, tri, FormPropertyValues.formatShowCommandBar(tri.value())));
                 continue;
             }
+            if (CONDITIONAL_APPEARANCE.equals(name)) {
+                List<FormConditionalAppearanceEdits.RuleSpec> rules = FormConditionalAppearanceEdits.parse(raw);
+                patch.add(new Assignment(name, form, null, rules, FormConditionalAppearanceEdits.display(rules)));
+                continue;
+            }
             if (USE_IN_INTERFACE_COMPAT.equals(name)) {
                 BasicForm mdForm = form.getMdForm();
                 if (mdForm == null) {
@@ -317,6 +333,10 @@ final class FormSettings {
             EStructuralFeature feature = form.eClass().getEStructuralFeature(SHOW_COMMAND_BAR);
             if (feature == null) return null;
             return FormPropertyValues.formatShowCommandBar((Boolean) form.eGet(feature));
+        }
+        if (CONDITIONAL_APPEARANCE.equals(name)) {
+            List<Map<String, Object>> current = FormConditionalAppearanceEdits.summarize(form);
+            return current.isEmpty() ? null : current;
         }
         if (USE_IN_INTERFACE_COMPAT.equals(name)) {
             BasicForm mdForm = form.getMdForm();

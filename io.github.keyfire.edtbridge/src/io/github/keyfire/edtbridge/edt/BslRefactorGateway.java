@@ -243,7 +243,6 @@ public final class BslRefactorGateway {
             if (apply && (expectedHash == null || expectedHash.isBlank())) {
                 throw new IllegalArgumentException("apply requires sourceHash from edt_module_text or a dry-run as expectedHash");
             }
-            if (apply && !force) throw new IllegalArgumentException("apply requires force=true");
             IFile file = moduleFile(projectName, fqn, moduleType, modulePath);
             if (!file.getName().toLowerCase(Locale.ROOT).endsWith(".bsl")) {
                 throw new IllegalArgumentException("modulePath must identify a .bsl file");
@@ -284,7 +283,7 @@ public final class BslRefactorGateway {
                 result.ok = true;
                 result.applyPending = !apply && !edit.unchanged();
                 result.message = edit.unchanged() ? "method text is unchanged; nothing written"
-                        : "dry-run: replacement validated; nothing written; apply requires expectedHash and force=true";
+                        : "dry-run: replacement validated; nothing written; apply with expectedHash";
                 return result;
             }
             exclusive(file.getProject(), () -> {

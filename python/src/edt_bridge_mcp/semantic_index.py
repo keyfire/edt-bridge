@@ -7,6 +7,7 @@ so multiple git worktrees or re-indexes reuse embeddings for unchanged methods.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import sqlite3
@@ -320,6 +321,18 @@ def build_index(
             conn.execute("INSERT INTO items_fts(items_fts) VALUES('rebuild')")
             conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('scope', ?)", (target.scope,))
             conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('updated_at', ?)", (str(int(time.time())),))
+            conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES ('project_paths', ?)",
+                (json.dumps([str(p) for p in target.project_paths], ensure_ascii=False),),
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES ('feature_paths', ?)",
+                (json.dumps([str(p) for p in target.feature_paths], ensure_ascii=False),),
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES ('doc_paths', ?)",
+                (json.dumps([str(p) for p in target.doc_paths], ensure_ascii=False),),
+            )
             conn.commit()
 
         total_items = int(conn.execute("SELECT COUNT(*) FROM items").fetchone()[0])
@@ -405,8 +418,13 @@ def index_status(
 ) -> dict:
     """Report current index readiness, item counts and vector coverage without rebuilding."""
     db_path = target.db_path(environ)
-    if provider is None and provider_status is None:
-        provider, provider_status = semantic_embed.resolve_provider(environ)
+    if provider_status is None:
+        if provider is not None:
+            provider_status = semantic_embed.ProviderStatus(
+                True, provider.provider_name, provider.model_id, provider.dims, None
+            )
+        else:
+            provider_status = semantic_embed.inspect_provider(environ)
     assert provider_status is not None
 
     if not db_path.is_file():
@@ -456,6 +474,72 @@ def index_status(
         "vectorCoverage": f"{embedded}/{len(unique_hashes)}",
         "vectorUnavailableReason": provider_status.reason,
     }
+
+
+def _json_str_list(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return []
+    if isinstance(parsed, list):
+        return [str(item) for item in parsed if isinstance(item, str)]
+    return []
+
+
+def list_cached_indexes(environ=os.environ) -> list[dict]:
+    """List cached SQLite semantic indexes on disk without building or probing EDT."""
+    indexes_dir = semantic_embed.cache_root(environ) / "indexes"
+    if not indexes_dir.is_dir():
+        return []
+    entries: list[dict] = []
+    for db_path in sorted(indexes_dir.glob("*.sqlite")):
+        if not db_path.is_file():
+            continue
+        try:
+            conn = sqlite3.connect(str(db_path), timeout=2.0)
+        except sqlite3.Error:
+            continue
+        try:
+            meta = dict(conn.execute("SELECT key, value FROM meta").fetchall())
+            total_items = int(conn.execute("SELECT COUNT(*) FROM items").fetchone()[0])
+            total_files = int(conn.execute("SELECT COUNT(*) FROM files").fetchone()[0])
+            projects = [
+                str(r[0])
+                for r in conn.execute("SELECT DISTINCT project FROM items ORDER BY project").fetchall()
+                if r[0]
+            ]
+        except sqlite3.Error:
+            continue
+        finally:
+            conn.close()
+        updated_raw = meta.get("updated_at")
+        try:
+            updated_at = int(updated_raw) if updated_raw is not None else None
+        except ValueError:
+            updated_at = None
+        entry: dict = {
+            "indexKey": db_path.stem,
+            "indexPath": str(db_path),
+            "scope": meta.get("scope") or "unknown",
+            "projects": projects,
+            "totalFiles": total_files,
+            "totalItems": total_items,
+            "updatedAt": updated_at,
+        }
+        project_paths = _json_str_list(meta.get("project_paths"))
+        feature_paths = _json_str_list(meta.get("feature_paths"))
+        doc_paths = _json_str_list(meta.get("doc_paths"))
+        if project_paths:
+            entry["projectPaths"] = project_paths
+        if feature_paths:
+            entry["featurePaths"] = feature_paths
+        if doc_paths:
+            entry["docPaths"] = doc_paths
+        entries.append(entry)
+    entries.sort(key=lambda item: (item.get("updatedAt") or 0, item["indexKey"]), reverse=True)
+    return entries
 
 
 def clear_index(target: IndexTarget, *, clear_vectors: bool = False, environ=os.environ) -> dict:

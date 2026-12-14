@@ -273,15 +273,16 @@ DESCRIPTOR = {
                                       "scenarios"},
             "expectMessage": {"type": "string",
                               "description": "Optional message text the button must produce"},
-            "steps": {"type": "array", "items": {"oneOf": native_scenario.step_schemas()},
-                      "description": "Scenario steps. Each step is one of the kinds in items, with exactly "
-                                     "the keys of its kind, e.g. " + native_scenario.EXAMPLE + ". A refused step is "
-                                     "named with its unexpected and missing keys."},
+            "steps": {"type": "array", "items": native_scenario.flat_step_schema(),
+                      "description": "Scenario steps. Each step is an object with action and the keys of its kind, "
+                                     "e.g. " + native_scenario.EXAMPLE + ". A refused step is "
+                                     "named with its unexpected and missing keys. In webClient responses webForm is "
+                                     "an object {title, items, tables, spreadsheets} (not a string)."},
             "scenarios": {"type": "array", "minItems": 1, "maxItems": native_scenario.MAX_SCENARIOS,
                           "items": {"type": "object",
                                     "properties": {"name": {"type": "string",
                                                             "description": "Unique name of the scenario"},
-                                                   "steps": {"type": "array", "items": {"type": "object"},
+                                                   "steps": {"type": "array", "items": native_scenario.flat_step_schema(),
                                                              "description": "Its steps, of the same kinds "
                                                                             "as in steps"},
                                                    "navigationLink": {"type": "string",
@@ -341,6 +342,7 @@ VERDICTS = frozenset({"scenario_completed", "command_completed"}) | native_repor
 #: so truncated JSON outputs still expose the exact failure cause before large trees/reads/logs.
 _PRIORITY_KEYS = (
     "ok", "status", "stage", "error", "hint", "failedStep", "step",
+    "completedSteps", "lastCompletedStep", "timedOutAtStep",
     "actualDialog", "dialogText", "warningText",
     "similarFields", "visibleFields",
     "dialog", "questionDialog", "expectedQuestion", "questionButtons",
@@ -669,6 +671,48 @@ def _extract_failure_diagnostics(report: dict, steps: list | None = None) -> dic
                     diag["similarFields"] = similar
             diag["visibleFields"] = [name for name, _ in controls[:_MAX_VISIBLE_FIELDS]]
 
+    # 3c. Progress diagnostics on timeout/interrupted runs (from manager-progress.json).
+    last_inter = report.get("lastInteraction")
+    if isinstance(last_inter, dict) and status in ("timeout", "driver_failed", "client_exited"):
+        obs = last_inter.get("observations")
+        completed_n = len(obs) if isinstance(obs, list) else 0
+        diag["completedSteps"] = completed_n
+        src_steps = steps if isinstance(steps, list) else (
+            report.get("steps") if isinstance(report.get("steps"), list) else None
+        )
+
+        def _brief_step(num: int, raw_step: Any, fallback_action: Any = None) -> dict:
+            info: dict[str, Any] = {"step": num}
+            if isinstance(raw_step, dict):
+                if raw_step.get("action"):
+                    info["action"] = raw_step["action"]
+                for target_key in ("field", "button_name", "button", "cell"):
+                    if raw_step.get(target_key):
+                        info[target_key] = raw_step[target_key]
+            elif fallback_action:
+                info["action"] = str(fallback_action)
+            return info
+
+        if completed_n > 0:
+            last_raw = src_steps[completed_n - 1] if (src_steps and completed_n <= len(src_steps)) else None
+            last_obs_act = obs[-1].get("action") if (isinstance(obs, list) and isinstance(obs[-1], dict)) else None
+            diag["lastCompletedStep"] = _brief_step(completed_n, last_raw, last_obs_act)
+        cur_step = last_inter.get("step")
+        if isinstance(cur_step, int) and cur_step >= 1:
+            cur_raw = src_steps[cur_step - 1] if (src_steps and cur_step <= len(src_steps)) else None
+            cur_info = _brief_step(cur_step, cur_raw, last_inter.get("stage"))
+            diag["timedOutAtStep"] = cur_info
+            if status == "timeout":
+                target_part = next(
+                    (f" {k}={cur_info[k]!r}" for k in ("field", "button_name", "button", "cell") if k in cur_info),
+                    "",
+                )
+                act_part = cur_info.get("action") or last_inter.get("stage") or "unknown"
+                diag.setdefault(
+                    "hint",
+                    f"Timed out during step {cur_step} ({act_part}{target_part}); {completed_n} step(s) completed.",
+                )
+
     return diag
 
 
@@ -894,11 +938,14 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
             arguments.get("extensions"), required=False, is_regular_file=native_form._is_regular_file)
     except ValueError as error:
         return _refusal("invalid_input", str(error))
+    raw_screenshot = arguments.get("screenshot")
+    if raw_screenshot is not None and not isinstance(raw_screenshot, bool):
+        return _refusal("invalid_input", "screenshot must be a boolean")
     raw_crop = arguments.get("cropToForm")
     if raw_crop is not None and not isinstance(raw_crop, bool):
         return _refusal("invalid_input", "cropToForm must be a boolean")
     crop_to_form = raw_crop is True
-    if crop_to_form and web_client and arguments.get("screenshot") is False:
+    if crop_to_form and raw_screenshot is False:
         return _refusal("invalid_input", "cropToForm requires screenshot (do not pass screenshot=false)")
     try:
         highlight_specs = form_highlights.normalize(arguments.get("highlights"), allow_web_selectors=True)
@@ -909,14 +956,14 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
     if highlight_specs is not None:
         if not web_client:
             return _refusal("invalid_input", "highlights requires webClient=true")
-        if arguments.get("screenshot") is False:
+        if raw_screenshot is False:
             return _refusal("invalid_input", "highlights requires screenshot (do not pass screenshot=false)")
     if auto_number:
         if not web_client:
             return _refusal("invalid_input", "autoNumber requires webClient=true")
-        if arguments.get("screenshot") is False:
+        if raw_screenshot is False:
             return _refusal("invalid_input", "autoNumber requires screenshot (do not pass screenshot=false)")
-    if collapse_empty is not None and web_client and arguments.get("screenshot") is False:
+    if collapse_empty is not None and raw_screenshot is False:
         return _refusal("invalid_input", "collapseEmpty requires screenshot (do not pass screenshot=false)")
     with tempfile.TemporaryDirectory(prefix="edt-bridge-form-run-") as temporary:
         root = Path(temporary)
@@ -968,8 +1015,10 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
         )
         output_root = args.output_dir.resolve()
 
+        allow_client_shot = web_client or (raw_screenshot is True)
+
         def _attach_screenshot_data(target_dict, allow_shot):
-            if (web_client and allow_shot and not target_dict.get("screenshotWithheld")
+            if (allow_client_shot and allow_shot and not target_dict.get("screenshotWithheld")
                     and (not pii_active or target_dict.get("screenshotMasked") is True)
                     and isinstance(target_dict.get("screenshot"), str)):
                 screenshot = Path(target_dict["screenshot"]).resolve()

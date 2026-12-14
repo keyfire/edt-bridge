@@ -95,6 +95,14 @@ PROBE_CONNECT_TIMEOUT = 0.5
 #: How long /status may take on a port that accepted the connection. The bridge answers it on a pool
 #: of its own, but under several heavy calls an answer can still come later.
 STATUS_TIMEOUT = 3
+#: Tight budgets for `status --all` so a hung socket or stale registry never stalls the command.
+STATUS_ALL_CONNECT_TIMEOUT = 0.4
+STATUS_ALL_HTTP_TIMEOUT = 1.5
+STATUS_ALL_TIMEOUT = 4.0
+#: Timeout for quick OS process/socket lookups (`netstat`, `tasklist`, `ss`, `lsof`, `ps`).
+SUBPROCESS_PROBE_TIMEOUT = 2
+_REGISTRY_MAX_BYTES = 16384
+_REGISTRY_MAX_FILES = 256
 #: How long a bridge this wrapper has not talked to yet gets to answer /status once its port is
 #: open and the first probe ran out. A bridge it has talked to is not asked again: the call is
 #: forwarded and waits its turn there. A port that stays silent this long is not taken for a
@@ -165,7 +173,8 @@ def _process_name(pid: int) -> str | None:
         try:
             raw = subprocess.run(
                 ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
-                capture_output=True, timeout=5, check=False, stdin=subprocess.DEVNULL,
+                capture_output=True, timeout=SUBPROCESS_PROBE_TIMEOUT, check=False,
+                stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW,
             ).stdout
             text = raw.decode(_CONSOLE_ENCODING, errors="replace")
             for line in text.splitlines():
@@ -187,7 +196,7 @@ def _process_name(pid: int) -> str | None:
         raw_out = subprocess.run(
             ["ps", "-p", str(pid), "-o", "comm="],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=5, check=False, stdin=subprocess.DEVNULL,
+            timeout=SUBPROCESS_PROBE_TIMEOUT, check=False, stdin=subprocess.DEVNULL,
         ).stdout
         out = raw_out.strip()
         if out:
@@ -256,7 +265,8 @@ def port_listener(port: int) -> tuple[int, str | None] | None:
         try:
             raw = subprocess.run(
                 ["netstat", "-ano", "-p", "TCP"],
-                capture_output=True, timeout=5, check=False, stdin=subprocess.DEVNULL,
+                capture_output=True, timeout=SUBPROCESS_PROBE_TIMEOUT, check=False,
+                stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW,
             ).stdout
             pid = _parse_windows_netstat(raw.decode(_CONSOLE_ENCODING, errors="replace"), port)
             return (pid, _process_name(pid)) if pid is not None else None
@@ -269,7 +279,7 @@ def port_listener(port: int) -> tuple[int, str | None] | None:
         try:
             out = subprocess.run(
                 command, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                timeout=5, check=False, stdin=subprocess.DEVNULL,
+                timeout=SUBPROCESS_PROBE_TIMEOUT, check=False, stdin=subprocess.DEVNULL,
             ).stdout
         except (OSError, ValueError, subprocess.SubprocessError):
             continue
@@ -495,10 +505,16 @@ class Backend:
             candidates = Path(tempfile.gettempdir()).glob("edtbridge-*.port.json")
         except OSError:
             return ports
+        seen = 0
         for path in candidates:
+            seen += 1
+            if seen > _REGISTRY_MAX_FILES:
+                break
             try:
+                if not path.is_file() or path.stat().st_size > _REGISTRY_MAX_BYTES:
+                    continue
                 data = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
+            except (OSError, ValueError, UnicodeError):
                 continue
             port = data.get("port") if isinstance(data, dict) else None
             if type(port) is int and 1 <= port <= 65535:
@@ -656,28 +672,110 @@ class Backend:
         if gap:
             log(gap)
 
-    def status_all(self, ports: list[int] | None = None) -> list[dict]:
-        """Inspect every target without changing forwarding state, filtering workspaces, or starting EDT."""
-        from concurrent.futures import ThreadPoolExecutor
+    def status_all(self, ports: list[int] | None = None, *, timeout: float | None = None) -> list[dict]:
+        """Inspect every target without changing forwarding state, filtering workspaces, or starting EDT.
+
+        Uses daemon worker threads and an overall wall-clock deadline so a hung socket, slow-trickle
+        peer, or stale registry entry can neither stall the command nor hold interpreter exit open.
+        """
+        optional_ports: set[int] = set()
         if ports is not None:
             targets = sorted(set(ports))
         else:
             base = set(range(self.port, min(65535, self.port + self.scan_range) + 1))
-            for port in self._registered_ports():
-                if port not in base and len(base) < 128 and self._listening(port):
-                    base.add(port)
-            targets = sorted(base)
+            extra = [port for port in self._registered_ports() if port not in base]
+            optional_ports = set(extra[: max(0, 128 - len(base))])
+            targets = sorted(base | optional_ports)
         if len(targets) > 128 or any(not 1 <= port <= 65535 for port in targets):
             raise ValueError("status --all accepts up to 128 ports in the range 1..65535")
-        with ThreadPoolExecutor(max_workers=min(32, len(targets) or 1)) as pool:
-            return list(pool.map(self._status_snapshot, targets))
+        if not targets:
+            return []
 
-    def _status_snapshot(self, port: int) -> dict:
+        effective_timeout = STATUS_ALL_TIMEOUT if timeout is None else float(timeout)
+        deadline = time.monotonic() + max(0.1, effective_timeout)
+        results: dict[int, dict] = {}
+        connected: set[int] = set()
+        lock = threading.Lock()
+        done = threading.Condition(lock)
+        remaining = [len(targets)]
+        gate = threading.BoundedSemaphore(min(32, len(targets)))
+
+        def probe(port: int) -> None:
+            acquired = gate.acquire(timeout=max(0.0, deadline - time.monotonic()))
+            if not acquired:
+                with done:
+                    remaining[0] -= 1
+                    if remaining[0] == 0:
+                        done.notify_all()
+                return
+            try:
+                def mark_connected() -> None:
+                    with lock:
+                        connected.add(port)
+
+                snapshot = self._status_snapshot(port, deadline=deadline, on_connected=mark_connected)
+                with done:
+                    results[port] = snapshot
+                    remaining[0] -= 1
+                    if remaining[0] == 0:
+                        done.notify_all()
+            except Exception:
+                with done:
+                    results.setdefault(port, {"port": port, "state": "unresponsive"})
+                    remaining[0] -= 1
+                    if remaining[0] == 0:
+                        done.notify_all()
+            finally:
+                gate.release()
+
+        for port in targets:
+            threading.Thread(
+                target=probe, args=(port,), daemon=True, name=f"edt-bridge-status-{port}"
+            ).start()
+
+        with done:
+            while remaining[0] > 0:
+                wait_for = deadline - time.monotonic()
+                if wait_for <= 0:
+                    break
+                done.wait(timeout=wait_for)
+            completed = dict(results)
+            was_connected = set(connected)
+
+        rows: list[dict] = []
+        for port in targets:
+            row = completed.get(port)
+            if row is not None:
+                if port in optional_ports and row.get("state") == "unavailable":
+                    continue
+                rows.append(row)
+            elif port not in optional_ports or port in was_connected:
+                rows.append({"port": port, "state": "unresponsive"})
+        return rows
+
+    def _status_snapshot(
+        self,
+        port: int,
+        *,
+        deadline: float | None = None,
+        on_connected=None,
+    ) -> dict:
         row = {"port": port}
-        if not self._listening(port):
+        now = time.monotonic()
+        remaining = STATUS_ALL_HTTP_TIMEOUT if deadline is None else (deadline - now)
+        if remaining <= 0:
+            return {**row, "state": "unresponsive"}
+        connect_timeout = min(STATUS_ALL_CONNECT_TIMEOUT, remaining)
+        if not self._listening(port, timeout=connect_timeout):
             return {**row, "state": "unavailable"}
+        if on_connected is not None:
+            on_connected()
+        now = time.monotonic()
+        http_timeout = STATUS_ALL_HTTP_TIMEOUT if deadline is None else min(STATUS_ALL_HTTP_TIMEOUT, deadline - now)
+        if http_timeout <= 0:
+            return {**row, "state": "unresponsive"}
         try:
-            with urllib.request.urlopen(self._status_request(port), timeout=3) as response:
+            with urllib.request.urlopen(self._status_request(port), timeout=http_timeout) as response:
                 raw = response.read(1 << 20)
             try:
                 status = json.loads(raw.decode("utf-8"))

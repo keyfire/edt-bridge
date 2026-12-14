@@ -13,10 +13,56 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
-## 2026-12-14 – 0.72.4
+## 2026-12-14 – 0.73.0
+
+### Added
+
+- `edt_read_dcs` now accepts `section` (`summary`, `datasets`, `query`, `fields`, `resources`,
+  `calculatedFields`, `parameters`, `settings`, or default `xml`) and an optional `dataSet` filter
+  to return a compact JSON projection of a data composition schema or `ListSettings.dcss` instead
+  of raw XML.
+- `edt_modify_object` on managed forms now supports declarative `conditionalAppearance` rules
+  (`[{use, fields, filter, appearance}]`, or `[]` to clear all rules) and reports current rules in
+  dry-run and apply results.
+- `edt_form_structure` now returns non-excluded `standardCommands` (name, Russian title, button
+  name, default flag) and the `autoCommandBar` item tree.
+- `edt_create_object` accepts `skipPrefix: true` to omit the extension name prefix when creating
+  an extension object, and leaves `DataProcessor` and `CommonForm` names starting with
+  `НапарникИнструмент` unprefixed automatically.
+- `edt_modify_dcs` `replaceFragment` accepts `replaceAll: true` to replace every matching
+  occurrence in one edit.
+- `edt_remove_form_handler` accepts `removeMethod: true` to delete the handler procedure from the
+  form module as well when no other event or command in the form still references it.
+- `edt_test_form` scenario steps `expect_warning` and `expect_error_dialog` now accept `{text}`
+  and `{contains}` objects in addition to exact strings, normalizing line breaks and non-breaking
+  spaces. Timed-out or interrupted runs report `completedSteps`, `lastCompletedStep` and
+  `timedOutAtStep`.
+
+### Changed
+
+- `edt_replace_method` no longer requires `force: true` for `apply: true` (`expectedHash` already
+  protects against stale writes; `force` remains accepted for compatibility).
+- `edt_test_form` exposes a flat schema for scenario `steps` without `oneOf`, clamps long field
+  presentations and table cells to 4096 characters with `truncated: true` instead of failing
+  validation, and caps inline table reads inside `read_form` to 50 rows.
 
 ### Fixed
 
+- `edt_semantic_index` and `edt_semantic_search` now return quickly when called without
+  `projectPaths`/`featurePaths`/`docPaths` and without `EDT_BRIDGE_WORKSPACE`: when
+  `EDT_BRIDGE_AUTOSTART=0` no bridge probe runs, live-bridge workspace discovery uses a 1.5 s
+  timeout, and `action: "status"` checks provider readiness without loading ONNX sessions while
+  listing cached indexes and a clear hint.
+- `edt-bridge-mcp status --all` now probes ports with daemon threads under a bounded overall
+  deadline, uses short socket, HTTP and OS lookup timeouts with closed `stdin`, and skips corrupt
+  or oversized workspace registry files so a hung socket or stale entry cannot stall the command.
+- `scripts/gen-tool-catalog.py` now detects the Java version required by the EDT plugin pool,
+  automatically selects a matching JDK (such as JDK 25 installed alongside EDT) when `JAVA_HOME`
+  or `PATH` points to an older JDK, and always returns a non-zero exit code when `javac` or `java`
+  fails.
+- `edt_test_form` now allows `cropToForm`, `collapseEmpty` and `highlights` in thin-client runs
+  when `screenshot: true` is set, and ignores small X11 notification popups (`< 480x240`) when
+  selecting the active form window for cropping.
 - `edt_test_form` with `webClient: true` now supports concurrent sessions instead of failing with
   `The standard web test port 1539 is already in use.` The bridge drops the exclusive lock on port
   `1539`, reads the platform `testcfg.xml` range (defaulting to `1538:1539`), waits for a free slot

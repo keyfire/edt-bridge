@@ -5,13 +5,23 @@ and never require a running EDT instance.
 """
 from __future__ import annotations
 
+import http.client
+import json
 import os
+import socket
+import time
+import urllib.error
+import urllib.request
 from typing import Callable
 
 from . import jobs, semantic_embed, semantic_index
 
 SEARCH_NAME = "edt_semantic_search"
 INDEX_NAME = "edt_semantic_index"
+
+#: Short timeouts for optional live-bridge workspace discovery when no paths are passed.
+LIVE_PROBE_CONNECT_TIMEOUT = 0.4
+LIVE_PROBE_TIMEOUT = 1.5
 
 _PATHS_SCHEMA = {
     "type": "array",
@@ -187,14 +197,100 @@ def _as_str_list(value, field: str) -> list[str] | None:
     raise ValueError(f"{field} must be a list of strings")
 
 
-def _target_from_args(arguments: dict, environ) -> semantic_index.IndexTarget:
-    return semantic_index.resolve_target(
-        project_paths=_as_str_list(arguments.get("projectPaths"), "projectPaths"),
-        feature_paths=_as_str_list(arguments.get("featurePaths"), "featurePaths"),
-        doc_paths=_as_str_list(arguments.get("docPaths"), "docPaths"),
-        scope=str(arguments.get("scope") or "export_no_forms"),
-        environ=environ,
+def _autostart_disabled(environ) -> bool:
+    raw = (environ.get("EDT_BRIDGE_AUTOSTART") or "1").strip().lower()
+    return raw in ("0", "false", "no")
+
+
+def _discover_live_workspace(environ, *, timeout: float | None = None) -> str | None:
+    """Fast, bounded probe of an already-running bridge /status for its workspace path.
+
+    Never starts EDT and never runs when EDT_BRIDGE_AUTOSTART is disabled (0/false/no).
+    """
+    if _autostart_disabled(environ):
+        return None
+    raw_port = (environ.get("EDT_BRIDGE_PORT") or "").strip()
+    if not raw_port or raw_port.lower() == "auto":
+        port = 8770
+    else:
+        try:
+            port = int(raw_port)
+        except ValueError:
+            return None
+        if not 1 <= port <= 65535:
+            return None
+    effective_timeout = LIVE_PROBE_TIMEOUT if timeout is None else float(timeout)
+    deadline = time.monotonic() + max(0.1, effective_timeout)
+    connect_timeout = min(LIVE_PROBE_CONNECT_TIMEOUT, max(0.05, deadline - time.monotonic()))
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=connect_timeout):
+            pass
+    except OSError:
+        return None
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return None
+    url = f"http://127.0.0.1:{port}/status"
+    token = (environ.get("EDT_BRIDGE_TOKEN") or "").strip()
+    req: str | urllib.request.Request = (
+        urllib.request.Request(url, headers={"Authorization": "Bearer " + token}) if token else url
     )
+    try:
+        with urllib.request.urlopen(req, timeout=remaining) as resp:
+            data = json.loads(resp.read(1 << 20).decode("utf-8"))
+    except (OSError, ValueError, urllib.error.URLError, http.client.HTTPException):
+        return None
+    if isinstance(data, dict) and data.get("name") == "edt-bridge":
+        workspace = data.get("workspace")
+        if isinstance(workspace, str) and workspace.strip():
+            return workspace.strip()
+    return None
+
+
+def _target_from_args(arguments: dict, environ) -> semantic_index.IndexTarget:
+    project_paths = _as_str_list(arguments.get("projectPaths"), "projectPaths")
+    feature_paths = _as_str_list(arguments.get("featurePaths"), "featurePaths")
+    doc_paths = _as_str_list(arguments.get("docPaths"), "docPaths")
+    scope = str(arguments.get("scope") or "export_no_forms")
+
+    effective_env = environ
+    has_explicit = bool(
+        (project_paths and any(p.strip() for p in project_paths))
+        or (feature_paths and any(p.strip() for p in feature_paths))
+        or (doc_paths and any(p.strip() for p in doc_paths))
+    )
+    if not has_explicit:
+        ws = (environ.get("EDT_BRIDGE_WORKSPACE") or "").strip()
+        ws_projects = semantic_index.discover_workspace_projects(ws) if ws else []
+        if not ws_projects:
+            live_ws = _discover_live_workspace(environ)
+            if live_ws and semantic_index.discover_workspace_projects(live_ws):
+                effective_env = dict(environ)
+                effective_env["EDT_BRIDGE_WORKSPACE"] = live_ws
+
+    return semantic_index.resolve_target(
+        project_paths=project_paths,
+        feature_paths=feature_paths,
+        doc_paths=doc_paths,
+        scope=scope,
+        environ=effective_env,
+    )
+
+
+def _no_target_hint() -> str:
+    return (
+        "No projectPaths, featurePaths, docPaths or EDT_BRIDGE_WORKSPACE specified "
+        "(and no live EDT bridge workspace available). Pass projectPaths "
+        "(e.g. [\"/path/to/MyConfig\"]) to inspect or build a specific index."
+    )
+
+
+def _has_explicit_paths(arguments: dict) -> bool:
+    for field in ("projectPaths", "featurePaths", "docPaths"):
+        vals = _as_str_list(arguments.get(field), field)
+        if vals and any(v.strip() for v in vals):
+            return True
+    return False
 
 
 def run_search(
@@ -228,7 +324,11 @@ def run_search(
             provider_status=provider_status,
         )
     except (ValueError, OSError, RuntimeError) as exc:
-        return {"ok": False, "error": str(exc)}
+        msg = str(exc)
+        out = {"ok": False, "error": msg}
+        if "no projectPaths" in msg:
+            out["hint"] = _no_target_hint()
+        return out
 
 
 def run_index(
@@ -250,6 +350,35 @@ def run_index(
             "error": f"invalid action '{action}'; expected one of: status, build, reindex, clear",
         }
     try:
+        if action == "status" and not _has_explicit_paths(arguments):
+            try:
+                target = _target_from_args(arguments, environ)
+            except ValueError as exc:
+                if "no projectPaths" not in str(exc):
+                    raise
+                pstatus = provider_status
+                if pstatus is None:
+                    pstatus = (
+                        semantic_embed.ProviderStatus(
+                            True, provider.provider_name, provider.model_id, provider.dims, None
+                        )
+                        if provider is not None
+                        else semantic_embed.inspect_provider(environ)
+                    )
+                cached = semantic_index.list_cached_indexes(environ)
+                return {
+                    "ok": True,
+                    "ready": bool(cached),
+                    "targetResolved": False,
+                    "cachedIndexes": cached,
+                    "provider": pstatus.provider,
+                    "modelId": pstatus.model_id,
+                    "vectorUnavailableReason": pstatus.reason,
+                    "hint": _no_target_hint(),
+                }
+            return semantic_index.index_status(
+                target, environ=environ, provider=provider, provider_status=provider_status
+            )
         target = _target_from_args(arguments, environ)
         if action == "status":
             return semantic_index.index_status(
@@ -272,4 +401,8 @@ def run_index(
             cancel_check=cancel_check,
         )
     except (ValueError, OSError, RuntimeError) as exc:
-        return {"ok": False, "error": str(exc)}
+        msg = str(exc)
+        out = {"ok": False, "error": msg}
+        if "no projectPaths" in msg:
+            out["hint"] = _no_target_hint()
+        return out

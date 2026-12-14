@@ -1255,9 +1255,10 @@ def test_driver_protects_row_cells_and_supports_web_scenarios_layout():
     assert "Try" in row_cells and "Except" in row_cells
     assert "FormTable.GetCellText(Column.name)" in row_cells
     assert "RequireReadable" in row_cells
-    # ReadFormTable checks maxRows before reading the discarded next row.
+    # ReadFormTable checks EffectiveMaxRows (bounded by Request.maxRows) before reading the discarded next row.
     read_table = driver.split("Function ReadFormTable(")[1].split("EndFunction")[0]
-    assert read_table.index("Rows.Count() >= Request.maxRows") < read_table.index("Cells = RowCells(FormTable, Columns, False)")
+    assert "EffectiveMaxRows = ?(RowLimit = Undefined Or RowLimit > Request.maxRows, Request.maxRows, RowLimit);" in read_table
+    assert read_table.index("Rows.Count() >= EffectiveMaxRows") < read_table.index("Cells = RowCells(FormTable, Columns, False)")
     # CollectColumns skips hidden column groups.
     collect_columns = driver.split("Procedure CollectColumns(")[1].split("EndProcedure")[0]
     assert "If Item.CurrentVisible() Then" in collect_columns.split('Type("TestedFormGroup")')[1]

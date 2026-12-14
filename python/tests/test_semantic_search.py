@@ -598,3 +598,143 @@ def test_onnx_embedder_reuses_sessions_across_checkpoints(tmp_path, monkeypatch)
         assert len(out) == 10
     assert len(created_sessions) <= 3
     assert len(created_sessions) >= 1
+
+
+def test_semantic_index_status_without_paths_fast_when_autostart_disabled(tmp_path, monkeypatch):
+    monkeypatch.setenv("EDT_BRIDGE_SEMANTIC_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("EDT_BRIDGE_AUTOSTART", "0")
+    monkeypatch.delenv("EDT_BRIDGE_WORKSPACE", raising=False)
+    monkeypatch.delenv("EDT_BRIDGE_SEMANTIC_API_URL", raising=False)
+    monkeypatch.delenv("EDT_BRIDGE_SEMANTIC_MODEL_DIR", raising=False)
+
+    # 1. Empty cache, no paths, autostart disabled -> immediate hint (< 1 s)
+    t0 = time.monotonic()
+    res = semantic_tools.run_index({"action": "status"})
+    elapsed = time.monotonic() - t0
+    assert elapsed < 1.0
+    assert res["ok"] is True
+    assert res["targetResolved"] is False
+    assert res["ready"] is False
+    assert res["cachedIndexes"] == []
+    assert "projectPaths" in res["hint"]
+
+    # 2. Build one index explicitly -> subsequent no-args status lists it fast
+    proj = _make_sample_project(tmp_path)
+    built = semantic_tools.run_index({"action": "build", "projectPaths": [str(proj)], "embed": False})
+    assert built["ok"] is True
+
+    t1 = time.monotonic()
+    res2 = semantic_tools.run_index({"action": "status"})
+    assert time.monotonic() - t1 < 1.0
+    assert res2["ok"] is True
+    assert res2["targetResolved"] is False
+    assert res2["ready"] is True
+    assert len(res2["cachedIndexes"]) == 1
+    assert res2["cachedIndexes"][0]["projects"] == ["SampleConfig"]
+    assert str(proj.resolve()) in res2["cachedIndexes"][0]["projectPaths"]
+
+    # 3. build/search without paths also fail fast with hint
+    fail_build = semantic_tools.run_index({"action": "build"})
+    assert fail_build["ok"] is False
+    assert "projectPaths" in fail_build["hint"]
+    fail_search = semantic_tools.run_search({"query": "order"})
+    assert fail_search["ok"] is False
+    assert "projectPaths" in fail_search["hint"]
+
+
+def test_semantic_index_live_probe_uses_live_workspace_and_bounds_tarpit(tmp_path, monkeypatch):
+    import socket
+
+    monkeypatch.setenv("EDT_BRIDGE_SEMANTIC_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("EDT_BRIDGE_AUTOSTART", "1")
+    monkeypatch.delenv("EDT_BRIDGE_WORKSPACE", raising=False)
+    monkeypatch.delenv("EDT_BRIDGE_SEMANTIC_API_URL", raising=False)
+    monkeypatch.delenv("EDT_BRIDGE_SEMANTIC_MODEL_DIR", raising=False)
+
+    # 1. Live bridge on EDT_BRIDGE_PORT supplies workspace path
+    ws = tmp_path / "ws"
+    _make_sample_project(ws)
+
+    class _StatusHandler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            raw = json.dumps({"name": "edt-bridge", "version": "0.73.0", "workspace": str(ws)}).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def log_message(self, *_args):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _StatusHandler)
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    try:
+        monkeypatch.setenv("EDT_BRIDGE_PORT", str(srv.server_address[1]))
+        status = semantic_tools.run_index({"action": "status"})
+        assert status["ok"] is True
+        assert status["projects"] == ["SampleConfig"]
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+    # 2. Hung TCP tarpit on EDT_BRIDGE_PORT must not hang semantic status
+    monkeypatch.setattr(semantic_tools, "LIVE_PROBE_TIMEOUT", 0.3)
+    stop_event = threading.Event()
+    tarpit = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    tarpit.bind(("127.0.0.1", 0))
+    tarpit.listen(5)
+    tarpit.settimeout(0.2)
+    accepted: list[socket.socket] = []
+
+    def _accept_loop():
+        while not stop_event.is_set():
+            try:
+                conn, _ = tarpit.accept()
+                accepted.append(conn)
+            except OSError:
+                continue
+
+    ath = threading.Thread(target=_accept_loop, daemon=True)
+    ath.start()
+    try:
+        monkeypatch.setenv("EDT_BRIDGE_PORT", str(tarpit.getsockname()[1]))
+        t0 = time.monotonic()
+        res = semantic_tools.run_index({"action": "status"})
+        elapsed = time.monotonic() - t0
+        assert elapsed < 1.5
+        assert res["ok"] is True
+        assert res["targetResolved"] is False
+        assert "projectPaths" in res["hint"]
+    finally:
+        stop_event.set()
+        for c in accepted:
+            try:
+                c.close()
+            except OSError:
+                pass
+        tarpit.close()
+
+
+def test_index_status_does_not_load_onnx_sessions(tmp_path, monkeypatch):
+    monkeypatch.setenv("EDT_BRIDGE_SEMANTIC_CACHE", str(tmp_path / "cache"))
+    monkeypatch.delenv("EDT_BRIDGE_SEMANTIC_API_URL", raising=False)
+    model_dir = tmp_path / "model"
+    model_dir.mkdir()
+    (model_dir / "model-int8.onnx").write_bytes(b"fake")
+    (model_dir / "tokenizer.json").write_text("{}", encoding="utf-8", newline="\n")
+    monkeypatch.setenv("EDT_BRIDGE_SEMANTIC_MODEL_DIR", str(model_dir))
+    monkeypatch.setattr(semantic_embed, "_onnx_packages_available", lambda: (True, None))
+    monkeypatch.setattr(
+        semantic_embed,
+        "OnnxEmbedder",
+        lambda *a, **k: pytest.fail("index_status must not instantiate OnnxEmbedder"),
+    )
+
+    proj = _make_sample_project(tmp_path)
+    target = semantic_index.resolve_target(project_paths=[proj])
+    status = semantic_index.index_status(target)
+    assert status["ok"] is True
+    assert status["provider"] == "onnx"
+

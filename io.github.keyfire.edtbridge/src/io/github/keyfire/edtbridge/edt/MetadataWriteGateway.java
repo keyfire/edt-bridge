@@ -1802,6 +1802,12 @@ public final class MetadataWriteGateway {
 
     public CreateObjectResult createObject(String projectName, String objectType, String name,
             String synonymRu, String comment, java.util.Map<String, Object> properties, boolean apply) {
+        return createObject(projectName, objectType, name, synonymRu, comment, properties, false, apply);
+    }
+
+    public CreateObjectResult createObject(String projectName, String objectType, String name,
+            String synonymRu, String comment, java.util.Map<String, Object> properties,
+            boolean skipPrefix, boolean apply) {
         CreateObjectResult r = new CreateObjectResult();
         r.objectType = objectType;
         r.name = name;
@@ -1862,7 +1868,8 @@ public final class MetadataWriteGateway {
                 if (config instanceof Configuration configuration && RoleRightsGateway.adopted(configuration)
                         && configuration.getNamePrefix() != null && !configuration.getNamePrefix().isBlank()) {
                     r.namePrefix = configuration.getNamePrefix();
-                    r.name = io.github.keyfire.edtbridge.core.NewObjects.extensionName(name, r.namePrefix);
+                    r.name = io.github.keyfire.edtbridge.core.NewObjects.extensionName(
+                            mdClassName, name, r.namePrefix, skipPrefix);
                     if (!r.name.equals(name)) r.requestedName = name;
                 }
                 r.fqn = mdClassName + "." + r.name;
@@ -1893,11 +1900,14 @@ public final class MetadataWriteGateway {
             return r;
         }
 
+        final boolean prefixSkipped = r.namePrefix != null && r.name.equals(name)
+                && !name.toLowerCase(java.util.Locale.ROOT).startsWith(r.namePrefix.toLowerCase(java.util.Locale.ROOT));
         r.ok = r.configFound && featureName[0] != null && Boolean.TRUE.equals(r.nameAvailable);
         r.plan = "Create " + objectType + " \"" + finalName + "\" (" + fqn + ")"
                 + (r.feature != null ? " in Configuration." + r.feature : "")
                 + (synonymRu != null && !synonymRu.isBlank() ? " (synonym: " + synonymRu + ")" : "")
-                + (r.requestedName != null ? "; the extension prefix " + r.namePrefix + " is added to the name" : "")
+                + (r.requestedName != null ? "; the extension prefix " + r.namePrefix + " is added to the name"
+                        : (prefixSkipped ? "; extension prefix " + r.namePrefix + " skipped" : ""))
                 + (role ? "; its Rights.rights " + (r.rights == null || r.rights.isEmpty()
                         ? "sets no rights" : "sets " + String.join(", ", r.rights) + " on the configuration") : "");
         r.warning = "a new object becomes part of the configuration contract – name it per conventions; "

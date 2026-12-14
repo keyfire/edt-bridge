@@ -737,13 +737,13 @@ Procedure RunScenario(Application, Target, MessageWindow, Request, Steps, Report
                     Target.GotoNextItem();
                     Observation.Insert("completed", True);
                 ElsIf Step.action = "assert_field" Then
-                    Observation.Insert("actual", Field.GetDataPresentation());
+                    Observation.Insert("actual", ClampText(Field.GetDataPresentation()));
                 Else
                     If Field.Type <> FormFieldType.SpreadsheetDocumentField Then
                         Raise NStr("en = 'The selected field is not a spreadsheet document.'; ru = 'Выбранное поле не является табличным документом.'");
                     EndIf;
                     If Step.action = "assert_cell" Then
-                        Observation.Insert("actual", Field.GetAreaText(Step.cell));
+                        Observation.Insert("actual", ClampText(Field.GetAreaText(Step.cell)));
                     ElsIf Step.action = "assert_table_size" Then
                         Size = New Structure("rows,columns", Field.GetDocumentDataAreaVerticalSize(),
                             Field.GetDocumentDataAreaHorizontalSize());
@@ -800,7 +800,7 @@ Function CloseExpectedErrorDialog(Application, ExpectedText, Observation, Reques
     ActualText = Texts[0].TitleText;
     Report.Insert("errorDialog", ActualText);
     Report.Insert("expectedErrorDialog", ExpectedText);
-    If ActualText <> ExpectedText Then
+    If Not DialogTextMatches(ActualText, ExpectedText) Then
         Report.status = "assertion_failed";
         Return False;
     EndIf;
@@ -833,7 +833,7 @@ Function ObserveExpectedWarning(Application, Target, MessageWindow, Before, Expe
         Messages = VisibleMessages(MessageWindow, Report, "afterMessagePanel");
         StartIndex = NewMessageOffset(Before, Messages);
         For Index = StartIndex To Messages.Count() - 1 Do
-            If ExactWarningText(Messages[Index], ExpectedText) Then
+            If DialogTextMatches(Messages[Index], ExpectedText) Then
                 Observation.Insert("warningPanel", New Structure("before,actual", Before, Messages));
                 Return True;
             EndIf;
@@ -874,7 +874,7 @@ Function CloseExpectedWarning(Dialog, ExpectedText, Observation, Request, Report
         Return False;
     EndIf;
     Report.Insert("warningDialog", Described.text);
-    If Not ExactWarningText(Described.text, ExpectedText) Then
+    If Not DialogTextMatches(Described.text, ExpectedText) Then
         Report.status = "assertion_failed";
         Return False;
     EndIf;
@@ -899,12 +899,30 @@ Function NormalizeLineBreaks(Text)
     Return StrReplace(StrReplace(Text, Chars.CR + Chars.LF, Chars.LF), Chars.CR, Chars.LF);
 EndFunction
 
-Function QuestionTextMatches(ActualText, ExpectedQuestion)
-    ActualNorm = NormalizeLineBreaks(ActualText);
-    If ExpectedQuestion.Property("text") Then
-        Return ExactWarningText(ActualNorm, NormalizeLineBreaks(ExpectedQuestion.text));
+Function NormalizeDialogText(Text)
+    Normalized = NormalizeLineBreaks(Text);
+    Normalized = StrReplace(Normalized, Chars.NBSp, " ");
+    Normalized = StrReplace(Normalized, Char(8239), " ");
+    Return Normalized;
+EndFunction
+
+Function DialogTextMatches(ActualText, ExpectedSpec)
+    ActualNorm = NormalizeDialogText(ActualText);
+    If TypeOf(ExpectedSpec) = Type("Structure") Then
+        If ExpectedSpec.Property("text") Then
+            Return ExactWarningText(ActualNorm, NormalizeDialogText(ExpectedSpec.text));
+        EndIf;
+        Return StrFind(ActualNorm, NormalizeDialogText(ExpectedSpec.contains)) > 0;
     EndIf;
-    ExpectedSub = NormalizeLineBreaks(ExpectedQuestion.contains);
+    Return ExactWarningText(ActualNorm, NormalizeDialogText(ExpectedSpec));
+EndFunction
+
+Function QuestionTextMatches(ActualText, ExpectedQuestion)
+    ActualNorm = NormalizeDialogText(ActualText);
+    If ExpectedQuestion.Property("text") Then
+        Return ExactWarningText(ActualNorm, NormalizeDialogText(ExpectedQuestion.text));
+    EndIf;
+    ExpectedSub = NormalizeDialogText(ExpectedQuestion.contains);
     Return StrFind(ActualNorm, ExpectedSub) > 0;
 EndFunction
 
@@ -1349,6 +1367,30 @@ Function FindFieldOrTable(Target, Name, Tables, Request)
     EndDo;
 EndFunction
 
+// Clamp a text value to the scenario observation limit (4096 chars) so long field presentations
+// (e.g. generated JSON in a multiline textbox) mark truncated=True instead of failing validation.
+Function ClampText(Text, State = Undefined, MaxLength = 4096)
+    Value = String(Text);
+    If StrLen(Value) > MaxLength Then
+        If State <> Undefined Then
+            State.truncated = True;
+        EndIf;
+        Return Left(Value, MaxLength);
+    EndIf;
+    Return Value;
+EndFunction
+
+Procedure ClampRowCells(Cells, State, MaxLength = 4096)
+    For Index = 0 To Cells.Count() - 1 Do
+        If StrLen(Cells[Index]) > MaxLength Then
+            Cells[Index] = Left(Cells[Index], MaxLength);
+            If State <> Undefined Then
+                State.truncated = True;
+            EndIf;
+        EndIf;
+    EndDo;
+EndProcedure
+
 // The values of the whole form as the test client sees them: every visible field with its name,
 // title and presentation, every form table by rows and columns, every spreadsheet field as a table.
 // The test client sees form items only, so an attribute without an item on the form is not read.
@@ -1374,7 +1416,7 @@ Procedure CollectItems(Items, Result, Request, WebLayout = False)
                     CollectColumns(Item.GetChildObjects(), Columns, Request, True, State);
                     FormTable = New Structure("columns", Columns);
                 Else
-                    FormTable = ReadFormTable(Item, Request, True);
+                    FormTable = ReadFormTable(Item, Request, True, 50);
                 EndIf;
                 FormTable.Insert("name", Item.Name);
                 FormTable.Insert("title", Item.TitleText);
@@ -1399,11 +1441,11 @@ Procedure CollectItems(Items, Result, Request, WebLayout = False)
                 Sheet.Insert("title", Item.TitleText);
                 Result.spreadsheets.Add(Sheet);
             ElsIf Not WebLayout Then
-                Field = New Structure("name,title", Item.Name, Item.TitleText);
+                Field = New Structure("name,title", ClampText(Item.Name, Result), ClampText(Item.TitleText, Result));
                 Try
-                    Field.Insert("presentation", Item.GetDataPresentation());
+                    Field.Insert("presentation", ClampText(Item.GetDataPresentation(), Result));
                 Except
-                    Field.Insert("error", ОбработкаОшибок.КраткоеПредставлениеОшибки(ИнформацияОбОшибке()));
+                    Field.Insert("error", ClampText(ОбработкаОшибок.КраткоеПредставлениеОшибки(ИнформацияОбОшибке()), Result));
                 EndTry;
                 Result.fields.Add(Field);
             EndIf;
@@ -1432,6 +1474,9 @@ Function ReadSheet(Field, Request)
             If MaxCellLength > 0 And StrLen(CellText) > MaxCellLength Then
                 Truncated = True;
                 CellText = "";
+            ElsIf StrLen(CellText) > 4096 Then
+                Truncated = True;
+                CellText = Left(CellText, 4096);
             EndIf;
             Cells.Add(CellText);
         EndDo;
@@ -1447,7 +1492,8 @@ EndFunction
 // row to read, and its last row cannot be read either. Any other failure is raised, so a broken read never
 // looks like a short table. Truncate cuts a table that exceeds the observation limits instead of failing;
 // an assertion compares complete tables only.
-Function ReadFormTable(FormTable, Request, Truncate)
+Function ReadFormTable(FormTable, Request, Truncate, RowLimit = Undefined)
+    EffectiveMaxRows = ?(RowLimit = Undefined Or RowLimit > Request.maxRows, Request.maxRows, RowLimit);
     State = New Structure("truncated", False);
     Columns = New Array;
     CollectColumns(FormTable.GetChildObjects(), Columns, Request, Truncate, State);
@@ -1463,6 +1509,7 @@ Function ReadFormTable(FormTable, Request, Truncate)
         Return New Structure("columns,rows,truncated", Columns, Rows, State.truncated);
     EndTry;
     While True Do
+        ClampRowCells(Cells, State);
         Rows.Add(Cells);
         Try
             FormTable.GotoNextRow();
@@ -1474,7 +1521,7 @@ Function ReadFormTable(FormTable, Request, Truncate)
             EndIf;
             Break;
         EndTry;
-        If Rows.Count() >= Request.maxRows Then
+        If Rows.Count() >= EffectiveMaxRows Then
             If Not Truncate Then
                 Raise NStr("en = 'The form table exceeds the scenario observation limit.'; ru = 'Таблица формы превышает предел размера для проверки сценария.'");
             EndIf;

@@ -882,6 +882,7 @@ public final class FormWriteGateway {
         public Boolean present;         // remove: a matching handler is registered
         public String existingHandler;  // the procedure already handling it
         public String modulePath;       // where the stub landed
+        public Boolean methodRemoved;   // remove: whether the orphan procedure was deleted from the form module
         public String plan;
         public String warning;
         public String message;
@@ -1946,6 +1947,12 @@ public final class FormWriteGateway {
      */
     public FormHandlerResult removeFormHandler(String projectName, String formFqn, String itemName,
             String event, String handlerName, String callTypeRaw, boolean force, boolean apply) {
+        return removeFormHandler(projectName, formFqn, itemName, event, handlerName, callTypeRaw, force, apply, false);
+    }
+
+    public FormHandlerResult removeFormHandler(String projectName, String formFqn, String itemName,
+            String event, String handlerName, String callTypeRaw, boolean force, boolean apply,
+            boolean removeMethod) {
         FormHandlerResult r = new FormHandlerResult();
         r.projectName = projectName;
         r.formFqn = formFqn;
@@ -2067,12 +2074,56 @@ public final class FormWriteGateway {
         FormValidationSupport.afterFormWrite(p, model, formFqn);
         r.applied = true;
         String callTypeTag = r.callType == null ? "" : " (" + r.callType + ")";
+        String methodNote = "";
+        if (removeMethod && r.handler != null && !r.handler.isBlank()) {
+            boolean stillReferenced = isHandlerProcedureReferenced(model, formFqn, r.handler);
+            if (stillReferenced) {
+                r.methodRemoved = Boolean.FALSE;
+                methodNote = "; procedure " + r.handler + "() kept (still referenced in form)";
+            } else {
+                BslGateway.DeleteMethodResult del = new BslGateway().deleteMethod(
+                        projectName, formFqn, null, null, r.handler, true, true);
+                r.methodRemoved = Boolean.valueOf(del.applied);
+                methodNote = del.applied
+                        ? "; deleted orphan procedure " + r.handler + "() from module"
+                        : "; procedure " + r.handler + "() not deleted: " + del.message;
+            }
+        }
         r.message = "removed handler " + r.handler + "()" + callTypeTag + " from " + r.eventRu
                 + " on " + (r.owner == null ? formFqn : formFqn + " item \"" + r.owner + "\"")
                 + (exported ? " (serialized to Form.form)"
                         : " - WARNING: committed in-memory but forceExport did not persist (Form.form "
-                                + "unchanged)");
+                                + "unchanged)")
+                + methodNote;
         return r;
+    }
+
+    /** Whether any remaining event handler or form command in {@code formFqn} still invokes {@code procName}. */
+    private boolean isHandlerProcedureReferenced(IBmModel model, String formFqn, String procName) {
+        final boolean[] found = {false};
+        model.executeReadonlyTask(new AbstractBmTask<Object>("edt-bridge.removeFormHandler.checkRefs") {
+            @Override
+            public Object execute(IBmTransaction tx, IProgressMonitor monitor) {
+                Form form = resolveForm(tx, formFqn);
+                if (form == null) {
+                    return null;
+                }
+                var it = form.eAllContents();
+                while (it.hasNext()) {
+                    EObject obj = it.next();
+                    if (obj instanceof EventHandler eh && procName.equalsIgnoreCase(eh.getName())) {
+                        found[0] = true;
+                        return null;
+                    }
+                    if (obj instanceof CommandHandler ch && procName.equalsIgnoreCase(ch.getName())) {
+                        found[0] = true;
+                        return null;
+                    }
+                }
+                return null;
+            }
+        });
+        return found[0];
     }
 
     /**

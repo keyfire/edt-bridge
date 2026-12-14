@@ -52,9 +52,13 @@ public final class CreateObjectTool {
                 + "Константа, ОбщийМодуль, Роль, HTTPСервис, Подсистема, РегламентноеЗадание, "
                 + "ПодпискаНаСобытие, ФункциональнаяОпция, ОбщаяФорма, ПакетXDTO"));
         props.add("name", strProp("New object name (a valid 1C identifier, Cyrillic allowed). In an extension "
-                + "the extension's name prefix is added unless the name starts with it."));
+                + "the extension's name prefix is added unless the name starts with it, skipPrefix=true is passed, "
+                + "or the object is DataProcessor/CommonForm starting with НапарникИнструмент."));
         props.add("synonymRu", strProp("Russian synonym. Optional."));
         props.add("comment", strProp("Comment. Optional."));
+        props.add("skipPrefix", boolProp("false (default) = in an extension, prepend the extension's name prefix "
+                + "(automatically omitted for DataProcessor/CommonForm names starting with НапарникИнструмент). "
+                + "true = keep name as passed without prepending the extension prefix."));
         JsonObject properties = new JsonObject(); properties.addProperty("type", "object");
         properties.addProperty("description", "Optional settings: rootURL for HTTPService, includeInCommandInterface "
                 + "for Subsystem, methodName/predefined/use/description for ScheduledJob, source/event/handler for "
@@ -110,10 +114,11 @@ public final class CreateObjectTool {
         }
         String synonymRu = getStr(args, "synonymRu");
         String comment = getStr(args, "comment");
+        boolean skipPrefix = args.has("skipPrefix") && !args.get("skipPrefix").isJsonNull() && args.get("skipPrefix").getAsBoolean();
         boolean apply = args.has("apply") && !args.get("apply").isJsonNull() && args.get("apply").getAsBoolean();
         try {
-            MetadataWriteGateway.CreateObjectResult res =
-                    gateway.createObject(project, objectType, name, synonymRu, comment, ModifyObjectTool.properties(args), apply);
+            MetadataWriteGateway.CreateObjectResult res = gateway.createObject(
+                    project, objectType, name, synonymRu, comment, ModifyObjectTool.properties(args), skipPrefix, apply);
             JsonObject o = new JsonObject();
             o.addProperty("ok", res.ok);
             o.addProperty("applied", res.applied);

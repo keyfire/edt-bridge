@@ -22,9 +22,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.eclipse.core.resources.IFile;
@@ -75,7 +77,10 @@ import com._1c.g5.v8.dt.form.model.FormGroup;
 import com._1c.g5.v8.dt.form.model.FormItem;
 import com._1c.g5.v8.dt.form.model.FormItemContainer;
 import com._1c.g5.v8.dt.form.model.FormParameter;
+import com._1c.g5.v8.dt.form.model.FormStandardCommand;
+import com._1c.g5.v8.dt.form.model.FormStandardCommandSource;
 import com._1c.g5.v8.dt.form.model.InputFieldExtInfo;
+import io.github.keyfire.edtbridge.core.FormClientLayout;
 import com._1c.g5.v8.dt.form.model.NativeRenderEvent;
 import com._1c.g5.v8.dt.form.model.Titled;
 import com._1c.g5.v8.dt.form.model.Table;
@@ -242,6 +247,14 @@ public final class FormGateway {
         public String valueType;  // rendered TypeDescription
     }
 
+    /** A standard auto-generated form command available on the form's command bar. */
+    public static final class FormStandardCmd {
+        public String name;           // platform standard command name (e.g. Write, PostAndClose, Generate)
+        public String title;          // Russian caption (e.g. Записать, Провести и закрыть, Сформировать)
+        public String buttonName;     // conventional 1C button item name (e.g. ФормаЗаписать, СформироватьОтчет)
+        public boolean defaultCommand;
+    }
+
     /** A form-level event handler (form event -> BSL procedure). */
     public static final class FormEvt {
         public String name;       // BSL handler procedure
@@ -262,6 +275,8 @@ public final class FormGateway {
         public boolean truncated; // item-tree node cap reached
         public List<FormAttr> attributes = new ArrayList<>();
         public List<FormCmd> commands = new ArrayList<>();
+        public List<FormStandardCmd> standardCommands = new ArrayList<>();
+        public FormNode autoCommandBar;
         public List<FormParam> parameters = new ArrayList<>();
         public List<FormEvt> handlers = new ArrayList<>();
         public List<CondAppearance> conditionalAppearance = new ArrayList<>(); // declarative .form rules
@@ -355,6 +370,7 @@ public final class FormGateway {
                 for (FormCommand c : form.getFormCommands()) {
                     r.commands.add(commandOf(form, c));
                 }
+                collectStandardCommands(form, r);
                 for (FormParameter pm : form.getParameters()) {
                     FormParam fp = new FormParam();
                     fp.name = pm.getName();
@@ -366,6 +382,16 @@ public final class FormGateway {
                 }
                 collectConditionalAppearance(form, r);
                 int[] counter = {0};
+                if (rootItem == null || rootItem.isEmpty()) {
+                    try {
+                        FormItem bar = form.getAutoCommandBar();
+                        if (bar != null) {
+                            r.autoCommandBar = nodeOf(bar, cap, counter, r, 1, maxDepth);
+                        }
+                    } catch (RuntimeException ignored) {
+                        // autoCommandBar is optional
+                    }
+                }
                 if (rootItem != null && !rootItem.isEmpty()) {
                     FormItem root = findItemByName(form, rootItem);
                     if (root == null) {
@@ -739,6 +765,77 @@ public final class FormGateway {
             // event may be an unresolved proxy
         }
         return e;
+    }
+
+    /** Collect non-excluded standard auto-generated commands of the form (e.g. Write, PostAndClose, Generate). */
+    private void collectStandardCommands(FormStandardCommandSource source, FormDetails r) {
+        if (source == null) {
+            return;
+        }
+        Set<String> excluded = new HashSet<>();
+        try {
+            for (FormStandardCommand cmd : source.getExcludedCommands()) {
+                if (cmd != null && cmd.getName() != null) {
+                    excluded.add(cmd.getName());
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // optional
+        }
+        try {
+            for (FormStandardCommand cmd : source.getCommands()) {
+                if (cmd == null || cmd.getName() == null || excluded.contains(cmd.getName())
+                        || cmd.isUsesExtraParameter() || !cmd.isCreateButton()) {
+                    continue;
+                }
+                FormStandardCmd sc = new FormStandardCmd();
+                sc.name = cmd.getName();
+                sc.title = FormClientLayout.standardCommandTitle(sc.name, "ru");
+                sc.buttonName = standardCommandButtonName(sc.name, sc.title);
+                sc.defaultCommand = cmd.isDefaultCommand();
+                r.standardCommands.add(sc);
+            }
+        } catch (RuntimeException ignored) {
+            // standard commands are best-effort
+        }
+    }
+
+    private static String standardCommandButtonName(String cmdName, String titleRu) {
+        if ("Generate".equals(cmdName)) {
+            return "СформироватьОтчет";
+        }
+        if ("Write".equals(cmdName)) {
+            return "ФормаЗаписать";
+        }
+        if ("WriteAndClose".equals(cmdName)) {
+            return "ФормаЗаписатьИЗакрыть";
+        }
+        if ("Post".equals(cmdName)) {
+            return "ФормаПровести";
+        }
+        if ("PostAndClose".equals(cmdName)) {
+            return "ФормаПровестиИЗакрыть";
+        }
+        if ("Close".equals(cmdName)) {
+            return "ФормаЗакрыть";
+        }
+        if (titleRu != null && !titleRu.isBlank()) {
+            StringBuilder camel = new StringBuilder("Форма");
+            boolean upper = true;
+            for (int i = 0; i < titleRu.length(); i++) {
+                char ch = titleRu.charAt(i);
+                if (Character.isLetterOrDigit(ch)) {
+                    camel.append(upper ? Character.toUpperCase(ch) : ch);
+                    upper = false;
+                } else {
+                    upper = true;
+                }
+            }
+            if (camel.length() > "Форма".length()) {
+                return camel.toString();
+            }
+        }
+        return "Форма" + cmdName;
     }
 
     /** A command reference's name, best-effort (matches a form command in "commands"); never throws. */

@@ -2695,12 +2695,21 @@ _WEB_FORM_ACTION_JS = r"""
         }
         return main ? clean(main.innerText) : "";
     };
+    const clampText = (v, state) => {
+        const s = String(v ?? "");
+        if (s.length > 4096) {
+            if (state) state.truncated = true;
+            return s.slice(0, 4096);
+        }
+        return s;
+    };
     const readTableData = (name, parts) => {
         const main = parts[""] || parts["#text"];
         const grid = document.getElementById("grid_" + target.prefix + name) || main;
         if (!grid) return null;
+        const tState = {truncated: false};
         const indexed = cells => new Map([...cells].filter(shown).map(
-            (c, pos) => [Number(c.getAttribute("colindex") ?? pos), clean(c.innerText)]));
+            (c, pos) => [Number(c.getAttribute("colindex") ?? pos), clampText(clean(c.innerText), tState)]));
         const headCells = grid.querySelectorAll(".gridHead:not(.gridFoot) .gridBox");
         const bodyRows = [...grid.querySelectorAll(".gridBody .gridLine")].filter(shown);
         if (headCells.length || bodyRows.length) {
@@ -2716,16 +2725,16 @@ _WEB_FORM_ACTION_JS = r"""
             }));
             const rows = cells.map(row => colIds.map(idx => row.get(idx) || ""));
             return {columns, rows, totalRows: bodyRows.length, totalColumns: indexes.size,
-                    truncated: bodyRows.length > maxRows || indexes.size > maxColumns};
+                    truncated: tState.truncated || bodyRows.length > maxRows || indexes.size > maxColumns};
         }
         const trs = [...grid.querySelectorAll("tr")].filter(shown);
         if (trs.length) {
             const rows = trs.slice(0, maxRows).map(tr =>
-                [...tr.querySelectorAll("th, td")].slice(0, maxColumns).map(td => clean(td.innerText)));
+                [...tr.querySelectorAll("th, td")].slice(0, maxColumns).map(td => clampText(clean(td.innerText), tState)));
             const colCount = rows.reduce((m, r) => Math.max(m, r.length), 0);
             const padded = rows.map(r => r.concat(Array(Math.max(0, colCount - r.length)).fill("")));
             return {columns: null, rows: padded, totalRows: trs.length, totalColumns: colCount,
-                    truncated: trs.length > maxRows};
+                    truncated: tState.truncated || trs.length > maxRows};
         }
         return {columns: [], rows: [], totalRows: 0, totalColumns: 0, truncated: false};
     };
@@ -2790,7 +2799,7 @@ _WEB_FORM_ACTION_JS = r"""
     if (op === "read_field") {
         const parts = items.get(field);
         if (!parts) return {ok: false, status: "field_not_found", observedFields: observedFields()};
-        return {ok: true, value: readFieldValue(parts), title: target.title};
+        return {ok: true, value: clampText(readFieldValue(parts)), title: target.title};
     }
     if (op === "read_cell") {
         const parts = items.get(field);
@@ -2798,7 +2807,7 @@ _WEB_FORM_ACTION_JS = r"""
         if (!main) return {ok: false, status: "field_not_found", observedFields: observedFields()};
         const m = /^R(\d+)C(\d+)$/.exec(cell || "");
         if (!m) return {ok: false, status: "invalid_input"};
-        return {ok: true, value: readSheetCell(main, Number(m[1]) - 1, Number(m[2]) - 1), title: target.title};
+        return {ok: true, value: clampText(readSheetCell(main, Number(m[1]) - 1, Number(m[2]) - 1)), title: target.title};
     }
     if (op === "read_table") {
         const parts = items.get(field);
@@ -2808,28 +2817,28 @@ _WEB_FORM_ACTION_JS = r"""
     }
     if (op === "read_form") {
         const fields = [], tables = [], spreadsheets = [];
-        let truncated = false;
+        const formState = {truncated: false};
         for (const [name, parts] of items) {
             if (fields.length + tables.length + spreadsheets.length >= maxItems) {
-                truncated = true;
+                formState.truncated = true;
                 break;
             }
             const main = parts[""] || parts["#text"] || parts["#image"];
             const caption = parts["#title_text"];
-            const titleText = caption && shown(caption) ? clean(caption.innerText) : name;
+            const titleText = clampText(caption && shown(caption) ? clean(caption.innerText) : name, formState);
             const input = parts["_i0"] || (main && main.querySelector("input, textarea, select"));
             const box = [main, parts["_div"], input].find(shown);
             if (!box) continue;
             if (main && main.classList.contains("grid")) {
                 const td = readTableData(name, parts);
-                tables.push({name, title: titleText, columns: td.columns || [], rows: td.rows, truncated: td.truncated});
+                tables.push({name: clampText(name, formState), title: titleText, columns: td.columns || [], rows: td.rows, truncated: td.truncated});
             } else if (input || (main && (main.classList.contains("field") || main.classList.contains("checkbox")
                        || main.classList.contains("switch") || main.classList.contains("staticText")
                        || main.classList.contains("frameTumbler") || main.classList.contains("frameRadio")))) {
-                fields.push({name, title: titleText, presentation: readFieldValue(parts)});
+                fields.push({name: clampText(name, formState), title: titleText, presentation: clampText(readFieldValue(parts), formState)});
             }
         }
-        return {ok: true, actual: {fields, tables, spreadsheets, truncated}, title: target.title};
+        return {ok: true, actual: {fields, tables, spreadsheets, truncated: formState.truncated}, title: target.title};
     }
     if (op === "top_dialog") {
         const over = forms.filter(f => f.z > target.z).sort((a, b) => b.z - a.z);

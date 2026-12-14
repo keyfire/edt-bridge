@@ -4,9 +4,11 @@
  */
 package io.github.keyfire.edtbridge.tools;
 
+import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import io.github.keyfire.edtbridge.core.DcsView;
 import io.github.keyfire.edtbridge.edt.HtmlTemplateGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
@@ -19,17 +21,26 @@ public final class ReadDcsTool {
     public JsonObject descriptor() {
         JsonObject descriptor = new JsonObject();
         descriptor.addProperty("name", name());
-        descriptor.addProperty("description", "Read the exact saved UTF-8 source of one existing DATA_COMPOSITION_SCHEMA "
-                + "template (root DataCompositionSchema) or a DynamicList attribute's ListSettings.dcss "
-                + "(root Settings, addressed as <formFqn>.Attribute.<attrName>). Resolves common/nested templates "
-                + "and DynamicList attributes through EDT's live model and returns path, text and sourceHash for "
-                + "edt_replace_dcs. Refuses an unresolved target, wrong type, dirty editors and out-of-sync files.");
-        descriptor.addProperty("descriptionRu", "Прочитать точный сохраненный UTF-8-текст существующего макета "
-                + "DATA_COMPOSITION_SCHEMA (корень DataCompositionSchema) или файла ListSettings.dcss реквизита "
-                + "DynamicList (корень Settings, адрес <formFqn>.Attribute.<attrName>). Цель определяется по живой "
-                + "модели EDT. Результат содержит path, text и sourceHash для edt_replace_dcs. Ненайденная цель, "
-                + "неподходящий тип, несохраненный редактор и рассинхронизация файла дают отказ.");
-        descriptor.add("inputSchema", schema(identity(), false));
+        descriptor.addProperty("description", "Read one existing DATA_COMPOSITION_SCHEMA template (root "
+                + "DataCompositionSchema) or a DynamicList attribute's ListSettings.dcss (root Settings, addressed "
+                + "as <formFqn>.Attribute.<attrName>) through EDT's live model. Returns path, sourceHash (for "
+                + "edt_modify_dcs / edt_replace_dcs) and either the exact UTF-8 XML text (default section='xml') or "
+                + "a compact structured JSON view (section: summary, datasets, query, fields, resources, "
+                + "calculatedFields, parameters, settings; optional dataSet filter) so you do not need to slice raw XML.");
+        descriptor.addProperty("descriptionRu", "Прочитать существующий макет DATA_COMPOSITION_SCHEMA (корень "
+                + "DataCompositionSchema) или файл ListSettings.dcss реквизита DynamicList (корень Settings, адрес "
+                + "<formFqn>.Attribute.<attrName>) по живой модели EDT. Возвращает path, sourceHash (для "
+                + "edt_modify_dcs / edt_replace_dcs) и либо полный UTF-8 XML (по умолчанию section='xml'), либо "
+                + "компактный структурированный JSON по разделам (section: summary, datasets, query, fields, "
+                + "resources, calculatedFields, parameters, settings; опциональный фильтр dataSet) без ручного разбора XML.");
+        JsonObject props = identity();
+        props.add("section", ReadHtmlTemplateTool.property("string", "Optional projection: xml (default, full "
+                + "saved XML), summary (compact overview of dataSources, dataSets, resources, calculatedFields, "
+                + "parameters, settingsVariants without raw XML), datasets / query (full SQL query of data sets), "
+                + "fields, resources, calculatedFields, parameters, or settings (variants and groupings)."));
+        props.add("dataSet", ReadHtmlTemplateTool.property("string", "Optional data set name filter when "
+                + "section is summary, datasets, query, or fields."));
+        descriptor.add("inputSchema", schema(props, false));
         return descriptor;
     }
 
@@ -40,8 +51,21 @@ public final class ReadDcsTool {
             if (project == null || fqn == null) {
                 return McpServer.toolError("projectName and templateFqn are required");
             }
-            return McpServer.textResult(new GsonBuilder().disableHtmlEscaping().setPrettyPrinting().create()
-                    .toJson(gateway.readSchema(project, fqn)));
+            String section = DcsView.normalizeSection(ReadHtmlTemplateTool.value(arguments, "section"));
+            String dataSet = ReadHtmlTemplateTool.value(arguments, "dataSet");
+            HtmlTemplateGateway.Result result = gateway.readSchema(project, fqn);
+            Gson gson = new GsonBuilder().disableHtmlEscaping().setPrettyPrinting().create();
+            if ("xml".equals(section) || !result.ok) {
+                return McpServer.textResult(gson.toJson(result));
+            }
+            java.util.Map<String, Object> view = new java.util.LinkedHashMap<>();
+            view.put("ok", result.ok);
+            view.put("projectName", result.projectName);
+            view.put("templateFqn", result.templateFqn);
+            view.put("path", result.path);
+            view.put("sourceHash", result.sourceHash);
+            view.putAll(DcsView.extract(result.text, section, dataSet));
+            return McpServer.textResult(gson.toJson(view));
         } catch (Exception exception) {
             return McpServer.toolError("edt_read_dcs failed: " + exception.getMessage());
         }

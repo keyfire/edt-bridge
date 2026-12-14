@@ -49,6 +49,8 @@ public final class RemoveFormHandlerTool {
                 + "extending handlers share the same event: Before, After, Instead (Override) or "
                 + "ChangeAndValidate, plus Russian aliases Перед, После, Вместо, ИзменениеИКонтроль. "
                 + "Optional."));
+        props.add("removeMethod", ToolJson.boolProp("Optional (default false): when apply=true, also delete the "
+                + "handler procedure from the form module if no other event or command in the form references it."));
         props.add("force", ToolJson.boolProp("Required for apply: removing an event handler binding "
                 + "stops the platform from invoking the procedure on that event."));
         props.add("apply", ToolJson.boolProp("false (default) = dry-run: locate the matching handler "
@@ -83,7 +85,7 @@ public final class RemoveFormHandlerTool {
             return McpServer.textResult(ToolJson.render(gateway.removeFormHandler(project, formFqn,
                     ToolJson.getStr(args, "itemName"), event, ToolJson.getStr(args, "handler"),
                     ToolJson.getStr(args, "callType"), ToolJson.getBool(args, "force"),
-                    ToolJson.getBool(args, "apply"))));
+                    ToolJson.getBool(args, "apply"), ToolJson.getBool(args, "removeMethod"))));
         } catch (Exception e) {
             return McpServer.toolError("edt_remove_form_handler failed: " + e.getMessage());
         }

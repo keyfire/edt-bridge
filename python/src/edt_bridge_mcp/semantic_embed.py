@@ -418,20 +418,18 @@ def _onnx_packages_available() -> tuple[bool, str | None]:
     return True, None
 
 
-def resolve_provider(environ=os.environ) -> tuple[Embedder | None, ProviderStatus]:
-    """Select an embedding provider from environment and local cache without downloading anything."""
+def inspect_provider(environ=os.environ) -> ProviderStatus:
+    """Check embedding provider availability without loading ONNX Runtime sessions or downloading files."""
     api_url = (environ.get(ENV_API_URL) or "").strip()
     if api_url:
         model = (environ.get(ENV_API_MODEL) or "").strip() or DEFAULT_API_MODEL
-        api_key = (environ.get(ENV_API_KEY) or "").strip()
-        embedder = HttpEmbedder(api_url, model=model, api_key=api_key, dims=DEFAULT_DIMS)
-        return embedder, ProviderStatus(True, "http", model, DEFAULT_DIMS, None)
+        return ProviderStatus(True, "http", model, DEFAULT_DIMS, None)
 
     model_dir = default_model_dir(environ)
     model_file = model_dir / "model-int8.onnx"
     tok_file = model_dir / "tokenizer.json"
     if not (model_file.is_file() and tok_file.is_file()):
-        return None, ProviderStatus(
+        return ProviderStatus(
             False,
             "none",
             DEFAULT_ONNX_MODEL_ID,
@@ -442,8 +440,23 @@ def resolve_provider(environ=os.environ) -> tuple[Embedder | None, ProviderStatu
 
     pkgs_ok, pkgs_reason = _onnx_packages_available()
     if not pkgs_ok:
-        return None, ProviderStatus(False, "none", DEFAULT_ONNX_MODEL_ID, DEFAULT_DIMS, pkgs_reason)
+        return ProviderStatus(False, "none", DEFAULT_ONNX_MODEL_ID, DEFAULT_DIMS, pkgs_reason)
 
+    return ProviderStatus(True, "onnx", DEFAULT_ONNX_MODEL_ID, DEFAULT_DIMS, None)
+
+
+def resolve_provider(environ=os.environ) -> tuple[Embedder | None, ProviderStatus]:
+    """Select an embedding provider from environment and local cache without downloading anything."""
+    status = inspect_provider(environ)
+    if not status.available:
+        return None, status
+    if status.provider == "http":
+        api_url = (environ.get(ENV_API_URL) or "").strip()
+        api_key = (environ.get(ENV_API_KEY) or "").strip()
+        embedder = HttpEmbedder(api_url, model=status.model_id, api_key=api_key, dims=status.dims)
+        return embedder, status
+
+    model_dir = default_model_dir(environ)
     key = (str(model_dir.resolve()), DEFAULT_DIMS)
     with _ONNX_CACHE_LOCK:
         inst = _ONNX_INSTANCES.get(key)

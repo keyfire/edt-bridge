@@ -488,6 +488,19 @@ def test_thin_client_floating_window_and_empty_display():
     assert floating_cropped is True
     assert floating_box == (320, 140, 980, 760)
 
+    # Small bottom-left toast/notification popups (346x128 on 1280x900, 454x164 on 1920x1080)
+    # must not shadow the main 1C window.
+    main_win = (0, 0, 1280, 900)
+    toast = (0, 772, 346, 900)
+    assert _x11_capture._select_active_window([main_win, toast]) == (main_win, False)
+    fhd_win = (0, 0, 1920, 1080)
+    fhd_toast = (0, 916, 454, 1080)
+    assert _x11_capture._select_active_window([fhd_win, fhd_toast]) == (fhd_win, False)
+    real_floating = (240, 120, 1020, 760)
+    assert _x11_capture._select_active_window([main_win, real_floating, toast]) == (real_floating, True)
+    assert _x11_capture._select_active_window([main_win]) == (main_win, False)
+    assert _x11_capture._select_active_window([]) == (None, False)
+
 
 def test_native_form_capture_passes_crop_flag_and_reads_metadata(tmp_path, monkeypatch):
     seen_commands = []

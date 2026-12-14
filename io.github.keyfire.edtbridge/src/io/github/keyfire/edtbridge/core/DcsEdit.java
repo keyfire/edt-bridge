@@ -40,10 +40,16 @@ public final class DcsEdit {
 
     /** One change. {@code action} is one of {@link #ACTIONS}; the other fields depend on it. */
     public record Operation(String action, String dataSet, String dataPath, String field, String name,
-            String titleRu, String type, String query, String fragment, String replacement, String format) {
+            String titleRu, String type, String query, String fragment, String replacement, String format,
+            boolean replaceAll) {
+        public Operation(String action, String dataSet, String dataPath, String field, String name,
+                String titleRu, String type, String query, String fragment, String replacement, String format) {
+            this(action, dataSet, dataPath, field, name, titleRu, type, query, fragment, replacement, format, false);
+        }
+
         public Operation(String action, String dataSet, String dataPath, String field, String name,
                 String titleRu, String type) {
-            this(action, dataSet, dataPath, field, name, titleRu, type, null, null, null, null);
+            this(action, dataSet, dataPath, field, name, titleRu, type, null, null, null, null, false);
         }
     }
 
@@ -168,8 +174,14 @@ public final class DcsEdit {
         if (found.size() > 1) {
             List<String> lines = new ArrayList<>();
             for (int index : found.subList(0, Math.min(found.size(), 10))) lines.add(String.valueOf(lineOf(text, index)));
-            throw new IllegalArgumentException("fragment occurs " + found.size() + " times (lines " + String.join(", ", lines)
-                    + "); extend it until it matches one place");
+            if (!op.replaceAll()) {
+                throw new IllegalArgumentException("fragment occurs " + found.size() + " times (lines "
+                        + String.join(", ", lines) + "); extend it until it matches one place or pass replaceAll=true");
+            }
+            plan.add("replace " + found.size() + " occurrences of a fragment (lines " + String.join(", ", lines)
+                    + (found.size() > 10 ? ", ..." : "") + ")"
+                    + (escaped ? " (matched with & < > escaped as the file stores them)" : ""));
+            return text.replace(wanted, replacement);
         }
         int at = found.get(0);
         plan.add("replace a fragment at line " + lineOf(text, at) + (escaped ? " (matched with & < > escaped as the "

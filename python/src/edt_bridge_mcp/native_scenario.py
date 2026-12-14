@@ -121,12 +121,24 @@ _VALUES = {
                "the exact visible caption of the button (no * or ?)"),
     "button_name": ({"type": "string", "description": "Internal name of the button item"},
                     "the internal name of the button item (an identifier)"),
-    "expect_error_dialog": ({"type": "string", "description": "Exact text of the native error dialog the click "
-                                                              "must show; the dialog is then closed"},
-                            "the exact text of the error dialog"),
-    "expect_warning": ({"type": "string", "description": "Exact warning text the click must add to the message "
-                                                         "panel or show in a warning window that the driver closes"},
-                       "the exact text of the warning"),
+    "expect_error_dialog": (
+        {
+            "description": (
+                "Expected native error dialog raised by the click (string for exact match, or "
+                "{text} / {contains} object; NBSP and line breaks are normalized); the dialog is then closed"
+            ),
+        },
+        "a nonempty string or an object with either text or contains",
+    ),
+    "expect_warning": (
+        {
+            "description": (
+                "Expected warning added to the message panel or shown in a warning window that the driver closes "
+                "(string for exact match, or {text} / {contains} object; NBSP and line breaks are normalized)"
+            ),
+        },
+        "a nonempty string or an object with either text or contains",
+    ),
     "expect_question": (
         {
             "type": "object",
@@ -151,7 +163,6 @@ _VALUES = {
                 },
             },
             "required": ["answer"],
-            "oneOf": [{"required": ["text"]}, {"required": ["contains"]}],
             "additionalProperties": False,
         },
         "an object with answer and either text or contains",
@@ -229,6 +240,46 @@ def step_schemas():
     return schemas
 
 
+def flat_step_schema():
+    """Flat object JSON schema for scenario steps without oneOf so code-mode clients emit typed fields."""
+    properties = {
+        "action": {
+            "type": "string",
+            "enum": list(ACTIONS),
+            "description": "; ".join(f"{action}: {_DESCRIPTIONS[action]}" for action in ACTIONS),
+        },
+        "field": dict(_VALUES["field"][0]),
+        "text": {
+            "type": "string",
+            "description": "Text to type for input (empty string clears the field) or message text for assert_messages",
+        },
+        "button": dict(_VALUES["button"][0]),
+        "button_name": dict(_VALUES["button_name"][0]),
+        "cell": dict(_VALUES["cell"][0]),
+        "equals": {
+            "description": "Expected value: string for assert_field/assert_cell, or 2D string array for assert_table",
+        },
+        "rows": dict(_VALUES["rows"][0]),
+        "columns": dict(_VALUES["columns"][0]),
+        "count": dict(_VALUES["count"][0]),
+        "expect_error_dialog": dict(_VALUES["expect_error_dialog"][0]),
+        "expect_warning": dict(_VALUES["expect_warning"][0]),
+        "expect_question": dict(_VALUES["expect_question"][0]),
+    }
+    return {
+        "type": "object",
+        "description": (
+            "One scenario step. Required keys depend on action: input(field, text), "
+            "click(button or button_name, optional expect_warning/expect_error_dialog/expect_question), "
+            "read_form(), read_table(field), assert_field(field, equals), assert_cell(field, cell, equals), "
+            "assert_table(field, equals), assert_table_size(field, rows, columns), assert_messages(text, count)."
+        ),
+        "properties": properties,
+        "required": ["action"],
+        "additionalProperties": False,
+    }
+
+
 def normalize_question_answer(answer: str) -> dict:
     """Resolve a question answer to its canonical action (close or button) and RU/EN captions."""
     trimmed = " ".join(answer.split())
@@ -254,12 +305,36 @@ def _normalize_line_breaks(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
+def _normalize_dialog_text(text: str) -> str:
+    """Normalize line endings and non-breaking spaces (e.g. from 1C Format() thousands separators)."""
+    return _normalize_line_breaks(text).replace("\u00a0", " ").replace("\u202f", " ")
+
+
+def match_dialog_text(actual: str, expectation) -> bool:
+    """Compare observed warning/error dialog text against a string (exact) or {text|contains} object."""
+    actual_norm = _normalize_dialog_text(actual)
+    if isinstance(expectation, dict):
+        if "text" in expectation:
+            return actual_norm == _normalize_dialog_text(expectation["text"])
+        return _normalize_dialog_text(expectation["contains"]) in actual_norm
+    return actual_norm == _normalize_dialog_text(expectation)
+
+
+def dialog_expectation_summary(expectation) -> tuple[str, str]:
+    """Return (expected_text, match_mode) for a string or {text|contains} dialog expectation."""
+    if isinstance(expectation, dict):
+        if "text" in expectation:
+            return expectation["text"], "exact"
+        return expectation["contains"], "contains"
+    return expectation, "exact"
+
+
 def match_question_text(actual: str, expectation: dict) -> bool:
     """Compare observed question text against an exact text or contains expectation."""
-    actual_norm = _normalize_line_breaks(actual)
+    actual_norm = _normalize_dialog_text(actual)
     if "text" in expectation:
-        return actual_norm == _normalize_line_breaks(expectation["text"])
-    return _normalize_line_breaks(expectation["contains"]) in actual_norm
+        return actual_norm == _normalize_dialog_text(expectation["text"])
+    return _normalize_dialog_text(expectation["contains"]) in actual_norm
 
 
 def question_mismatch_error(actual: str, expectation: dict, buttons=None) -> str:
@@ -323,6 +398,33 @@ def _question_problem(value):
     return None
 
 
+def _dialog_expectation_problem(key, value):
+    """Validate an expect_warning or expect_error_dialog value (string or {text|contains} object)."""
+    if isinstance(value, str):
+        if _text(value) and bool(value.strip()):
+            return None
+        return f"{key} must be {_VALUES[key][1]}"
+    if not isinstance(value, dict):
+        return f"{key} must be {_VALUES[key][1]}"
+    keys = set(value)
+    allowed = {"text", "contains"}
+    extra = sorted(keys - allowed)
+    parts = []
+    if extra:
+        parts.append("unexpected " + ", ".join(extra))
+    if {"text", "contains"} <= keys:
+        parts.append("both text and contains")
+    elif not (keys & allowed):
+        parts.append("missing text or contains")
+    if parts:
+        return f"{key} has {'; '.join(parts)}; {key} takes a string or an object with either text or contains"
+    for field_name in sorted(keys):
+        item = value[field_name]
+        if not (_text(item) and bool(item.strip())):
+            return f"{key}.{field_name} must be a nonempty string of up to 4096 characters"
+    return None
+
+
 def _step_problem(phase, action, step, has_click):
     """What is wrong with one step, in words that name the keys; None for a valid step."""
     if action != "click" and action not in _KEYS:
@@ -354,10 +456,15 @@ def _step_problem(phase, action, step, has_click):
             if problem:
                 return problem
             continue
+        if key in ("expect_error_dialog", "expect_warning"):
+            problem = _dialog_expectation_problem(key, value)
+            if problem:
+                return problem
+            continue
         if key in ("field", "button", "button_name"):
             valid = _text(value, selector=True) and (key == "button" or value.isidentifier())
-        elif key in ("text", "expect_error_dialog", "expect_warning"):
-            valid = _text(value) and (key == "text" or bool(value.strip()))
+        elif key == "text":
+            valid = _text(value)
         elif key == "equals":
             valid = _table(value) if action == "assert_table" else _text(value)
         elif key == "cell":
@@ -519,7 +626,8 @@ def _expected_warning(expected, observed):
                 or not _message_list(panel.get("actual"))):
             raise DriverResultError("The test manager returned an invalid warning panel observation.")
         _, added = _new_messages(panel["before"], panel["actual"])
-        return (expected if expected in added else None), "message_panel"
+        matched = next((msg for msg in added if match_dialog_text(msg, expected)), None)
+        return matched, "message_panel"
     actual = observed.get("warningDialog")
     if not _text(actual) or observed.get("dialogClosed") is not True:
         raise DriverResultError("The test manager did not observe and close the expected warning window.")
@@ -558,13 +666,21 @@ def evaluate(steps, observations):
                 if not _text(actual) or observed.get("dialogClosed") is not True:
                     raise DriverResultError("The test manager did not observe and close the expected error dialog.")
                 expected = step["expect_error_dialog"]
+                expected_text, match_mode = dialog_expectation_summary(expected)
                 assertion = {"step": index + 1, "action": "expect_error_dialog",
-                             "expected": expected, "actual": actual, "ok": actual == expected}
+                             "expected": expected_text, "actual": actual,
+                             "ok": match_dialog_text(actual, expected)}
+                if isinstance(expected, dict):
+                    assertion["match"] = match_mode
             elif "expect_warning" in step:
                 expected = step["expect_warning"]
+                expected_text, match_mode = dialog_expectation_summary(expected)
                 actual, source = _expected_warning(expected, observed)
-                assertion = {"step": index + 1, "action": "expect_warning", "expected": expected,
-                             "actual": actual, "ok": actual == expected, "source": source}
+                ok = actual is not None and match_dialog_text(actual, expected)
+                assertion = {"step": index + 1, "action": "expect_warning", "expected": expected_text,
+                             "actual": actual, "ok": ok, "source": source}
+                if isinstance(expected, dict):
+                    assertion["match"] = match_mode
             elif "expect_question" in step:
                 expectation = step["expect_question"]
                 actual = observed.get("questionDialog")

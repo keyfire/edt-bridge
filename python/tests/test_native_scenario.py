@@ -289,7 +289,9 @@ def test_expected_native_error_dialog_requires_observed_text_and_closed_state(se
     [{"action": "click", "button": "Save", "expect_error_dialog": "Could not save."}],
     [{"action": "click", "button": "Save", "expect_error_dialog": ""},
      {"action": "assert_messages", "text": "Refusal", "count": 1}],
-    [{"action": "click", "button": "Save", "expect_error_dialog": {"text": "Refusal"}},
+    [{"action": "click", "button": "Save", "expect_error_dialog": {"text": "A", "contains": "B"}},
+     {"action": "assert_messages", "text": "Refusal", "count": 1}],
+    [{"action": "click", "button": "Save", "expect_error_dialog": {"wrong": "Refusal"}},
      {"action": "assert_messages", "text": "Refusal", "count": 1}],
     [{"action": "assert_field", "field": "Date", "equals": "", "expect_error_dialog": "Refusal"}],
 ])
@@ -363,6 +365,55 @@ def test_a_report_cannot_claim_warning_in_both_places():
 def test_a_warning_expectation_is_one_nonempty_text_on_a_click(step, problem):
     with pytest.raises(native_scenario.ScenarioError, match=problem):
         native_scenario.validate(_scenario(step, {"action": "assert_field", "field": "Date", "equals": ""}))
+
+
+def test_expect_warning_and_error_dialog_support_contains_and_nbsp_normalization():
+    steps = [
+        {"action": "click", "button_name": "SaveButton", "expect_warning": {"contains": "Превышен лимит: 12 500,00"}},
+        {"action": "assert_field", "field": "Number", "equals": "T008"},
+    ]
+    native_scenario.validate(_scenario(*steps))
+    dialog_obs = [
+        {"action": "click", "completed": True,
+         "warningDialog": "Внимание!\r\nПревышен лимит: 12\u00a0500,00 руб.", "dialogClosed": True},
+        {"action": "assert_field", "actual": "T008"},
+    ]
+    res_dlg = native_scenario.evaluate(steps, dialog_obs)
+    assert res_dlg["ok"]
+    assert res_dlg["assertions"][0]["match"] == "contains"
+    assert res_dlg["assertions"][0]["source"] == "dialog"
+
+    panel_obs = [
+        {"action": "click", "completed": True,
+         "warningPanel": {"before": [], "actual": ["Превышен лимит: 12\u00a0500,00 руб."]}},
+        {"action": "assert_field", "actual": "T008"},
+    ]
+    res_panel = native_scenario.evaluate(steps, panel_obs)
+    assert res_panel["ok"]
+    assert res_panel["assertions"][0]["source"] == "message_panel"
+
+    # String expectation also normalizes NBSP from 1C Format().
+    exact_steps = [
+        {"action": "click", "button_name": "SaveButton", "expect_warning": "Лимит: 10 000,00"},
+        {"action": "assert_field", "field": "Number", "equals": "T008"},
+    ]
+    res_exact = native_scenario.evaluate(exact_steps, [
+        {"action": "click", "completed": True, "warningDialog": "Лимит: 10\u00a0000,00", "dialogClosed": True},
+        {"action": "assert_field", "actual": "T008"},
+    ])
+    assert res_exact["ok"]
+
+    err_steps = [
+        {"action": "click", "button_name": "SaveButton", "expect_error_dialog": {"contains": "Сумма 1 000,00"}},
+        {"action": "read_form"},
+    ]
+    native_scenario.validate(_scenario(*err_steps))
+    res_err = native_scenario.evaluate(err_steps, [
+        {"action": "click", "completed": True, "errorDialog": "Ошибка: Сумма 1\u00a0000,00 неверна", "dialogClosed": True},
+        {"action": "read_form", "actual": {"fields": [], "tables": [], "spreadsheets": [], "truncated": False}},
+    ])
+    assert res_err["ok"]
+    assert res_err["assertions"][0]["match"] == "contains"
 
 
 def test_the_click_schema_offers_both_window_expectations():

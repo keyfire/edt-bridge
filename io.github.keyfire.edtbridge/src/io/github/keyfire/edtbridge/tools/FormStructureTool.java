@@ -125,6 +125,12 @@ public final class FormStructureTool {
             }
             o.add("attributes", attributesJson(d));
             o.add("commands", commandsJson(d));
+            if (!d.standardCommands.isEmpty()) {
+                o.add("standardCommands", standardCommandsJson(d));
+            }
+            if (d.autoCommandBar != null) {
+                o.add("autoCommandBar", nodeTreeJson(d.autoCommandBar));
+            }
             o.add("parameters", parametersJson(d));
             o.add("handlers", handlersJson(d));
             if (!d.conditionalAppearance.isEmpty()) {
@@ -223,6 +229,25 @@ public final class FormStructureTool {
                     handlers.add(ho);
                 }
                 o.add("handlers", handlers);
+            }
+            arr.add(o);
+        }
+        return arr;
+    }
+
+    private JsonArray standardCommandsJson(FormGateway.FormDetails d) {
+        JsonArray arr = new JsonArray();
+        for (FormGateway.FormStandardCmd c : d.standardCommands) {
+            JsonObject o = new JsonObject();
+            o.addProperty("name", c.name);
+            if (c.title != null && !c.title.isEmpty()) {
+                o.addProperty("title", c.title);
+            }
+            if (c.buttonName != null && !c.buttonName.isEmpty()) {
+                o.addProperty("buttonName", c.buttonName);
+            }
+            if (c.defaultCommand) {
+                o.addProperty("defaultCommand", true);
             }
             arr.add(o);
         }
@@ -353,17 +378,21 @@ public final class FormStructureTool {
         return o;
     }
 
+    static JsonObject nodeTreeJson(FormGateway.FormNode n) {
+        JsonObject o = nodeFieldsJson(n);
+        if (n.children != null && !n.children.isEmpty()) {
+            o.add("items", nodesJson(n.children));
+        }
+        return o;
+    }
+
     static JsonArray nodesJson(java.util.List<FormGateway.FormNode> nodes) {
         JsonArray arr = new JsonArray();
         if (nodes == null) {
             return arr;
         }
         for (FormGateway.FormNode n : nodes) {
-            JsonObject o = nodeFieldsJson(n);
-            if (n.children != null && !n.children.isEmpty()) {
-                o.add("items", nodesJson(n.children));
-            }
-            arr.add(o);
+            arr.add(nodeTreeJson(n));
         }
         return arr;
     }

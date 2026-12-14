@@ -36,4 +36,15 @@ class NewObjectsTest {
         assertEquals("Менеджер", NewObjects.extensionName("Менеджер", "  "));
         assertNull(NewObjects.extensionName(null, "Расш_"));
     }
+
+    @Test void skipPrefixAndNaparnikContractObjectsKeepUnprefixedNames() {
+        assertEquals("НапарникИнструментСводка",
+                NewObjects.extensionName("DataProcessor", "НапарникИнструментСводка", "ИИ118_", false));
+        assertEquals("напарникинструментФорма",
+                NewObjects.extensionName("CommonForm", "напарникинструментФорма", "ИИ118_", false));
+        assertEquals("ИИ118_НапарникИнструментМодуль",
+                NewObjects.extensionName("CommonModule", "НапарникИнструментМодуль", "ИИ118_", false));
+        assertEquals("СвояОбработка",
+                NewObjects.extensionName("DataProcessor", "СвояОбработка", "ИИ118_", true));
+    }
 }

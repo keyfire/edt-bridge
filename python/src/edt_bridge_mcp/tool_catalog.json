@@ -1195,8 +1195,8 @@
     },
     {
       "name": "edt_read_dcs",
-      "description": "Read the exact saved UTF-8 source of one existing DATA_COMPOSITION_SCHEMA template (root DataCompositionSchema) or a DynamicList attribute's ListSettings.dcss (root Settings, addressed as <formFqn>.Attribute.<attrName>). Resolves common/nested templates and DynamicList attributes through EDT's live model and returns path, text and sourceHash for edt_replace_dcs. Refuses an unresolved target, wrong type, dirty editors and out-of-sync files.",
-      "descriptionRu": "Прочитать точный сохраненный UTF-8-текст существующего макета DATA_COMPOSITION_SCHEMA (корень DataCompositionSchema) или файла ListSettings.dcss реквизита DynamicList (корень Settings, адрес <formFqn>.Attribute.<attrName>). Цель определяется по живой модели EDT. Результат содержит path, text и sourceHash для edt_replace_dcs. Ненайденная цель, неподходящий тип, несохраненный редактор и рассинхронизация файла дают отказ.",
+      "description": "Read one existing DATA_COMPOSITION_SCHEMA template (root DataCompositionSchema) or a DynamicList attribute's ListSettings.dcss (root Settings, addressed as <formFqn>.Attribute.<attrName>) through EDT's live model. Returns path, sourceHash (for edt_modify_dcs / edt_replace_dcs) and either the exact UTF-8 XML text (default section='xml') or a compact structured JSON view (section: summary, datasets, query, fields, resources, calculatedFields, parameters, settings; optional dataSet filter) so you do not need to slice raw XML.",
+      "descriptionRu": "Прочитать существующий макет DATA_COMPOSITION_SCHEMA (корень DataCompositionSchema) или файл ListSettings.dcss реквизита DynamicList (корень Settings, адрес <formFqn>.Attribute.<attrName>) по живой модели EDT. Возвращает path, sourceHash (для edt_modify_dcs / edt_replace_dcs) и либо полный UTF-8 XML (по умолчанию section='xml'), либо компактный структурированный JSON по разделам (section: summary, datasets, query, fields, resources, calculatedFields, parameters, settings; опциональный фильтр dataSet) без ручного разбора XML.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1207,6 +1207,14 @@
           "templateFqn": {
             "type": "string",
             "description": "Existing schema template (e.g. ExternalReport.Demo.Template.MainSchema, Report.Sales.Template.MainSchema) or DynamicList attribute ListSettings.dcss target (e.g. Catalog.Products.Form.ListForm.Attribute.Список)."
+          },
+          "section": {
+            "type": "string",
+            "description": "Optional projection: xml (default, full saved XML), summary (compact overview of dataSources, dataSets, resources, calculatedFields, parameters, settingsVariants without raw XML), datasets / query (full SQL query of data sets), fields, resources, calculatedFields, parameters, or settings (variants and groupings)."
+          },
+          "dataSet": {
+            "type": "string",
+            "description": "Optional data set name filter when section is summary, datasets, query, or fields."
           }
         },
         "required": [
@@ -1277,7 +1285,7 @@
           },
           "edits": {
             "type": "array",
-            "description": "Changes, applied in order. addField: dataSet, dataPath, optional field (defaults to dataPath) and titleRu - adds a field to a data set. addParameter: name, optional titleRu and type - String(N), Number(D,F), Date, DateTime, Boolean or StandardPeriod (Russian names accepted; default String). setQuery: dataSet, query - the whole new query text of a query data set. replaceFragment: fragment, replacement - an exact piece of the schema text, as edt_read_dcs returns it, replaced; refused when it matches no place or several. setField: dataSet, dataPath, titleRu and/or format (a format string such as ЧДЦ=2 or ДФ=dd.MM.yyyy) - sets the title or the format of a field. removeField: dataSet, dataPath. A duplicate field or parameter is refused.",
+            "description": "Changes, applied in order. addField: dataSet, dataPath, optional field (defaults to dataPath) and titleRu - adds a field to a data set. addParameter: name, optional titleRu and type - String(N), Number(D,F), Date, DateTime, Boolean or StandardPeriod (Russian names accepted; default String). setQuery: dataSet, query - the whole new query text of a query data set. replaceFragment: fragment, replacement, optional replaceAll (default false) - an exact piece of the schema text, as edt_read_dcs returns it, replaced; refused when it matches no place or several unless replaceAll=true. setField: dataSet, dataPath, titleRu and/or format (a format string such as ЧДЦ=2 or ДФ=dd.MM.yyyy) - sets the title or the format of a field. removeField: dataSet, dataPath. A duplicate field or parameter is refused.",
             "items": {
               "type": "object",
               "properties": {
@@ -1332,6 +1340,10 @@
                 "format": {
                   "type": "string",
                   "description": "format"
+                },
+                "replaceAll": {
+                  "type": "boolean",
+                  "description": "For replaceFragment: replace all occurrences when the fragment matches more than once (default false)"
                 }
               },
               "required": [
@@ -2862,6 +2874,10 @@
             "type": "string",
             "description": "Extension call type to disambiguate when several extending handlers share the same event: Before, After, Instead (Override) or ChangeAndValidate, plus Russian aliases Перед, После, Вместо, ИзменениеИКонтроль. Optional."
           },
+          "removeMethod": {
+            "type": "boolean",
+            "description": "Optional (default false): when apply=true, also delete the handler procedure from the form module if no other event or command in the form references it."
+          },
           "force": {
             "type": "boolean",
             "description": "Required for apply: removing an event handler binding stops the platform from invoking the procedure on that event."
@@ -4186,8 +4202,8 @@
     },
     {
       "name": "edt_replace_method",
-      "description": "WRITE: replace one existing BSL method using EDT's parsed method range. Dry-run returns exact oldText/newText, sourceHash and resultHash. apply requires force=true and expectedHash from edt_module_text or a dry-run. Keeps the method name and kind; attached comments and pragmas are part of methodText and are removed if omitted. Refuses extra methods, module-level code, wrappers, parse errors, dirty editors and stale sources. Preserves surrounding source and its BOM, normalizing only the replacement's line endings. Does not refactor callers; check references and run edt_project_errors after changing a signature. Requires a configured write token and caller verification of edt_support_status=EDITABLE.",
-      "descriptionRu": "ЗАПИСЬ: заменить один существующий метод BSL по диапазону из модели EDT. По умолчанию dry-run: точные oldText/newText, sourceHash и resultHash без записи. Для apply нужны force=true и expectedHash из edt_module_text или dry-run. Имя и вид метода сохраняются; прилегающие комментарии и директивы входят в methodText и удаляются, если их не передать. Второй метод, код уровня модуля, обертки областей/препроцессора, ошибки разбора, несохраненный редактор и устаревший источник дают отказ. Окружающий код и BOM сохраняются, окончания строк нормализуются только в новом фрагменте. Вызовы не меняются: после изменения сигнатуры проверьте ссылки и edt_project_errors. Нужны токен записи и предварительная проверка вызывающим edt_support_status=EDITABLE.",
+      "description": "WRITE: replace one existing BSL method using EDT's parsed method range. Dry-run returns exact oldText/newText, sourceHash and resultHash. apply requires expectedHash from edt_module_text or a dry-run (force is optional). Keeps the method name and kind; attached comments and pragmas are part of methodText and are removed if omitted. Refuses extra methods, module-level code, wrappers, parse errors, dirty editors and stale sources. Preserves surrounding source and its BOM, normalizing only the replacement's line endings. Does not refactor callers; check references and run edt_project_errors after changing a signature. Requires a configured write token and caller verification of edt_support_status=EDITABLE.",
+      "descriptionRu": "ЗАПИСЬ: заменить один существующий метод BSL по диапазону из модели EDT. По умолчанию dry-run: точные oldText/newText, sourceHash и resultHash без записи. Для apply нужен expectedHash из edt_module_text или dry-run (force не обязателен). Имя и вид метода сохраняются; прилегающие комментарии и директивы входят в methodText и удаляются, если их не передать. Второй метод, код уровня модуля, обертки областей/препроцессора, ошибки разбора, несохраненный редактор и устаревший источник дают отказ. Окружающий код и BOM сохраняются, окончания строк нормализуются только в новом фрагменте. Вызовы не меняются: после изменения сигнатуры проверьте ссылки и edt_project_errors. Нужны токен записи и предварительная проверка вызывающим edt_support_status=EDITABLE.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -4221,11 +4237,11 @@
           },
           "apply": {
             "type": "boolean",
-            "description": "false (default) = validate and return oldText/newText and sourceHash, without writing. true = replace after checking expectedHash; requires force=true. Check edt_support_status=EDITABLE first."
+            "description": "false (default) = validate and return oldText/newText and sourceHash, without writing. true = replace after checking expectedHash. Check edt_support_status=EDITABLE first."
           },
           "force": {
             "type": "boolean",
-            "description": "false (default) = refuse apply. true = allow this replacement after source and syntax checks. Does not bypass a hash mismatch or dirty editor."
+            "description": "Optional compatibility flag (no longer required for apply; expectedHash guards against stale writes)."
           }
         },
         "required": [
@@ -4559,7 +4575,7 @@
           },
           "name": {
             "type": "string",
-            "description": "New object name (a valid 1C identifier, Cyrillic allowed). In an extension the extension's name prefix is added unless the name starts with it."
+            "description": "New object name (a valid 1C identifier, Cyrillic allowed). In an extension the extension's name prefix is added unless the name starts with it, skipPrefix=true is passed, or the object is DataProcessor/CommonForm starting with НапарникИнструмент."
           },
           "synonymRu": {
             "type": "string",
@@ -4568,6 +4584,10 @@
           "comment": {
             "type": "string",
             "description": "Comment. Optional."
+          },
+          "skipPrefix": {
+            "type": "boolean",
+            "description": "false (default) = in an extension, prepend the extension's name prefix (automatically omitted for DataProcessor/CommonForm names starting with НапарникИнструмент). true = keep name as passed without prepending the extension prefix."
           },
           "properties": {
             "type": "object",
@@ -6207,5 +6227,5 @@
       ]
     }
   ],
-  "version": "0.72.4"
+  "version": "0.73.0"
 }

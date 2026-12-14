@@ -41,8 +41,9 @@ public final class ModifyDcsTool {
                 + "(defaults to dataPath) and titleRu - adds a field to a data set. addParameter: name, optional titleRu "
                 + "and type - String(N), Number(D,F), Date, DateTime, Boolean or StandardPeriod (Russian names "
                 + "accepted; default String). setQuery: dataSet, query - the whole new query text of a query data set. "
-                + "replaceFragment: fragment, replacement - an exact piece of the schema text, as edt_read_dcs returns "
-                + "it, replaced; refused when it matches no place or several. setField: dataSet, dataPath, titleRu "
+                + "replaceFragment: fragment, replacement, optional replaceAll (default false) - an exact piece of the "
+                + "schema text, as edt_read_dcs returns it, replaced; refused when it matches no place or several "
+                + "unless replaceAll=true. setField: dataSet, dataPath, titleRu "
                 + "and/or format (a format string such as ЧДЦ=2 or ДФ=dd.MM.yyyy) - sets the title or the format of a "
                 + "field. removeField: dataSet, dataPath. A duplicate field or parameter is refused.");
         JsonObject edit = new JsonObject();
@@ -57,6 +58,8 @@ public final class ModifyDcsTool {
                 "replacement", "format")) {
             editProperties.add(key, ReadHtmlTemplateTool.property("string", key));
         }
+        editProperties.add("replaceAll", ReadHtmlTemplateTool.property("boolean",
+                "For replaceFragment: replace all occurrences when the fragment matches more than once (default false)"));
         edit.add("properties", editProperties);
         JsonArray required = new JsonArray(); required.add("action");
         edit.add("required", required);
@@ -104,7 +107,8 @@ public final class ModifyDcsTool {
                 JsonObject edit = element.getAsJsonObject();
                 operations.add(new DcsEdit.Operation(text(edit, "action"), text(edit, "dataSet"), text(edit, "dataPath"),
                         text(edit, "field"), text(edit, "name"), text(edit, "titleRu"), text(edit, "type"),
-                        text(edit, "query"), text(edit, "fragment"), text(edit, "replacement"), text(edit, "format")));
+                        text(edit, "query"), text(edit, "fragment"), text(edit, "replacement"), text(edit, "format"),
+                        ReadHtmlTemplateTool.flag(edit, "replaceAll")));
             }
             var result = gateway.editSchema(project, fqn, operations, ReadHtmlTemplateTool.value(arguments, "expectedHash"),
                     ReadHtmlTemplateTool.flag(arguments, "apply"));

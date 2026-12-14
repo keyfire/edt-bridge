@@ -1,6 +1,7 @@
 """edt_test_form: validation, the infobase copy and the hand-off to the native check."""
 from __future__ import annotations
 
+import base64
 import json
 from pathlib import Path
 
@@ -89,12 +90,16 @@ def test_the_form_title_may_be_left_out(setup):
 
 
 def test_the_schema_describes_every_kind_of_step():
-    items = form_run.DESCRIPTOR["inputSchema"]["properties"]["steps"]["items"]["oneOf"]
-    kinds = {item["properties"]["action"]["const"] for item in items}
-    assert kinds == set(native_scenario.ACTIONS)
-    for item in items:
+    step_item = form_run.DESCRIPTOR["inputSchema"]["properties"]["steps"]["items"]
+    assert step_item["type"] == "object"
+    assert "oneOf" not in step_item
+    assert step_item["additionalProperties"] is False
+    assert set(step_item["properties"]["action"]["enum"]) == set(native_scenario.ACTIONS)
+    assert {"action", "field", "text", "button", "button_name", "expect_warning", "expect_error_dialog",
+            "expect_question", "equals", "cell", "rows", "columns", "count"} <= set(step_item["properties"])
+    assert "oneOf" not in step_item["properties"]["expect_question"]
+    for item in native_scenario.step_schemas():
         action = item["properties"]["action"]["const"]
-        # A step built from the schema's required keys is a step the check accepts, key for key.
         assert item["additionalProperties"] is False
         assert set(item["required"]) <= set(item["properties"])
         if action != "click":
@@ -998,6 +1003,105 @@ def test_in_place_skips_copy_and_preserves_source_infobase(monkeypatch, tmp_path
         runner=run_in_place, environ=env,
     )
     assert bad_combo["ok"] is False and bad_combo["status"] == "invalid_input"
+
+
+def test_timeout_exposes_last_completed_and_timed_out_step():
+    steps = [
+        {"action": "click", "button_name": "ВыполнитьПроверку"},
+        {"action": "read_table", "field": "ТаблицаРезультатов"},
+        {"action": "read_form"},
+    ]
+    report = {
+        "ok": False,
+        "status": "timeout",
+        "stage": "form_interaction",
+        "error": "The native form check reached its time limit.",
+        "lastInteraction": {
+            "status": "scenario_error",
+            "stage": "read_table",
+            "step": 2,
+            "observations": [{"action": "click", "completed": True}],
+        },
+    }
+    ans = form_run.answer(report, details=False, steps=steps)
+    assert ans["completedSteps"] == 1
+    assert ans["lastCompletedStep"] == {"step": 1, "action": "click", "button_name": "ВыполнитьПроверку"}
+    assert ans["timedOutAtStep"] == {"step": 2, "action": "read_table", "field": "ТаблицаРезультатов"}
+    assert "step 2" in ans["hint"] and "ТаблицаРезультатов" in ans["hint"]
+    keys = list(ans.keys())
+    assert keys.index("timedOutAtStep") < keys.index("lastInteraction")
+
+
+def test_thin_client_explicit_screenshot_attaches_screenshot_data_and_validates_crop(tmp_path):
+    source = tmp_path / "ib"
+    source.mkdir()
+    (source / "1Cv8.1CD").write_bytes(b"ib")
+    erf = tmp_path / "Report.erf"
+    erf.write_bytes(b"erf")
+    env = {form_run.ENV_INFOBASE: str(source), form_run.ENV_PLATFORM: str(tmp_path / "bin")}
+
+    png_bytes = b"\x89PNG\r\n\x1a\n" + b"fake-report-png"
+
+    def fake_runner(args):
+        args.output_dir.mkdir(parents=True, exist_ok=True)
+        shot = args.output_dir / "screenshot.png"
+        shot.write_bytes(png_bytes)
+        return {
+            "ok": True,
+            "status": "scenario_completed",
+            "screenshot": str(shot),
+            "screenshotCropped": True,
+            "screenshotCrop": {"x": 100, "y": 40, "width": 900, "height": 700},
+        }
+
+    # Thin client with explicit screenshot=True must attach screenshotData so Vision QA can inspect reports.
+    res = form_run.run_tool(
+        {
+            "path": str(erf),
+            "form": "ExternalReport.Sales.Form",
+            "webClient": False,
+            "screenshot": True,
+            "cropToForm": True,
+            "inPlace": True,
+            "steps": [{"action": "read_form"}],
+        },
+        runner=fake_runner,
+        environ=env,
+    )
+    assert res["ok"] is True
+    assert "screenshot" not in res
+    assert base64.b64decode(res["screenshotData"]) == png_bytes
+
+    # Thin client with screenshot omitted keeps backward-compatible lean payload (no screenshotData).
+    res_default = form_run.run_tool(
+        {
+            "path": str(erf),
+            "form": "ExternalReport.Sales.Form",
+            "webClient": False,
+            "inPlace": True,
+            "steps": [{"action": "read_form"}],
+        },
+        runner=fake_runner,
+        environ=env,
+    )
+    assert res_default["ok"] is True
+    assert "screenshotData" not in res_default
+
+    # Pre-launch validation rejects cropToForm=True with screenshot=False on thin client too.
+    bad = form_run.run_tool(
+        {
+            "path": str(erf),
+            "form": "ExternalReport.Sales.Form",
+            "webClient": False,
+            "screenshot": False,
+            "cropToForm": True,
+            "steps": [{"action": "read_form"}],
+        },
+        runner=fake_runner,
+        environ=env,
+    )
+    assert bad["ok"] is False and bad["status"] == "invalid_input"
+
 
 
 

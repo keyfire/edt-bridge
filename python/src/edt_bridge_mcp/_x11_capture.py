@@ -373,6 +373,34 @@ def find_form_crop(
     return chosen, chosen != (0, 0, width, height)
 
 
+_MIN_FLOATING_FORM_W = 480
+_MIN_FLOATING_FORM_H = 240
+
+
+def _select_active_window(
+    windows: list[tuple[int, int, int, int]],
+) -> tuple[tuple[int, int, int, int] | None, bool]:
+    """Select the active form/client window from bottom-to-top X11 viewable windows.
+
+    Small notification/toast popups (e.g. 346x128 on 1280x900 or 454x164 on 1920x1080
+    bottom-corner 1C alerts) sit above the main client window in XQueryTree order;
+    ignore them so cropToForm targets a real floating form (>= 480x240) or falls back
+    to the main window for v85/Taxi crop.
+    """
+    if not windows:
+        return None, False
+    largest = max(windows, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]))
+    if len(windows) == 1:
+        return windows[0], False
+    for box in reversed(windows):
+        bw, bh = box[2] - box[0], box[3] - box[1]
+        if box == largest:
+            return box, False
+        if bw >= _MIN_FLOATING_FORM_W and bh >= _MIN_FLOATING_FORM_H:
+            return box, True
+    return largest, False
+
+
 def _query_active_window(
     x11: c.CDLL, display: c.c_void_p, root: int, root_w: int, root_h: int
 ) -> tuple[tuple[int, int, int, int] | None, bool]:
@@ -403,9 +431,7 @@ def _query_active_window(
     finally:
         if children_ptr:
             x11.XFree(children_ptr)
-    if not windows:
-        return None, False
-    return windows[-1], len(windows) >= 2
+    return _select_active_window(windows)
 
 
 def capture(path: Path, *, crop_to_form: bool = False, meta_path: Path | None = None) -> None:

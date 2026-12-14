@@ -133,6 +133,12 @@ class DcsEditTest {
                 new DcsEdit.Operation("replaceFragment", null, null, null, null, null, null, null, "Amount", "Total", null))));
         assertTrue(many.getMessage().contains("occurs 3 times"), many.getMessage());
         assertTrue(many.getMessage().contains("lines 6, 7, 10"), many.getMessage());
+        assertTrue(many.getMessage().contains("replaceAll=true"), many.getMessage());
+
+        var all = DcsEdit.apply(SCHEMA, List.of(
+                new DcsEdit.Operation("replaceFragment", null, null, null, null, null, null, null, "Amount", "Total", null, true)));
+        assertEquals(SCHEMA.replace("Amount", "Total"), all.text());
+        assertTrue(all.plan().get(0).contains("replace 3 occurrences"), all.plan().toString());
     }
 
     @Test void aFragmentWrittenAsTheQueryReadsIsMatchedEscaped() {
