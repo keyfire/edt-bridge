@@ -13,7 +13,7 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
-## 2026-12-14 – 0.73.0
+## 2026-12-14 – 0.73.1
 
 ### Added
 
@@ -26,9 +26,8 @@ to the code and the reasoning behind it.
   dry-run and apply results.
 - `edt_form_structure` now returns non-excluded `standardCommands` (name, Russian title, button
   name, default flag) and the `autoCommandBar` item tree.
-- `edt_create_object` accepts `skipPrefix: true` to omit the extension name prefix when creating
-  an extension object, and leaves `DataProcessor` and `CommonForm` names starting with
-  `НапарникИнструмент` unprefixed automatically.
+- `edt_create_object` accepts `skipPrefix: true` to keep the passed object name without prepending
+  the extension name prefix.
 - `edt_modify_dcs` `replaceFragment` accepts `replaceAll: true` to replace every matching
   occurrence in one edit.
 - `edt_remove_form_handler` accepts `removeMethod: true` to delete the handler procedure from the

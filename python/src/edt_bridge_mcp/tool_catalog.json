@@ -4575,7 +4575,7 @@
           },
           "name": {
             "type": "string",
-            "description": "New object name (a valid 1C identifier, Cyrillic allowed). In an extension the extension's name prefix is added unless the name starts with it, skipPrefix=true is passed, or the object is DataProcessor/CommonForm starting with НапарникИнструмент."
+            "description": "New object name (a valid 1C identifier, Cyrillic allowed). In an extension the extension's name prefix is added unless the name starts with it or skipPrefix=true is passed."
           },
           "synonymRu": {
             "type": "string",
@@ -4587,7 +4587,7 @@
           },
           "skipPrefix": {
             "type": "boolean",
-            "description": "false (default) = in an extension, prepend the extension's name prefix (automatically omitted for DataProcessor/CommonForm names starting with НапарникИнструмент). true = keep name as passed without prepending the extension prefix."
+            "description": "false (default) = in an extension, prepend the extension's name prefix. true = keep name as passed without prepending the extension prefix."
           },
           "properties": {
             "type": "object",
@@ -6227,5 +6227,5 @@
       ]
     }
   ],
-  "version": "0.73.0"
+  "version": "0.73.1"
 }

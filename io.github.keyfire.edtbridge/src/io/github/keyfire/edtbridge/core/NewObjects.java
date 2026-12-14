@@ -54,19 +54,6 @@ public final class NewObjects {
         return rights;
     }
 
-    /** Contract prefix for custom 1C:Naparnik chat tools resolved dynamically by unprefixed name. */
-    public static final String NAPARNIK_TOOL_PREFIX = "НапарникИнструмент";
-
-    /**
-     * Whether an extension object intentionally stays unprefixed because 1C:Naparnik resolves
-     * {@code DataProcessor.НапарникИнструмент*} and {@code CommonForm.НапарникИнструмент*} by name.
-     */
-    public static boolean isUnprefixedContractObject(String mdClassName, String name) {
-        if (name == null || mdClassName == null) return false;
-        if (!"DataProcessor".equals(mdClassName) && !"CommonForm".equals(mdClassName)) return false;
-        return name.toLowerCase(Locale.ROOT).startsWith(NAPARNIK_TOOL_PREFIX.toLowerCase(Locale.ROOT));
-    }
-
     /**
      * The name of an object an extension owns. The extension's prefix goes first, unless the name
      * already starts with it; names in 1C ignore case, so neither does this check.
@@ -77,9 +64,9 @@ public final class NewObjects {
         return prefix + name;
     }
 
-    /** Extension-aware object name with explicit {@code skipPrefix} and contract exemptions. */
+    /** Extension-aware object name with explicit {@code skipPrefix}. */
     public static String extensionName(String mdClassName, String name, String prefix, boolean skipPrefix) {
-        if (skipPrefix || isUnprefixedContractObject(mdClassName, name)) return name;
+        if (skipPrefix) return name;
         return extensionName(name, prefix);
     }
 }

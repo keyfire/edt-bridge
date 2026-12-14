@@ -52,12 +52,10 @@ public final class CreateObjectTool {
                 + "Константа, ОбщийМодуль, Роль, HTTPСервис, Подсистема, РегламентноеЗадание, "
                 + "ПодпискаНаСобытие, ФункциональнаяОпция, ОбщаяФорма, ПакетXDTO"));
         props.add("name", strProp("New object name (a valid 1C identifier, Cyrillic allowed). In an extension "
-                + "the extension's name prefix is added unless the name starts with it, skipPrefix=true is passed, "
-                + "or the object is DataProcessor/CommonForm starting with НапарникИнструмент."));
+                + "the extension's name prefix is added unless the name starts with it or skipPrefix=true is passed."));
         props.add("synonymRu", strProp("Russian synonym. Optional."));
         props.add("comment", strProp("Comment. Optional."));
-        props.add("skipPrefix", boolProp("false (default) = in an extension, prepend the extension's name prefix "
-                + "(automatically omitted for DataProcessor/CommonForm names starting with НапарникИнструмент). "
+        props.add("skipPrefix", boolProp("false (default) = in an extension, prepend the extension's name prefix. "
                 + "true = keep name as passed without prepending the extension prefix."));
         JsonObject properties = new JsonObject(); properties.addProperty("type", "object");
         properties.addProperty("description", "Optional settings: rootURL for HTTPService, includeInCommandInterface "
