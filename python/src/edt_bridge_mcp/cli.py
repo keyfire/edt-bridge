@@ -34,7 +34,7 @@ from pathlib import Path
 from . import __version__, i18n
 
 BRIDGE_COMMANDS = ("call", "tools", "start", "status", "doctor", "wait-ready", "shutdown", "gui", "plugins")
-COMMANDS = (*BRIDGE_COMMANDS, "workspace", "validate", "check", "run-update", "test-form", "unit-tests", "semantic")
+COMMANDS = (*BRIDGE_COMMANDS, "workspace", "validate", "export", "check", "run-update", "test-form", "unit-tests", "semantic")
 
 _TOKEN_HINT = (
     "the bridge refused the request (401). Write tools - and, on a token-protected server, every "
@@ -166,6 +166,16 @@ def build_parser(command: str) -> argparse.ArgumentParser:
         parser.add_argument("--project-path", action="append", metavar="PATH",
                             help=i18n.t("validate.project-path"))
         parser.add_argument("--timeout", type=_positive, default=600, help=i18n.t("validate.timeout"))
+        parser.add_argument("--heap", help=i18n.t("conn.heap"))
+        parser.add_argument("--vmargs", metavar="OPTIONS", help=i18n.t("conn.vmargs"))
+    elif command == "export":
+        parser.add_argument("--workspace", help=i18n.t("export.workspace"))
+        parser.add_argument("--edt-dir", help=i18n.t("conn.edt-dir"))
+        parser.add_argument("--out", "--configuration-files", dest="configuration_files", metavar="PATH",
+                            help=i18n.t("export.out"))
+        parser.add_argument("--project", metavar="NAME", help=i18n.t("export.project"))
+        parser.add_argument("--project-path", metavar="PATH", help=i18n.t("export.project-path"))
+        parser.add_argument("--timeout", type=_positive, default=600, help=i18n.t("export.timeout"))
         parser.add_argument("--heap", help=i18n.t("conn.heap"))
         parser.add_argument("--vmargs", metavar="OPTIONS", help=i18n.t("conn.vmargs"))
     else:
@@ -717,6 +727,59 @@ def _validate(backend, args: argparse.Namespace) -> int:
     return 0 if result["ok"] else 2
 
 
+def _export(backend, args: argparse.Namespace) -> int:
+    """Run non-interactive 1cedtcli project XML export with interactive-hang guards."""
+    from . import headless
+    from .server import jvm_options
+
+    project = (args.project or "").strip()
+    project_path = (args.project_path or "").strip()
+    configuration_files = (args.configuration_files or "").strip()
+
+    if not project and not project_path:
+        print("export needs --project or --project-path", file=sys.stderr)
+        return 1
+    if project and project_path:
+        print("export accepts either --project or --project-path, not both", file=sys.stderr)
+        return 1
+    if not configuration_files:
+        print("export needs --out (or --configuration-files)", file=sys.stderr)
+        return 1
+    if project and not backend.workspace:
+        print("export with --project needs --workspace or EDT_BRIDGE_WORKSPACE", file=sys.stderr)
+        return 1
+    cli_exe = backend._find_cli()
+    if cli_exe is None:
+        print("1cedtcli not found - pass --edt-dir or set EDT_BRIDGE_EDT_DIR to the "
+              "EDT install directory (the folder with 1cedtcli and dropins)", file=sys.stderr)
+        return 1
+    try:
+        options = jvm_options(backend.heap, backend.vmargs)
+    except ValueError as bad:
+        print(str(bad), file=sys.stderr)
+        return 1
+    try:
+        result = headless.run_export(
+            cli_exe,
+            Path(backend.workspace) if backend.workspace else None,
+            Path(configuration_files),
+            project=project or None,
+            project_path=project_path or None,
+            timeout=args.timeout,
+            vmargs=options,
+        )
+    except (OSError, ValueError) as bad:
+        print(f"export failed: {bad}", file=sys.stderr)
+        return 1
+    _emit(json.dumps(result, ensure_ascii=False, indent=2))
+    if result.get("cleanupWarning"):
+        print(f"warning: {result['cleanupWarning']}", file=sys.stderr)
+    if result.get("error"):
+        print(result["error"], file=sys.stderr)
+        return 2 if result["timedOut"] else 1
+    return 0 if result["ok"] else 2
+
+
 def run(command: str, argv: list[str]) -> int:
     try:
         return _run(command, argv)
@@ -1131,6 +1194,9 @@ def _run(command: str, argv: list[str]) -> int:
 
     if command == "validate":
         return _validate(backend, args)
+
+    if command == "export":
+        return _export(backend, args)
 
     if command == "gui":
         # Never starts a backend on the way: the point of the command is to END the headless

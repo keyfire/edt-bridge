@@ -218,6 +218,7 @@ MESSAGES = {
               "  plugins             перечислить плагины обвязки и их инструменты\n"
               "  workspace           упаковать, восстановить и сверить рабочую область EDT\n"
               "  validate            проверить проекты через неинтерактивный запуск 1cedtcli\n"
+              "  export              выгрузить проект в XML-файлы конфигурации через 1cedtcli\n"
               "  check               быстро проверить конфигурацию или расширение через ibcmd без EDT\n"
               "  run-update          запустить обработчики обновления ИБ через 1cv8 ENTERPRISE\n"
               "  test-form           проверить форму и результат сценария в тестовой базе\n"
@@ -239,6 +240,7 @@ MESSAGES = {
               "  plugins       list the wrapper's plugins and their tools\n"
               "  workspace     pack, restore and compare an EDT workspace\n"
               "  validate      validate projects via non-interactive 1cedtcli\n"
+              "  export        export a project to configuration XML files via non-interactive 1cedtcli\n"
               "  check         check a configuration or extension via ibcmd without starting EDT\n"
               "  run-update    run infobase update handlers via 1cv8 ENTERPRISE\n"
               "  test-form     check a form and scenario results in a test infobase\n"
@@ -391,6 +393,38 @@ MESSAGES = {
         "en": "project directory path to validate (--project-list); repeatable",
     },
     "validate.timeout": {
+        "ru": "предел времени выполнения 1cedtcli в секундах (по умолчанию 600)",
+        "en": "hard time limit for 1cedtcli in seconds (default 600)",
+    },
+    "export.description": {
+        "ru": "Выгрузить проект EDT в XML-файлы конфигурации через неинтерактивный запуск "
+              "1cedtcli -command export с закрытым потоком ввода, проверкой версии Java и "
+              "ограничением времени выполнения.",
+        "en": "Export an EDT project to configuration XML files via non-interactive "
+              "1cedtcli -command export with closed stdin, automatic JDK selection and a hard "
+              "timeout that terminates the process tree.",
+    },
+    "export.workspace": {
+        "ru": "рабочая область EDT; обязательна для --project. При --project-path без флага "
+              "и EDT_BRIDGE_WORKSPACE создается и удаляется временная рабочая область",
+        "en": "EDT workspace path; required for --project. With --project-path and no "
+              "EDT_BRIDGE_WORKSPACE, a temporary workspace is created and removed automatically",
+    },
+    "export.out": {
+        "ru": "целевой каталог для выгрузки XML-файлов конфигурации (--configuration-files); "
+              "создается при необходимости",
+        "en": "target directory for exported configuration XML files (--configuration-files); "
+              "created if missing",
+    },
+    "export.project": {
+        "ru": "имя проекта в рабочей области для выгрузки (--project-name)",
+        "en": "project name in the workspace to export (--project-name)",
+    },
+    "export.project-path": {
+        "ru": "путь к каталогу проекта для выгрузки (--project)",
+        "en": "project directory path to export (--project)",
+    },
+    "export.timeout": {
         "ru": "предел времени выполнения 1cedtcli в секундах (по умолчанию 600)",
         "en": "hard time limit for 1cedtcli in seconds (default 600)",
     },

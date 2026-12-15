@@ -927,3 +927,289 @@ def test_cli_validate_without_output_emits_report_json_and_keeps_explicit_output
     assert "report" not in payload_exp
     assert explicit_out.is_file()
 
+
+# -- Task 4: non-interactive 1cedtcli export ---------------------------------------------------
+
+
+def test_build_export_command_maps_project_and_project_path_flags(tmp_path):
+    out_dir = tmp_path / "xml-out"
+    by_name = headless.build_export_command(out_dir, project="Demo")
+    assert by_name == ["export", "--project-name", "Demo", "--configuration-files", str(out_dir)]
+
+    proj_dir = tmp_path / "DemoProject"
+    by_path = headless.build_export_command(out_dir, project_path=proj_dir)
+    assert by_path == ["export", "--project", str(proj_dir), "--configuration-files", str(out_dir)]
+
+    with pytest.raises(ValueError, match="exactly one"):
+        headless.build_export_command(out_dir)
+    with pytest.raises(ValueError, match="exactly one"):
+        headless.build_export_command(out_dir, project="Demo", project_path=proj_dir)
+    with pytest.raises(ValueError, match="--out"):
+        headless.build_export_command("", project="Demo")
+
+
+def test_run_export_end_to_end_uses_selected_java_and_closed_stdin(monkeypatch, tmp_path):
+    install = tmp_path / "edt"
+    install.mkdir()
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    fake_cli = install / server.CLI_IMAGE
+    fake_cli.write_bytes(b"")
+    helper = tmp_path / "fake_edt_export.py"
+    helper.write_text(
+        "import json, os, sys\n"
+        "stdin_data = sys.stdin.read()\n"
+        "print(json.dumps({'argv': sys.argv[1:], 'stdin': stdin_data, 'java': os.environ.get('JAVA_HOME')}))\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(update, "with_edt_java", lambda env, _dir: {**env, "JAVA_HOME": "/jdk/25"})
+    monkeypatch.setattr(update, "java_problem", lambda _dir, _env: None)
+    real_popen = subprocess.Popen
+
+    def redirect_popen(argv, **kwargs):
+        assert kwargs.get("stdin") is subprocess.DEVNULL
+        return real_popen([sys.executable, str(helper), *argv[1:]], **kwargs)
+
+    monkeypatch.setattr(headless.subprocess, "Popen", redirect_popen)
+
+    out_dir = tmp_path / "nested" / "xml-out"
+    report = headless.run_export(
+        fake_cli, ws, out_dir, project="Demo", timeout=15, vmargs=["-Xmx4g"],
+    )
+    assert report["ok"] is True
+    assert report["timedOut"] is False
+    assert report["exitCode"] == 0
+    assert report["configurationFiles"] == str(out_dir)
+    assert out_dir.is_dir()
+    seen = json.loads(report["stdout"])
+    assert seen["stdin"] == ""
+    assert seen["java"] == "/jdk/25"
+    assert "-nl" in seen["argv"]
+    assert seen["argv"][seen["argv"].index("-nl") + 1] == "en_US"
+    cmd_idx = seen["argv"].index("-command")
+    assert seen["argv"][cmd_idx + 1:cmd_idx + 6] == [
+        "export", "--project-name", "Demo", "--configuration-files", str(out_dir),
+    ]
+    assert seen["argv"][-2:] == ["-vmargs", "-Xmx4g"]
+
+
+def test_run_export_auto_creates_and_removes_temp_workspace_for_project_path(monkeypatch, tmp_path):
+    proj = tmp_path / "ProbeProject"
+    proj.mkdir()
+    out_dir = tmp_path / "xml" / "out"
+    seen: dict[str, object] = {}
+
+    def fake_run_cli(cli_exe, workspace, tokens, *, timeout, vmargs, env):
+        seen["workspace"] = workspace
+        seen["tokens"] = tokens
+        assert workspace.is_dir()
+        assert workspace.name.startswith("edt-bridge-export-")
+        nested = workspace / ".metadata" / "readonly.txt"
+        nested.parent.mkdir(parents=True, exist_ok=True)
+        nested.write_text("lock", encoding="utf-8")
+        os.chmod(nested, 0o444)
+        return {
+            "ok": True,
+            "timedOut": False,
+            "exitCode": 0,
+            "timeoutSeconds": timeout,
+            "command": tokens,
+            "workspace": str(workspace),
+            "edtInstall": str(cli_exe.parent),
+            "stdout": "",
+            "stderr": "",
+        }
+
+    monkeypatch.setattr(headless, "run_cli_command", fake_run_cli)
+    result = headless.run_export(tmp_path / "1cedtcli", None, out_dir, project_path=proj)
+
+    ws = seen["workspace"]
+    assert isinstance(ws, Path)
+    assert result["ok"] is True
+    assert result["temporaryWorkspace"] is True
+    assert result["workspace"] == str(ws)
+    assert result["configurationFiles"] == str(out_dir)
+    assert out_dir.is_dir()
+    assert seen["tokens"] == ["export", "--project", str(proj), "--configuration-files", str(out_dir)]
+    assert "cleanupWarning" not in result
+    assert not ws.exists()
+
+
+def test_run_export_cleans_up_temp_workspace_on_failure_exception_and_locked_cleanup(monkeypatch, tmp_path):
+    proj = tmp_path / "ProbeProject"
+    proj.mkdir()
+    out_dir = tmp_path / "xml-out"
+    created: list[Path] = []
+
+    def fail_cli(cli_exe, workspace, tokens, **_kwargs):
+        created.append(workspace)
+        return {"ok": False, "timedOut": False, "exitCode": 1, "workspace": str(workspace)}
+
+    monkeypatch.setattr(headless, "run_cli_command", fail_cli)
+    failed = headless.run_export(tmp_path / "1cedtcli", None, out_dir, project_path=proj)
+    assert failed["ok"] is False
+    assert failed["temporaryWorkspace"] is True
+    assert not created[-1].exists()
+
+    def crash_cli(cli_exe, workspace, tokens, **_kwargs):
+        created.append(workspace)
+        raise RuntimeError("cli crashed")
+
+    monkeypatch.setattr(headless, "run_cli_command", crash_cli)
+    with pytest.raises(RuntimeError, match="cli crashed"):
+        headless.run_export(tmp_path / "1cedtcli", None, out_dir, project_path=proj)
+    assert not created[-1].exists()
+
+    seen: dict[str, Path] = {}
+
+    def ok_cli(cli_exe, workspace, tokens, **_kwargs):
+        seen["workspace"] = workspace
+        return {"ok": True, "timedOut": False, "exitCode": 0, "workspace": str(workspace)}
+
+    real_rmtree = headless.shutil.rmtree
+
+    def blocked_rmtree(path, *args, **kwargs):
+        if kwargs.get("ignore_errors"):
+            return None
+        raise PermissionError("file is locked by another process")
+
+    monkeypatch.setattr(headless, "run_cli_command", ok_cli)
+    monkeypatch.setattr(headless.shutil, "rmtree", blocked_rmtree)
+    monkeypatch.setattr(headless.time, "sleep", lambda _s: None)
+    try:
+        warned = headless.run_export(tmp_path / "1cedtcli", None, out_dir, project_path=proj)
+        assert warned["ok"] is True
+        assert warned["temporaryWorkspace"] is True
+        assert "file is locked" in warned["cleanupWarning"]
+    finally:
+        if "workspace" in seen and seen["workspace"].exists():
+            real_rmtree(seen["workspace"], ignore_errors=True)
+
+
+def test_run_export_requires_workspace_for_project_name_and_preserves_explicit_workspace(monkeypatch, tmp_path):
+    proj = tmp_path / "ProbeProject"
+    proj.mkdir()
+    out_dir = tmp_path / "xml-out"
+
+    with pytest.raises(ValueError, match="--workspace"):
+        headless.run_export(tmp_path / "1cedtcli", None, out_dir, project="Demo")
+
+    explicit_ws = tmp_path / "explicit-ws"
+    explicit_ws.mkdir()
+    marker = explicit_ws / "keep.txt"
+    marker.write_text("keep", encoding="utf-8")
+
+    monkeypatch.setattr(
+        headless, "run_cli_command",
+        lambda cli_exe, workspace, tokens, **_kwargs: {
+            "ok": True, "timedOut": False, "exitCode": 0, "workspace": str(workspace),
+        },
+    )
+    result = headless.run_export(tmp_path / "1cedtcli", explicit_ws, out_dir, project_path=proj)
+    assert result["ok"] is True
+    assert "temporaryWorkspace" not in result
+    assert result["workspace"] == str(explicit_ws)
+    assert marker.exists()
+
+
+def test_cli_export_validation_modes_and_exit_codes(monkeypatch, tmp_path, capsys):
+    proj = tmp_path / "ProbeProject"
+    proj.mkdir()
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    out_dir = tmp_path / "xml-out"
+
+    # Missing selector
+    assert cli.run("export", []) == 1
+    assert "--project" in capsys.readouterr().err
+
+    # Both --project and --project-path
+    assert cli.run("export", ["--project", "Demo", "--project-path", str(proj), "--out", str(out_dir)]) == 1
+    assert "not both" in capsys.readouterr().err
+
+    # Missing --out / --configuration-files
+    assert cli.run("export", ["--project-path", str(proj)]) == 1
+    assert "--out" in capsys.readouterr().err
+
+    # --project without --workspace or EDT_BRIDGE_WORKSPACE
+    assert cli.run("export", ["--project", "Demo", "--out", str(out_dir)]) == 1
+    assert "--workspace" in capsys.readouterr().err
+
+    # Missing 1cedtcli
+    monkeypatch.setattr(server.Backend, "_find_cli", lambda _self: None)
+    assert cli.run("export", ["--project-path", str(proj), "--out", str(out_dir)]) == 1
+    assert "1cedtcli not found" in capsys.readouterr().err
+
+    # Valid invocation with --configuration-files alias, --workspace, --project, --timeout, --heap
+    monkeypatch.setattr(server.Backend, "_find_cli", lambda _self: tmp_path / "1cedtcli")
+    seen: dict[str, object] = {}
+
+    def fake_export(cli_exe, workspace, configuration_files, *, project, project_path, timeout, vmargs):
+        seen.update(
+            cli_exe=cli_exe, workspace=workspace, configuration_files=configuration_files,
+            project=project, project_path=project_path, timeout=timeout, vmargs=vmargs,
+        )
+        return {
+            "ok": True,
+            "timedOut": False,
+            "exitCode": 0,
+            "configurationFiles": str(configuration_files),
+            "workspace": str(workspace),
+        }
+
+    monkeypatch.setattr(headless, "run_export", fake_export)
+    code = cli.run("export", [
+        "--workspace", str(ws), "--project", "Demo",
+        "--configuration-files", str(out_dir), "--timeout", "120", "--heap", "4g",
+    ])
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is True
+    assert payload["configurationFiles"] == str(out_dir)
+    assert seen["project"] == "Demo"
+    assert seen["project_path"] is None
+    assert seen["timeout"] == 120
+    assert seen["vmargs"] == ["-Xmx4g"]
+
+    # Timeout -> exit code 2
+    monkeypatch.setattr(
+        headless, "run_export",
+        lambda *a, **k: {"ok": False, "timedOut": True, "exitCode": None, "error": "1cedtcli timed out"},
+    )
+    assert cli.run("export", ["--project-path", str(proj), "--out", str(out_dir)]) == 2
+    assert "timed out" in capsys.readouterr().err
+
+    # Non-timeout launch/Java error -> exit code 1
+    monkeypatch.setattr(
+        headless, "run_export",
+        lambda *a, **k: {"ok": False, "timedOut": False, "exitCode": None, "error": "EDT requires Java 25"},
+    )
+    assert cli.run("export", ["--project-path", str(proj), "--out", str(out_dir)]) == 1
+    assert "Java 25" in capsys.readouterr().err
+
+    # Non-zero 1cedtcli exit code without launch error -> exit code 2
+    monkeypatch.setattr(
+        headless, "run_export",
+        lambda *a, **k: {"ok": False, "timedOut": False, "exitCode": 1},
+    )
+    assert cli.run("export", ["--project-path", str(proj), "--out", str(out_dir)]) == 2
+    capsys.readouterr()
+
+    # Auto-workspace + cleanupWarning still exits 0 and prints warning to stderr
+    monkeypatch.setattr(
+        headless, "run_export",
+        lambda *a, **k: {
+            "ok": True,
+            "timedOut": False,
+            "exitCode": 0,
+            "temporaryWorkspace": True,
+            "cleanupWarning": "still locked",
+        },
+    )
+    assert cli.run("export", ["--project-path", str(proj), "--out", str(out_dir)]) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["temporaryWorkspace"] is True
+    assert "still locked" in captured.err
+
+

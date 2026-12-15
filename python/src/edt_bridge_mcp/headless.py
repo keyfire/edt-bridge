@@ -312,6 +312,33 @@ def build_validate_command(
     return tokens
 
 
+def build_export_command(
+    configuration_files: Path | str,
+    *,
+    project: str | None = None,
+    project_path: Path | str | None = None,
+) -> list[str]:
+    """Build the `export` command tokens for non-interactive 1cedtcli execution.
+
+    Note: 1cedtcli itself uses `--project <path>` for a directory path and
+    `--project-name <name>` for a workspace project name.
+    """
+    out_text = str(configuration_files).strip() if configuration_files is not None else ""
+    if not out_text:
+        raise ValueError("export requires --out / --configuration-files")
+    name = (project or "").strip()
+    path = str(project_path).strip() if project_path is not None else ""
+    if bool(name) == bool(path):
+        raise ValueError("export requires exactly one of --project or --project-path")
+    tokens = ["export"]
+    if name:
+        tokens += ["--project-name", name]
+    else:
+        tokens += ["--project", path]
+    tokens += ["--configuration-files", out_text]
+    return tokens
+
+
 def _clear_readonly_and_retry(func, path, exc_info_or_exc) -> None:
     exc = exc_info_or_exc[1] if isinstance(exc_info_or_exc, tuple) else exc_info_or_exc
     if isinstance(exc, PermissionError):
@@ -424,6 +451,58 @@ def run_validate(
                 cleanup_warnings.append(f"could not fully remove temporary report directory {temp_output_dir}: {out_err}")
     if cleanup_warnings:
         result["cleanupWarning"] = "; ".join(cleanup_warnings)
+    return result
+
+
+def run_export(
+    cli: Path,
+    workspace: Path | None,
+    configuration_files: Path | str,
+    *,
+    project: str | None = None,
+    project_path: Path | str | None = None,
+    timeout: float = DEFAULT_COMMAND_TIMEOUT,
+    vmargs: list[str] | None = None,
+    env: dict[str, str] | None = None,
+) -> dict:
+    """Run headless 1cedtcli project export to configuration XML with interactive-hang guards.
+
+    When ``workspace`` is None and ``project_path`` is given, an isolated temporary workspace
+    is created via ``tempfile.mkdtemp`` and removed in a ``finally`` block.
+    """
+    out_text = str(configuration_files).strip() if configuration_files is not None else ""
+    if not out_text:
+        raise ValueError("export requires --out / --configuration-files")
+    name = (project or "").strip()
+    path = str(project_path).strip() if project_path is not None else ""
+    if bool(name) == bool(path):
+        raise ValueError("export requires exactly one of --project or --project-path")
+    if workspace is None and name:
+        raise ValueError("export requires --workspace when using --project")
+
+    temp_workspace: Path | None = None
+    cleanup_warning: str | None = None
+    try:
+        target_out = Path(out_text)
+        target_out.mkdir(parents=True, exist_ok=True)
+        tokens = build_export_command(target_out, project=name or None, project_path=path or None)
+        if workspace is None:
+            temp_workspace = Path(tempfile.mkdtemp(prefix="edt-bridge-export-"))
+            target_workspace = temp_workspace
+        else:
+            target_workspace = Path(workspace)
+
+        result = run_cli_command(cli, target_workspace, tokens, timeout=timeout, vmargs=vmargs, env=env)
+        result["configurationFiles"] = str(target_out)
+        if temp_workspace is not None:
+            result["temporaryWorkspace"] = True
+    finally:
+        if temp_workspace is not None:
+            ws_err = _remove_tree(temp_workspace)
+            if ws_err:
+                cleanup_warning = f"could not fully remove temporary workspace {temp_workspace}: {ws_err}"
+    if cleanup_warning:
+        result["cleanupWarning"] = cleanup_warning
     return result
 
 

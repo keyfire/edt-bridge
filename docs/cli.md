@@ -53,6 +53,7 @@ usage: edt-bridge-mcp [options]           (no command: run as an MCP server)
 | `plugins` | list the wrapper's plugins and their tools |
 | `workspace` | pack, restore and compare an EDT workspace |
 | `validate` | validate projects via non-interactive 1cedtcli |
+| `export` | export a project to configuration XML files via non-interactive 1cedtcli |
 | `check` | check a configuration or extension via ibcmd without starting EDT |
 | `run-update` | run infobase update handlers via 1cv8 ENTERPRISE |
 | `test-form` | check a form and scenario results in a test infobase |
@@ -385,6 +386,31 @@ usage: edt-bridge-mcp validate [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR]
 | `--output PATH` | validation report file passed to validate `--file`; when omitted, a temporary TSV file is created, its contents are returned in the JSON output and the file is removed |
 | `--project NAME` | project name in the workspace to validate (`--project-name-list`); repeatable |
 | `--project-path PATH` | project directory path to validate (`--project-list`); repeatable |
+| `--timeout TIMEOUT` | hard time limit for 1cedtcli in seconds (default 600) |
+| `--heap HEAP` | maximum JVM heap of an auto-started headless EDT, e.g. 4096m or 6g |
+| `--vmargs OPTIONS` | further JVM options of an auto-started headless EDT, separated by spaces; join them to the flag with = because they start with a dash |
+| `--version` | show the version and exit |
+
+## `edt-bridge-mcp export`
+
+Export an EDT project to configuration XML files via non-interactive 1cedtcli `-command` export with closed stdin, automatic JDK selection and a hard timeout that terminates the process tree.
+
+```bash
+usage: edt-bridge-mcp export [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR] [--out
+                             PATH] [--project NAME] [--project-path PATH] [--timeout
+                             TIMEOUT] [--heap HEAP] [--vmargs OPTIONS] [--version]
+```
+
+**Options**
+
+| Option | Description |
+|---|---|
+| `-h, --help` | show this help message and exit |
+| `--workspace WORKSPACE` | EDT workspace path; required for `--project`. With `--project-path` and no EDT_BRIDGE_WORKSPACE, a temporary workspace is created and removed automatically |
+| `--edt-dir EDT_DIR` | EDT install dir (the folder with 1cedtcli and dropins); auto-detected when omitted |
+| `--out, --configuration-files PATH` | target directory for exported configuration XML files (`--configuration-files`); created if missing |
+| `--project NAME` | project name in the workspace to export (`--project-name`) |
+| `--project-path PATH` | project directory path to export (`--project`) |
 | `--timeout TIMEOUT` | hard time limit for 1cedtcli in seconds (default 600) |
 | `--heap HEAP` | maximum JVM heap of an auto-started headless EDT, e.g. 4096m or 6g |
 | `--vmargs OPTIONS` | further JVM options of an auto-started headless EDT, separated by spaces; join them to the flag with = because they start with a dash |

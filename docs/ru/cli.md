@@ -53,6 +53,7 @@ usage: edt-bridge-mcp [опции]                   (без команды: з�
 | `plugins` | перечислить плагины обвязки и их инструменты |
 | `workspace` | упаковать, восстановить и сверить рабочую область EDT |
 | `validate` | проверить проекты через неинтерактивный запуск 1cedtcli |
+| `export` | выгрузить проект в XML-файлы конфигурации через 1cedtcli |
 | `check` | быстро проверить конфигурацию или расширение через ibcmd без EDT |
 | `run-update` | запустить обработчики обновления ИБ через 1cv8 ENTERPRISE |
 | `test-form` | проверить форму и результат сценария в тестовой базе |
@@ -385,6 +386,31 @@ usage: edt-bridge-mcp validate [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR]
 | `--output PATH` | файл отчета проверки, передаваемый в `--file` команды validate; без флага создается временный TSV-файл, его содержимое возвращается в ответе и файл удаляется |
 | `--project NAME` | имя проекта в рабочей области для проверки (`--project-name-list`); можно повторять |
 | `--project-path PATH` | путь к каталогу проекта для проверки (`--project-list`); можно повторять |
+| `--timeout TIMEOUT` | предел времени выполнения 1cedtcli в секундах (по умолчанию 600) |
+| `--heap HEAP` | наибольший размер кучи JVM для автозапуска headless EDT, например 4096m или 6g |
+| `--vmargs OPTIONS` | другие параметры JVM для автозапуска headless EDT через пробел; присоединять к флагу знаком =, потому что они начинаются с дефиса |
+| `--version` | показать версию и выйти |
+
+## `edt-bridge-mcp export`
+
+Выгрузить проект EDT в XML-файлы конфигурации через неинтерактивный запуск 1cedtcli `-command` export с закрытым потоком ввода, проверкой версии Java и ограничением времени выполнения.
+
+```bash
+usage: edt-bridge-mcp export [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR] [--out
+                             PATH] [--project NAME] [--project-path PATH] [--timeout
+                             TIMEOUT] [--heap HEAP] [--vmargs OPTIONS] [--version]
+```
+
+**Параметры**
+
+| Параметр | Описание |
+|---|---|
+| `-h, --help` | показать эту справку и выйти |
+| `--workspace WORKSPACE` | рабочая область EDT; обязательна для `--project`. При `--project-path` без флага и EDT_BRIDGE_WORKSPACE создается и удаляется временная рабочая область |
+| `--edt-dir EDT_DIR` | каталог установки EDT (папка с 1cedtcli и dropins); без флага определяется сам |
+| `--out, --configuration-files PATH` | целевой каталог для выгрузки XML-файлов конфигурации (`--configuration-files`); создается при необходимости |
+| `--project NAME` | имя проекта в рабочей области для выгрузки (`--project-name`) |
+| `--project-path PATH` | путь к каталогу проекта для выгрузки (`--project`) |
 | `--timeout TIMEOUT` | предел времени выполнения 1cedtcli в секундах (по умолчанию 600) |
 | `--heap HEAP` | наибольший размер кучи JVM для автозапуска headless EDT, например 4096m или 6g |
 | `--vmargs OPTIONS` | другие параметры JVM для автозапуска headless EDT через пробел; присоединять к флагу знаком =, потому что они начинаются с дефиса |

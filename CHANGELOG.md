@@ -13,10 +13,11 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
-## 2026-12-15 – 0.73.2
+## 2026-12-15 – 0.74.0
 
 ### Added
 
+- Added `edt-bridge-mcp export` to export an EDT project to configuration XML files through non-interactive `1cedtcli` with closed `stdin`, automatic JDK selection, and a hard timeout. Passing `--project-path` without `--workspace` creates and removes an isolated temporary workspace automatically, and `--out` / `--configuration-files` sets the output directory.
 - `edt_test_form` `read_table` now returns `totalRows` and up to 10 `tailRows` when a spreadsheet or form table exceeds `maxRows`, so summary rows at the bottom remain visible without reading every intermediate row.
 - Web-client highlight reports in `edt_test_form` now include `inCrop` and `clipped` edge flags (`left`, `top`, `right`, `bottom`) so callers can tell when a matched element falls outside the cropped form image.
 
