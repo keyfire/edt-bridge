@@ -118,24 +118,67 @@ _TARGET_HELPERS_JS = r"""
     const isSystemTitle = text => /^(?:первый запуск|добро пожаловать|блокировка работы|информационная база|начальная страница|установка расширения|подключение расширения|first start|welcome|install extension|extension installation)(?:$|[\s:!.,()\-\u2013\u2014])/i.test(clean(text));
     const windowTitle = node => {
         const stopAt = node.closest("[id^=ps][id$=win], [id^=workAreaItem_]:not([id$=formContent]), [id^=workAreaDialog_]:not([id$=_div]):not([id$=formContent])");
+        const readCaptionText = el => clean(
+            el.getAttribute("title")
+            || (el.dataset ? el.dataset.title : "")
+            || (el.parentElement && el.parentElement.dataset ? el.parentElement.dataset.title : "")
+            || el.innerText
+        );
         for (let scope = node; scope && scope !== document.body && scope !== document.documentElement; scope = scope.parentElement) {
             const caption = scope.querySelector("[id$=headerTopLine_title], [id$=captionText]");
             if (caption && shown(caption)) {
-                const text = caption.getAttribute("title") || (caption.parentElement && caption.parentElement.dataset ? caption.parentElement.dataset.title : "") || caption.innerText;
-                if (clean(text)) return text;
+                const text = readCaptionText(caption);
+                if (text) return text;
             }
             if (scope === stopAt) break;
+        }
+        if (stopAt) {
+            const fallback = stopAt.querySelector(
+                "[id$=headerTopLine] [data-title], [id$=headerTopLine] [title], .formTitle, .boxTitle, [role=heading]"
+            );
+            if (fallback && shown(fallback)) {
+                const text = readCaptionText(fallback);
+                if (text) return text;
+            }
+        }
+        return "";
+    };
+    const activeTabTitle = () => {
+        const sels = [
+            "#openbar .select", "#openedCell .select", ".openbar .select",
+            "#openbar [aria-selected='true']", "#openedCell [aria-selected='true']",
+        ];
+        for (const sel of sels) {
+            const tab = document.querySelector(sel);
+            if (!tab || !shown(tab)) continue;
+            const text = clean(
+                tab.getAttribute("title")
+                || (tab.dataset ? tab.dataset.title : "")
+                || tab.innerText
+            );
+            if (text && !isSystemTitle(text)) return text;
         }
         return "";
     };
     const findTarget = wanted => {
-        const forms = [...document.querySelectorAll("[id^=form][id$=_mainGroup]")].filter(shown).map(group => {
+        const forms = [...document.querySelectorAll("[id^=form][id$=_mainGroup]")].filter(shown).map((group, domIndex) => {
             const floating = group.closest("[id^=ps][id$=win]");
-            return {group, floating, prefix: group.id.slice(0, -"mainGroup".length), title: windowTitle(group),
+            const r = group.getBoundingClientRect();
+            const inViewport = r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0
+                && r.left < innerWidth && r.top < innerHeight;
+            return {group, floating, domIndex, inViewport, prefix: group.id.slice(0, -"mainGroup".length),
+                    title: windowTitle(group),
                     z: floating ? Number(getComputedStyle(floating).zIndex) || 0 : -1,
                     area: floating ? floating.querySelector("[id$=formContent]") || floating : group};
         });
         if (!forms.length) return null;
+        // In 1C 8.5 web client, a docked DataProcessor/Report form tab can omit headerTopLine_title;
+        // when there is a single untitled non-floating in-viewport form, inherit the active openbar tab title.
+        const untitledDocked = forms.filter(f => !f.floating && f.inViewport && !clean(f.title));
+        if (untitledDocked.length === 1) {
+            const tabTitle = activeTabTitle();
+            if (tabTitle) untitledDocked[0].title = tabTitle;
+        }
         // The title of a modified object ends with an asterisk that the test manager does not report.
         const normal = text => clean(text).replace(/\s*\*$/, "").toLowerCase();
         const wantedNorm = normal(wanted);
@@ -146,10 +189,17 @@ _TARGET_HELPERS_JS = r"""
                 return ft.length >= 3 && !isSystemTitle(ft) && (wantedNorm.includes(ft) || ft.includes(wantedNorm));
             });
         }
+        if (named.length > 1) {
+            const visibleNamed = named.filter(f => f.inViewport);
+            if (visibleNamed.length === 1) named = visibleNamed;
+        }
         const rank = form => [
+            form.inViewport ? 1 : 0,
+            (clean(form.title) && !isSystemTitle(form.title)) ? 1 : 0,
             isSystemTitle(form.title) ? 0 : 1,
             form.floating ? 1 : 0,
             form.z,
+            form.domIndex,
         ];
         const sorted = [...forms].sort((a, b) => {
             const ra = rank(a), rb = rank(b);
@@ -2155,6 +2205,14 @@ _WEB_RESOLVE_HELPERS_JS = r"""
                 height: Math.max(1, Math.round(bottom - top)),
             };
         };
+        const cropGeometry = rect => {
+            const clipped = [];
+            if (rect.left < clipX - 1) clipped.push("left");
+            if (rect.top < clipY - 1) clipped.push("top");
+            if (rect.right > clipX + clipW + 1) clipped.push("right");
+            if (rect.bottom > clipY + clipH + 1) clipped.push("bottom");
+            return {inCrop: clipped.length === 0, clipped};
+        };
         for (const spec of specs) {
             const pad = spec.padding ?? 4;
             if (Array.isArray(spec.items)) {
@@ -2177,12 +2235,15 @@ _WEB_RESOLVE_HELPERS_JS = r"""
                     bottom = Math.max(bottom, r.bottom);
                 }
                 if (!foundLabels.length) continue;
-                const bounds = toBounds({left, top, right, bottom}, pad);
+                const rawRect = {left, top, right, bottom};
+                const bounds = toBounds(rawRect, pad);
                 if (!bounds) {
                     for (const lbl of foundLabels) missing.push(lbl);
                     continue;
                 }
-                const report = {items: foundLabels, bounds};
+                const geom = cropGeometry(rawRect);
+                const report = {items: foundLabels, bounds, inCrop: geom.inCrop};
+                if (geom.clipped.length) report.clipped = geom.clipped;
                 if (missingLabels.length) report.missingItems = missingLabels;
                 entries.push({bounds, spec, report});
                 continue;
@@ -2194,12 +2255,15 @@ _WEB_RESOLVE_HELPERS_JS = r"""
                 if (resolved.onOtherPage) otherPage.push(label);
                 continue;
             }
-            const bounds = toBounds(resolved.box.getBoundingClientRect(), pad);
+            const rawRect = resolved.box.getBoundingClientRect();
+            const bounds = toBounds(rawRect, pad);
             if (!bounds) {
                 missing.push(label);
                 continue;
             }
-            const report = {bounds};
+            const geom = cropGeometry(rawRect);
+            const report = {bounds, inCrop: geom.inCrop};
+            if (geom.clipped.length) report.clipped = geom.clipped;
             if (spec.item && spec.row === undefined && !spec.text) {
                 report.item = spec.item;
             } else {

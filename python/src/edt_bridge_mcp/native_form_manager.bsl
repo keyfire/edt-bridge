@@ -709,6 +709,9 @@ Procedure RunScenario(Application, Target, MessageWindow, Request, Steps, Report
                     Observation.Insert("actual", FormTable.rows);
                     Observation.Insert("columns", FormTable.columns);
                     Observation.Insert("truncated", FormTable.truncated);
+                    If FormTable.Property("tailRows") And FormTable.tailRows.Count() > 0 Then
+                        Observation.Insert("tailRows", FormTable.tailRows);
+                    EndIf;
                 EndIf;
             ElsIf Tables.Count() > 1 Then
                 Report.Insert("observedFields", ObservedFields(Target, Request));
@@ -754,6 +757,10 @@ Procedure RunScenario(Application, Target, MessageWindow, Request, Steps, Report
                         Sheet = ReadSheet(Field, Request);
                         Observation.Insert("actual", Sheet.rows);
                         Observation.Insert("truncated", Sheet.truncated);
+                        Observation.Insert("totalRows", Sheet.totalRows);
+                        If Sheet.tailRows.Count() > 0 Then
+                            Observation.Insert("tailRows", Sheet.tailRows);
+                        EndIf;
                     EndIf;
                 EndIf;
             EndIf;
@@ -1417,6 +1424,7 @@ Procedure CollectItems(Items, Result, Request, WebLayout = False)
                     FormTable = New Structure("columns", Columns);
                 Else
                     FormTable = ReadFormTable(Item, Request, True, 50);
+                    FormTable.Delete("tailRows");
                 EndIf;
                 FormTable.Insert("name", Item.Name);
                 FormTable.Insert("title", Item.TitleText);
@@ -1437,6 +1445,8 @@ Procedure CollectItems(Items, Result, Request, WebLayout = False)
                 Else
                     Sheet = ReadSheet(Item, Request);
                 EndIf;
+                Sheet.Delete("totalRows");
+                Sheet.Delete("tailRows");
                 Sheet.Insert("name", Item.Name);
                 Sheet.Insert("title", Item.TitleText);
                 Result.spreadsheets.Add(Sheet);
@@ -1482,7 +1492,24 @@ Function ReadSheet(Field, Request)
         EndDo;
         Rows.Add(Cells);
     EndDo;
-    Return New Structure("rows,truncated", Rows, Truncated);
+    TailRows = New Array;
+    If RowCount > Request.maxRows Then
+        StartTail = Max(Request.maxRows + 1, RowCount - 9);
+        For Row = StartTail To RowCount Do
+            Cells = New Array;
+            For Column = 1 To Min(ColumnCount, Request.maxColumns) Do
+                CellText = Field.GetAreaText("R" + String(Row) + "C" + String(Column));
+                If MaxCellLength > 0 And StrLen(CellText) > MaxCellLength Then
+                    CellText = "";
+                ElsIf StrLen(CellText) > 4096 Then
+                    CellText = Left(CellText, 4096);
+                EndIf;
+                Cells.Add(CellText);
+            EndDo;
+            TailRows.Add(Cells);
+        EndDo;
+    EndIf;
+    Return New Structure("rows,truncated,totalRows,tailRows", Rows, Truncated, RowCount, TailRows);
 EndFunction
 
 // A form table read row by row through the test client. The columns are its visible fields, and a cell is
@@ -1530,7 +1557,19 @@ Function ReadFormTable(FormTable, Request, Truncate, RowLimit = Undefined)
         EndIf;
         Cells = RowCells(FormTable, Columns, False);
     EndDo;
-    Return New Structure("columns,rows,truncated", Columns, Rows, State.truncated);
+    TailRows = New Array;
+    If State.truncated Then
+        Try
+            FormTable.GotoLastRow();
+            LastCells = RowCells(FormTable, Columns, False);
+            ClampRowCells(LastCells, State);
+            If Rows.Count() = 0 Or Not SameCells(LastCells, Rows[Rows.Count() - 1]) Then
+                TailRows.Add(LastCells);
+            EndIf;
+        Except
+        EndTry;
+    EndIf;
+    Return New Structure("columns,rows,truncated,tailRows", Columns, Rows, State.truncated, TailRows);
 EndFunction
 
 Function LastRowReadable(FormTable, Columns)

@@ -100,15 +100,22 @@ def _form_values(value):
                 or not _text(field.get("presentation", field.get("error")))):
             return False
     for table in tables:
-        if (not isinstance(table, dict) or set(table) != {"name", "title", "columns", "rows", "truncated"}
+        if (not isinstance(table, dict)
+                or not {"name", "title", "columns", "rows", "truncated"} <= set(table)
+                or set(table) - {"name", "title", "columns", "rows", "truncated", "tailRows"}
                 or not isinstance(table["truncated"], bool)
                 or not _text(table["name"]) or not _text(table["title"]) or not _columns(table["columns"])
-                or not _table(table["rows"]) or any(len(row) != len(table["columns"]) for row in table["rows"])):
+                or not _table(table["rows"]) or any(len(row) != len(table["columns"]) for row in table["rows"])
+                or ("tailRows" in table and not _table(table["tailRows"]))):
             return False
     for sheet in sheets:
-        if (not isinstance(sheet, dict) or set(sheet) != {"name", "title", "rows", "truncated"}
+        if (not isinstance(sheet, dict)
+                or not {"name", "title", "rows", "truncated"} <= set(sheet)
+                or set(sheet) - {"name", "title", "rows", "truncated", "totalRows", "tailRows"}
                 or not isinstance(sheet["truncated"], bool)
-                or not _text(sheet["name"]) or not _text(sheet["title"]) or not _table(sheet["rows"])):
+                or not _text(sheet["name"]) or not _text(sheet["title"]) or not _table(sheet["rows"])
+                or ("totalRows" in sheet and (not isinstance(sheet["totalRows"], int) or isinstance(sheet["totalRows"], bool) or sheet["totalRows"] < 0))
+                or ("tailRows" in sheet and not _table(sheet["tailRows"]))):
             return False
     return True
 
@@ -648,14 +655,22 @@ def evaluate(steps, observations):
             actual = observed.get("actual")
             columns = observed.get("columns")
             truncated = observed.get("truncated", False)
+            total_rows = observed.get("totalRows")
+            tail_rows = observed.get("tailRows")
             if not (_form_values(actual) if action == "read_form" else _table(actual)) or (
-                    columns is not None and not _columns(columns)) or not isinstance(truncated, bool):
+                    columns is not None and not _columns(columns)) or not isinstance(truncated, bool) or (
+                    total_rows is not None and (not isinstance(total_rows, int) or isinstance(total_rows, bool) or total_rows < 0)) or (
+                    tail_rows is not None and not _table(tail_rows)):
                 raise DriverResultError(f"The test manager returned invalid data for step {index + 1}.")
             read = {"step": index + 1, "action": action, "actual": actual}
             if action == "read_table":
                 read.update(field=step["field"], truncated=truncated)
                 if columns is not None:
                     read["columns"] = columns
+                if total_rows is not None:
+                    read["totalRows"] = total_rows
+                if tail_rows:
+                    read["tailRows"] = tail_rows
             reads.append(read)
             continue
         if action in ("input", "click"):

@@ -331,3 +331,20 @@ def test_native_web_capture_highlights_mock_injects_and_cleans_up(tmp_path):
     # Overlay injected before screenshot and removed after screenshot.
     order = [c[1] if c[0] == "evaluate" else c[0] for c in page.calls if c[0] in ("evaluate", "screenshot")]
     assert order == [native_web._HIGHLIGHT_WEB, "screenshot", native_web._REMOVE_HIGHLIGHTS]
+
+
+def test_build_matched_report_preserves_in_crop_and_clipped_flags():
+    report = highlights.build_matched_report([
+        {"item": "FieldA", "bounds": {"x": 10, "y": 20, "width": 80, "height": 24}, "inCrop": True},
+        {
+            "item": "FieldB",
+            "bounds": {"x": 920, "y": 700, "width": 80, "height": 26},
+            "inCrop": False,
+            "clipped": ["right", "bottom"],
+        },
+    ])
+    assert report[0]["inCrop"] is True
+    assert "clipped" not in report[0]
+    assert report[1]["inCrop"] is False
+    assert report[1]["clipped"] == ["right", "bottom"]
+

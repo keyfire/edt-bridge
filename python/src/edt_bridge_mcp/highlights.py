@@ -849,6 +849,10 @@ def build_matched_report(planned: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if item.get("number") is not None:
             entry["number"] = item["number"]
         entry["bounds"] = item["bounds"]
+        if "inCrop" in item:
+            entry["inCrop"] = bool(item["inCrop"])
+        if item.get("clipped"):
+            entry["clipped"] = list(item["clipped"])
         matched.append(entry)
     return matched
 

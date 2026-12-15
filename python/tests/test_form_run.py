@@ -515,13 +515,13 @@ def test_web_client_accepts_named_scenarios_for_external_and_navigation_link(set
     assert refused["status"] == "invalid_input"
     assert "webClient" in refused["error"] and "form" in refused["error"]
 
-    # Schema reflects webClient + scenarios for both path and navigationLink, plus external webUrl.
-    path_branch, nav_steps_branch, nav_scenarios_branch, ext_branch = form_run.DESCRIPTOR["inputSchema"]["oneOf"]
-    assert path_branch == {"required": ["path"], "not": {"required": ["navigationLink"]}}
-    assert "steps" in nav_steps_branch["required"]
-    assert nav_scenarios_branch["required"] == ["webClient", "scenarios"]
-    assert ext_branch["required"] == ["webUrl", "allowExternalStand"]
-    assert "scenarios" in form_run.DESCRIPTOR["inputSchema"]["properties"]["webClient"]["description"]
+    # Top-level schema omits oneOf so code-mode clients emit typed parameters instead of unknown;
+    # runtime validation enforces the mode combinations.
+    schema = form_run.DESCRIPTOR["inputSchema"]
+    assert "oneOf" not in schema
+    for key in ("path", "navigationLink", "webClient", "steps", "scenarios", "webUrl", "allowExternalStand"):
+        assert key in schema["properties"]
+    assert "scenarios" in schema["properties"]["webClient"]["description"]
 
 
 @pytest.mark.parametrize("bad_form, use_path, expected_hint", [

@@ -319,16 +319,6 @@ DESCRIPTOR = {
             "async": {"type": "boolean", "description": jobs.ASYNC_DESCRIPTION},
         },
         "required": ["form"],
-        "oneOf": [
-            {"required": ["path"],
-             "not": {"required": ["navigationLink"]}},
-            {"required": ["navigationLink", "webClient", "steps"], "properties": {"webClient": {"const": True}},
-             "not": {"required": ["path"]}},
-            {"required": ["webClient", "scenarios"], "properties": {"webClient": {"const": True}},
-             "not": {"required": ["path"]}},
-            {"required": ["webUrl", "allowExternalStand"], "properties": {"allowExternalStand": {"const": True}},
-             "not": {"required": ["path"]}},
-        ],
     },
     # The tool sets that carry it (EDT_BRIDGE_TOOLSET): the jobs that build an .epf, .erf or .cfe.
     "toolsets": ["processor", "report", "extension"],

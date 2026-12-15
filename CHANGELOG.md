@@ -13,6 +13,18 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
+## 2026-12-15 – 0.73.2
+
+### Added
+
+- `edt_test_form` `read_table` now returns `totalRows` and up to 10 `tailRows` when a spreadsheet or form table exceeds `maxRows`, so summary rows at the bottom remain visible without reading every intermediate row.
+- Web-client highlight reports in `edt_test_form` now include `inCrop` and `clipped` edge flags (`left`, `top`, `right`, `bottom`) so callers can tell when a matched element falls outside the cropped form image.
+
+### Fixed
+
+- `edt_test_form` no longer rejects valid calls because of a redundant top-level `oneOf` constraint on its schema; input validation stays in the runtime checks.
+- Web-client form lookup in `edt_test_form` now prefers in-viewport forms and inherits the active tab title for docked untitled report or processor forms in 1C:Enterprise 8.5, fixing false DOM lookup misses.
+
 ## 2026-12-14 – 0.73.1
 
 ### Added

@@ -842,3 +842,52 @@ def test_named_scenario_failure_preserves_question_diagnostics():
     assert results[0]["expectedQuestion"] == {"text": "Expected?", "answer": "Yes"}
     assert results[0]["dialog"]["text"] == "Actual question?"
 
+
+def test_read_table_preserves_total_rows_and_tail_rows():
+    steps = [{"action": "read_table", "field": "ОтчетТабличныйДокумент"}]
+    observations = [{
+        "action": "read_table",
+        "actual": [["Товар", "Сумма"], ["Яблоко", "100,00"]],
+        "truncated": True,
+        "totalRows": 250,
+        "tailRows": [["Итого", "12345,67"]],
+    }]
+    verdict = native_scenario.evaluate(steps, observations)
+    assert verdict["ok"] is True
+    read = verdict["reads"][0]
+    assert read["truncated"] is True
+    assert read["totalRows"] == 250
+    assert read["tailRows"] == [["Итого", "12345,67"]]
+
+
+def test_read_form_accepts_tables_and_sheets_with_or_without_tail_rows():
+    steps = [{"action": "read_form"}]
+    observations = [{
+        "action": "read_form",
+        "actual": {
+            "fields": [{"name": "Наименование", "title": "Наименование", "presentation": "ТехноСтрой"}],
+            "tables": [{
+                "name": "КонтактныеЛица",
+                "title": "Контактные лица",
+                "columns": [{"name": "ФИО", "title": "ФИО"}],
+                "rows": [["Иванов"]],
+                "truncated": False,
+                "tailRows": [],
+            }],
+            "spreadsheets": [{
+                "name": "Отчет",
+                "title": "Отчет",
+                "rows": [["Итого", "100"]],
+                "truncated": False,
+                "totalRows": 1,
+                "tailRows": [],
+            }],
+            "truncated": False,
+        },
+    }]
+    verdict = native_scenario.evaluate(steps, observations)
+    assert verdict["ok"] is True
+    assert verdict["status"] == "scenario_completed"
+
+
+
