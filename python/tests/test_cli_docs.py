@@ -143,3 +143,11 @@ def test_russian_reference_preserves_identifiers_while_normalizing_prose(generat
     assert generator.esc_text("Берёт 'Ёлка' и \"Ёлка\" с https://example.test/Ёлка", without_yo=True) == (
         "Берет 'Ёлка' и \"Ёлка\" с https://example.test/Ёлка"
     )
+
+
+def test_stable_option_normalizes_repeated_metavar_across_python_versions(generator):
+    assert generator.esc("--out PATH, --configuration-files PATH") == "--out, --configuration-files PATH"
+    assert generator.esc("--out, --configuration-files PATH") == "--out, --configuration-files PATH"
+    assert generator.esc("-h, --help") == "-h, --help"
+    assert generator.esc("--output PATH") == "--output PATH"
+

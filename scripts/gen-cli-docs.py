@@ -211,9 +211,25 @@ def parse(help_text: str) -> dict:
             "sections": sections, "epilog": epilog}
 
 
+def stable_option(opt: str) -> str:
+    """Normalize argparse option formatting across Python versions.
+
+    Python 3.10-3.12 prints `--a METAVAR, --b METAVAR`, whereas Python 3.13+
+    prints `--a, --b METAVAR`. Collapse repeated identical metavars so the
+    generated reference matches on every supported Python version.
+    """
+    parts = [part.strip() for part in opt.split(",")]
+    if len(parts) < 2:
+        return opt
+    tokens = [part.split(None, 1) for part in parts]
+    if all(len(t) == 2 and t[1] == tokens[0][1] for t in tokens):
+        return ", ".join(t[0] for t in tokens) + " " + tokens[0][1]
+    return opt
+
+
 def esc(s: str) -> str:
     """An option name - it goes inside backticks, so only the pipe needs escaping."""
-    return s.replace("|", "\\|")
+    return stable_option(s).replace("|", "\\|")
 
 
 def esc_text(s: str, *, without_yo: bool = False) -> str:
