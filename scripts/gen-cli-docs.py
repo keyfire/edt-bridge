@@ -52,9 +52,9 @@ TEXT = {
         "sections": {"options": "Параметры", "positional arguments": "Аргументы",
                      "commands": "Команды"},
         "note_args": (
-            "Аргументы инструмента принимаются из `--json`, файла (`--json-file`) или потока "
-            "ввода (`--stdin`). На Windows передавать кириллицу в файле: консольная кодировка "
-            "может исказить аргументы командной строки."
+            "Аргументы инструмента принимаются из `--json`, файла (`--json-file` / `--args-file`) "
+            "или потока ввода (`--stdin`). На Windows передавать кириллицу в файле: консольная "
+            "кодировка может исказить аргументы командной строки."
         ),
         "note_native": (
             "Запускайте проверку в изолированном Linux-окружении с `1cv8`, `ibcmd`, "
@@ -112,9 +112,9 @@ TEXT = {
         "sections": {"options": "Options", "positional arguments": "Arguments",
                      "commands": "Commands"},
         "note_args": (
-            "Tool arguments come from `--json`, a file (`--json-file`) or standard input "
-            "(`--stdin`). On Windows, pass non-ASCII arguments in a file because the console code "
-            "page can corrupt them on the command line."
+            "Tool arguments come from `--json`, a file (`--json-file` / `--args-file`) or standard "
+            "input (`--stdin`). On Windows, pass non-ASCII arguments in a file because the console "
+            "code page can corrupt them on the command line."
         ),
         "note_native": (
             "Run the check in an isolated Linux environment with `1cv8`, `ibcmd`, "

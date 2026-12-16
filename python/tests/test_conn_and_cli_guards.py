@@ -1213,3 +1213,67 @@ def test_cli_export_validation_modes_and_exit_codes(monkeypatch, tmp_path, capsy
     assert "still locked" in captured.err
 
 
+# -- Explicit start vs EDT_BRIDGE_AUTOSTART=0 and call --args-file alias -----------------------
+
+
+def test_cli_start_ignores_env_autostart_zero_unless_no_autostart_flag(monkeypatch, capsys):
+    seen_autostart = []
+
+    def fake_ensure(self, wait, *, allow_empty_workspace=False):
+        seen_autostart.append(self.autostart)
+        if not self.autostart:
+            return False, "bridge is not running and autostart is disabled (EDT_BRIDGE_AUTOSTART=0)"
+        return True, "started"
+
+    monkeypatch.setenv("EDT_BRIDGE_AUTOSTART", "0")
+    monkeypatch.setattr(server.Backend, "ensure", fake_ensure)
+    monkeypatch.setattr(server.Backend, "status", lambda _self: {"name": "edt-bridge", "openProjects": ["Demo"]})
+    monkeypatch.setattr(update, "_find_dropins", lambda: None)
+
+    assert cli.run("start", []) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["openProjects"] == ["Demo"]
+    assert seen_autostart == [True]
+
+    # Explicit --no-autostart on CLI still blocks starting a headless bridge.
+    assert cli.run("start", ["--no-autostart"]) == 1
+    err = capsys.readouterr().err
+    assert "autostart is disabled" in err
+    assert seen_autostart == [True, False]
+
+
+def test_cli_start_no_autostart_blocks_even_when_env_autostart_is_one(monkeypatch, capsys):
+    seen_autostart = []
+
+    def fake_ensure(self, wait, *, allow_empty_workspace=False):
+        seen_autostart.append(self.autostart)
+        if not self.autostart:
+            return False, "bridge is not running and autostart is disabled (EDT_BRIDGE_AUTOSTART=0)"
+        return True, "started"
+
+    monkeypatch.setenv("EDT_BRIDGE_AUTOSTART", "1")
+    monkeypatch.setattr(server.Backend, "ensure", fake_ensure)
+
+    assert cli.run("start", ["--no-autostart"]) == 1
+    assert "autostart is disabled" in capsys.readouterr().err
+    assert seen_autostart == [False]
+
+
+def test_call_args_file_alias_reads_utf8_and_conflicts_with_other_sources(tmp_path):
+    path = tmp_path / "args.json"
+    path.write_text(json.dumps({"fqn": "Справочник.Товары"}, ensure_ascii=False), encoding="utf-8-sig")
+
+    args = cli._parse("call", ["edt_projects", "--args-file", str(path)])
+    assert args.json_file == str(path)
+    assert cli._tool_arguments(args) == {"fqn": "Справочник.Товары"}
+
+    with pytest.raises(SystemExit):
+        cli._parse("call", ["edt_projects", "--args-file", str(path), "--json", "{}"])
+    with pytest.raises(SystemExit):
+        cli._parse("call", ["edt_projects", "--args-file", str(path), "--stdin"])
+    assert server.split_command(["--args-file", str(path), "call", "edt_projects"]) == (
+        "call", ["--args-file", str(path), "edt_projects"]
+    )
+
+
+

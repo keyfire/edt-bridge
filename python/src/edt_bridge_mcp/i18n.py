@@ -360,11 +360,13 @@ MESSAGES = {
     },
     "start.description": {
         "ru": "Запустить headless EDT (или подключиться к работающему мосту этой рабочей области) и "
-              "вывести ответ /status. С флагом --allow-empty-workspace команда завершается сразу после "
-              "ответа /status даже в пустой рабочей области.",
+              "вывести ответ /status. Поднимает headless EDT даже при EDT_BRIDGE_AUTOSTART=0, если "
+              "не передан --no-autostart. С флагом --allow-empty-workspace команда завершается "
+              "сразу после ответа /status даже в пустой рабочей области.",
         "en": "Start a headless EDT (or connect to a running bridge for the workspace) and print its "
-              "/status payload. With --allow-empty-workspace, readiness requires only a live /status "
-              "response even when no project is open.",
+              "/status payload. Ignores EDT_BRIDGE_AUTOSTART=0 unless the --no-autostart flag is "
+              "passed. With --allow-empty-workspace, readiness requires only a live /status response "
+              "even when no project is open.",
     },
     "validate.description": {
         "ru": "Выполнить проверку проектов через неинтерактивный запуск 1cedtcli -command validate "

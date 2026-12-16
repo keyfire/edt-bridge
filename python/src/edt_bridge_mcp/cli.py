@@ -96,7 +96,7 @@ def build_parser(command: str) -> argparse.ArgumentParser:
         source = parser.add_mutually_exclusive_group()
         source.add_argument("--json", dest="json_text", metavar="JSON",
                             help=i18n.t("call.json"))
-        source.add_argument("--json-file", metavar="PATH", help=i18n.t("call.json-file"))
+        source.add_argument("--json-file", "--args-file", metavar="PATH", help=i18n.t("call.json-file"))
         source.add_argument("--stdin", action="store_true", help=i18n.t("call.stdin"))
         parser.add_argument("--project-path", metavar="PATH", help=i18n.t("call.project-path"))
         parser.add_argument("--ephemeral", action="store_true", help=i18n.t("call.ephemeral"))
@@ -668,6 +668,7 @@ def _with_jar_on_disk(status: dict) -> dict:
 
 def _start(backend, args: argparse.Namespace) -> int:
     """Start or attach to a headless bridge and report its /status."""
+    backend.autostart = not getattr(args, "no_autostart", False)
     if getattr(args, "allow_empty_workspace", False):
         ready, why = backend.ensure(wait=True, allow_empty_workspace=True)
     else:

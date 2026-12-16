@@ -87,7 +87,7 @@ usage: edt-bridge-mcp call [-h] [--json JSON | --json-file PATH | --stdin]
 |---|---|
 | `-h, --help` | show this help message and exit |
 | `--json JSON` | tool arguments as a JSON object |
-| `--json-file PATH` | read the JSON object from a UTF-8 file - the reliable route for arguments with non-ASCII text on Windows |
+| `--json-file, --args-file PATH` | read the JSON object from a UTF-8 file - the reliable route for arguments with non-ASCII text on Windows |
 | `--stdin` | read the JSON object from standard input |
 | `--project-path PATH` | project directory path for a one-off call without `--workspace`: attaches to a running bridge that already knows this project, or launches a temporary workspace when autostart or `--ephemeral` is enabled |
 | `--ephemeral` | explicitly start an isolated temporary workspace and bridge for `--project-path`, run the call, then gracefully shut down the bridge and remove the temporary directory |
@@ -102,7 +102,7 @@ usage: edt-bridge-mcp call [-h] [--json JSON | --json-file PATH | --stdin]
 | `--vmargs OPTIONS` | further JVM options of an auto-started headless EDT, separated by spaces; join them to the flag with = because they start with a dash |
 | `--version` | show the version and exit |
 
-Tool arguments come from `--json`, a file (`--json-file`) or standard input (`--stdin`). On Windows, pass non-ASCII arguments in a file because the console code page can corrupt them on the command line.
+Tool arguments come from `--json`, a file (`--json-file` / `--args-file`) or standard input (`--stdin`). On Windows, pass non-ASCII arguments in a file because the console code page can corrupt them on the command line.
 
 ## `edt-bridge-mcp tools`
 
@@ -133,7 +133,7 @@ usage: edt-bridge-mcp tools [-h] [--raw] [--workspace WORKSPACE] [--edt-dir EDT_
 
 ## `edt-bridge-mcp start`
 
-Start a headless EDT (or connect to a running bridge for the workspace) and print its /status payload. With `--allow-empty-workspace`, readiness requires only a live /status response even when no project is open.
+Start a headless EDT (or connect to a running bridge for the workspace) and print its /status payload. Ignores EDT_BRIDGE_AUTOSTART=0 unless the `--no-autostart` flag is passed. With `--allow-empty-workspace`, readiness requires only a live /status response even when no project is open.
 
 ```bash
 usage: edt-bridge-mcp start [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR] [--port

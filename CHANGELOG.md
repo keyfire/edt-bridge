@@ -13,6 +13,16 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
+## 2026-12-16 – 0.74.1
+
+### Added
+
+- `edt-bridge-mcp call` now accepts `--args-file` as an alias for `--json-file`, keeping mutual exclusion with `--json` and `--stdin`.
+
+### Fixed
+
+- `edt-bridge-mcp start` now launches headless EDT even when `EDT_BRIDGE_AUTOSTART=0` is set in the environment. Passing `--no-autostart` on the command line still prevents startup.
+
 ## 2026-12-15 – 0.74.0
 
 ### Added
