@@ -494,6 +494,11 @@ def collapse_empty_png(
         remapped = dict(entry)
         if isinstance(entry.get("bounds"), dict):
             remapped["bounds"] = remap_rect(entry["bounds"], cuts_css, new_css_height)
+        if isinstance(entry.get("frames"), list):
+            remapped["frames"] = [
+                remap_rect(fb, cuts_css, new_css_height) if isinstance(fb, dict) else fb
+                for fb in entry["frames"]
+            ]
         remapped_boxes.append(remapped)
 
     remapped_obstacles = [remap_rect(obs, cuts_css, new_css_height) for obs in (obstacles or [])]
@@ -509,3 +514,25 @@ def collapse_empty_png(
         "boxes": remapped_boxes,
         "obstacles": remapped_obstacles,
     }
+
+
+def crop_png_rgb(
+    png_bytes: bytes,
+    crop_box: dict[str, int],
+    *,
+    scale_factor: float = 1.0,
+) -> tuple[bytes, int, int]:
+    """Crop RGB ``png_bytes`` to CSS ``crop_box`` at ``scale_factor``; return ``(png, px_w, px_h)``."""
+    width, height, rgb = decode_png_rgb(png_bytes)
+    factor = max(0.5, float(scale_factor or 1.0))
+    x0 = max(0, min(width - 1, int(round(crop_box["x"] * factor))))
+    y0 = max(0, min(height - 1, int(round(crop_box["y"] * factor))))
+    x1 = max(x0 + 1, min(width, int(round((crop_box["x"] + crop_box["width"]) * factor))))
+    y1 = max(y0 + 1, min(height, int(round((crop_box["y"] + crop_box["height"]) * factor))))
+    out_w = x1 - x0
+    out_h = y1 - y0
+    row_bytes = width * 3
+    x0_b = x0 * 3
+    x1_b = x1 * 3
+    chunks = [rgb[y * row_bytes + x0_b:y * row_bytes + x1_b] for y in range(y0, y1)]
+    return encode_png_rgb(b"".join(chunks), out_w, out_h), out_w, out_h

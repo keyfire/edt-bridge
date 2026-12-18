@@ -47,21 +47,35 @@ wrapper draws it as an HTML page and saves a PNG made by Chromium. Arguments:
   - `messages` sets important messages with `text`, `type` (`info`, `warning`, `success` or
     `error`), the target group name `group`, an optional `title` for a two-line heading block and an
     optional `name` for highlighting. Messages without a group appear below the header.
-- `highlights` draws non-shifting rectangular frames and optional numbered callouts around named
-  form elements or item groups on the PNG. Pass a list of item names (`"ItemName"`) or objects
-  `{"item"?: name, "items"?: [...], "color"?: "#E53935", "label"?: text, "number"?: 1,
-  "labelPosition"?: "auto", "padding"?: 4}`. `items` encloses all matched elements of a group in
-  one rounded frame. `number` (or top-level `autoNumber=true` for sequential `1..N` numbering)
-  draws a high-contrast two-part callout badge with a light halo. `labelPosition` accepts `auto`
-  (default, places pills inside the frame bounds while avoiding frames, other pills, and visible
-  form items) or an explicit corner/side (`top-left`, `top-right`, `bottom-left`, `bottom-right`,
-  `top`, `bottom`, `left`, `right`, `inside-top-left`, `inside-top-right`, `inside-bottom-left`,
-  `inside-bottom-right`). The response includes `highlights` (`matched` bounds and assigned
-  `number` values in CSS pixels, plus `missing` names) and warns about missing items or items on
-  another page.
+- `highlights` draws non-shifting rectangular frames, optional numbered callouts and connector
+  arrows around named form elements or item groups on the PNG. Pass a list of item names
+  (`"ItemName"`) or objects `{"item"?: name, "items"?: [...], "separateFrames"?: false, "color"?:
+  "#E53935", "label"?: text, "number"?: 1, "labelPosition"?: "auto", "arrow"?: "auto",
+  "calloutOffset"?: [dx, dy], "padding"?: 4}`. `items` encloses all matched elements of a group in
+  one rounded frame, or draws separate frames per member (with mini number badges on secondary
+  frames) when `separateFrames=true`. `number` (or top-level `autoNumber=true` for sequential
+  `1..N` numbering) draws a high-contrast callout badge with a light halo. Top-level
+  `calloutStyle` selects `compact` (default two-part pill flush to the frame) or `guide` (rounded
+  white card with circular number badge, larger bold caption and whitespace-seeking layout).
+  Top-level `calloutArrow` (or per-item `arrow`) adds vector SVG arrows with a light halo: `auto`
+  (`curved` for `guide`, `none` for `compact`), `curved` (smooth Bezier), `orthogonal` (90-degree
+  elbow), `straight`, or `none`. Top-level `calloutPalette` accepts `single` (default `#E53935`) or
+  `distinct` (high-contrast distinct colors per step across frames, arrows and badges; explicit
+  `color` takes priority). `labelPosition` accepts `auto` (default, avoids frames, other pills, and
+  visible form items) or an explicit corner/side (`top-left`, `top-right`, `bottom-left`,
+  `bottom-right`, `top`, `bottom`, `left`, `right`, `inside-top-left`, `inside-top-right`,
+  `inside-bottom-left`, `inside-bottom-right`), and `calloutOffset` shifts the callout by `[dx, dy]`
+  CSS pixels. The response includes `highlights` (`matched` bounds, `frames` for `separateFrames`,
+  and assigned `number` values in CSS pixels, plus `missing` names) and warns about missing items
+  or items on another page.
 - `cropToForm` crops the PNG to the active form window card without the outer stage margin and
   shadow, recalculating `highlights` coordinates relative to the cropped image (`screenshotCropped`
   and `screenshotCrop` in the response).
+- `cropToItems` crops the PNG to specific form elements with surrounding context: `true` crops
+  around all matched `highlights` and their callouts (`48 px` margin), a list of item names
+  (`["ItemA", "ItemB"]`) crops a clean fragment even without highlight frames, and `{items?,
+  padding?}` customizes the context margin (`0..400 px`). Callout layout stays near the cropped
+  region and `highlights.matched[]` coordinates are recalculated relative to the cropped image.
 - `collapseEmpty` (`true` or `{minHeight?, keepTop?, keepBottom?, tolerance?, maxBands?}`)
   collapses tall homogeneous empty vertical areas (empty table space, blank multiline fields, or
   empty window padding) into a double wavy break line and remaps highlight coordinates before

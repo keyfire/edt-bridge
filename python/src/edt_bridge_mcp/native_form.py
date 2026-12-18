@@ -884,17 +884,38 @@ def _capture_web_state(page, args, output, target_title, web_observations, layou
             timeline.enter("screenshot")
         try:
             crop_to_form = bool(getattr(args, "crop_to_form", False))
+            crop_to_items = getattr(args, "crop_to_items", None)
             web_highlights = getattr(args, "web_highlights", None)
             web_auto_number = bool(getattr(args, "web_auto_number", False))
+            web_callout_style = getattr(args, "web_callout_style", "compact") or "compact"
+            web_callout_arrow = getattr(args, "web_callout_arrow", "auto") or "auto"
+            web_callout_palette = getattr(args, "web_callout_palette", "single") or "single"
             collapse_cfg = form_highlights.normalize_collapse_empty(getattr(args, "collapse_empty", None))
-            if web_highlights is not None or crop_to_form or web_auto_number or collapse_cfg is not None:
+            if (
+                web_highlights is not None
+                or crop_to_form
+                or crop_to_items is not None
+                or web_auto_number
+                or web_callout_style != "compact"
+                or web_callout_arrow != "auto"
+                or web_callout_palette != "single"
+                or collapse_cfg is not None
+            ):
                 capture_kwargs = {"title": target_title}
                 if web_highlights is not None:
                     capture_kwargs["highlights"] = web_highlights
                 if crop_to_form:
                     capture_kwargs["crop_to_form"] = True
+                if crop_to_items is not None:
+                    capture_kwargs["crop_to_items"] = crop_to_items
                 if web_auto_number:
                     capture_kwargs["auto_number"] = True
+                if web_callout_style != "compact":
+                    capture_kwargs["callout_style"] = web_callout_style
+                if web_callout_arrow != "auto":
+                    capture_kwargs["callout_arrow"] = web_callout_arrow
+                if web_callout_palette != "single":
+                    capture_kwargs["callout_palette"] = web_callout_palette
                 if collapse_cfg is not None:
                     capture_kwargs["collapse_empty"] = collapse_cfg
                 capture = native_web.capture(page, output, args._web_filter, deadline, **capture_kwargs)

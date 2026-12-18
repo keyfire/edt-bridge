@@ -311,9 +311,25 @@ def test_native_web_capture_highlights_mock_injects_and_cleans_up(tmp_path):
 
         def evaluate(self, script, argument=None):
             self.calls.append(("evaluate", script, argument))
-            if script == native_web._HIGHLIGHT_WEB:
-                return {"matched": [{"item": "Code", "bounds": {"x": 10, "y": 20, "width": 50, "height": 24}}],
-                        "missing": ["Ghost"], "otherPage": []}
+            if script == native_web._MEASURE_HIGHLIGHTS_WEB:
+                return {
+                    "matched": [
+                        {
+                            "item": "Code",
+                            "bounds": {"x": 10, "y": 20, "width": 50, "height": 24},
+                            "spec": argument["specs"][0],
+                        }
+                    ],
+                    "missing": ["Ghost"],
+                    "otherPage": [],
+                    "obstacles": [],
+                    "cropTargets": [],
+                    "missingCropItems": [],
+                    "canvasWidth": 800,
+                    "canvasHeight": 600,
+                }
+            if script == native_web._RENDER_PLANNED_WEB:
+                return True
             return None
 
         def screenshot(self, **options):
@@ -328,9 +344,14 @@ def test_native_web_capture_highlights_mock_injects_and_cleans_up(tmp_path):
         "missing": ["Ghost"],
     }
     assert result["warnings"] == ["highlighted items not found on the drawn page: Ghost"]
-    # Overlay injected before screenshot and removed after screenshot.
+    # Overlay measured and injected before screenshot, and removed after screenshot.
     order = [c[1] if c[0] == "evaluate" else c[0] for c in page.calls if c[0] in ("evaluate", "screenshot")]
-    assert order == [native_web._HIGHLIGHT_WEB, "screenshot", native_web._REMOVE_HIGHLIGHTS]
+    assert order == [
+        native_web._MEASURE_HIGHLIGHTS_WEB,
+        native_web._RENDER_PLANNED_WEB,
+        "screenshot",
+        native_web._REMOVE_HIGHLIGHTS,
+    ]
 
 
 def test_build_matched_report_preserves_in_crop_and_clipped_flags():

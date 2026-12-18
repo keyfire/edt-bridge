@@ -67,10 +67,13 @@ DESCRIPTOR = {
         "leaves the image out. cropToForm=true crops the screenshot to the active form area "
         "without client panels (and without empty Xvfb margins in the desktop client), keeping EDT_BRIDGE_PII "
         "masking and recalculating highlights bounds relative to the cropped image (default false). "
-        "highlights draws non-shifting rectangular frames and optional numbered callouts around named "
-        "items, item groups (items), visible text of tabs/buttons/section switches (text) or table rows "
-        "(row) on the web client screenshot (use autoNumber=true for sequential 1..N badges) and returns "
-        "matched bounds, numbers and missing items. collapseEmpty=true (or a threshold object) collapses "
+        "highlights draws non-shifting rectangular frames, optional numbered callouts and connector arrows "
+        "around named items, item groups (items, with optional separateFrames=true), visible text of "
+        "tabs/buttons/section switches (text) or table rows (row) on the web client screenshot (use "
+        "autoNumber=true for sequential 1..N badges, calloutStyle=\"guide\", calloutArrow=\"curved\"/"
+        "\"orthogonal\"/\"straight\", calloutPalette=\"distinct\", cropToItems to crop around elements "
+        "with surrounding context) and returns matched bounds, numbers and missing items. "
+        "collapseEmpty=true (or a threshold object) collapses "
         "tall empty vertical areas into a double wavy break line and recalculates highlight coordinates "
         "before drawing. In that mode use "
         "path and button, steps or scenarios for an external file, or navigationLink (e1cib/data/, "
@@ -131,8 +134,11 @@ DESCRIPTOR = {
         "активной формы без панелей клиента (и без пустых полей Xvfb в тонком клиенте), сохраняя маскирование "
         "EDT_BRIDGE_PII и пересчитывая координаты highlights относительно обрезанного кадра (по умолчанию false). "
         "Параметр highlights в режиме веб-клиента рисует прямоугольные рамки вокруг указанных элементов, "
-        "групп элементов (items), вкладок, кнопок или переключателей по видимому тексту (text) и строк "
-        "таблиц (row), поддерживает нумерованные выноски (number или autoNumber=true) и раскладку плашек "
+        "групп элементов (items, с опцией separateFrames=true), вкладок, кнопок или переключателей по "
+        "видимому тексту (text) и строк таблиц (row), поддерживает нумерованные выноски (number или "
+        "autoNumber=true), инструкторский стиль карточек (calloutStyle=\"guide\"), стрелки-выноски "
+        "(calloutArrow: curved, orthogonal, straight), разноцветную палитру (calloutPalette=\"distinct\"), "
+        "обрезку до отдельных элементов с окружением (cropToItems) и раскладку плашек "
         "с обходом наложений (labelPosition), возвращая координаты, номера и список ненайденных целей. "
         "Параметр collapseEmpty схлопывает высокие пустые вертикальные области двойной волнистой линией "
         "разрыва и пересчитывает координаты выносок до отрисовки. Для внешнего файла укажите path, form (FQN) и button, steps или "
@@ -229,15 +235,20 @@ DESCRIPTOR = {
                            "description": "Crop the screenshot to the active form area without client chrome "
                                           "and Xvfb margins (default false). Keeps EDT_BRIDGE_PII masking and "
                                           "recalculates highlights coordinates relative to the cropped frame"},
+            "cropToItems": form_highlights.crop_to_items_schema(allow_web_selectors=True),
             "highlights": form_highlights.schema(
                 "With webClient=true and screenshot enabled: highlight form elements on the screenshot with "
-                "non-shifting rectangular frames and optional numbered callouts. Each entry is an item name "
-                "(\"ItemName\") or an object {\"item\"?: name, \"items\"?: [...], \"text\"?: caption, "
-                "\"row\"?: index|text, \"color\"?: \"#E53935\", \"label\"?: text, \"number\"?: 1, "
-                "\"labelPosition\"?: \"auto\", \"padding\"?: 4}.",
+                "non-shifting rectangular frames, optional numbered callouts and connector arrows. Each entry is "
+                "an item name (\"ItemName\") or an object {\"item\"?: name, \"items\"?: [...], "
+                "\"separateFrames\"?: false, \"text\"?: caption, \"row\"?: index|text, \"color\"?: \"#E53935\", "
+                "\"label\"?: text, \"number\"?: 1, \"labelPosition\"?: \"auto\", \"arrow\"?: \"auto\", "
+                "\"calloutOffset\"?: [dx, dy], \"padding\"?: 4}.",
                 allow_web_selectors=True,
             ),
             "autoNumber": form_highlights.auto_number_schema(),
+            "calloutStyle": form_highlights.callout_style_schema(),
+            "calloutArrow": form_highlights.callout_arrow_schema(),
+            "calloutPalette": form_highlights.callout_palette_schema(),
             "collapseEmpty": form_highlights.collapse_empty_schema(),
             "navigationLink": {"type": "string",
                                "description": "Internal e1cib/ navigation link in the test infobase: "
@@ -938,11 +949,28 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
     if crop_to_form and raw_screenshot is False:
         return _refusal("invalid_input", "cropToForm requires screenshot (do not pass screenshot=false)")
     try:
-        highlight_specs = form_highlights.normalize(arguments.get("highlights"), allow_web_selectors=True)
+        callout_style = form_highlights.normalize_callout_style(arguments.get("calloutStyle"))
+        callout_arrow = form_highlights.normalize_callout_arrow(arguments.get("calloutArrow"))
+        callout_palette = form_highlights.normalize_callout_palette(arguments.get("calloutPalette"))
+        highlight_specs = form_highlights.normalize(
+            arguments.get("highlights"),
+            allow_web_selectors=True,
+            palette=callout_palette,
+        )
         auto_number = form_highlights.normalize_auto_number(arguments.get("autoNumber"))
+        crop_to_items = form_highlights.normalize_crop_to_items(
+            arguments.get("cropToItems"), allow_web_selectors=True
+        )
         collapse_empty = form_highlights.normalize_collapse_empty(arguments.get("collapseEmpty"))
     except form_highlights.HighlightError as error:
         return _refusal("invalid_input", str(error))
+    if crop_to_items is not None:
+        if not web_client:
+            return _refusal("invalid_input", "cropToItems requires webClient=true")
+        if raw_screenshot is False:
+            return _refusal("invalid_input", "cropToItems requires screenshot (do not pass screenshot=false)")
+        if crop_to_items["items"] is None and not highlight_specs:
+            return _refusal("invalid_input", "cropToItems=true requires highlights (or pass an explicit item list)")
     if highlight_specs is not None:
         if not web_client:
             return _refusal("invalid_input", "highlights requires webClient=true")
@@ -953,6 +981,11 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
             return _refusal("invalid_input", "autoNumber requires webClient=true")
         if raw_screenshot is False:
             return _refusal("invalid_input", "autoNumber requires screenshot (do not pass screenshot=false)")
+    if callout_style != "compact" or callout_arrow != "auto" or callout_palette != "single":
+        if not web_client:
+            return _refusal("invalid_input", "calloutStyle, calloutArrow and calloutPalette require webClient=true")
+        if raw_screenshot is False:
+            return _refusal("invalid_input", "calloutStyle, calloutArrow and calloutPalette require screenshot (do not pass screenshot=false)")
     if collapse_empty is not None and raw_screenshot is False:
         return _refusal("invalid_input", "collapseEmpty requires screenshot (do not pass screenshot=false)")
     with tempfile.TemporaryDirectory(prefix="edt-bridge-form-run-") as temporary:
@@ -997,7 +1030,11 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
             web_screenshot=arguments.get("screenshot") is not False,
             web_highlights=highlight_specs,
             web_auto_number=auto_number,
+            web_callout_style=callout_style,
+            web_callout_arrow=callout_arrow,
+            web_callout_palette=callout_palette,
             crop_to_form=crop_to_form,
+            crop_to_items=crop_to_items,
             collapse_empty=collapse_empty)
         report = runner(args)
         pii_active = bool(report.get("piiFilter")) or (

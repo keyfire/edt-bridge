@@ -2217,7 +2217,7 @@ _WEB_RESOLVE_HELPERS_JS = r"""
             const pad = spec.padding ?? 4;
             if (Array.isArray(spec.items)) {
                 let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
-                const foundLabels = [], missingLabels = [];
+                const foundLabels = [], missingLabels = [], memberFrames = [];
                 for (const member of spec.items) {
                     const label = specLabel(member);
                     const res = resolveTargetWeb(member, target, items, pages, hiddenPageDivs, clipX, clipY, clipW, clipH);
@@ -2233,6 +2233,10 @@ _WEB_RESOLVE_HELPERS_JS = r"""
                     top = Math.min(top, r.top);
                     right = Math.max(right, r.right);
                     bottom = Math.max(bottom, r.bottom);
+                    if (spec.separateFrames) {
+                        const mb = toBounds(r, pad);
+                        if (mb) memberFrames.push(mb);
+                    }
                 }
                 if (!foundLabels.length) continue;
                 const rawRect = {left, top, right, bottom};
@@ -2243,6 +2247,7 @@ _WEB_RESOLVE_HELPERS_JS = r"""
                 }
                 const geom = cropGeometry(rawRect);
                 const report = {items: foundLabels, bounds, inCrop: geom.inCrop};
+                if (spec.separateFrames && memberFrames.length) report.frames = memberFrames;
                 if (geom.clipped.length) report.clipped = geom.clipped;
                 if (missingLabels.length) report.missingItems = missingLabels;
                 entries.push({bounds, spec, report});
@@ -2277,27 +2282,11 @@ _WEB_RESOLVE_HELPERS_JS = r"""
     };
 """
 
-_HIGHLIGHT_WEB = r"""
-({specs, title: wanted, clip = null, autoNumber = false}) => {
-""" + _TARGET_HELPERS_JS + form_highlights.OVERLAY_HELPER_JS + _WEB_RESOLVE_HELPERS_JS + r"""
+_RENDER_PLANNED_WEB = r"""
+({items, clip = null}) => {
+""" + form_highlights.OVERLAY_HELPER_JS + r"""
     const old = document.getElementById("edt-bridge-highlights-overlay");
     if (old) old.remove();
-    const found = findTarget(wanted);
-    if (!found) {
-        const missing = [];
-        for (const s of specs) {
-            if (Array.isArray(s.items)) missing.push(...s.items.map(specLabel));
-            else missing.push(specLabel(s));
-        }
-        return {matched: [], missing, otherPage: []};
-    }
-    const {target} = found;
-    const {items, pages} = collectElements(target);
-    const hiddenPageDivs = [];
-    for (const pageName of pages.keys()) {
-        const content = document.getElementById(target.prefix + pageName + "_div");
-        if (content && !shown(content)) hiddenPageDivs.push(content);
-    }
     const clipX = clip ? clip.x : 0;
     const clipY = clip ? clip.y : 0;
     const clipW = clip ? clip.width : innerWidth;
@@ -2309,17 +2298,13 @@ _HIGHLIGHT_WEB = r"""
         + "overflow:hidden;pointer-events:none;z-index:2147483647;"
     );
     document.body.appendChild(container);
-    const {entries, missing, otherPage} = measureWebSpecs(
-        specs, target, items, pages, hiddenPageDivs, clipX, clipY, clipW, clipH
-    );
-    const obstacles = collectWebObstacles(target, items, pages, clipX, clipY, clipW, clipH);
-    const matched = layoutAndRenderHighlights(container, clipW, clipH, entries, obstacles, Boolean(autoNumber));
-    return {matched, missing, otherPage};
+    renderPlannedItems(container, items);
+    return true;
 }
 """
 
 _MEASURE_HIGHLIGHTS_WEB = r"""
-({specs, title: wanted, clip = null}) => {
+({specs, title: wanted, clip = null, cropItems = null}) => {
 """ + _TARGET_HELPERS_JS + _WEB_RESOLVE_HELPERS_JS + r"""
     const found = findTarget(wanted);
     const clipX = clip ? clip.x : 0;
@@ -2332,7 +2317,11 @@ _MEASURE_HIGHLIGHTS_WEB = r"""
             if (Array.isArray(s.items)) missing.push(...s.items.map(specLabel));
             else missing.push(specLabel(s));
         }
-        return {matched: [], missing, otherPage: [], obstacles: [], canvasWidth: clipW, canvasHeight: clipH};
+        return {
+            matched: [], missing, otherPage: [], obstacles: [],
+            cropTargets: [], missingCropItems: Array.isArray(cropItems) ? cropItems.map(specLabel) : [],
+            canvasWidth: clipW, canvasHeight: clipH,
+        };
     }
     const {target} = found;
     const {items, pages} = collectElements(target);
@@ -2346,7 +2335,33 @@ _MEASURE_HIGHLIGHTS_WEB = r"""
     );
     const obstacles = collectWebObstacles(target, items, pages, clipX, clipY, clipW, clipH);
     const matched = entries.map(e => Object.assign({}, e.report, {spec: e.spec}));
-    return {matched, missing, otherPage, obstacles, canvasWidth: clipW, canvasHeight: clipH};
+    const cropTargets = [], missingCropItems = [];
+    if (Array.isArray(cropItems)) {
+        for (const member of cropItems) {
+            const label = specLabel(member);
+            const res = resolveTargetWeb(member, target, items, pages, hiddenPageDivs, clipX, clipY, clipW, clipH);
+            if (!res.box) {
+                missingCropItems.push(label);
+                continue;
+            }
+            const r = res.box.getBoundingClientRect();
+            const left = Math.max(clipX, r.left);
+            const top = Math.max(clipY, r.top);
+            const right = Math.min(clipX + clipW, r.right);
+            const bottom = Math.min(clipY + clipH, r.bottom);
+            if (right > left && bottom > top) {
+                cropTargets.push({
+                    x: Math.round(left - clipX),
+                    y: Math.round(top - clipY),
+                    width: Math.max(1, Math.round(right - left)),
+                    height: Math.max(1, Math.round(bottom - top)),
+                });
+            } else {
+                missingCropItems.push(label);
+            }
+        }
+    }
+    return {matched, missing, otherPage, obstacles, cropTargets, missingCropItems, canvasWidth: clipW, canvasHeight: clipH};
 }
 """
 
@@ -2409,20 +2424,23 @@ def _normalize_clip(raw):
 
 
 def capture(page, output, flt, deadline, *, highlights=None, title="", crop_to_form=False,
-            auto_number=False, collapse_empty=None):
+            crop_to_items=None, auto_number=False, callout_style="compact",
+            callout_arrow="auto", callout_palette="single", collapse_empty=None):
     """Save the Chromium capture: with the field masks applied when the personal data filter is on.
 
     When ``crop_to_form`` is true, clips the capture to the active form container in the DOM while
     preserving ``EDT_BRIDGE_PII`` masking and recalculating ``highlights`` frames and reported
-    bounds relative to the cropped frame. When ``collapse_empty`` is enabled, collapses tall
-    homogeneous empty vertical bands with a double wavy break line and recalculates highlight
-    and obstacle coordinates before drawing frames and callouts.
+    bounds relative to the cropped frame. When ``crop_to_items`` is enabled, crops to the matched
+    items (or highlights and callouts) with surrounding context padding. When ``collapse_empty``
+    is enabled, collapses tall homogeneous empty vertical bands with a double wavy break line and
+    recalculates highlight and obstacle coordinates before drawing frames, arrows and callouts.
     """
     from playwright.sync_api import Error
 
     highlight_raw = None
     collapsed_bands = None
     clip = None
+    items_crop_box = None
     warnings = []
     try:
         _freeze(page)
@@ -2450,78 +2468,190 @@ def capture(page, output, flt, deadline, *, highlights=None, title="", crop_to_f
                 raise WebError("screenshot_failed", "No visible DOM content was available for filtering.")
             options["style"] = _build_mask_style(mask_indexes(rows, flt))
 
+        def _collect_web_crop_targets(boxes_list, explicit_targets):
+            if crop_to_items is None:
+                return []
+            if crop_to_items["items"] is not None:
+                return list(explicit_targets)
+            out_rects = []
+            for entry in boxes_list:
+                if entry.get("frames"):
+                    out_rects.extend(entry["frames"])
+                elif isinstance(entry.get("bounds"), dict):
+                    out_rects.append(entry["bounds"])
+            return out_rects
+
         if collapse_empty is not None:
             measured = None
-            if highlights is not None:
-                payload = {"specs": highlights, "title": title or ""}
+            if highlights is not None or crop_to_items is not None:
+                payload = {
+                    "specs": highlights or [],
+                    "title": title or "",
+                    "cropItems": crop_to_items["items"] if crop_to_items else None,
+                }
                 if clip is not None:
                     payload["clip"] = clip
                 measured = page.evaluate(_MEASURE_HIGHLIGHTS_WEB, payload)
             raw_png = page.screenshot(**options)
+            explicit_targets = (measured.get("cropTargets") or []) if isinstance(measured, dict) else []
+            boxes_with_targets = list(measured.get("matched") or []) if isinstance(measured, dict) else []
+            extra_count = len(explicit_targets)
+            for tr in explicit_targets:
+                boxes_with_targets.append({"bounds": tr, "_cropTarget": True})
             collapsed = form_highlights.collapse_empty_png(
                 raw_png,
                 collapse_empty,
                 scale_factor=1.0,
-                boxes=(measured.get("matched") if isinstance(measured, dict) else []),
+                boxes=boxes_with_targets,
                 obstacles=(measured.get("obstacles") if isinstance(measured, dict) else []),
             )
             collapsed_bands = collapsed["collapsedBands"]
             png = collapsed["pngBytes"]
+            remapped_all = collapsed["boxes"]
+            remapped_hi = remapped_all[:len(remapped_all) - extra_count] if extra_count else remapped_all
+            remapped_targets = [b["bounds"] for b in remapped_all[len(remapped_all) - extra_count:]] if extra_count else []
+            crop_targets = _collect_web_crop_targets(remapped_hi, remapped_targets)
+            focus_box = (
+                form_highlights.compute_crop_box(
+                    collapsed["cssWidth"], collapsed["cssHeight"], crop_targets,
+                    padding=crop_to_items["padding"],
+                )
+                if crop_targets and crop_to_items is not None
+                else None
+            )
+            planned = []
             if highlights is not None and isinstance(measured, dict):
                 planned = form_highlights.layout_callouts(
                     collapsed["cssWidth"],
                     collapsed["cssHeight"],
-                    collapsed["boxes"],
+                    remapped_hi,
                     obstacles=collapsed["obstacles"],
                     break_strips=collapsed["breakStrips"],
                     auto_number=auto_number,
+                    callout_style=callout_style,
+                    callout_arrow=callout_arrow,
+                    callout_palette=callout_palette,
+                    focus_bounds=focus_box,
                 )
-                if planned:
-                    def _new_overlay_page(w, h):
-                        browser_obj = getattr(page.context, "browser", None)
-                        if browser_obj is not None:
-                            return browser_obj.new_page(viewport={"width": max(1, w), "height": max(1, h)})
-                        overlay_page = page.context.new_page()
-                        overlay_page.set_viewport_size({"width": max(1, w), "height": max(1, h)})
-                        return overlay_page
-
-                    png = form_highlights.composite_overlay_png(
-                        _new_overlay_page,
-                        png,
-                        collapsed["cssWidth"],
-                        collapsed["cssHeight"],
-                        planned,
+            out_css_w, out_css_h = collapsed["cssWidth"], collapsed["cssHeight"]
+            if crop_to_items is not None:
+                items_crop_box = form_highlights.compute_crop_box(
+                    out_css_w, out_css_h, crop_targets, planned,
+                    padding=crop_to_items["padding"],
+                )
+                if items_crop_box is not None:
+                    png, _, _ = form_highlights.crop_png_rgb(png, items_crop_box, scale_factor=1.0)
+                    out_css_w, out_css_h = items_crop_box["width"], items_crop_box["height"]
+                    planned = form_highlights.shift_planned_items(planned, items_crop_box["x"], items_crop_box["y"])
+                if isinstance(measured, dict) and measured.get("missingCropItems"):
+                    warnings.append(
+                        "cropToItems elements not found on the drawn page: "
+                        + ", ".join(measured["missingCropItems"])
                     )
+            if planned:
+                def _new_overlay_page(w, h):
+                    browser_obj = getattr(page.context, "browser", None)
+                    if browser_obj is not None:
+                        return browser_obj.new_page(viewport={"width": max(1, w), "height": max(1, h)})
+                    overlay_page = page.context.new_page()
+                    overlay_page.set_viewport_size({"width": max(1, w), "height": max(1, h)})
+                    return overlay_page
+
+                png = form_highlights.composite_overlay_png(
+                    _new_overlay_page,
+                    png,
+                    out_css_w,
+                    out_css_h,
+                    planned,
+                )
+            if highlights is not None and isinstance(measured, dict):
                 highlight_raw = {
                     "matched": form_highlights.build_matched_report(planned),
                     "missing": measured.get("missing") or [],
                     "otherPage": measured.get("otherPage") or [],
                 }
         else:
-            if highlights is not None:
-                payload = {"specs": highlights, "title": title or ""}
+            planned = []
+            measured = None
+            if highlights is not None or crop_to_items is not None:
+                payload = {
+                    "specs": highlights or [],
+                    "title": title or "",
+                    "cropItems": crop_to_items["items"] if crop_to_items else None,
+                }
                 if clip is not None:
                     payload["clip"] = clip
-                if auto_number:
-                    payload["autoNumber"] = True
-                highlight_raw = page.evaluate(_HIGHLIGHT_WEB, payload)
+                measured = page.evaluate(_MEASURE_HIGHLIGHTS_WEB, payload)
+                if isinstance(measured, dict):
+                    canvas_w = measured.get("canvasWidth") or (clip["width"] if clip else 1280)
+                    canvas_h = measured.get("canvasHeight") or (clip["height"] if clip else 900)
+                    crop_targets = _collect_web_crop_targets(
+                        measured.get("matched") or [],
+                        measured.get("cropTargets") or [],
+                    )
+                    focus_box = (
+                        form_highlights.compute_crop_box(
+                            canvas_w, canvas_h, crop_targets,
+                            padding=crop_to_items["padding"],
+                        )
+                        if crop_targets and crop_to_items is not None
+                        else None
+                    )
+                    if highlights is not None:
+                        planned = form_highlights.layout_callouts(
+                            canvas_w,
+                            canvas_h,
+                            measured.get("matched") or [],
+                            obstacles=measured.get("obstacles") or [],
+                            auto_number=auto_number,
+                            callout_style=callout_style,
+                            callout_arrow=callout_arrow,
+                            callout_palette=callout_palette,
+                            focus_bounds=focus_box,
+                        )
+                        if planned:
+                            page.evaluate(_RENDER_PLANNED_WEB, {"items": planned, "clip": clip})
+                    if crop_to_items is not None:
+                        items_crop_box = form_highlights.compute_crop_box(
+                            canvas_w, canvas_h, crop_targets, planned,
+                            padding=crop_to_items["padding"],
+                        )
+                        if measured.get("missingCropItems"):
+                            warnings.append(
+                                "cropToItems elements not found on the drawn page: "
+                                + ", ".join(measured["missingCropItems"])
+                            )
+                    if highlights is not None:
+                        reported = (
+                            form_highlights.shift_planned_items(planned, items_crop_box["x"], items_crop_box["y"])
+                            if items_crop_box is not None
+                            else planned
+                        )
+                        highlight_raw = {
+                            "matched": form_highlights.build_matched_report(reported),
+                            "missing": measured.get("missing") or [],
+                            "otherPage": measured.get("otherPage") or [],
+                        }
             try:
                 png = page.screenshot(**options)
             finally:
-                if highlights is not None:
+                if planned:
                     try:
                         page.evaluate(_REMOVE_HIGHLIGHTS)
                     except Error:
                         pass
+            if items_crop_box is not None:
+                png, _, _ = form_highlights.crop_png_rgb(png, items_crop_box, scale_factor=1.0)
     except Error as error:
         raise WebError("screenshot_failed", "Chromium could not capture the masked DOM.") from error
     destination = output / "screenshot.png"
     destination.write_bytes(png)
     result = {"screenshot": str(destination), "screenshotMasked": flt.active}
-    if crop_to_form:
-        result["screenshotCropped"] = clip is not None
-        if clip is not None:
-            result["screenshotCrop"] = clip
+    if crop_to_form or crop_to_items is not None:
+        effective_crop = items_crop_box if items_crop_box is not None else clip
+        result["screenshotCropped"] = effective_crop is not None
+        if effective_crop is not None:
+            result["screenshotCrop"] = effective_crop
     if collapsed_bands is not None:
         result["collapsedBands"] = collapsed_bands
     if highlights is not None:

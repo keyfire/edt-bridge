@@ -10,10 +10,23 @@ import json
 import re
 from typing import Any, Callable
 
+from ._callout_layout import (
+    ARROW_STYLES,
+    CALLOUT_PALETTES,
+    CALLOUT_STYLES,
+    DEFAULT_COLOR,
+    DISTINCT_PALETTE,
+    compute_crop_box,
+    estimate_pill_size,
+    layout_callouts,
+    resolve_effective_arrow,
+    shift_planned_items,
+)
 from ._png_collapse import (
     DEFAULT_COLLAPSE_EMPTY,
     break_strip_height,
     collapse_empty_png,
+    crop_png_rgb,
     decode_png_rgb,
     detect_empty_bands,
     draw_wavy_break_strip,
@@ -26,24 +39,42 @@ __all__ = [
     "DEFAULT_COLOR",
     "DEFAULT_PADDING",
     "MAX_PADDING",
+    "DEFAULT_CROP_ITEMS_PADDING",
     "LABEL_POSITIONS",
+    "CALLOUT_STYLES",
+    "ARROW_STYLES",
+    "CALLOUT_PALETTES",
+    "DISTINCT_PALETTE",
     "DEFAULT_COLLAPSE_EMPTY",
     "HighlightError",
     "validate_color",
     "normalize",
     "normalize_auto_number",
+    "normalize_callout_style",
+    "normalize_callout_arrow",
+    "normalize_callout_palette",
+    "normalize_crop_to_items",
     "normalize_collapse_empty",
     "schema",
     "auto_number_schema",
+    "callout_style_schema",
+    "callout_arrow_schema",
+    "callout_palette_schema",
+    "crop_to_items_schema",
     "collapse_empty_schema",
     "estimate_pill_size",
     "layout_callouts",
+    "resolve_effective_arrow",
+    "compute_crop_box",
+    "shift_planned_items",
+    "build_matched_report",
     "summarize",
     "OVERLAY_HELPER_JS",
     "RENDER_PLANNED_OVERLAY_JS",
     "composite_overlay_png",
     "break_strip_height",
     "collapse_empty_png",
+    "crop_png_rgb",
     "decode_png_rgb",
     "detect_empty_bands",
     "draw_wavy_break_strip",
@@ -52,10 +83,12 @@ __all__ = [
     "remap_y",
 ]
 
-DEFAULT_COLOR = "#E53935"
 DEFAULT_PADDING = 4
 MAX_PADDING = 64
 MAX_NUMBER_LEN = 16
+DEFAULT_CROP_ITEMS_PADDING = 48
+MAX_CROP_ITEMS_PADDING = 400
+MAX_CALLOUT_OFFSET = 2000
 
 LABEL_POSITIONS: tuple[str, ...] = (
     "auto",
@@ -73,13 +106,15 @@ LABEL_POSITIONS: tuple[str, ...] = (
     "inside-bottom-right",
 )
 _LABEL_POSITION_SET = frozenset(LABEL_POSITIONS)
+_CALLOUT_STYLE_SET = frozenset(CALLOUT_STYLES)
+_ARROW_STYLE_SET = frozenset(ARROW_STYLES)
+_CALLOUT_PALETTE_SET = frozenset(CALLOUT_PALETTES)
 
 _HEX_COLOR = re.compile(r"^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
 _RGB_COLOR = re.compile(
     r"^rgba?\(\s*(?:[01]?\d\d?|2[0-4]\d|25[0-5])\s*,\s*(?:[01]?\d\d?|2[0-4]\d|25[0-5])\s*,"
     r"\s*(?:[01]?\d\d?|2[0-4]\d|25[0-5])(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)$"
 )
-# Standard CSS Level 4 named colors.
 _NAMED_COLORS = frozenset({
     "aliceblue", "antiquewhite", "aqua", "aquamarine", "azure", "beige", "bisque", "black",
     "blanchedalmond", "blue", "blueviolet", "brown", "burlywood", "cadetblue", "chartreuse",
@@ -105,14 +140,18 @@ _NAMED_COLORS = frozenset({
     "whitesmoke", "yellow", "yellowgreen",
 })
 
-_BASE_ALLOWED_KEYS = frozenset({"item", "items", "color", "label", "padding", "number", "labelPosition"})
+_BASE_ALLOWED_KEYS = frozenset({
+    "item", "items", "color", "label", "padding", "number", "labelPosition",
+    "arrow", "separateFrames", "calloutOffset",
+})
 _WEB_ALLOWED_KEYS = _BASE_ALLOWED_KEYS | frozenset({"text", "row"})
 _GROUP_MEMBER_WEB_KEYS = frozenset({"item", "text", "row"})
 _COLLAPSE_KEYS = frozenset(DEFAULT_COLLAPSE_EMPTY)
+_CROP_ITEMS_KEYS = frozenset({"items", "padding"})
 
 
 class HighlightError(ValueError):
-    """Raised when ``highlights``, ``autoNumber`` or ``collapseEmpty`` has an invalid shape or value."""
+    """Raised when ``highlights`` or a related callout/crop/collapse parameter is invalid."""
 
 
 def validate_color(value: Any, index: int) -> str:
@@ -158,6 +197,19 @@ def _validate_row(value: Any, label: str) -> int | str:
     raise HighlightError(f"{label} must be a non-negative row index or non-empty row text")
 
 
+def _validate_offset(value: Any, index: int) -> list[int]:
+    if not isinstance(value, (list, tuple)) or len(value) != 2:
+        raise HighlightError(f"highlights[{index}].calloutOffset must be a [dx, dy] pair of integers")
+    dx, dy = value[0], value[1]
+    if type(dx) is not int or type(dy) is not int:
+        raise HighlightError(f"highlights[{index}].calloutOffset must be a [dx, dy] pair of integers")
+    if not (-MAX_CALLOUT_OFFSET <= dx <= MAX_CALLOUT_OFFSET and -MAX_CALLOUT_OFFSET <= dy <= MAX_CALLOUT_OFFSET):
+        raise HighlightError(
+            f"highlights[{index}].calloutOffset values must be between {-MAX_CALLOUT_OFFSET} and {MAX_CALLOUT_OFFSET}"
+        )
+    return [dx, dy]
+
+
 def _normalize_group_items(raw_items: Any, index: int, *, allow_web_selectors: bool) -> list[Any]:
     if not isinstance(raw_items, list) or not raw_items:
         raise HighlightError(f"highlights[{index}].items must be a non-empty list")
@@ -201,7 +253,12 @@ def _normalize_group_items(raw_items: Any, index: int, *, allow_web_selectors: b
     return cleaned
 
 
-def normalize(raw: Any, *, allow_web_selectors: bool = False) -> list[dict[str, Any]] | None:
+def normalize(
+    raw: Any,
+    *,
+    allow_web_selectors: bool = False,
+    palette: str = "single",
+) -> list[dict[str, Any]] | None:
     """Normalize ``highlights`` input into validated highlight specification dicts."""
     if raw is None:
         return None
@@ -212,13 +269,18 @@ def normalize(raw: Any, *, allow_web_selectors: bool = False) -> list[dict[str, 
     allowed_keys = _WEB_ALLOWED_KEYS if allow_web_selectors else _BASE_ALLOWED_KEYS
     normalized: list[dict[str, Any]] = []
     for index, entry in enumerate(raw):
+        default_color = (
+            DISTINCT_PALETTE[index % len(DISTINCT_PALETTE)]
+            if palette == "distinct"
+            else DEFAULT_COLOR
+        )
         if isinstance(entry, str):
             item = entry.strip()
             if not item:
                 raise HighlightError(f"highlights[{index}] must be a non-empty item name")
             normalized.append({
                 "item": item,
-                "color": DEFAULT_COLOR,
+                "color": default_color,
                 "label": None,
                 "padding": DEFAULT_PADDING,
             })
@@ -275,7 +337,7 @@ def normalize(raw: Any, *, allow_web_selectors: bool = False) -> list[dict[str, 
                 spec["row"] = _validate_row(entry["row"], f"highlights[{index}].row")
 
             raw_color = entry.get("color")
-            spec["color"] = DEFAULT_COLOR if raw_color is None else validate_color(raw_color, index)
+            spec["color"] = default_color if raw_color is None else validate_color(raw_color, index)
 
             raw_label = entry.get("label")
             if raw_label is None:
@@ -306,6 +368,26 @@ def normalize(raw: Any, *, allow_web_selectors: bool = False) -> list[dict[str, 
                     )
                 spec["labelPosition"] = raw_pos.strip().lower()
 
+            if entry.get("arrow") is not None:
+                raw_arrow = entry["arrow"]
+                if not isinstance(raw_arrow, str) or raw_arrow.strip().lower() not in _ARROW_STYLE_SET:
+                    raise HighlightError(
+                        f"highlights[{index}].arrow must be one of: {', '.join(ARROW_STYLES)}"
+                    )
+                spec["arrow"] = raw_arrow.strip().lower()
+
+            if entry.get("separateFrames") is not None:
+                raw_sep = entry["separateFrames"]
+                if not isinstance(raw_sep, bool):
+                    raise HighlightError(f"highlights[{index}].separateFrames must be a boolean")
+                if raw_sep and not has_items:
+                    raise HighlightError(f"highlights[{index}].separateFrames requires items")
+                if raw_sep:
+                    spec["separateFrames"] = True
+
+            if entry.get("calloutOffset") is not None:
+                spec["calloutOffset"] = _validate_offset(entry["calloutOffset"], index)
+
             normalized.append(spec)
             continue
         raise HighlightError(
@@ -321,6 +403,64 @@ def normalize_auto_number(raw: Any) -> bool:
     if isinstance(raw, bool):
         return raw
     raise HighlightError("autoNumber must be a boolean")
+
+
+def normalize_callout_style(raw: Any) -> str:
+    """Validate ``calloutStyle`` (default ``compact``)."""
+    if raw is None:
+        return "compact"
+    if not isinstance(raw, str) or raw.strip().lower() not in _CALLOUT_STYLE_SET:
+        raise HighlightError(f"calloutStyle must be one of: {', '.join(CALLOUT_STYLES)}")
+    return raw.strip().lower()
+
+
+def normalize_callout_arrow(raw: Any) -> str:
+    """Validate ``calloutArrow`` (default ``auto``)."""
+    if raw is None:
+        return "auto"
+    if not isinstance(raw, str) or raw.strip().lower() not in _ARROW_STYLE_SET:
+        raise HighlightError(f"calloutArrow must be one of: {', '.join(ARROW_STYLES)}")
+    return raw.strip().lower()
+
+
+def normalize_callout_palette(raw: Any) -> str:
+    """Validate ``calloutPalette`` (default ``single``)."""
+    if raw is None:
+        return "single"
+    if not isinstance(raw, str) or raw.strip().lower() not in _CALLOUT_PALETTE_SET:
+        raise HighlightError(f"calloutPalette must be one of: {', '.join(CALLOUT_PALETTES)}")
+    return raw.strip().lower()
+
+
+def normalize_crop_to_items(raw: Any, *, allow_web_selectors: bool = False) -> dict[str, Any] | None:
+    """Validate ``cropToItems`` (bool, item list, or ``{items?, padding?}``) into config dict or None."""
+    if raw is None or raw is False:
+        return None
+    if raw is True:
+        return {"items": None, "padding": DEFAULT_CROP_ITEMS_PADDING}
+    if isinstance(raw, list):
+        items = _normalize_group_items(raw, 0, allow_web_selectors=allow_web_selectors)
+        return {"items": items, "padding": DEFAULT_CROP_ITEMS_PADDING}
+    if isinstance(raw, dict):
+        unknown = set(raw) - _CROP_ITEMS_KEYS
+        if unknown:
+            raise HighlightError(f"cropToItems has unknown keys: {', '.join(sorted(unknown))}")
+        items = None
+        if raw.get("items") is not None:
+            items = _normalize_group_items(raw["items"], 0, allow_web_selectors=allow_web_selectors)
+        raw_pad = raw.get("padding")
+        if raw_pad is None:
+            pad = DEFAULT_CROP_ITEMS_PADDING
+        elif type(raw_pad) is not int or not (0 <= raw_pad <= MAX_CROP_ITEMS_PADDING):
+            raise HighlightError(
+                f"cropToItems.padding must be an integer between 0 and {MAX_CROP_ITEMS_PADDING}"
+            )
+        else:
+            pad = raw_pad
+        return {"items": items, "padding": pad}
+    raise HighlightError(
+        "cropToItems must be a boolean, a non-empty list of item names, or an object {items?, padding?}"
+    )
 
 
 def normalize_collapse_empty(raw: Any) -> dict[str, int] | None:
@@ -380,18 +520,34 @@ def schema(description: str | None = None, *, allow_web_selectors: bool = False)
                 if allow_web_selectors
                 else {"type": "string"}
             ),
-            "description": "List of form items to enclose in a single group frame",
+            "description": "List of form items to enclose in a group frame (or separate frames when separateFrames=true)",
         },
-        "color": {"type": "string", "description": "CSS border and badge color (default #E53935)"},
+        "separateFrames": {
+            "type": "boolean",
+            "description": "With items: draw separate frames around each element instead of one bounding box (default false)",
+        },
+        "color": {"type": "string", "description": "CSS border, arrow and badge color (default #E53935 or palette color)"},
         "label": {"type": "string", "description": "Optional callout caption on the frame"},
         "number": {
             "oneOf": [{"type": "integer", "minimum": 1}, {"type": "string"}],
-            "description": "Explicit callout number (integer >= 1 or short string) for a two-part badge",
+            "description": "Explicit callout number (integer >= 1 or short string) for a callout badge",
         },
         "labelPosition": {
             "type": "string",
             "enum": list(LABEL_POSITIONS),
             "description": "Callout placement relative to the frame (default auto: avoids overlaps and edges)",
+        },
+        "arrow": {
+            "type": "string",
+            "enum": list(ARROW_STYLES),
+            "description": "Connector arrow style for this callout: auto, curved, orthogonal, straight, or none",
+        },
+        "calloutOffset": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {"type": "integer", "minimum": -MAX_CALLOUT_OFFSET, "maximum": MAX_CALLOUT_OFFSET},
+            "description": "Explicit [dx, dy] CSS px offset for the callout card relative to the frame/labelPosition",
         },
         "padding": {
             "type": "integer",
@@ -410,18 +566,19 @@ def schema(description: str | None = None, *, allow_web_selectors: bool = False)
             "description": "Table row by 0-based visible index or visible row text (with optional table item)",
         }
         default_desc = (
-            "Highlight form elements on the screenshot with non-shifting rectangular frames and optional "
-            "numbered callouts. Each entry is an item name (\"ItemName\") or an object "
-            "{\"item\"?: name, \"items\"?: [...], \"text\"?: caption, \"row\"?: index|text, "
-            "\"color\"?: \"#E53935\", \"label\"?: text, \"number\"?: 1, \"labelPosition\"?: \"auto\", "
-            "\"padding\"?: 4}."
+            "Highlight form elements on the screenshot with non-shifting rectangular frames, optional "
+            "numbered callouts and connector arrows. Each entry is an item name (\"ItemName\") or an object "
+            "{\"item\"?: name, \"items\"?: [...], \"separateFrames\"?: false, \"text\"?: caption, "
+            "\"row\"?: index|text, \"color\"?: \"#E53935\", \"label\"?: text, \"number\"?: 1, "
+            "\"labelPosition\"?: \"auto\", \"arrow\"?: \"auto\", \"calloutOffset\"?: [dx, dy], \"padding\"?: 4}."
         )
     else:
         default_desc = (
-            "Highlight form elements on the PNG with non-shifting rectangular frames and optional "
-            "numbered callouts. Each entry is an item name (\"ItemName\") or an object "
-            "{\"item\"?: name, \"items\"?: [...], \"color\"?: \"#E53935\", \"label\"?: text, "
-            "\"number\"?: 1, \"labelPosition\"?: \"auto\", \"padding\"?: 4}."
+            "Highlight form elements on the PNG with non-shifting rectangular frames, optional "
+            "numbered callouts and connector arrows. Each entry is an item name (\"ItemName\") or an object "
+            "{\"item\"?: name, \"items\"?: [...], \"separateFrames\"?: false, \"color\"?: \"#E53935\", "
+            "\"label\"?: text, \"number\"?: 1, \"labelPosition\"?: \"auto\", \"arrow\"?: \"auto\", "
+            "\"calloutOffset\"?: [dx, dy], \"padding\"?: 4}."
         )
     return {
         "type": "array",
@@ -445,8 +602,96 @@ def auto_number_schema() -> dict[str, Any]:
         "type": "boolean",
         "description": (
             "Automatically assign sequential numbers 1..N to matched highlights without an explicit number, "
-            "drawing numbered two-part callout pills and returning assigned numbers in highlights.matched[].number "
+            "drawing numbered callout badges and returning assigned numbers in highlights.matched[].number "
             "(default false)"
+        ),
+    }
+
+
+def callout_style_schema() -> dict[str, Any]:
+    """JSON schema for the ``calloutStyle`` parameter."""
+    return {
+        "type": "string",
+        "enum": list(CALLOUT_STYLES),
+        "description": (
+            "Visual style of highlight callouts: \"compact\" (default two-part pill flush to frame) or "
+            "\"guide\" (rounded white card with circular number badge, larger bold text and connector arrows)"
+        ),
+    }
+
+
+def callout_arrow_schema() -> dict[str, Any]:
+    """JSON schema for the ``calloutArrow`` parameter."""
+    return {
+        "type": "string",
+        "enum": list(ARROW_STYLES),
+        "description": (
+            "Default connector arrow style from callout cards to highlight frames: \"auto\" (default: "
+            "curved for guide style, none for compact), \"curved\" (smooth Bezier), \"orthogonal\" "
+            "(90-degree elbow), \"straight\", or \"none\""
+        ),
+    }
+
+
+def callout_palette_schema() -> dict[str, Any]:
+    """JSON schema for the ``calloutPalette`` parameter."""
+    return {
+        "type": "string",
+        "enum": list(CALLOUT_PALETTES),
+        "description": (
+            "Color palette for highlights without an explicit color: \"single\" (default #E53935) or "
+            "\"distinct\" (high-contrast distinct colors per step across frames, arrows and badges)"
+        ),
+    }
+
+
+def crop_to_items_schema(*, allow_web_selectors: bool = False) -> dict[str, Any]:
+    """JSON schema for the ``cropToItems`` parameter."""
+    item_schema = (
+        {
+            "oneOf": [
+                {"type": "string"},
+                {
+                    "type": "object",
+                    "properties": {
+                        "item": {"type": "string"},
+                        "text": {"type": "string"},
+                        "row": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "string"}]},
+                    },
+                    "additionalProperties": False,
+                },
+            ]
+        }
+        if allow_web_selectors
+        else {"type": "string"}
+    )
+    return {
+        "oneOf": [
+            {"type": "boolean"},
+            {"type": "array", "minItems": 1, "items": item_schema},
+            {
+                "type": "object",
+                "properties": {
+                    "items": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": item_schema,
+                        "description": "Form elements to crop around (default: all matched highlights)",
+                    },
+                    "padding": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": MAX_CROP_ITEMS_PADDING,
+                        "description": "Surrounding context margin around the cropped elements in CSS px (default 48)",
+                    },
+                },
+                "additionalProperties": False,
+            },
+        ],
+        "description": (
+            "Crop the screenshot to specific form elements with surrounding context: true crops around "
+            "all matched highlights and their callouts (48 px margin), an item name list crops around "
+            "those items even without highlight frames, or {items?, padding?} customizes the margin"
         ),
     }
 
@@ -501,336 +746,6 @@ def collapse_empty_schema() -> dict[str, Any]:
     }
 
 
-def estimate_pill_size(number: int | str | None, label: str | None) -> tuple[int, int] | None:
-    """Estimate callout pill ``(width, height)`` in CSS pixels matching the rendered badge metrics."""
-    has_num = number is not None and str(number).strip() != ""
-    has_lbl = bool(label and label.strip())
-    if not has_num and not has_lbl:
-        return None
-
-    def _text_width(text: str) -> int:
-        total = 0.0
-        for ch in text:
-            if ch in " ilI1.,:;!'|()[]":
-                total += 4.4
-            elif ch in "mwMWЖШЩЮФЫжшщюфы":
-                total += 9.4
-            elif ch.isupper() or ord(ch) > 127:
-                total += 7.6
-            else:
-                total += 6.8
-        return int(round(total))
-
-    if has_num and has_lbl:
-        num_text = str(number).strip()
-        num_w = max(24, 12 + len(num_text) * 8)
-        lbl_w = _text_width(label.strip()) + 18
-        return num_w + lbl_w + 4, 24
-    if has_num:
-        num_text = str(number).strip()
-        num_w = max(24, 12 + len(num_text) * 8)
-        return num_w, 24
-    lbl_w = _text_width(label.strip()) + 16
-    return lbl_w, 22
-
-
-def _rect_intersection_area(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> int:
-    x0 = a[0] if a[0] > b[0] else b[0]
-    y0 = a[1] if a[1] > b[1] else b[1]
-    x1 = a[2] if a[2] < b[2] else b[2]
-    y1 = a[3] if a[3] < b[3] else b[3]
-    if x1 <= x0 or y1 <= y0:
-        return 0
-    return (x1 - x0) * (y1 - y0)
-
-
-def _expand(rect: tuple[int, int, int, int], pad: int) -> tuple[int, int, int, int]:
-    return (rect[0] - pad, rect[1] - pad, rect[2] + pad, rect[3] + pad)
-
-
-def _to_xyxy(box: dict[str, Any]) -> tuple[int, int, int, int]:
-    x = int(round(box["x"]))
-    y = int(round(box["y"]))
-    w = max(1, int(round(box["width"])))
-    h = max(1, int(round(box["height"])))
-    return (x, y, x + w, y + h)
-
-
-def _position_origin(
-    pos: str,
-    frame: tuple[int, int, int, int],
-    pw: int,
-    ph: int,
-    gap: int = 5,
-    inset: int = 4,
-) -> tuple[int, int]:
-    fx0, fy0, fx1, fy1 = frame
-    fw = fx1 - fx0
-    fh = fy1 - fy0
-    if pos == "top-left":
-        return fx0, fy0 - ph - gap
-    if pos == "top-right":
-        return fx1 - pw, fy0 - ph - gap
-    if pos == "top":
-        return fx0 + (fw - pw) // 2, fy0 - ph - gap
-    if pos == "bottom-left":
-        return fx0, fy1 + gap
-    if pos == "bottom-right":
-        return fx1 - pw, fy1 + gap
-    if pos == "bottom":
-        return fx0 + (fw - pw) // 2, fy1 + gap
-    if pos == "right":
-        return fx1 + gap, fy0 + (fh - ph) // 2
-    if pos == "right-top":
-        return fx1 + gap, fy0
-    if pos == "right-bottom":
-        return fx1 + gap, fy1 - ph
-    if pos == "left":
-        return fx0 - pw - gap, fy0 + (fh - ph) // 2
-    if pos == "left-top":
-        return fx0 - pw - gap, fy0
-    if pos == "left-bottom":
-        return fx0 - pw - gap, fy1 - ph
-    if pos == "inside-top-left":
-        return fx0 + inset, fy0 + inset
-    if pos == "inside-top-right":
-        return fx1 - pw - inset, fy0 + inset
-    if pos == "inside-bottom-left":
-        return fx0 + inset, fy1 - ph - inset
-    if pos == "inside-bottom-right":
-        return fx1 - pw - inset, fy1 - ph - inset
-    return fx0, fy0 - ph - gap
-
-
-def _clamp_in_canvas(x: int, y: int, pw: int, ph: int, cw: int, ch: int, margin: int = 2) -> tuple[int, int]:
-    max_x = max(margin, cw - pw - margin)
-    max_y = max(margin, ch - ph - margin)
-    return max(margin, min(max_x, x)), max(margin, min(max_y, y))
-
-
-def _dist_to_frame(cand: tuple[int, int, int, int], frame: tuple[int, int, int, int]) -> float:
-    dx = max(0, frame[0] - cand[2], cand[0] - frame[2])
-    dy = max(0, frame[1] - cand[3], cand[1] - frame[3])
-    return float(dx + dy)
-
-
-def layout_callouts(
-    canvas_width: int,
-    canvas_height: int,
-    entries: list[dict[str, Any]],
-    *,
-    obstacles: list[dict[str, Any]] | tuple[dict[str, Any], ...] = (),
-    break_strips: list[dict[str, Any]] | tuple[dict[str, Any], ...] = (),
-    auto_number: bool = False,
-) -> list[dict[str, Any]]:
-    """Assign callout numbers and compute non-overlapping pill placements for matched highlights.
-
-    Each entry in ``entries`` must have ``bounds`` (``{x, y, width, height}``) and ``spec``
-    (normalized highlight spec dict, or inline ``color``, ``label``, ``number``, ``labelPosition``).
-    Returns a list of planned dicts (same order as ``entries``), each carrying ``bounds``,
-    ``color``, ``label``, ``number`` (when present), and ``pill`` (``{x, y, width, height, position}``
-    or ``None``).
-    """
-    cw = max(1, int(round(canvas_width)))
-    ch = max(1, int(round(canvas_height)))
-    canvas_area = cw * ch
-
-    # 1. Resolve effective numbers (explicit numbers kept; autoNumber fills sequential 1..N).
-    used_explicit_ints = {
-        (e.get("spec") or e).get("number")
-        for e in entries
-        if type((e.get("spec") or e).get("number")) is int
-    }
-    next_auto = 1
-    planned: list[dict[str, Any]] = []
-    frames: list[tuple[int, int, int, int]] = []
-    for entry in entries:
-        spec = entry.get("spec") if isinstance(entry.get("spec"), dict) else entry
-        bounds = {
-            "x": int(round(entry["bounds"]["x"])),
-            "y": int(round(entry["bounds"]["y"])),
-            "width": max(1, int(round(entry["bounds"]["width"]))),
-            "height": max(1, int(round(entry["bounds"]["height"]))),
-        }
-        num = spec.get("number")
-        if num is None and auto_number:
-            while next_auto in used_explicit_ints:
-                next_auto += 1
-            num = next_auto
-            used_explicit_ints.add(num)
-            next_auto += 1
-        label = spec.get("label")
-        color = spec.get("color") or DEFAULT_COLOR
-        req_pos = spec.get("labelPosition") or "auto"
-        planned_item = {
-            "bounds": bounds,
-            "color": color,
-            "label": label,
-            "number": num,
-            "requestedPosition": req_pos,
-            "pill": None,
-        }
-        # Preserve identifying metadata for report assembly.
-        for key in ("item", "items", "missingItems", "text", "row"):
-            if key in entry:
-                planned_item[key] = entry[key]
-        planned.append(planned_item)
-        frames.append(_to_xyxy(bounds))
-
-    # Filter out huge backdrop/wrapper containers from DOM obstacles so only real UI controls block pills.
-    dom_obs: list[tuple[int, int, int, int]] = []
-    for obs in obstacles:
-        r = _to_xyxy(obs)
-        area = (r[2] - r[0]) * (r[3] - r[1])
-        if area <= 0 or area > canvas_area * 0.45:
-            continue
-        dom_obs.append(r)
-
-    break_obs = [_to_xyxy(b) for b in break_strips if b.get("width", 0) > 0 and b.get("height", 0) > 0]
-    placed_pills: list[tuple[int, int, int, int]] = []
-    margin = 2
-
-    # Place explicit positions first so auto callouts dodge them.
-    order = sorted(
-        range(len(planned)),
-        key=lambda idx: (0 if planned[idx]["requestedPosition"] != "auto" else 1, idx),
-    )
-
-    for idx in order:
-        item = planned[idx]
-        size = estimate_pill_size(item["number"], item["label"])
-        if size is None:
-            continue
-        pw, ph = size
-        frame = frames[idx]
-        req_pos = item["requestedPosition"]
-
-        if req_pos != "auto":
-            ox, oy = _position_origin(req_pos, frame, pw, ph)
-            cx, cy = _clamp_in_canvas(ox, oy, pw, ph, cw, ch, margin=margin)
-            rect = (cx, cy, cx + pw, cy + ph)
-            placed_pills.append(rect)
-            item["pill"] = {"x": cx, "y": cy, "width": pw, "height": ph, "position": req_pos}
-            continue
-
-        # Build rich candidate list: primary outside slots -> slid outside -> inside corners -> outer ring.
-        candidates: list[tuple[str, int, int, bool, float]] = []
-        primary_outside = (
-            "top-left", "top-right", "right-top", "bottom-left", "bottom-right",
-            "left-top", "top", "bottom", "right", "left", "right-bottom", "left-bottom",
-        )
-        for rank, slot in enumerate(primary_outside):
-            ox, oy = _position_origin(slot, frame, pw, ph)
-            candidates.append((slot, ox, oy, False, float(rank)))
-            # Clamped version if slightly overhanging canvas edge on x or y
-            clx, cly = _clamp_in_canvas(ox, oy, pw, ph, cw, ch, margin=margin)
-            if (clx, cly) != (ox, oy):
-                candidates.append((slot, clx, cly, False, float(rank) + 3.0))
-
-        # Horizontal slides along top & bottom edges and vertical slides along right & left edges.
-        fx0, fy0, fx1, fy1 = frame
-        step_x = max(24, pw // 2)
-        for dy_tag, y_edge in (("top", fy0 - ph - 5), ("bottom", fy1 + 5)):
-            if margin <= y_edge <= ch - ph - margin:
-                for shift in (-step_x, step_x, -2 * step_x, 2 * step_x):
-                    for base_x in (fx0, fx1 - pw):
-                        sx = max(margin, min(max(margin, cw - pw - margin), base_x + shift))
-                        candidates.append((dy_tag, sx, y_edge, False, 24.0))
-        step_y = max(20, ph + 4)
-        for dx_tag, x_edge in (("right", fx1 + 5), ("left", fx0 - pw - 5)):
-            if margin <= x_edge <= cw - pw - margin:
-                for shift in (-step_y, step_y, -2 * step_y, 2 * step_y):
-                    sy = max(margin, min(max(margin, ch - ph - margin), fy0 + shift))
-                    candidates.append((dx_tag, x_edge, sy, False, 26.0))
-
-        # Secondary outer ring (one pill-height further out) for tightly packed control rows.
-        for rank, slot in enumerate(("top-left", "top-right", "bottom-left", "bottom-right", "right-top", "left-top")):
-            ox, oy = _position_origin(slot, frame, pw, ph, gap=ph + 12)
-            clx, cly = _clamp_in_canvas(ox, oy, pw, ph, cw, ch, margin=margin)
-            candidates.append((slot, clx, cly, False, 48.0 + rank))
-
-        # Inside corners as fallback (especially for large frames near canvas edges).
-        for rank, slot in enumerate(("inside-top-right", "inside-bottom-right", "inside-top-left", "inside-bottom-left")):
-            ox, oy = _position_origin(slot, frame, pw, ph)
-            clx, cly = _clamp_in_canvas(ox, oy, pw, ph, cw, ch, margin=margin)
-            candidates.append((slot, clx, cly, True, 65.0 + rank))
-
-        # Filter obstacles relevant to this highlight: ignore obstacles that are essentially this frame itself.
-        own_area = max(1, (fx1 - fx0) * (fy1 - fy0))
-        relevant_obs: list[tuple[int, int, int, int]] = []
-        for obs in dom_obs:
-            inter = _rect_intersection_area(obs, frame)
-            obs_area = max(1, (obs[2] - obs[0]) * (obs[3] - obs[1]))
-            # Skip obstacles that completely enclose the highlight (parent wrapper) or match it 1-to-1.
-            if inter >= own_area * 0.92 and obs_area >= own_area * 0.85:
-                continue
-            relevant_obs.append(obs)
-
-        best_score: float | None = None
-        best_choice: tuple[int, int, str] | None = None
-        seen_coords: set[tuple[int, int, bool]] = set()
-        for slot, cx, cy, is_inside, base_rank in candidates:
-            key = (cx, cy, is_inside)
-            if key in seen_coords:
-                continue
-            seen_coords.add(key)
-            cand = (cx, cy, cx + pw, cy + ph)
-            cand_halo = _expand(cand, 3)
-
-            # Out-of-canvas overflow area.
-            in_x0 = max(margin, cand[0])
-            in_y0 = max(margin, cand[1])
-            in_x1 = min(cw - margin, cand[2])
-            in_y1 = min(ch - margin, cand[3])
-            in_area = max(0, in_x1 - in_x0) * max(0, in_y1 - in_y0)
-            overflow = (pw * ph) - in_area
-            score = overflow * 100_000.0
-
-            # Overlap with already-placed pills (including halo buffer).
-            for other_pill in placed_pills:
-                score += _rect_intersection_area(cand_halo, _expand(other_pill, 2)) * 50_000.0
-
-            # Overlap with break strips.
-            for brk in break_obs:
-                score += _rect_intersection_area(cand_halo, brk) * 10_000.0
-
-            # Overlap with highlight frames.
-            for other_idx, other_frame in enumerate(frames):
-                if other_idx == idx:
-                    if not is_inside:
-                        score += _rect_intersection_area(cand, other_frame) * 4_000.0
-                else:
-                    score += _rect_intersection_area(cand_halo, _expand(other_frame, 2)) * 5_000.0
-
-            # Overlap with DOM obstacles (other visible controls, labels, tabs, buttons).
-            for obs in relevant_obs:
-                if is_inside:
-                    # For inside placement, still avoid covering inner text/controls inside the box.
-                    score += _rect_intersection_area(cand, obs) * 800.0
-                else:
-                    score += _rect_intersection_area(cand, obs) * 1_000.0
-
-            score += base_rank + 0.25 * _dist_to_frame(cand, frame)
-
-            if best_score is None or score < best_score:
-                best_score = score
-                best_choice = (cx, cy, slot)
-
-        assert best_choice is not None
-        bx, by, chosen_slot = best_choice
-        # Final clamp to guarantee callout never leaves canvas bounds.
-        bx, by = _clamp_in_canvas(bx, by, pw, ph, cw, ch, margin=margin)
-        rect = (bx, by, bx + pw, by + ph)
-        placed_pills.append(rect)
-        # Canonicalize internal right-top / left-top slot names to public enum values.
-        public_slot = chosen_slot.split("-")[0] if chosen_slot in (
-            "right-top", "right-bottom", "left-top", "left-bottom"
-        ) else chosen_slot
-        item["pill"] = {"x": bx, "y": by, "width": pw, "height": ph, "position": public_slot}
-
-    return planned
-
-
 def build_matched_report(planned: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Convert ``layout_callouts`` output into clean ``highlights.matched[]`` entries."""
     matched: list[dict[str, Any]] = []
@@ -849,6 +764,8 @@ def build_matched_report(planned: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if item.get("number") is not None:
             entry["number"] = item["number"]
         entry["bounds"] = item["bounds"]
+        if item.get("frames"):
+            entry["frames"] = item["frames"]
         if "inCrop" in item:
             entry["inCrop"] = bool(item["inCrop"])
         if item.get("clipped"):
@@ -857,8 +774,8 @@ def build_matched_report(planned: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return matched
 
 
-#: Shared JS helpers to render highlight frames, two-part callout pills with light halo,
-#: and overlap-avoiding auto placement inside ``container``.
+#: Shared JS helpers to render highlight frames, mini badges, compact/guide callout cards,
+#: and crisp vector SVG connector arrows inside ``container``.
 OVERLAY_HELPER_JS = r"""
 const appendHighlightFrame = (container, bounds, color) => {
     const box = document.createElement("div");
@@ -879,13 +796,167 @@ const appendHighlightFrame = (container, bounds, color) => {
     return box;
 };
 
-const appendCalloutPill = (container, pill, color, number, label) => {
+const CALLOUT_FONT_STACK = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Oxygen,Ubuntu,'Fira Sans','Droid Sans','Helvetica Neue',sans-serif";
+
+const appendMiniBadge = (container, bounds, color, number) => {
+    if (number === null || number === undefined || String(number).trim() === "") return null;
+    const badge = document.createElement("div");
+    badge.className = "edt-bridge-highlight-mini-badge";
+    const numStr = String(number);
+    const left = Math.max(0, Math.round(bounds.x + bounds.width - 11));
+    const top = Math.max(0, Math.round(bounds.y + bounds.height - 11));
+    badge.style.cssText = [
+        "position:absolute",
+        `left:${left}px`,
+        `top:${top}px`,
+        "display:inline-flex",
+        "align-items:center",
+        "justify-content:center",
+        numStr.length <= 1 ? "width:22px" : "min-width:22px;padding:0 5px",
+        "height:22px",
+        "line-height:1",
+        "padding-top:1px",
+        "border-radius:999px",
+        `background:${color}`,
+        "color:#ffffff",
+        `font-family:${CALLOUT_FONT_STACK}`,
+        "font-variant-numeric:lining-nums tabular-nums",
+        "font-size:13px",
+        "font-weight:700",
+        "box-shadow:0 0 0 2px rgba(255,255,255,0.96),0 1px 4px rgba(0,0,0,0.22)",
+        "box-sizing:border-box",
+        "pointer-events:none",
+        "z-index:2",
+    ].join(";");
+    badge.textContent = numStr;
+    container.appendChild(badge);
+    return badge;
+};
+
+const appendCalloutPill = (container, pill, color, number, label, style = "compact") => {
     const hasNum = number !== null && number !== undefined && String(number).trim() !== "";
     const hasLbl = Boolean(label && String(label).trim());
     if (!hasNum && !hasLbl) return null;
     const el = document.createElement("div");
-    el.className = "edt-bridge-highlight-label";
-    const font = "system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif";
+    el.className = style === "guide"
+        ? "edt-bridge-highlight-label edt-bridge-highlight-guide"
+        : "edt-bridge-highlight-label";
+    const font = CALLOUT_FONT_STACK;
+
+    if (style === "guide") {
+        if (hasNum && hasLbl) {
+            const numStr = String(number);
+            el.style.cssText = [
+                "position:absolute",
+                `left:${pill.x}px`,
+                `top:${pill.y}px`,
+                "display:inline-flex",
+                "align-items:center",
+                "gap:9px",
+                "height:38px",
+                "padding:0 14px 0 6px",
+                `border:2px solid ${color}`,
+                "border-radius:10px",
+                "background:#ffffff",
+                "box-shadow:0 0 0 2.5px rgba(255,255,255,0.95),0 3px 10px rgba(0,0,0,0.22)",
+                `font-family:${font}`,
+                "white-space:nowrap",
+                "box-sizing:border-box",
+                "pointer-events:none",
+                "z-index:2",
+            ].join(";");
+            const numSpan = document.createElement("span");
+            numSpan.className = "edt-bridge-highlight-number";
+            numSpan.textContent = numStr;
+            numSpan.style.cssText = [
+                "display:inline-flex",
+                "align-items:center",
+                "justify-content:center",
+                "flex:0 0 auto",
+                numStr.length <= 1 ? "width:26px" : "min-width:26px;padding:0 7px",
+                "height:26px",
+                "line-height:1",
+                "padding-top:1px",
+                "border-radius:999px",
+                `background:${color}`,
+                "color:#ffffff",
+                `font-family:${font}`,
+                "font-variant-numeric:lining-nums tabular-nums",
+                "font-size:15px",
+                "font-weight:700",
+                "box-sizing:border-box",
+            ].join(";");
+            const lblSpan = document.createElement("span");
+            lblSpan.className = "edt-bridge-highlight-text";
+            lblSpan.textContent = String(label);
+            lblSpan.style.cssText = [
+                "display:inline-flex",
+                "align-items:center",
+                "color:#14181F",
+                `font-family:${font}`,
+                "font-size:14.5px",
+                "font-weight:600",
+                "letter-spacing:-0.01em",
+                "line-height:1.15",
+            ].join(";");
+            el.appendChild(numSpan);
+            el.appendChild(lblSpan);
+        } else if (hasNum) {
+            const numStr = String(number);
+            el.style.cssText = [
+                "position:absolute",
+                `left:${pill.x}px`,
+                `top:${pill.y}px`,
+                "display:inline-flex",
+                "align-items:center",
+                "justify-content:center",
+                numStr.length <= 1 ? "width:30px" : "min-width:30px;padding:0 8px",
+                "height:30px",
+                "line-height:1",
+                "padding-top:1px",
+                "border-radius:999px",
+                `background:${color}`,
+                "color:#ffffff",
+                `font-family:${font}`,
+                "font-variant-numeric:lining-nums tabular-nums",
+                "font-size:15px",
+                "font-weight:700",
+                "box-shadow:0 0 0 2.5px rgba(255,255,255,0.96),0 3px 8px rgba(0,0,0,0.24)",
+                "box-sizing:border-box",
+                "pointer-events:none",
+                "z-index:2",
+            ].join(";");
+            el.textContent = numStr;
+        } else {
+            el.style.cssText = [
+                "position:absolute",
+                `left:${pill.x}px`,
+                `top:${pill.y}px`,
+                "display:inline-flex",
+                "align-items:center",
+                "height:36px",
+                "padding:0 13px",
+                `border:2px solid ${color}`,
+                "border-radius:10px",
+                "background:#ffffff",
+                "color:#14181F",
+                `font-family:${font}`,
+                "font-size:14.5px",
+                "font-weight:600",
+                "letter-spacing:-0.01em",
+                "line-height:1.15",
+                "white-space:nowrap",
+                "box-shadow:0 0 0 2.5px rgba(255,255,255,0.95),0 3px 10px rgba(0,0,0,0.22)",
+                "box-sizing:border-box",
+                "pointer-events:none",
+                "z-index:2",
+            ].join(";");
+            el.textContent = String(label);
+        }
+        container.appendChild(el);
+        return el;
+    }
+
     if (hasNum && hasLbl) {
         el.style.cssText = [
             "position:absolute",
@@ -987,193 +1058,120 @@ const appendCalloutPill = (container, pill, color, number, label) => {
     return el;
 };
 
+const renderArrowsSvg = (container, items) => {
+    const withArrows = items.filter(it => it && it.arrow && it.arrow.path);
+    if (!withArrows.length) return null;
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("class", "edt-bridge-highlight-arrows");
+    svg.style.cssText = (
+        "position:absolute;left:0;top:0;width:100%;height:100%;"
+        + "overflow:visible;pointer-events:none;z-index:1;"
+    );
+    const defs = document.createElementNS(ns, "defs");
+    const markerIds = new Map();
+    let colorIdx = 0;
+    const ensureMarker = (color) => {
+        if (markerIds.has(color)) return markerIds.get(color);
+        const id = `edt-bridge-arrow-${colorIdx++}`;
+        const marker = document.createElementNS(ns, "marker");
+        marker.setAttribute("id", id);
+        marker.setAttribute("viewBox", "0 0 18 16");
+        marker.setAttribute("refX", "14");
+        marker.setAttribute("refY", "8");
+        marker.setAttribute("markerWidth", "16");
+        marker.setAttribute("markerHeight", "15");
+        marker.setAttribute("markerUnits", "userSpaceOnUse");
+        marker.setAttribute("orient", "auto");
+        const head = document.createElementNS(ns, "path");
+        head.setAttribute("d", "M 1 1 L 16 8 L 1 15 L 4.8 8 z");
+        head.setAttribute("fill", color);
+        head.setAttribute("stroke", "rgba(255,255,255,0.92)");
+        head.setAttribute("stroke-width", "1.1");
+        head.setAttribute("stroke-linejoin", "round");
+        head.setAttribute("paint-order", "stroke fill");
+        marker.appendChild(head);
+        defs.appendChild(marker);
+        markerIds.set(color, id);
+        return id;
+    };
+    svg.appendChild(defs);
+    for (const item of withArrows) {
+        const color = item.color || "#E53935";
+        const markerId = ensureMarker(color);
+        let d = item.arrow.path;
+        // Snap arrow start cleanly to the actual rendered right/bottom edge of the DOM pill
+        // so font-width variance never leaves a gap between card and stem.
+        if (item._pillEl && item.arrow.startEdge === "right" && Array.isArray(item.arrow.start)) {
+            const realRight = Math.round(item._pillEl.offsetLeft + item._pillEl.offsetWidth);
+            const oldX = item.arrow.start[0];
+            if (Math.abs(realRight - oldX) >= 1) {
+                d = d.replace(/^M\s+[-0-9.]+\s+([-0-9.]+)/, `M ${realRight} $1`);
+            }
+        }
+        const halo = document.createElementNS(ns, "path");
+        halo.setAttribute("d", d);
+        halo.setAttribute("fill", "none");
+        halo.setAttribute("stroke", "rgba(255,255,255,0.94)");
+        halo.setAttribute("stroke-width", "6.4");
+        halo.setAttribute("stroke-linecap", "round");
+        halo.setAttribute("stroke-linejoin", "round");
+        svg.appendChild(halo);
+
+        const stroke = document.createElementNS(ns, "path");
+        stroke.setAttribute("class", "edt-bridge-highlight-arrow-path");
+        stroke.setAttribute("d", d);
+        stroke.setAttribute("fill", "none");
+        stroke.setAttribute("stroke", color);
+        stroke.setAttribute("stroke-width", "2.8");
+        stroke.setAttribute("stroke-linecap", "round");
+        stroke.setAttribute("stroke-linejoin", "round");
+        stroke.setAttribute("marker-end", `url(#${markerId})`);
+        svg.appendChild(stroke);
+    }
+    container.appendChild(svg);
+    return svg;
+};
+
+const renderPlannedItems = (container, items) => {
+    for (const item of items) {
+        const color = item.color || "#E53935";
+        if (Array.isArray(item.frames) && item.frames.length > 0) {
+            for (const fb of item.frames) {
+                appendHighlightFrame(container, fb, color);
+            }
+            if (Array.isArray(item.extraFrames) && item.number !== null && item.number !== undefined) {
+                for (const ef of item.extraFrames) {
+                    appendMiniBadge(container, ef, color, item.number);
+                }
+            }
+        } else {
+            appendHighlightFrame(container, item.bounds, color);
+        }
+    }
+    for (const item of items) {
+        const color = item.color || "#E53935";
+        if (item.pill) {
+            item._pillEl = appendCalloutPill(
+                container, item.pill, color, item.number, item.label, item.calloutStyle || "compact"
+            );
+        }
+    }
+    renderArrowsSvg(container, items);
+};
+
 const appendHighlightBox = (container, bounds, spec, pillPlan = null) => {
     const color = (spec && spec.color) || "#E53935";
     appendHighlightFrame(container, bounds, color);
     const number = (pillPlan && pillPlan.number !== undefined) ? pillPlan.number : (spec ? spec.number : null);
     const label = spec ? spec.label : null;
+    const style = (pillPlan && pillPlan.calloutStyle) || "compact";
     if (pillPlan) {
-        appendCalloutPill(container, pillPlan, color, number, label);
+        appendCalloutPill(container, pillPlan, color, number, label, style);
     } else if ((number !== null && number !== undefined) || label) {
         const y = bounds.y >= 28 ? bounds.y - 28 : Math.max(2, bounds.y + 4);
-        appendCalloutPill(container, {x: bounds.x, y}, color, number, label);
+        appendCalloutPill(container, {x: bounds.x, y}, color, number, label, style);
     }
-};
-
-const layoutAndRenderHighlights = (container, canvasW, canvasH, entries, obstacles = [], autoNumber = false) => {
-    const cw = Math.max(1, Math.round(canvasW));
-    const ch = Math.max(1, Math.round(canvasH));
-    const margin = 2;
-    const interArea = (a, b) => {
-        const x0 = Math.max(a[0], b[0]), y0 = Math.max(a[1], b[1]);
-        const x1 = Math.min(a[2], b[2]), y1 = Math.min(a[3], b[3]);
-        return (x1 > x0 && y1 > y0) ? (x1 - x0) * (y1 - y0) : 0;
-    };
-    const expand = (r, p) => [r[0] - p, r[1] - p, r[2] + p, r[3] + p];
-    const clamp = (x, y, pw, ph) => [
-        Math.max(margin, Math.min(Math.max(margin, cw - pw - margin), x)),
-        Math.max(margin, Math.min(Math.max(margin, ch - ph - margin), y)),
-    ];
-    const posOrigin = (pos, f, pw, ph, gap = 5, inset = 4) => {
-        const [fx0, fy0, fx1, fy1] = f;
-        const fw = fx1 - fx0, fh = fy1 - fy0;
-        switch (pos) {
-            case "top-left": return [fx0, fy0 - ph - gap];
-            case "top-right": return [fx1 - pw, fy0 - ph - gap];
-            case "top": return [fx0 + Math.floor((fw - pw) / 2), fy0 - ph - gap];
-            case "bottom-left": return [fx0, fy1 + gap];
-            case "bottom-right": return [fx1 - pw, fy1 + gap];
-            case "bottom": return [fx0 + Math.floor((fw - pw) / 2), fy1 + gap];
-            case "right": return [fx1 + gap, fy0 + Math.floor((fh - ph) / 2)];
-            case "right-top": return [fx1 + gap, fy0];
-            case "right-bottom": return [fx1 + gap, fy1 - ph];
-            case "left": return [fx0 - pw - gap, fy0 + Math.floor((fh - ph) / 2)];
-            case "left-top": return [fx0 - pw - gap, fy0];
-            case "left-bottom": return [fx0 - pw - gap, fy1 - ph];
-            case "inside-top-left": return [fx0 + inset, fy0 + inset];
-            case "inside-top-right": return [fx1 - pw - inset, fy0 + inset];
-            case "inside-bottom-left": return [fx0 + inset, fy1 - ph - inset];
-            case "inside-bottom-right": return [fx1 - pw - inset, fy1 - ph - inset];
-            default: return [fx0, fy0 - ph - gap];
-        }
-    };
-    const usedInts = new Set();
-    for (const e of entries) {
-        if (typeof e.spec.number === "number" && Number.isInteger(e.spec.number)) usedInts.add(e.spec.number);
-    }
-    let nextAuto = 1;
-    const frames = [];
-    const prepared = entries.map(e => {
-        let num = e.spec.number !== undefined ? e.spec.number : null;
-        if (num === null && autoNumber) {
-            while (usedInts.has(nextAuto)) nextAuto++;
-            num = nextAuto;
-            usedInts.add(num);
-            nextAuto++;
-        }
-        const b = e.bounds;
-        frames.push([b.x, b.y, b.x + b.width, b.y + b.height]);
-        return {entry: e, number: num, reqPos: e.spec.labelPosition || "auto"};
-    });
-    const canvasArea = cw * ch;
-    const domObs = [];
-    for (const o of obstacles) {
-        const r = [o.x, o.y, o.x + o.width, o.y + o.height];
-        const area = o.width * o.height;
-        if (area > 0 && area <= canvasArea * 0.45) domObs.push(r);
-    }
-    const order = prepared.map((_, i) => i).sort((a, b) => {
-        const ea = prepared[a].reqPos === "auto" ? 1 : 0;
-        const eb = prepared[b].reqPos === "auto" ? 1 : 0;
-        return ea !== eb ? ea - eb : a - b;
-    });
-    const placedPills = [];
-    for (const idx of order) {
-        const p = prepared[idx];
-        const spec = p.entry.spec;
-        const b = p.entry.bounds;
-        const color = spec.color || "#E53935";
-        appendHighlightFrame(container, b, color);
-        const hasNum = p.number !== null && p.number !== undefined && String(p.number).trim() !== "";
-        const hasLbl = Boolean(spec.label && String(spec.label).trim());
-        if (!hasNum && !hasLbl) continue;
-        // Measure exact pill size by appending offscreen inside container first.
-        const pillEl = appendCalloutPill(container, {x: 0, y: 0}, color, p.number, spec.label);
-        const pr = pillEl.getBoundingClientRect();
-        const pw = Math.max(20, Math.ceil(pr.width));
-        const ph = Math.max(20, Math.ceil(pr.height));
-        const frame = frames[idx];
-        let chosenX = 0, chosenY = 0;
-        if (p.reqPos !== "auto") {
-            const [ox, oy] = posOrigin(p.reqPos, frame, pw, ph);
-            [chosenX, chosenY] = clamp(ox, oy, pw, ph);
-        } else {
-            const cands = [];
-            const primary = ["top-left", "top-right", "right-top", "bottom-left", "bottom-right",
-                             "left-top", "top", "bottom", "right", "left", "right-bottom", "left-bottom"];
-            primary.forEach((slot, rank) => {
-                const [ox, oy] = posOrigin(slot, frame, pw, ph);
-                cands.push([ox, oy, false, rank]);
-                const [cx, cy] = clamp(ox, oy, pw, ph);
-                if (cx !== ox || cy !== oy) cands.push([cx, cy, false, rank + 3]);
-            });
-            const [fx0, fy0, fx1, fy1] = frame;
-            const stepX = Math.max(24, Math.floor(pw / 2));
-            for (const yEdge of [fy0 - ph - 5, fy1 + 5]) {
-                if (yEdge >= margin && yEdge <= ch - ph - margin) {
-                    for (const shift of [-stepX, stepX, -2 * stepX, 2 * stepX]) {
-                        for (const bx of [fx0, fx1 - pw]) {
-                            const [sx] = clamp(bx + shift, yEdge, pw, ph);
-                            cands.push([sx, yEdge, false, 24]);
-                        }
-                    }
-                }
-            }
-            const stepY = Math.max(20, ph + 4);
-            for (const xEdge of [fx1 + 5, fx0 - pw - 5]) {
-                if (xEdge >= margin && xEdge <= cw - pw - margin) {
-                    for (const shift of [-stepY, stepY, -2 * stepY, 2 * stepY]) {
-                        const [, sy] = clamp(xEdge, fy0 + shift, pw, ph);
-                        cands.push([xEdge, sy, false, 26]);
-                    }
-                }
-            }
-            ["top-left", "top-right", "bottom-left", "bottom-right", "right-top", "left-top"].forEach((slot, rank) => {
-                const [ox, oy] = posOrigin(slot, frame, pw, ph, ph + 12);
-                const [cx, cy] = clamp(ox, oy, pw, ph);
-                cands.push([cx, cy, false, 48 + rank]);
-            });
-            ["inside-top-right", "inside-bottom-right", "inside-top-left", "inside-bottom-left"].forEach((slot, rank) => {
-                const [ox, oy] = posOrigin(slot, frame, pw, ph);
-                const [cx, cy] = clamp(ox, oy, pw, ph);
-                cands.push([cx, cy, true, 65 + rank]);
-            });
-            const ownArea = Math.max(1, (fx1 - fx0) * (fy1 - fy0));
-            const relObs = domObs.filter(obs => {
-                const inter = interArea(obs, frame);
-                const oa = Math.max(1, (obs[2] - obs[0]) * (obs[3] - obs[1]));
-                return !(inter >= ownArea * 0.92 && oa >= ownArea * 0.85);
-            });
-            let bestScore = Infinity;
-            const seen = new Set();
-            for (const [cx, cy, isInside, rank] of cands) {
-                const key = `${cx},${cy},${isInside ? 1 : 0}`;
-                if (seen.has(key)) continue;
-                seen.add(key);
-                const cand = [cx, cy, cx + pw, cy + ph];
-                const candHalo = expand(cand, 3);
-                const inW = Math.max(0, Math.min(cw - margin, cand[2]) - Math.max(margin, cand[0]));
-                const inH = Math.max(0, Math.min(ch - margin, cand[3]) - Math.max(margin, cand[1]));
-                let score = ((pw * ph) - inW * inH) * 100000;
-                for (const op of placedPills) score += interArea(candHalo, expand(op, 2)) * 50000;
-                for (let oi = 0; oi < frames.length; oi++) {
-                    if (oi === idx) {
-                        if (!isInside) score += interArea(cand, frames[oi]) * 4000;
-                    } else {
-                        score += interArea(candHalo, expand(frames[oi], 2)) * 5000;
-                    }
-                }
-                for (const obs of relObs) score += interArea(cand, obs) * (isInside ? 800 : 1000);
-                const dist = Math.max(0, frame[0] - cand[2], cand[0] - frame[2])
-                           + Math.max(0, frame[1] - cand[3], cand[1] - frame[3]);
-                score += rank + 0.25 * dist;
-                if (score < bestScore) {
-                    bestScore = score;
-                    chosenX = cx;
-                    chosenY = cy;
-                }
-            }
-            [chosenX, chosenY] = clamp(chosenX, chosenY, pw, ph);
-        }
-        pillEl.style.left = `${chosenX}px`;
-        pillEl.style.top = `${chosenY}px`;
-        placedPills.push([chosenX, chosenY, chosenX + pw, chosenY + ph]);
-    }
-    return prepared.map(p => {
-        const out = Object.assign({}, p.entry.report);
-        if (p.number !== null && p.number !== undefined) out.number = p.number;
-        return out;
-    });
 };
 """
 
@@ -1193,12 +1191,7 @@ RENDER_PLANNED_OVERLAY_JS = f"""
     container.className = "edt-bridge-highlights";
     container.style.cssText = "position:absolute;inset:0;overflow:visible;pointer-events:none;z-index:9999;";
     host.appendChild(container);
-    for (const item of items) {{
-        appendHighlightFrame(container, item.bounds, item.color || "#E53935");
-        if (item.pill) {{
-            appendCalloutPill(container, item.pill, item.color || "#E53935", item.number, item.label);
-        }}
-    }}
+    renderPlannedItems(container, items);
     return true;
 }}
 """
@@ -1211,7 +1204,7 @@ def composite_overlay_png(
     css_height: int,
     planned_items: list[dict[str, Any]],
 ) -> bytes:
-    """Render planned highlight frames and two-part callout pills onto ``png_bytes`` using Chromium."""
+    """Render planned highlight frames, arrows and callout cards onto ``png_bytes`` using Chromium."""
     if not planned_items:
         return png_bytes
     b64 = base64.b64encode(png_bytes).decode("ascii")
@@ -1226,10 +1219,7 @@ def composite_overlay_png(
         f"<script>{OVERLAY_HELPER_JS}\n"
         "const wrap = document.getElementById('wrap');\n"
         f"const items = {payload_json};\n"
-        "for (const item of items) {\n"
-        "  appendHighlightFrame(wrap, item.bounds, item.color || '#E53935');\n"
-        "  if (item.pill) appendCalloutPill(wrap, item.pill, item.color || '#E53935', item.number, item.label);\n"
-        "}\n"
+        "renderPlannedItems(wrap, items);\n"
         "</script></body></html>"
     )
     overlay_page = new_page(css_width, css_height)
