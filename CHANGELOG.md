@@ -13,6 +13,14 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
+## 2026-12-18 – 0.75.0
+
+### Added
+
+- `edt_form_render` and `edt_test_form` (`webClient=true`) now support guide-style callouts (`calloutStyle="guide"`): white cards with a circular number badge, bold label, and vector SVG connector arrows (`calloutArrow` / `arrow`: `auto`, `curved`, `orthogonal`, `straight`, `none`) placed over free space around form elements.
+- `highlights` now accepts `calloutPalette="distinct"` for a distinct color per step, `separateFrames=true` to frame each target in an `items` group separately (returning per-target `frames`), and `calloutOffset: [dx, dy]` to shift a callout in CSS pixels.
+- Added `cropToItems` (`true`, an item list, or `{items?, padding?}`) in `edt_form_render` and `edt_test_form` (`webClient=true`) to crop screenshots around selected elements and their callouts with adjustable margin, recalculating `highlights` coordinates relative to the cropped image.
+
 ## 2026-12-16 – 0.74.1
 
 ### Added
