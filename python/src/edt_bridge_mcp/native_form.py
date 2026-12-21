@@ -32,7 +32,8 @@ INTERFACE_FLAGS = {key: "/" + flag for key, flag in native_web.INTERFACE_FLAGS.i
 DISPLAY_WIDTH, DISPLAY_HEIGHT = native_web.DEFAULT_VIEWPORT
 MIN_DISPLAY_SIZE = 240
 MAX_DISPLAY_WIDTH, MAX_DISPLAY_HEIGHT = 7680, 4320
-_START_FLAGS = ("/DisableStartupDialogs", "/DisableStartupMessages", "/DisableSplash")
+_START_FLAGS = ("/DisableStartupDialogs", "/DisableStartupMessages", "/DisableSplash",
+                "/AllowExecuteScheduledJobs", "-Off")
 _ACCESS_DENIED = (
     "access denied", "insufficient rights", "insufficient access rights",
     "доступ запрещен", "доступ запрещён", "недостаточно прав", "нарушение прав доступа",

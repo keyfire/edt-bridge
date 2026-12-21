@@ -19,11 +19,14 @@ package io.github.keyfire.edtbridge.edt;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
+import org.eclipse.core.resources.IContainer;
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.IResource;
+import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.NullProgressMonitor;
+import org.eclipse.core.runtime.Path;
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.bm.integration.AbstractBmTask;
 import com._1c.g5.v8.bm.integration.IBmModel;
@@ -95,6 +98,7 @@ final class FormFileSync {
             } finally {
                 model.removeResourceSyncListener(listener);
             }
+            refreshSiblingModule(file);
             long remaining = deadline - System.nanoTime();
             if (importFinished && remaining > 0 && BoundedWait.within(
                     () -> manager.waitModelSynchronization(project),
@@ -112,5 +116,21 @@ final class FormFileSync {
                         + seconds + " s; repeat the call when EDT is idle, or the write would put the old form back"
                 : "nothing written: EDT has not synchronized the model of " + project.getName() + " with its files in "
                         + seconds + " s; repeat the call when EDT is idle";
+    }
+
+    private static void refreshSiblingModule(IFile formFile) {
+        IContainer parent = formFile == null ? null : formFile.getParent();
+        if (parent == null) return;
+        try {
+            IFile moduleFile = parent.getFile(new Path("Module.bsl"));
+            boolean onDisk = moduleFile.getLocation() != null && moduleFile.getLocation().toFile().isFile();
+            if (onDisk && !moduleFile.exists()) {
+                parent.refreshLocal(IResource.DEPTH_ONE, new NullProgressMonitor());
+            } else if (!moduleFile.isSynchronized(IResource.DEPTH_ZERO)) {
+                moduleFile.refreshLocal(IResource.DEPTH_ZERO, new NullProgressMonitor());
+            }
+        } catch (CoreException ignored) {
+            // Best-effort refresh for externally written form modules.
+        }
     }
 }

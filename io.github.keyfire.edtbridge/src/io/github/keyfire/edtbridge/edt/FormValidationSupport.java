@@ -37,6 +37,7 @@ import com._1c.g5.v8.dt.core.filesystem.IProjectFileSystemSupport;
 import com._1c.g5.v8.dt.core.filesystem.IProjectFileSystemSupportProvider;
 import com._1c.g5.v8.dt.form.model.Form;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicForm;
+import com._1c.g5.v8.dt.metadata.mdclass.CommonModule;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.wiring.ServiceAccess;
@@ -73,6 +74,7 @@ final class FormValidationSupport {
                 public Void execute(IBmTransaction tx, IProgressMonitor monitor) {
                     Form form = FormWriteGateway.resolveForm(tx, formFqn);
                     if (form == null) return null;
+                    refreshFormModule(project, form.getMdForm());
                     Set<Object> targets = new LinkedHashSet<>();
                     collectTargets(project, form, null, null, targets);
                     if (!targets.isEmpty()) {
@@ -84,6 +86,41 @@ final class FormValidationSupport {
             });
         } catch (RuntimeException | LinkageError ignored) {
             // Revalidation is best-effort; refresh=true will also pick up the pending form.
+        }
+    }
+
+    /**
+     * Ask EDT's check scheduler to recheck a CommonModule and its {@code Module.bsl} after its
+     * execution flags change, so BSL checks run under the updated execution contexts rather than
+     * leaving stale client/server markers behind. Best-effort: never fails the committed write.
+     */
+    static void afterCommonModuleWrite(IProject project, IBmModel model, String moduleFqn) {
+        if (project == null || model == null || moduleFqn == null || moduleFqn.isBlank()) return;
+        try {
+            ICheckScheduler scheduler = ServiceAccess.get(ICheckScheduler.class);
+            ICheckRepository repository = ServiceAccess.get(ICheckRepository.class);
+            if (scheduler == null || repository == null || repository.isMassiveCheckProcessDisabled(project)) {
+                return;
+            }
+            model.executeReadonlyTask(new AbstractBmTask<Void>("edt-bridge.commonModuleWrite.revalidate") {
+                @Override
+                public Void execute(IBmTransaction tx, IProgressMonitor monitor) {
+                    EObject resolved = tx.getTopObjectByFqn(moduleFqn);
+                    if (!(resolved instanceof CommonModule module)) return null;
+                    IResource scope = module.getName() == null ? null
+                            : project.findMember("src/CommonModules/" + module.getName());
+                    refreshUnsynchronizedBsl(scope);
+                    Set<Object> targets = new LinkedHashSet<>();
+                    collectTargets(project, module, null, scope, targets);
+                    if (!targets.isEmpty()) {
+                        scheduler.scheduleValidation(project, Set.of(), List.copyOf(targets), false, tx,
+                                new NullProgressMonitor());
+                    }
+                    return null;
+                }
+            });
+        } catch (RuntimeException | LinkageError ignored) {
+            // Revalidation is best-effort; refresh=true will also pick up the module.
         }
     }
 
@@ -159,6 +196,37 @@ final class FormValidationSupport {
             }
         } catch (RuntimeException ignored) {
             // Form without a module file
+        }
+    }
+
+    private static void refreshFormModule(IProject project, BasicForm mdForm) {
+        IProjectFileSystemSupport support = fileSystemSupport(project);
+        if (support == null || mdForm == null) return;
+        try {
+            IFile file = support.getFile(mdForm, MdClassPackage.Literals.ABSTRACT_FORM__MODULE);
+            refreshUnsynchronizedBsl(file);
+        } catch (RuntimeException ignored) {
+            // Form without a module file
+        }
+    }
+
+    private static void refreshUnsynchronizedBsl(IResource resource) {
+        if (resource == null) return;
+        try {
+            if (resource instanceof IFile file) {
+                boolean onDisk = file.getLocation() != null && file.getLocation().toFile().isFile();
+                if (onDisk && !file.exists() && file.getParent() != null) {
+                    file.getParent().refreshLocal(IResource.DEPTH_ONE, new NullProgressMonitor());
+                } else if (!file.isSynchronized(IResource.DEPTH_ZERO)) {
+                    file.refreshLocal(IResource.DEPTH_ZERO, new NullProgressMonitor());
+                }
+                return;
+            }
+            if (resource instanceof IContainer container && !container.isSynchronized(IResource.DEPTH_INFINITE)) {
+                container.refreshLocal(IResource.DEPTH_INFINITE, new NullProgressMonitor());
+            }
+        } catch (CoreException ignored) {
+            // Best-effort workspace sync
         }
     }
 

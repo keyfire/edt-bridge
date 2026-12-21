@@ -1912,6 +1912,9 @@ public final class MetadataWriteGateway {
                         ? "sets no rights" : "sets " + String.join(", ", r.rights) + " on the configuration") : "");
         r.warning = "a new object becomes part of the configuration contract – name it per conventions; "
                 + "the addition is additive and does not break backward compatibility.";
+        if ("CommonModule".equals(mdClassName)) {
+            r.warning = appendWarning(r.warning, CommonModuleSettings.styleWarning(null, finalName, properties));
+        }
         if (!r.configFound) {
             r.message = "Configuration top object not found";
         } else if (featureName[0] == null) {

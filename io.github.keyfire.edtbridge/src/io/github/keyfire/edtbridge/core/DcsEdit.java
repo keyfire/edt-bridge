@@ -35,21 +35,28 @@ import org.w3c.dom.Node;
  */
 public final class DcsEdit {
     /** The kinds of change, in the order the descriptor lists them. */
-    public static final List<String> ACTIONS = List.of("addField", "addParameter", "setQuery", "replaceFragment",
-            "setField", "removeField");
+    public static final List<String> ACTIONS = List.of("addField", "addParameter", "addTotalField", "setQuery",
+            "replaceFragment", "setField", "removeField", "removeTotalField");
 
     /** One change. {@code action} is one of {@link #ACTIONS}; the other fields depend on it. */
     public record Operation(String action, String dataSet, String dataPath, String field, String name,
             String titleRu, String type, String query, String fragment, String replacement, String format,
-            boolean replaceAll) {
+            boolean replaceAll, String expression) {
+        public Operation(String action, String dataSet, String dataPath, String field, String name,
+                String titleRu, String type, String query, String fragment, String replacement, String format,
+                boolean replaceAll) {
+            this(action, dataSet, dataPath, field, name, titleRu, type, query, fragment, replacement, format,
+                    replaceAll, null);
+        }
+
         public Operation(String action, String dataSet, String dataPath, String field, String name,
                 String titleRu, String type, String query, String fragment, String replacement, String format) {
-            this(action, dataSet, dataPath, field, name, titleRu, type, query, fragment, replacement, format, false);
+            this(action, dataSet, dataPath, field, name, titleRu, type, query, fragment, replacement, format, false, null);
         }
 
         public Operation(String action, String dataSet, String dataPath, String field, String name,
                 String titleRu, String type) {
-            this(action, dataSet, dataPath, field, name, titleRu, type, null, null, null, null, false);
+            this(action, dataSet, dataPath, field, name, titleRu, type, null, null, null, null, false, null);
         }
     }
 
@@ -59,6 +66,8 @@ public final class DcsEdit {
     private static final String SCHEMA_NS = "http://v8.1c.ru/8.1/data-composition-system/schema";
     /** Children of a data set field that follow its appearance, in the order the platform writes them. */
     private static final List<String> AFTER_APPEARANCE = List.of("inputParameters", "orderExpression");
+    /** Root children that follow totalField in the platform's schema of the format. */
+    private static final List<String> AFTER_TOTAL_FIELD = List.of("parameter", "template", "groupTemplate", "settingsVariant");
     /** Root children that follow parameter in the platform's schema of the format. */
     private static final List<String> AFTER_PARAMETER = List.of("template", "groupTemplate", "settingsVariant");
     private static final Pattern IDENT = Pattern.compile("[\\p{L}_][\\p{L}\\p{Nd}_]*");
@@ -78,10 +87,12 @@ public final class DcsEdit {
             switch (action) {
                 case "addField" -> current = addField(current, document, operation, nl, plan);
                 case "addParameter" -> current = addParameter(current, document, operation, nl, plan);
+                case "addTotalField" -> current = addTotalField(current, document, operation, nl, plan);
                 case "setQuery" -> current = setQuery(current, document, operation, nl, plan);
                 case "replaceFragment" -> current = replaceFragment(current, operation, nl, plan);
                 case "setField" -> current = setField(current, document, operation, nl, plan);
                 case "removeField" -> current = removeField(current, document, operation, plan);
+                case "removeTotalField" -> current = removeTotalField(current, document, operation, plan);
                 default -> throw new IllegalArgumentException(AllowedValues.unknownValue("action", action, ACTIONS));
             }
             // Each change has to leave a schema the next one and the platform can read.
@@ -407,6 +418,60 @@ public final class DcsEdit {
         add.append(nl).append("\t</parameter>");
         plan.add("add parameter " + name + " of type " + type.display());
         return text.substring(0, insertAt) + add + text.substring(insertAt);
+    }
+
+    private static String addTotalField(String text, Document document, Operation op, String nl, List<String> plan) {
+        String dataPath = required(op.dataPath(), "dataPath");
+        if (!DATA_PATH.matcher(dataPath).matches()) {
+            throw new IllegalArgumentException("dataPath is not a valid path: " + dataPath);
+        }
+        String expression = required(op.expression(), "expression");
+        for (Element existing : children(document.getDocumentElement(), "totalField")) {
+            if (dataPath.equalsIgnoreCase(childText(existing, "dataPath"))
+                    && children(existing, "group").isEmpty()) {
+                throw new IllegalArgumentException("the schema already has a totalField for " + dataPath);
+            }
+        }
+        int insertAt = -1;
+        Matcher last = Pattern.compile("\\n\\t</totalField>|\\n\\t<totalField\\b[^>]*>[^\\n]*</totalField>").matcher(text);
+        while (last.find()) insertAt = last.end();
+        if (insertAt < 0) {
+            Matcher next = Pattern.compile("\\r?\\n\\t<(" + String.join("|", AFTER_TOTAL_FIELD) + ")\\b").matcher(text);
+            Matcher end = Pattern.compile("\\r?\\n</" + ROOT + ">").matcher(text);
+            if (next.find()) insertAt = next.start();
+            else if (end.find()) insertAt = end.start();
+        }
+        if (insertAt < 0) throw layout();
+        StringBuilder add = new StringBuilder();
+        add.append(nl).append("\t<totalField>");
+        add.append(nl).append("\t\t<dataPath>").append(escape(dataPath)).append("</dataPath>");
+        add.append(nl).append("\t\t<expression>").append(escape(expression)).append("</expression>");
+        add.append(nl).append("\t</totalField>");
+        plan.add("add totalField " + dataPath + " (" + expression + ")");
+        return text.substring(0, insertAt) + add + text.substring(insertAt);
+    }
+
+    private static String removeTotalField(String text, Document document, Operation op, List<String> plan) {
+        String dataPath = required(op.dataPath(), "dataPath");
+        Element target = null;
+        List<String> paths = new ArrayList<>();
+        for (Element existing : children(document.getDocumentElement(), "totalField")) {
+            String existingPath = childText(existing, "dataPath");
+            paths.add(existingPath);
+            if (target == null && dataPath.equalsIgnoreCase(existingPath)) target = existing;
+        }
+        if (target == null) {
+            throw new IllegalArgumentException("the schema has no totalField " + dataPath
+                    + "; its total fields: " + (paths.isEmpty() ? "none" : String.join(", ", paths)));
+        }
+        String storedPath = childText(target, "dataPath");
+        String quotedPath = Pattern.quote(escape(storedPath));
+        Matcher block = Pattern.compile("(?s)\\r?\\n\\t<totalField>(?:\\r?\\n\\t\\t<dataPath>" + quotedPath
+                + "</dataPath>.*?\\r?\\n\\t</totalField>|<dataPath>" + quotedPath + "</dataPath>[^\\n]*?</totalField>)")
+                .matcher(text);
+        if (!block.find()) throw layout();
+        plan.add("remove totalField " + storedPath);
+        return text.substring(0, block.start()) + text.substring(block.end());
     }
 
     /** A parameter type in the grammar the bridge uses elsewhere, as the schema writes it. */

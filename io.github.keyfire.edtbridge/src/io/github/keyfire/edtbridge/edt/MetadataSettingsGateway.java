@@ -106,6 +106,7 @@ public final class MetadataSettingsGateway {
                         if (extendModule) {
                             result.changes.putAll(AdoptedModuleExtension.describe(module, moduleType));
                         }
+                        result.warning = CommonModuleSettings.styleWarning(module, module.getName(), properties);
                         return null;
                     }
                     if (object instanceof Configuration && extension) {
@@ -283,6 +284,8 @@ public final class MetadataSettingsGateway {
                 }
                 if (isForm[0]) {
                     FormValidationSupport.afterFormWrite(project, model, fqn);
+                } else if ("CommonModule".equals(kind)) {
+                    FormValidationSupport.afterCommonModuleWrite(project, model, fqn);
                 }
             }
             result.message = "Updated " + kind + " properties on " + fqn;

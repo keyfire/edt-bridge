@@ -623,6 +623,7 @@ def _apache_config(folder, base, port, modules, wsap):
     descriptor = pub / "default.vrd"
     ET.ElementTree(ET.Element("point", {
         "xmlns": "http://v8.1c.ru/8.2/virtual-resource-system", "base": "/test", "ib": f'File="{base}";',
+        "allowexecutescheduledjobs": "off",
     })).write(descriptor, encoding="utf-8", xml_declaration=True)
     unixd = modules / "mod_unixd.so"
     load_unixd = f"LoadModule unixd_module {_quote_config(unixd)}" if unixd.is_file() else ""

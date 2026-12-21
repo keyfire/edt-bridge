@@ -365,8 +365,10 @@ public final class HtmlTemplateGateway {
                 }
             }
             result.message = SCHEMA.equals(language)
-                    ? "exact schema source replaced and reread; " + (Boolean.TRUE.equals(result.revalidated)
-                            ? "EDT has taken the new schema and checked it" : "EDT takes the new schema in the background")
+                    ? "exact schema source replaced and reread (new hash resultHash=" + plan.resultHash() + "); "
+                            + (Boolean.TRUE.equals(result.revalidated)
+                                    ? "EDT has taken the new schema and checked it"
+                                    : "EDT takes the new schema in the background")
                             + "; Template.mdo metadata was left unchanged (schema file is up to date for build/dump)"
                             + problemSummary(result.problems)
                     : LIST_SETTINGS.equals(language)
@@ -632,7 +634,8 @@ public final class HtmlTemplateGateway {
             edit.replacement = replaced;
             edit.ok = replaced.ok;
             edit.message = !replaced.ok ? replaced.message
-                    : apply ? "schema written: " + String.join("; ", edit.plan)
+                    : apply ? "schema written (new hash resultHash=" + replaced.resultHash + "): "
+                            + String.join("; ", edit.plan)
                             + (Boolean.TRUE.equals(replaced.revalidated) ? "; EDT has taken it and checked it" : "")
                             + problemSummary(replaced.problems)
                     : "dry-run: " + String.join("; ", edit.plan) + "; apply with expectedHash=" + replaced.sourceHash

@@ -40,12 +40,14 @@ public final class ModifyDcsTool {
         edits.addProperty("description", "Changes, applied in order. addField: dataSet, dataPath, optional field "
                 + "(defaults to dataPath) and titleRu - adds a field to a data set. addParameter: name, optional titleRu "
                 + "and type - String(N), Number(D,F), Date, DateTime, Boolean or StandardPeriod (Russian names "
-                + "accepted; default String). setQuery: dataSet, query - the whole new query text of a query data set. "
+                + "accepted; default String). addTotalField: dataPath, expression (e.g. Сумма(Остаток)) - adds a "
+                + "schema resource (<totalField>). setQuery: dataSet, query - the whole new query text of a query data set. "
                 + "replaceFragment: fragment, replacement, optional replaceAll (default false) - an exact piece of the "
                 + "schema text, as edt_read_dcs returns it, replaced; refused when it matches no place or several "
                 + "unless replaceAll=true. setField: dataSet, dataPath, titleRu "
                 + "and/or format (a format string such as ЧДЦ=2 or ДФ=dd.MM.yyyy) - sets the title or the format of a "
-                + "field. removeField: dataSet, dataPath. A duplicate field or parameter is refused.");
+                + "field. removeField: dataSet, dataPath. removeTotalField: dataPath. A duplicate field, parameter or "
+                + "totalField is refused.");
         JsonObject edit = new JsonObject();
         edit.addProperty("type", "object");
         JsonObject editProperties = new JsonObject();
@@ -55,7 +57,7 @@ public final class ModifyDcsTool {
         action.add("enum", actions);
         editProperties.add("action", action);
         for (String key : List.of("dataSet", "dataPath", "field", "name", "titleRu", "type", "query", "fragment",
-                "replacement", "format")) {
+                "replacement", "format", "expression")) {
             editProperties.add(key, ReadHtmlTemplateTool.property("string", key));
         }
         editProperties.add("replaceAll", ReadHtmlTemplateTool.property("boolean",
@@ -72,16 +74,18 @@ public final class ModifyDcsTool {
         JsonObject descriptor = new JsonObject();
         descriptor.addProperty("name", name());
         descriptor.addProperty("description", "WRITE: change a part of an existing DATA_COMPOSITION_SCHEMA template "
-                + "without sending the whole schema XML: add a field to a data set or a parameter, set the query of a "
-                + "data set, replace an exact fragment, set the title or the format of a field, remove a field. The "
+                + "without sending the whole schema XML: add a field to a data set, a parameter or a resource "
+                + "(totalField), set the query of a data set, replace an exact fragment, set the title or the format "
+                + "of a field, remove a field or a resource. The "
                 + "changes are made in the saved designer XML, the rest of the file keeps its bytes, and the answer "
                 + "names the changed lines and resultHash, not the schema text. Apply directly with expectedHash = "
                 + "sourceHash of edt_read_dcs, no dry-run needed. The changed schema is checked as edt_replace_dcs checks "
                 + "it: a text EDT cannot read is not written, problems lists a data set without a data source and a "
                 + "variant without structure; the build (edt_dump_external_object) checks the rest. Dry-run by default.");
         descriptor.addProperty("descriptionRu", "ЗАПИСЬ: изменить часть существующего макета DATA_COMPOSITION_SCHEMA, "
-                + "не передавая XML схемы целиком: добавить поле набора данных или параметр, задать запрос набора, "
-                + "заменить точный фрагмент, задать заголовок или формат поля, удалить поле. Изменения вносятся в "
+                + "не передавая XML схемы целиком: добавить поле набора данных, параметр или ресурс (totalField), "
+                + "задать запрос набора, заменить точный фрагмент, задать заголовок или формат поля, удалить поле "
+                + "или ресурс. Изменения вносятся в "
                 + "сохраненный XML конфигуратора, остальная часть файла не меняется, ответ называет измененные строки и "
                 + "resultHash без текста схемы. Запись сразу: expectedHash = sourceHash из edt_read_dcs, предпросмотр не "
                 + "обязателен. Измененная схема проверяется так же, как в edt_replace_dcs: текст, который EDT не прочитает, "
@@ -108,7 +112,7 @@ public final class ModifyDcsTool {
                 operations.add(new DcsEdit.Operation(text(edit, "action"), text(edit, "dataSet"), text(edit, "dataPath"),
                         text(edit, "field"), text(edit, "name"), text(edit, "titleRu"), text(edit, "type"),
                         text(edit, "query"), text(edit, "fragment"), text(edit, "replacement"), text(edit, "format"),
-                        ReadHtmlTemplateTool.flag(edit, "replaceAll")));
+                        ReadHtmlTemplateTool.flag(edit, "replaceAll"), text(edit, "expression")));
             }
             var result = gateway.editSchema(project, fqn, operations, ReadHtmlTemplateTool.value(arguments, "expectedHash"),
                     ReadHtmlTemplateTool.flag(arguments, "apply"));

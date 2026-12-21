@@ -127,6 +127,56 @@ final class CommonModuleSettings {
         }
         return result;
     }
+    /**
+     * Non-blocking style hint when the effective execution flags violate standard 1C CommonModule
+     * profiles (v8codestyle SU194 / SU215), or {@code null} when the combination is valid.
+     */
+    static String styleWarning(CommonModule base, String effectiveName, Map<String, Object> properties) {
+        if (base != null && base.getObjectBelonging() != null
+                && "Adopted".equalsIgnoreCase(base.getObjectBelonging().toString())) {
+            return null;
+        }
+        Map<String, Object> values = properties == null ? Map.of() : properties;
+        boolean server = flag(values, "server", base != null && base.isServer());
+        boolean serverCall = flag(values, "serverCall", base != null && base.isServerCall());
+        boolean externalConnection = flag(values, "externalConnection", base != null && base.isExternalConnection());
+        boolean clientManaged = flag(values, "clientManagedApplication",
+                base != null && base.isClientManagedApplication());
+        boolean clientOrdinary = flag(values, "clientOrdinaryApplication",
+                base != null && base.isClientOrdinaryApplication());
+        boolean global = flag(values, "global", base != null && base.isGlobal());
+        boolean privileged = flag(values, "privileged", base != null && base.isPrivileged());
+        if (!server && !clientManaged && !clientOrdinary && !externalConnection) {
+            return "CommonModule has no execution context enabled (server, clientManagedApplication, "
+                    + "externalConnection and clientOrdinaryApplication are all false).";
+        }
+        if (serverCall) {
+            if (!server) {
+                return "v8codestyle (SU194): serverCall=true requires server=true.";
+            }
+            if (externalConnection || clientOrdinary || clientManaged) {
+                return "v8codestyle (SU194): a serverCall CommonModule expects only server=true and serverCall=true "
+                        + "(externalConnection, clientManagedApplication and clientOrdinaryApplication should be false).";
+            }
+            String name = effectiveName != null ? effectiveName : (base != null ? base.getName() : null);
+            if (name != null && !name.endsWith("ВызовСервера") && !name.endsWith("ServerCall")) {
+                return "v8codestyle (SU215): a CommonModule with serverCall=true should end with ВызовСервера "
+                        + "(or ServerCall).";
+            }
+            return null;
+        }
+        if (server && !clientManaged && !global && !privileged && (!externalConnection || !clientOrdinary)) {
+            return "v8codestyle (SU194): a server CommonModule without serverCall expects externalConnection=true "
+                    + "and clientOrdinaryApplication=true (or set serverCall=true on a ...ВызовСервера module).";
+        }
+        return null;
+    }
+
+    private static boolean flag(Map<String, Object> values, String key, boolean fallback) {
+        Object raw = values.get(key);
+        return raw instanceof Boolean b ? b : fallback;
+    }
+
     private static Object printable(Object value) {
         return value instanceof Enum<?> ? value.toString() : value;
     }

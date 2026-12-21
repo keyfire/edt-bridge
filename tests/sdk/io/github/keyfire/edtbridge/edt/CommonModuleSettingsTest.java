@@ -38,4 +38,18 @@ class CommonModuleSettingsTest {
   assertThrows(IllegalArgumentException.class,
     () -> CommonModuleSettings.apply(module,Map.of(),true));
  }
+ @Test void warnsOnExecutionFlagCombinationsRejectedByCodeStyle() {
+  var module=MdClassFactory.eINSTANCE.createCommonModule();
+  module.setName("DemoServer");
+  assertNotNull(CommonModuleSettings.styleWarning(module,"DemoServer",Map.of()));
+  assertTrue(CommonModuleSettings.styleWarning(module,"DemoServer",Map.of("server",true)).contains("SU194"));
+  assertNull(CommonModuleSettings.styleWarning(module,"DemoServer",
+    Map.of("server",true,"externalConnection",true,"clientOrdinaryApplication",true)));
+  assertNull(CommonModuleSettings.styleWarning(module,"DemoPrivileged",
+    Map.of("server",true,"privileged",true)));
+  assertTrue(CommonModuleSettings.styleWarning(module,"DemoServer",
+    Map.of("server",true,"serverCall",true)).contains("SU215"));
+  assertNull(CommonModuleSettings.styleWarning(module,"DemoВызовСервера",
+    Map.of("server",true,"serverCall",true)));
+ }
 }

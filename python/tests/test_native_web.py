@@ -1477,6 +1477,23 @@ def test_wait_slot_waits_for_free_port_and_errors_on_timeout(monkeypatch):
     assert exc_info.value.status == "web_publication_failed"
 
 
+def test_apache_config_disables_scheduled_jobs_in_default_vrd(tmp_path, monkeypatch):
+    class PosixLocalPath(type(tmp_path)):
+        def __str__(self):
+            return super().__str__().replace("\\", "/")
 
+    monkeypatch.setattr(native_web.os, "geteuid", lambda: 1000, raising=False)
+    root = PosixLocalPath(tmp_path)
+    folder = root / "apache"
+    folder.mkdir()
+    base = root / "ib"
+    base.mkdir()
+    modules = root / "modules"
+    modules.mkdir()
+    wsap = root / "wsap24.so"
+    wsap.write_text("", encoding="utf-8")
 
+    native_web._apache_config(folder, base, 18080, modules, wsap)
+    vrd_text = (folder / "publication" / "default.vrd").read_text(encoding="utf-8")
+    assert 'allowexecutescheduledjobs="off"' in vrd_text
 

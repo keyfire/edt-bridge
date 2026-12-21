@@ -1860,6 +1860,7 @@ def test_web_session_forwards_discovered_test_port_to_manager(monkeypatch, tmp_p
     assert seen_ports == [1539]
 
 
-
-
+def test_start_flags_disable_scheduled_jobs():
+    idx = native_form._START_FLAGS.index("/AllowExecuteScheduledJobs")
+    assert native_form._START_FLAGS[idx + 1] == "-Off"
 

@@ -235,4 +235,34 @@ class DcsEditTest {
         assertTrue(result.plan().get(0).startsWith("remove field Amount from data set Sales"));
         assertTrue(result.plan().get(0).contains("still named"), result.plan().toString());
     }
+
+    @Test void addAndRemoveTotalFieldPreserveDesignerOrderingAndRefuseDuplicates() {
+        String withParam = DcsEdit.apply(SCHEMA, List.of(parameter("Period", "StandardPeriod"))).text();
+        var addAmount = new DcsEdit.Operation("addTotalField", null, "Amount", null, null, null, null,
+                null, null, null, null, false, "Сумма(Amount)");
+        var addCount = new DcsEdit.Operation("addTotalField", null, "Qty", null, null, null, null,
+                null, null, null, null, false, "Количество(Различные Amount)");
+        var added = DcsEdit.apply(withParam, List.of(addAmount, addCount));
+        String text = added.text();
+        int firstTotal = text.indexOf("<totalField>");
+        int secondTotal = text.indexOf("<dataPath>Qty</dataPath>");
+        assertTrue(firstTotal > text.indexOf("</dataSet>"));
+        assertTrue(firstTotal < secondTotal);
+        assertTrue(secondTotal < text.indexOf("<parameter>"));
+        assertTrue(text.contains("<expression>Сумма(Amount)</expression>"));
+
+        var duplicate = assertThrows(IllegalArgumentException.class,
+                () -> DcsEdit.apply(text, List.of(addAmount)));
+        assertTrue(duplicate.getMessage().contains("already has a totalField for Amount"));
+
+        var removeAmount = new DcsEdit.Operation("removeTotalField", null, "amount", null, null, null, null,
+                null, null, null, null, false, null);
+        var removed = DcsEdit.apply(text, List.of(removeAmount));
+        assertFalse(removed.text().contains("<expression>Сумма(Amount)</expression>"));
+        assertTrue(removed.text().contains("<dataPath>Qty</dataPath>"));
+
+        var missing = assertThrows(IllegalArgumentException.class,
+                () -> DcsEdit.apply(removed.text(), List.of(removeAmount)));
+        assertTrue(missing.getMessage().contains("has no totalField amount; its total fields: Qty"));
+    }
 }

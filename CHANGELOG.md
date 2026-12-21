@@ -13,6 +13,19 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
+## 2026-12-21 – 0.75.1
+
+### Added
+
+- `edt_modify_dcs` now supports `addTotalField` (`dataPath`, `expression`) and `removeTotalField` (`dataPath`) to add and remove data composition resources without sending the whole schema XML.
+- `edt_create_object` and `edt_modify_object` now return a style `warning` when `CommonModule` execution flags violate standard 1C code-style profiles (`SU194`, `SU215`).
+
+### Fixed
+
+- `edt_test_form` now disables scheduled jobs in temporary file-infobase runs: web publications set `allowexecutescheduledjobs="off"` in `default.vrd`, and thin-client runs pass `/AllowExecuteScheduledJobs -Off`. Background jobs no longer compete with session startup or delay opening the web test port.
+- `edt_modify_object` now triggers revalidation of `Module.bsl` after `CommonModule` execution flags change, and form writes synchronize externally edited `Module.bsl` files from disk before checking markers.
+- `edt_replace_dcs` and `edt_modify_dcs` now include the post-write `resultHash` in their completion message so callers do not mistake the pre-write `sourceHash` for the saved file hash.
+
 ## 2026-12-18 – 0.75.0
 
 ### Added
