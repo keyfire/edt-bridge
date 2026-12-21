@@ -842,6 +842,39 @@ def _prepare_web_navigation_scenarios(args, scenarios, *, require_navigation_lin
     return resolved
 
 
+def _merge_notifications(target, incoming, flt=None):
+    if not incoming:
+        return
+    merged = native_web.deduplicate_notifications([*(target.get("notifications") or ()), *incoming], flt)
+    if merged:
+        target["notifications"] = merged
+
+
+def _apply_event_log_diagnostics(report):
+    if report.get("ok"):
+        return
+    log = report.get("eventLog")
+    if not isinstance(log, dict):
+        return
+    errors = log.get("errors")
+    if not isinstance(errors, list) or not errors:
+        return
+    compact = event_log.compact_errors(errors)
+    if compact:
+        report["eventLogErrors"] = compact
+    inter = report.get("interaction") if isinstance(report.get("interaction"), dict) else None
+    base_err = report.get("error")
+    if not (isinstance(base_err, str) and base_err.strip()) and inter:
+        base_err = inter.get("error")
+    enriched = event_log.enrich_failure_error(
+        base_err if isinstance(base_err, str) else None,
+        errors,
+        status=str(report.get("status") or (inter.get("status") if inter else "") or ""),
+    )
+    if enriched:
+        report["error"] = enriched
+
+
 def _capture_web_state(page, args, output, target_title, web_observations, layout_error, target_form,
                        ok, screenshot_required, deadline, timeline=None, *, preserve_dialog=False):
     """Read webForm and optionally capture screenshot for the current browser page state."""
@@ -851,6 +884,9 @@ def _capture_web_state(page, args, output, target_title, web_observations, layou
             dismissed = native_web.dismiss_known_start_dialogs(page, deadline)
             if dismissed:
                 state["answeredWindows"] = dismissed
+    notifications = native_web.read_notifications(page, args._web_filter, clear=True)
+    if notifications:
+        state["notifications"] = notifications
     if timeline is not None:
         timeline.enter("formText")
     try:
@@ -1007,6 +1043,9 @@ def _merge_scenario_web_states(report, per_scenario_web):
             entry.setdefault("warnings", []).extend(state["warnings"])
         if state.get("answeredWindows"):
             report.setdefault("answeredWindows", []).extend(state["answeredWindows"])
+        if state.get("notifications"):
+            _merge_notifications(entry, state["notifications"])
+            _merge_notifications(report, state["notifications"])
         if "webForm" in state or "webFormError" in state:
             last_web_form = state
         if any(k in state for k in ("screenshot", "screenshotWithheld", "screenshotError")):
@@ -1027,6 +1066,7 @@ def _merge_scenario_web_states(report, per_scenario_web):
 def _run_session(args, base, external, output, root, manager_base, manager_env, enterprise,
                  xvfb, deadline, steps, launch_external=None, scenarios=None):
     report = {"ok": False, "stage": "client_startup"}
+    session_started = datetime.datetime.now()
     timeline = _Timeline(getattr(args, "_on_stage", None))
     timeline.enter("clientStart")
     marks = None
@@ -1274,6 +1314,9 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
                 capture_answered = state.pop("answeredWindows", None)
                 if capture_answered:
                     report.setdefault("answeredWindows", []).extend(capture_answered)
+                capture_notifications = state.pop("notifications", None)
+                if capture_notifications:
+                    _merge_notifications(report, capture_notifications)
                 warnings = state.pop("warnings", None)
                 if warnings:
                     report.setdefault("warnings", []).extend(warnings)
@@ -1318,6 +1361,9 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
             )
             if report["ok"] and need_any_screenshot and "screenshot" not in report:
                 report.update(ok=False, status="screenshot_failed")
+    if not report.get("ok") and base is not None and (Path(base) / "1Cv8Log").is_dir():
+        report["eventLog"] = _read_event_log(Path(base), session_started)
+        _apply_event_log_diagnostics(report)
     total, stages = timeline.close()
     timings = {"seconds": total, **stages}
     driver = _driver_timings(marks)
@@ -1843,6 +1889,7 @@ def _native_check(args, base, external, output, report):
                 failure = _platform_failure_status(report.get("interaction", {}).get("error", ""), platform_logs)
                 if failure:
                     report["status"] = failure
+                _apply_event_log_diagnostics(report)
             # Stopping the processes of the run and removing its directory.
             timeline.enter("cleanup")
     report["cleanupComplete"] = True
@@ -1932,6 +1979,8 @@ def _external_web_check(args, output, report):
                         timeline=timeline,
                         preserve_dialog=bool(not ok_part and (data.get("dialog") or data.get("expectedQuestion"))),
                     )
+                    if data.get("notifications"):
+                        _merge_notifications(per_scenario_web[index], data["notifications"], args._web_filter)
                 results = native_scenario.scenario_results(scenarios, parts)
                 report.update(native_scenario.scenarios_verdict(results))
                 report["phases"] = [{"name": "scenarios", "ok": report["ok"], "status": report["status"]}]
@@ -1977,6 +2026,9 @@ def _external_web_check(args, output, report):
                     capture_answered = state.pop("answeredWindows", None)
                     if capture_answered:
                         report.setdefault("answeredWindows", []).extend(capture_answered)
+                    capture_notifications = state.pop("notifications", None)
+                    _merge_notifications(phase_report, data.get("notifications"), args._web_filter)
+                    _merge_notifications(phase_report, capture_notifications, args._web_filter)
                     phase_report.update(state)
                     report["phases"].append(dict(name=phase_name, **phase_report))
                     report.update(phase_report)
@@ -2083,6 +2135,7 @@ def run(args):
                 timeline.enter("eventLog")
                 if "eventLog" not in report:
                     report["eventLog"] = _read_event_log(base, started)
+                _apply_event_log_diagnostics(report)
     except (_CheckError, OSError, native_scenario.ScenarioError) as error:
         _record_error(report, error, "io_error")
     except KeyboardInterrupt:

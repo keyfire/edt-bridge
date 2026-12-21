@@ -13,6 +13,17 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
+## 2026-12-22 – 0.76.0
+
+### Added
+
+- `assert_field` in `edt_test_form` and `test-form` now supports `compareAs` (`"string"`, `"number"`, `"date"`) along with `numberEquals` and `dateEquals` shorthands. Numeric checks ignore thousands separators and match comma or dot decimals, and calendar-date checks match `DD.MM.YYYY` or `YYYY-MM-DD` while ignoring time-of-day tails such as `0:00:00`.
+- `edt_test_form` (`webClient=true`) now captures transient user notifications (`ShowUserNotification` / `ПоказатьОповещениеПользователя`) in the `notifications` array (`[{title, text}]`), deduplicated in display order and filtered when `EDT_BRIDGE_PII` is active.
+
+### Fixed
+
+- `edt_test_form` now extracts nested 1C exception chains (`по причине:` / `Caused by:`) and query or DCS error coordinates `{(line, col)}` from the infobase event log, surfaces concise `eventLogErrors` near the top of failed reports, and enriches `error` with the underlying root cause even on early session failures.
+
 ## 2026-12-21 – 0.75.1
 
 ### Added

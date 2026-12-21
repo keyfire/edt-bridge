@@ -1,6 +1,7 @@
 """An isolated Apache publication, form layout and Chromium screenshots."""
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -1544,6 +1545,7 @@ def start(stack, paths, platform, navigation_link, external, user, language, dea
         stack.callback(browser.close)
         page = browser.new_page(viewport={"width": vp_width, "height": vp_height},
                                 accept_downloads=False, service_workers="block")
+        install_notification_observer(page)
         prefix = f"http://127.0.0.1:{port}/"
         page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(prefix) else route.abort())
         websocket_prefix = f"ws://127.0.0.1:{port}/"
@@ -1552,6 +1554,7 @@ def start(stack, paths, platform, navigation_link, external, user, language, dea
         client_id = "EdtBridge" + secrets.token_hex(12)
         url = client_url(port, client_id, navigation_link, language, user, interface=interface)
         response = page.goto(url, wait_until="domcontentloaded", timeout=_milliseconds(deadline))
+        ensure_notification_observer(page)
     except Error as error:
         raise WebError("web_publication_failed", "Chromium could not open the temporary publication.") from error
     if response is None or not response.ok:
@@ -2815,6 +2818,7 @@ def connect_external(
         context = browser.new_context(**context_kwargs)
         stack.callback(context.close)
         page = context.new_page()
+        install_notification_observer(page)
         page.route(
             "**/*",
             lambda route: route.continue_()
@@ -2828,6 +2832,7 @@ def connect_external(
             else route.close(),
         )
         response = page.goto(target_url, wait_until="domcontentloaded", timeout=_milliseconds(deadline))
+        ensure_notification_observer(page)
     except Error as error:
         raise WebError("web_publication_failed", "Chromium could not open the external web stand.") from error
 
@@ -3045,6 +3050,274 @@ _WEB_FORM_ACTION_JS = r"""
 """
 
 
+_NOTIFICATION_OBSERVER_JS = r"""
+(() => {
+    if (window.__edtBridgeNotificationState) {
+        return window.__edtBridgeNotificationState.attach();
+    }
+    const MAX_NOTIFICATIONS = 200;
+    const MAX_LEN = 2048;
+    const clean = value => String(value || "").replace(/\s+/g, " ").trim().slice(0, MAX_LEN);
+    const EXCLUDED_SEL = [
+        "[id$=messageCell]",
+        ".messagesSurface", "#messagesSurface", "[id$=messagesSurface]",
+        "[id^=form][id$=_mainGroup]", "[id$=formContent]",
+        "#modalSurface", ".surfaceBlack", "[id^=ps][id$=win]",
+        ".messageBox", ".msgBox", "[role=dialog]", "[role=alertdialog]",
+        "#notificationsPanel", "#historyPanel", "#favoritesPanel", "#openedPanel",
+        "#sidebar", "#openbar", "#captionbar",
+    ].join(", ");
+    const CARD_SEL = [
+        "#notificationArea .notification",
+        ".notification",
+        "#notification",
+        ".userNotification",
+        ".toast",
+        "[data-notification]",
+        "[data-role=notification]",
+        ".balloon",
+    ].join(", ");
+    const TITLE_SEL = ".notificationTitle, .toastTitle, .balloonTitle, [data-role=notification-title]";
+    const BODY_SEL = [
+        ".notificationBody", ".notificationText", ".toastBody", ".toastText",
+        ".balloonMessage", "[data-role=notification-text]",
+    ].join(", ");
+    const SKIP_SEL = [
+        ".notificationClose", ".balloonClose", ".toastClose", ".closeBtn", ".close",
+        "button", "[role=button]", "svg", "script", "style",
+    ].join(", ");
+
+    let items = [];
+    let byElement = new WeakMap();
+
+    const isToastCard = el => {
+        if (!el || el.nodeType !== 1 || el.id === "notificationArea") return false;
+        if (el.closest(EXCLUDED_SEL)) return false;
+        if (el.classList.contains("balloon")) {
+            if (el.classList.contains("panelsBackRed") || el.querySelector(".balloonJump, .balloonCorner")) {
+                return false;
+            }
+            if (el.style && el.style.display === "none") return false;
+            try {
+                if (getComputedStyle(el).display === "none") return false;
+            } catch (e) {
+                return false;
+            }
+        }
+        const outer = el.parentElement ? el.parentElement.closest(CARD_SEL) : null;
+        if (outer && outer.id !== "notificationArea" && !outer.closest(EXCLUDED_SEL)) {
+            return false;
+        }
+        return true;
+    };
+
+    const extract = el => {
+        const titleNode = el.querySelector(TITLE_SEL);
+        const bodyNode = el.querySelector(BODY_SEL);
+        if (titleNode || bodyNode) {
+            const title = clean(titleNode ? titleNode.textContent : "");
+            const text = clean(bodyNode ? bodyNode.textContent : "");
+            return (title || text) ? {title, text} : null;
+        }
+        const parts = [];
+        const walker = document.createTreeWalker(el, 4);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            const parent = node.parentElement;
+            if (parent && parent.closest(SKIP_SEL)) continue;
+            const piece = clean(node.data);
+            if (piece) parts.push(piece);
+        }
+        const text = clean(parts.join(" "));
+        return text ? {title: "", text} : null;
+    };
+
+    const recordCard = el => {
+        if (!isToastCard(el)) return;
+        const entry = extract(el);
+        if (!entry) return;
+        if (byElement.has(el)) {
+            const idx = byElement.get(el);
+            if (idx >= 0 && idx < items.length) {
+                const prev = items[idx];
+                items[idx] = {
+                    title: entry.title || prev.title,
+                    text: entry.text || prev.text,
+                };
+            }
+            return;
+        }
+        if (items.length >= MAX_NOTIFICATIONS) return;
+        byElement.set(el, items.length);
+        items.push(entry);
+    };
+
+    const scan = root => {
+        if (!root) return;
+        if (root.nodeType === 1) {
+            if (root.matches && root.matches(CARD_SEL)) {
+                recordCard(root);
+            } else {
+                const enclosing = root.closest ? root.closest(CARD_SEL) : null;
+                if (enclosing) recordCard(enclosing);
+            }
+        }
+        if (root.querySelectorAll) {
+            for (const el of root.querySelectorAll(CARD_SEL)) {
+                recordCard(el);
+            }
+        }
+    };
+
+    const dedup = list => {
+        const out = [];
+        const seen = new Set();
+        for (const item of list) {
+            if (!item || (!item.title && !item.text)) continue;
+            const key = item.title + "\u0000" + item.text;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            out.push({title: item.title, text: item.text});
+        }
+        return out;
+    };
+
+    const observer = new MutationObserver(mutations => {
+        for (const m of mutations) {
+            if (m.type === "childList") {
+                for (const added of m.addedNodes) {
+                    if (added.nodeType === 1) {
+                        scan(added);
+                    } else if (added.nodeType === 3 && added.parentElement) {
+                        const card = added.parentElement.closest(CARD_SEL);
+                        if (card) recordCard(card);
+                    }
+                }
+            } else if (m.type === "characterData") {
+                const parent = m.target && m.target.parentElement;
+                const card = parent ? parent.closest(CARD_SEL) : null;
+                if (card) recordCard(card);
+            } else if (m.type === "attributes" && m.target && m.target.nodeType === 1) {
+                scan(m.target);
+            }
+        }
+    });
+
+    let observedRoot = null;
+    const attach = () => {
+        const target = document.documentElement || document.body;
+        if (!target) return false;
+        if (observedRoot !== target) {
+            observer.disconnect();
+            observer.observe(target, {
+                childList: true,
+                subtree: true,
+                characterData: true,
+                attributes: true,
+                attributeFilter: ["style", "class", "hidden"],
+            });
+            observedRoot = target;
+        }
+        scan(target);
+        return true;
+    };
+    if (!attach()) {
+        document.addEventListener("DOMContentLoaded", attach, {once: true});
+    }
+
+    window.__edtBridgeNotificationState = {
+        attach,
+        scan,
+        drain(clear) {
+            attach();
+            const result = dedup(items);
+            if (clear) {
+                items = [];
+                byElement = new WeakMap();
+            }
+            return result;
+        },
+    };
+    return true;
+})()
+"""
+
+_DRAIN_NOTIFICATIONS_JS = r"""
+({clear = false} = {}) => {
+    const state = window.__edtBridgeNotificationState;
+    if (!state) return [];
+    return state.drain(Boolean(clear));
+}
+"""
+
+
+def deduplicate_notifications(items, flt=None) -> list[dict]:
+    """Return deduplicated non-empty `{"title": str, "text": str}` notification records in display order."""
+    if not isinstance(items, (list, tuple)):
+        return []
+    limit = WEB_OBSERVATION_LIMITS["maxMessageLength"]
+    active = flt is not None and getattr(flt, "active", False)
+    result: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+    for raw in items:
+        if isinstance(raw, str):
+            title, text = "", " ".join(raw.split())[:limit]
+        elif isinstance(raw, dict):
+            title = " ".join(str(raw.get("title") or "").split())[:limit]
+            text = " ".join(str(raw.get("text") or "").split())[:limit]
+        else:
+            continue
+        if active:
+            if title:
+                title = flt.text(title)[:limit]
+            if text:
+                text = flt.text(text)[:limit]
+        if not title and not text:
+            continue
+        key = (title, text)
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append({"title": title, "text": text})
+    return result
+
+
+def ensure_notification_observer(page) -> bool:
+    """Ensure the non-modal toast MutationObserver is active in the current page document."""
+    evaluate = getattr(page, "evaluate", None)
+    if not callable(evaluate):
+        return False
+    if not (callable(getattr(page, "add_init_script", None)) or hasattr(page, "set_content")):
+        return False
+    try:
+        return bool(evaluate(_NOTIFICATION_OBSERVER_JS))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def install_notification_observer(page) -> None:
+    """Register the toast MutationObserver for future navigations and on the current document."""
+    add_init = getattr(page, "add_init_script", None)
+    if callable(add_init):
+        with contextlib.suppress(Exception):
+            add_init(_NOTIFICATION_OBSERVER_JS)
+    ensure_notification_observer(page)
+
+
+def read_notifications(page, flt=None, *, clear: bool = False) -> list[dict]:
+    """Read (and optionally drain) non-modal user notifications observed in the web client DOM."""
+    evaluate = getattr(page, "evaluate", None)
+    if not callable(evaluate):
+        return []
+    if not (callable(getattr(page, "add_init_script", None)) or hasattr(page, "set_content")):
+        return []
+    ensure_notification_observer(page)
+    try:
+        raw = evaluate(_DRAIN_NOTIFICATIONS_JS, {"clear": bool(clear)})
+    except Exception:  # noqa: BLE001
+        return []
+    return deduplicate_notifications(raw, flt)
+
+
 def execute_web_steps(page, steps, form_title, deadline):
     """Execute bounded native_scenario steps directly against the 1C web client DOM via Playwright."""
     from playwright.sync_api import Error
@@ -3066,15 +3339,22 @@ def execute_web_steps(page, steps, form_title, deadline):
         }
         return page.evaluate(_WEB_FORM_ACTION_JS, payload)
 
+    def _attach_notifs(payload: dict) -> dict:
+        notifs = read_notifications(page, clear=False)
+        if notifs:
+            payload["notifications"] = notifs
+        return payload
+
+    ensure_notification_observer(page)
     try:
         probe = _run_op("messages")
         if not probe.get("ok"):
-            return {
+            return _attach_notifs({
                 "status": "form_not_found",
                 "stage": "form_lookup",
                 "error": "Target form was not found in the external web client DOM.",
                 "observedTitles": _window_titles(page),
-            }
+            })
         observed_title = probe.get("title") or observed_title
         baseline_messages = list(probe.get("messages") or [])
 
@@ -3083,7 +3363,7 @@ def execute_web_steps(page, steps, form_title, deadline):
             if action == "input":
                 res = _run_op("locate_input", field=step["field"])
                 if not res.get("ok"):
-                    return {
+                    return _attach_notifs({
                         "status": res.get("status", "field_not_found"),
                         "stage": "step",
                         "step": index + 1,
@@ -3091,8 +3371,8 @@ def execute_web_steps(page, steps, form_title, deadline):
                         "observedFields": res.get("observedFields") or {},
                         "observedTitle": observed_title,
                         "observations": observations,
-                    }
-                loc = page.locator(f"[id={json.dumps(res['id'])}]")
+                    })
+                loc = page.locator(f"[id={json.dumps(res['id'], ensure_ascii=False)}]")
                 loc.fill(step["text"], timeout=min(10_000, _milliseconds(deadline)))
                 loc.dispatch_event("change")
                 loc.blur()
@@ -3120,8 +3400,8 @@ def execute_web_steps(page, steps, form_title, deadline):
                         out["observedButtons"] = res["observedButtons"]
                     if "matchedButtons" in res:
                         out["matchedButtons"] = res["matchedButtons"]
-                    return out
-                page.locator(f"[id={json.dumps(res['id'])}]").click(timeout=min(10_000, _milliseconds(deadline)))
+                    return _attach_notifs(out)
+                page.locator(f"[id={json.dumps(res['id'], ensure_ascii=False)}]").click(timeout=min(10_000, _milliseconds(deadline)))
                 wait_for_browser(page, min(0.25, max(0.05, deadline - time.monotonic())), Error)
                 obs = {"action": "click", "completed": True}
                 if "expect_error_dialog" in step or "expect_warning" in step:
@@ -3136,7 +3416,7 @@ def execute_web_steps(page, steps, form_title, deadline):
                         else:
                             obs.update(warningDialog=text, dialogClosed=True)
                     elif "expect_error_dialog" in step:
-                        return {
+                        return _attach_notifs({
                             "status": "expected_error_dialog_missing",
                             "stage": "step",
                             "step": index + 1,
@@ -3144,7 +3424,7 @@ def execute_web_steps(page, steps, form_title, deadline):
                             "expectedErrorDialog": step["expect_error_dialog"],
                             "observedTitle": observed_title,
                             "observations": observations,
-                        }
+                        })
                     else:
                         after_probe = _run_op("messages")
                         after_msgs = list(after_probe.get("messages") or []) if after_probe.get("ok") else []
@@ -3153,7 +3433,7 @@ def execute_web_steps(page, steps, form_title, deadline):
             elif action == "assert_field":
                 res = _run_op("read_field", field=step["field"])
                 if not res.get("ok"):
-                    return {
+                    return _attach_notifs({
                         "status": res.get("status", "field_not_found"),
                         "stage": "step",
                         "step": index + 1,
@@ -3161,12 +3441,12 @@ def execute_web_steps(page, steps, form_title, deadline):
                         "observedFields": res.get("observedFields") or {},
                         "observedTitle": observed_title,
                         "observations": observations,
-                    }
+                    })
                 observations.append({"action": "assert_field", "actual": res.get("value", "")})
             elif action == "assert_cell":
                 res = _run_op("read_cell", field=step["field"], cell=step["cell"])
                 if not res.get("ok"):
-                    return {
+                    return _attach_notifs({
                         "status": res.get("status", "field_not_found"),
                         "stage": "step",
                         "step": index + 1,
@@ -3174,12 +3454,12 @@ def execute_web_steps(page, steps, form_title, deadline):
                         "observedFields": res.get("observedFields") or {},
                         "observedTitle": observed_title,
                         "observations": observations,
-                    }
+                    })
                 observations.append({"action": "assert_cell", "actual": res.get("value", "")})
             elif action in ("assert_table", "read_table"):
                 res = _run_op("read_table", field=step["field"])
                 if not res.get("ok"):
-                    return {
+                    return _attach_notifs({
                         "status": res.get("status", "field_not_found"),
                         "stage": "step",
                         "step": index + 1,
@@ -3187,7 +3467,7 @@ def execute_web_steps(page, steps, form_title, deadline):
                         "observedFields": res.get("observedFields") or {},
                         "observedTitle": observed_title,
                         "observations": observations,
-                    }
+                    })
                 entry = {"action": action, "actual": res.get("rows") or [], "truncated": bool(res.get("truncated"))}
                 if res.get("columns") is not None:
                     entry["columns"] = res["columns"]
@@ -3195,7 +3475,7 @@ def execute_web_steps(page, steps, form_title, deadline):
             elif action == "assert_table_size":
                 res = _run_op("read_table", field=step["field"])
                 if not res.get("ok"):
-                    return {
+                    return _attach_notifs({
                         "status": res.get("status", "field_not_found"),
                         "stage": "step",
                         "step": index + 1,
@@ -3203,7 +3483,7 @@ def execute_web_steps(page, steps, form_title, deadline):
                         "observedFields": res.get("observedFields") or {},
                         "observedTitle": observed_title,
                         "observations": observations,
-                    }
+                    })
                 observations.append({
                     "action": "assert_table_size",
                     "actual": {"rows": int(res.get("totalRows", 0)), "columns": int(res.get("totalColumns", 0))},
@@ -3219,21 +3499,21 @@ def execute_web_steps(page, steps, form_title, deadline):
             elif action == "read_form":
                 res = _run_op("read_form")
                 if not res.get("ok"):
-                    return {
+                    return _attach_notifs({
                         "status": res.get("status", "form_not_found"),
                         "stage": "step",
                         "step": index + 1,
                         "error": "Could not read form fields from DOM.",
                         "observedTitle": observed_title,
                         "observations": observations,
-                    }
+                    })
                 observations.append({"action": "read_form", "actual": res["actual"]})
         final_msgs = _run_op("messages")
-        return {
+        return _attach_notifs({
             "status": "scenario_observed",
             "observations": observations,
             "observedTitle": observed_title,
             "messages": list(final_msgs.get("messages") or []) if final_msgs.get("ok") else [],
-        }
+        })
     except Error as error:
         raise WebError("session_exited", f"Browser interaction failed on external web stand: {error}") from error

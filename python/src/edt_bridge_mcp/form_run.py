@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import datetime
 import difflib
 import json
 import os
@@ -23,7 +24,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import (form_view, highlights as form_highlights, jobs, native_extensions,
+from . import (event_log, form_view, highlights as form_highlights, jobs, native_extensions,
                native_form, native_reports, native_scenario, native_web, pii)
 from ._file_copy import fast_copyfile
 
@@ -342,7 +343,7 @@ VERDICTS = frozenset({"scenario_completed", "command_completed"}) | native_repor
 #: Diagnostic and verdict fields that MUST always appear first in every edt_test_form answer
 #: so truncated JSON outputs still expose the exact failure cause before large trees/reads/logs.
 _PRIORITY_KEYS = (
-    "ok", "status", "stage", "error", "hint", "failedStep", "step",
+    "ok", "status", "stage", "error", "eventLogErrors", "hint", "failedStep", "step",
     "completedSteps", "lastCompletedStep", "timedOutAtStep",
     "actualDialog", "dialogText", "warningText",
     "similarFields", "visibleFields",
@@ -351,7 +352,7 @@ _PRIORITY_KEYS = (
 )
 #: Compact metadata fields placed after diagnostics and before large payloads.
 _COMPACT_KEYS = (
-    "messages", "observedFields", "matchedButtons", "observedButtons", "matchedFields",
+    "messages", "notifications", "observedFields", "matchedButtons", "observedButtons", "matchedFields",
     "observedForms", "observedTitles", "defaultForm", "summary", "piiFilter", "clientType",
     "externalStand", "webUrl", "display", "interfaceRequested", "loadedExtensions",
     "answeredWindows", "highlights", "screenshotMasked", "screenshotWithheld",
@@ -646,6 +647,21 @@ def _extract_failure_diagnostics(report: dict, steps: list | None = None) -> dic
             elif nav_link:
                 diag["error"] = f"Target form did not open for {nav_link!r}{dlg_note} ({obs_note})."
 
+    # 3d. EventLog errors & root-cause enrichment (form_open_error, scenario_error, client crashes, DCS/query errors).
+    log = report.get("eventLog")
+    log_errors = log.get("errors") if isinstance(log, dict) and isinstance(log.get("errors"), list) else None
+    if log_errors:
+        compact_log_errors = event_log.compact_errors(log_errors)
+        if compact_log_errors:
+            diag["eventLogErrors"] = compact_log_errors
+        base_err = diag.get("error")
+        if not (isinstance(base_err, str) and base_err.strip()):
+            rep_err = report.get("error")
+            base_err = rep_err if isinstance(rep_err, str) else None
+        enriched_err = event_log.enrich_failure_error(base_err, log_errors, status=status)
+        if enriched_err:
+            diag["error"] = enriched_err
+
     # 4. Field/button lookup diagnostics (visibleFields & similarFields).
     effective_error = str(diag.get("error") or report.get("error") or "")
     target_name = None
@@ -748,11 +764,17 @@ def answer(report: dict, details: bool = False, *, steps: list | None = None) ->
     if details or report.get("status") not in VERDICTS:
         merged = dict(report)
         for key, value in diag.items():
-            merged.setdefault(key, value)
+            if key in ("error", "eventLogErrors"):
+                merged[key] = value
+            else:
+                merged.setdefault(key, value)
         return _order_report_keys(merged)
     short = {key: report[key] for key in _ANSWER_KEYS if key in report}
     for key, value in diag.items():
-        short.setdefault(key, value)
+        if key in ("error", "eventLogErrors"):
+            short[key] = value
+        else:
+            short.setdefault(key, value)
     if report.get("ok"):
         short.pop("stage", None)
     interaction = report.get("interaction")
@@ -760,6 +782,10 @@ def answer(report: dict, details: bool = False, *, steps: list | None = None) ->
         if "messages" not in short and isinstance(interaction.get("messages"), list):
             # A button check: the messages the click left on the panel.
             short["messages"] = interaction["messages"]
+        if "notifications" not in short and isinstance(interaction.get("notifications"), list):
+            notifs = native_web.deduplicate_notifications(interaction["notifications"])
+            if notifs:
+                short["notifications"] = notifs
         if not report.get("ok"):
             # What the client said: the exception of a failed command, the observations up to a failed step.
             kept = {key: value for key, value in interaction.items()
@@ -1036,7 +1062,20 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
             crop_to_form=crop_to_form,
             crop_to_items=crop_to_items,
             collapse_empty=collapse_empty)
+        run_started = datetime.datetime.now()
         report = runner(args)
+        if not report.get("ok") and "eventLog" not in report and not external_stand:
+            for cand_ib in (
+                Path(report["testInfobase"]) if isinstance(report.get("testInfobase"), str) else None,
+                copy if (not web_client and not in_place) else None,
+            ):
+                if cand_ib is not None and (cand_ib / "1Cv8Log").is_dir():
+                    report["eventLog"] = native_form._read_event_log(cand_ib, run_started)
+                    native_form._apply_event_log_diagnostics(report)
+                    flt = pii.Filter.from_env(environ)
+                    if flt.active:
+                        report = pii.mask(report, flt)
+                    break
         pii_active = bool(report.get("piiFilter")) or (
             str(environ.get(pii.ENV_MODE) or "").strip().lower() not in ("", "off")
         )

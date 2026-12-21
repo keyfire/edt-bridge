@@ -134,3 +134,72 @@ def test_form_check_ignores_errors_logged_before_it_started(monkeypatch, tmp_pat
 def test_form_check_without_event_log_folder(monkeypatch, tmp_path):
     report = _run_with_log(monkeypatch, tmp_path, None)
     assert report["eventLog"] == {"read": True, "errors": []}
+    assert "eventLogErrors" not in report
+
+
+DCS_DATEADD_ERROR = (
+    "Ошибка компоновки данных\n"
+    "по причине:\n"
+    "Ошибка исполнения отчета\n"
+    "по причине:\n"
+    'Ошибка создания набора данных "ПродажиЗаПериод"\n'
+    "по причине:\n"
+    "Ошибка в запросе набора данных\n"
+    "по причине:\n"
+    '{(14, 9)}: Неверные параметры "ДОБАВИТЬКДАТЕ"\n'
+    'ВЫБРАТЬ <<?>>ДОБАВИТЬКДАТЕ(&НачалоПериода, 1, "ДЕНЬ") КАК ДатаКонца'
+)
+
+DCS_CAST_WITH_FRAME_ERROR = (
+    "Ошибка при вызове метода контекста (Выполнить)\n"
+    "{ВнешнийОтчет.АнализПродаж.Форма.ФормаОтчета.Форма(31)}:Макет = КомпоновщикМакета.Выполнить(Схема, Настройки);\n"
+    "по причине:\n"
+    "Ошибка компоновки данных\n"
+    "по причине:\n"
+    "Ошибка в запросе набора данных\n"
+    "по причине:\n"
+    '{(8, 14)}: Несовместимые типы "ВЫРАЗИТЬ"\n'
+    "ГДЕ ВЫРАЗИТЬ(Сумма КАК <<?>>Дата) = &Период\n"
+    "[ОшибкаВоВремяВыполненияВстроенногоЯзыка]"
+)
+
+
+def test_dcs_query_errors_preserve_root_cause_and_line_column_with_or_without_bsl_frames(tmp_path):
+    folder = _write_log(
+        tmp_path,
+        _record("20261111221010", 2, "E", DCS_DATEADD_ERROR)
+        + _record("20261111221015", 2, "E", DCS_CAST_WITH_FRAME_ERROR),
+    )
+
+    errors = event_log.read(folder)
+    assert len(errors) == 2
+
+    first = errors[0]
+    assert (first["queryLine"], first["queryColumn"]) == (14, 9)
+    assert '{(14, 9)}: Неверные параметры "ДОБАВИТЬКДАТЕ"' in first["cause"]
+    assert '{(14, 9)}: Неверные параметры "ДОБАВИТЬКДАТЕ"' in first["message"]
+    assert 'ПродажиЗаПериод' in first["message"]
+    first_summary = event_log.summarize_error(first)
+    assert '{(14, 9)}: Неверные параметры "ДОБАВИТЬКДАТЕ"' in first_summary
+    assert "<<?>>ДОБАВИТЬКДАТЕ" in first_summary
+
+    second = errors[1]
+    assert (second["module"], second["line"]) == ("ВнешнийОтчет.АнализПродаж.Форма.ФормаОтчета.Форма", 31)
+    assert (second["queryLine"], second["queryColumn"]) == (8, 14)
+    assert '{(8, 14)}: Несовместимые типы "ВЫРАЗИТЬ"' in second["cause"]
+    assert second["categories"] == ["ОшибкаВоВремяВыполненияВстроенногоЯзыка"]
+    second_summary = event_log.summarize_error(second)
+    assert "{ВнешнийОтчет.АнализПродаж.Форма.ФормаОтчета.Форма(31)}" in second_summary
+    assert '{(8, 14)}: Несовместимые типы "ВЫРАЗИТЬ"' in second_summary
+
+    compact = event_log.compact_errors(errors)
+    assert len(compact) == 2
+    assert compact[0]["queryLine"] == 14 and compact[0]["queryColumn"] == 9
+    assert compact[1]["module"] == "ВнешнийОтчет.АнализПродаж.Форма.ФормаОтчета.Форма"
+    assert '{(8, 14)}: Несовместимые типы "ВЫРАЗИТЬ"' in compact[1]["message"]
+
+    enriched = event_log.enrich_failure_error("Ошибка компоновки данных", [first], status="form_open_error")
+    assert enriched is not None
+    assert "Ошибка компоновки данных" in enriched
+    assert '{(14, 9)}: Неверные параметры "ДОБАВИТЬКДАТЕ"' in enriched
+

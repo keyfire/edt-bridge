@@ -1497,3 +1497,125 @@ def test_apache_config_disables_scheduled_jobs_in_default_vrd(tmp_path, monkeypa
     vrd_text = (folder / "publication" / "default.vrd").read_text(encoding="utf-8")
     assert 'allowexecutescheduledjobs="off"' in vrd_text
 
+
+def _toast_form_html(mode: str) -> str:
+    """1C Taxi and Version 8.5 DOM fixture with #notificationArea toasts, #messageCell and field error balloons."""
+    if mode == "v85":
+        toast_builder = """
+            const card = document.createElement("div");
+            card.className = "notification";
+            card.style.opacity = "0";
+            card.innerHTML = '<div class="notificationContent"><div class="notificationBox flex-column fsT3">'
+                + (title ? '<div class="notificationTitle colorText-90 dots">' + title + '</div>' : '')
+                + (body ? '<div class="notificationBody colorText-50">' + body + '</div>' : '')
+                + '</div><div class="notificationClose"><svg></svg></div></div>';
+        """
+        field_balloon_html = """
+            <div class="surface messagesSurface">
+                <div class="balloon panelsBackRed"><div class="balloonMessage">Поле Количество обязательно</div></div>
+            </div>
+        """
+    else:
+        toast_builder = """
+            const card = document.createElement("div");
+            card.className = "notification flex";
+            card.style.opacity = "0";
+            card.innerHTML = '<div class="notificationBox flex-column flex-1-1-100 hidden">'
+                + '<div class="notificationTitle dots">' + title + '</div>'
+                + '<div class="notificationBody">' + body + '</div>'
+                + '</div><div class="notificationClose"><svg></svg></div>';
+        """
+        field_balloon_html = """
+            <div class="balloon" style="display:block;">
+                <div class="dots balloonTitle">Ошибка поля</div>
+                <i class="ico balloonJump balloonJumpBack"></i>
+                <div class="balloonMessage">Не заполнено поле</div>
+                <div class="balloonCorner"></div>
+            </div>
+        """
+    return f"""<!doctype html>
+<html><head><meta charset="utf-8"></head><body>
+<div id="workAreaItem_1">
+    <div id="form1_headerTopLine_title">Заказ клиента</div>
+    <div id="form1_mainGroup" style="padding:16px; width:640px;">
+        <div id="form1_Total" class="field">
+            <span id="form1_Total#title_text">Сумма:</span>
+            <input id="form1_Total_i0" type="text" value="13\u00a0724\u00a0516,74" />
+        </div>
+        <div id="form1_ShipmentDate" class="field">
+            <span id="form1_ShipmentDate#title_text">Дата:</span>
+            <input id="form1_ShipmentDate_i0" type="text" value="01.03.2024 0:00:00" />
+        </div>
+        <div id="form1_ФормаЗаписать_div">
+            <a id="form1_ФормаЗаписать" class="press" href="#">Записать</a>
+        </div>
+    </div>
+</div>
+<div id="messageCell" style="display:block;">
+    <div class="gridBody"><div class="gridLine">Сообщение панели Сообщить</div></div>
+</div>
+{field_balloon_html}
+<div id="ps9win" class="surfaceBlack" style="display:none;"><div class="notification">Модальное окно</div></div>
+<div id="notificationArea" class="flex-column flex-ai-end"></div>
+<script>
+function showTransientToast(title, body) {{
+    const area = document.getElementById("notificationArea");
+    {toast_builder}
+    area.appendChild(card);
+    setTimeout(() => {{ card.remove(); }}, 40);
+}}
+document.getElementById("form1_ФормаЗаписать").addEventListener("click", e => {{
+    e.preventDefault();
+    showTransientToast("Запись выполнена", "Документ сохранен для client@example.org");
+    showTransientToast("Запись выполнена", "Документ сохранен для client@example.org");
+    showTransientToast("Печать готова", "");
+}});
+</script>
+</body></html>"""
+
+
+@pytest.mark.parametrize("mode", ["taxi", "v85"])
+def test_chromium_transient_user_notifications_captured_and_isolated_from_messages(mode):
+    """Transient ShowUserNotification toasts that vanish before read_form are captured, deduplicated,
+    redacted by PII filter, and never confused with messageCell or field-error balloons."""
+    from edt_bridge_mcp import native_scenario
+
+    sync_api = pytest.importorskip("playwright.sync_api")
+    with sync_api.sync_playwright() as playwright:
+        try:
+            browser = playwright.chromium.launch()
+        except sync_api.Error:
+            pytest.skip("no Chromium for Playwright")
+        try:
+            page = browser.new_page(viewport={"width": 1000, "height": 700})
+            native_web.install_notification_observer(page)
+            page.set_content(_toast_form_html(mode))
+
+            steps = [
+                {"action": "click", "button_name": "ФормаЗаписать"},
+                {"action": "assert_field", "field": "Total", "numberEquals": 13724516.74},
+                {"action": "assert_field", "field": "ShipmentDate", "dateEquals": "01.03.2024"},
+                {"action": "read_form"},
+            ]
+            # execute_web_steps waits ~250ms after click; the toast auto-removes after 40ms!
+            data = native_web.execute_web_steps(page, steps, "Заказ клиента", time.monotonic() + 30)
+            assert data["status"] == "scenario_observed"
+            assert page.locator("#notificationArea .notification").count() == 0
+            assert data["notifications"] == [
+                {"title": "Запись выполнена", "text": "Документ сохранен для client@example.org"},
+                {"title": "Печать готова", "text": ""},
+            ]
+            verdict = native_scenario.evaluate(steps, data["observations"])
+            assert verdict["ok"] is True
+
+            redacted = native_web.read_notifications(page, pii.Filter("redact"), clear=True)
+            assert redacted == [
+                {"title": "Запись выполнена", "text": "Документ сохранен для [email]"},
+                {"title": "Печать готова", "text": ""},
+            ]
+            # Drained buffer is now empty until new notifications appear.
+            assert native_web.read_notifications(page, clear=False) == []
+        finally:
+            browser.close()
+
+

@@ -194,10 +194,10 @@ _TECHNICAL = frozenset({
     "context", "name", "field", "button", "button_name", "file", "path", "key", "source", "event", "application",
     "severity", "time", "type", "framework", "piiFilter", "expression", "signature", "session", "infobase", "appId",
     "startedAt", "baseDir", "connectionString", "clusterSessionId", "infobaseUuid", "uuid", "historyId", "testCaseId",
-    "display", "match", "closedBy", "questionAction",
+    "display", "match", "closedBy", "questionAction", "compareAs",
 })
 #: Keys whose values belong to the field a sibling `field`, `name` or `expression` names.
-_VALUE_KEYS = frozenset({"value", "presentation", "text", "actual", "expected", "equals"})
+_VALUE_KEYS = frozenset({"value", "presentation", "text", "actual", "expected", "equals", "numberEquals", "dateEquals"})
 _OWNER_KEYS = ("field", "name", "expression")
 #: Keys that are personal data by themselves: the user and the computer of a session or an event.
 _WHOLE = {"user": "user", "userName": "user", "computer": "computer", "host": "computer"}

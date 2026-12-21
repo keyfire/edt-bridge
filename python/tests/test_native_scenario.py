@@ -890,4 +890,89 @@ def test_read_form_accepts_tables_and_sheets_with_or_without_tail_rows():
     assert verdict["status"] == "scenario_completed"
 
 
+def test_assert_field_default_remains_strict_string_while_number_and_date_modes_normalize():
+    # Default string comparison stays strict (no silent coercion of numbers or date tails).
+    strict_steps = [
+        {"action": "assert_field", "field": "TotalAmount", "equals": "13724516.74"},
+        {"action": "assert_field", "field": "DocDate", "equals": "01.03.2024"},
+    ]
+    native_scenario.validate(_scenario(*strict_steps))
+    strict_res = native_scenario.evaluate(strict_steps, [
+        {"action": "assert_field", "actual": "13\u00a0724\u00a0516,74"},
+        {"action": "assert_field", "actual": "01.03.2024 0:00:00"},
+    ])
+    assert strict_res["ok"] is False
+    assert strict_res["status"] == "assertion_failed"
+    assert [a["ok"] for a in strict_res["assertions"]] == [False, False]
+    assert "compareAs" not in strict_res["assertions"][0]
+
+    # Explicit compareAs="number" and numberEquals handle space/NBSP/narrow-NBSP grouping and comma/dot decimals.
+    num_steps = [
+        {"action": "assert_field", "field": "AmountNbsp", "equals": "13724516.74", "compareAs": "number"},
+        {"action": "assert_field", "field": "AmountFloat", "numberEquals": 13724516.74},
+        {"action": "assert_field", "field": "AmountNarrow", "numberEquals": "13 724 516,740"},
+        {"action": "assert_field", "field": "NegativeSum", "equals": -1250.5, "compareAs": "number"},
+    ]
+    native_scenario.validate(_scenario(*num_steps))
+    num_res = native_scenario.evaluate(num_steps, [
+        {"action": "assert_field", "actual": "13\u00a0724\u00a0516,74"},
+        {"action": "assert_field", "actual": "13\u202f724\u202f516,74"},
+        {"action": "assert_field", "actual": "13724516.74"},
+        {"action": "assert_field", "actual": "\u22121\u00a0250,50"},
+    ])
+    assert num_res["ok"] is True
+    assert all(a["ok"] and a["compareAs"] == "number" for a in num_res["assertions"])
+
+    # Any distinct number or unparseable presentation strictly fails numeric comparison.
+    num_mismatch = native_scenario.evaluate(
+        [{"action": "assert_field", "field": "AmountNbsp", "numberEquals": 13724516.75}],
+        [{"action": "assert_field", "actual": "13\u00a0724\u00a0516,74"}],
+    )
+    assert num_mismatch["ok"] is False and num_mismatch["status"] == "assertion_failed"
+    num_non_numeric = native_scenario.evaluate(
+        [{"action": "assert_field", "field": "AmountNbsp", "numberEquals": 1020}],
+        [{"action": "assert_field", "actual": "10 20"}],
+    )
+    assert num_non_numeric["ok"] is False
+
+    # Explicit compareAs="date" and dateEquals match calendar dates across DD.MM.YYYY and YYYY-MM-DD ignoring time tails.
+    date_steps = [
+        {"action": "assert_field", "field": "StartDate", "equals": "01.03.2024", "compareAs": "date"},
+        {"action": "assert_field", "field": "EndDate", "dateEquals": "2024-03-01"},
+        {"action": "assert_field", "field": "IsoField", "dateEquals": "01.03.2024"},
+    ]
+    native_scenario.validate(_scenario(*date_steps))
+    date_res = native_scenario.evaluate(date_steps, [
+        {"action": "assert_field", "actual": "01.03.2024 0:00:00"},
+        {"action": "assert_field", "actual": "01.03.2024 00:00"},
+        {"action": "assert_field", "actual": "2024-03-01T14:25:00"},
+    ])
+    assert date_res["ok"] is True
+    assert all(a["ok"] and a["compareAs"] == "date" for a in date_res["assertions"])
+
+    date_mismatch = native_scenario.evaluate(
+        [{"action": "assert_field", "field": "StartDate", "dateEquals": "01.03.2024"}],
+        [{"action": "assert_field", "actual": "02.03.2024 0:00:00"}],
+    )
+    assert date_mismatch["ok"] is False and date_mismatch["status"] == "assertion_failed"
+
+
+@pytest.mark.parametrize("bad_step", [
+    {"action": "assert_field", "field": "Total", "equals": 10},
+    {"action": "assert_field", "field": "Total", "equals": "10", "compareAs": "approx"},
+    {"action": "assert_field", "field": "Total", "equals": "not-a-number", "compareAs": "number"},
+    {"action": "assert_field", "field": "Total", "numberEquals": "not-a-number"},
+    {"action": "assert_field", "field": "Total", "numberEquals": True},
+    {"action": "assert_field", "field": "DocDate", "equals": "31.02.2024", "compareAs": "date"},
+    {"action": "assert_field", "field": "DocDate", "dateEquals": "yesterday"},
+    {"action": "assert_field", "field": "Total", "equals": "10", "numberEquals": 10},
+    {"action": "assert_field", "field": "Total", "numberEquals": 10, "compareAs": "date"},
+    {"action": "assert_field", "field": "DocDate", "dateEquals": "01.03.2024", "compareAs": "number"},
+])
+def test_assert_field_rejects_invalid_compare_modes_and_malformed_expectations(bad_step):
+    with pytest.raises(native_scenario.ScenarioError):
+        native_scenario.validate(_scenario(bad_step))
+
+
+
 

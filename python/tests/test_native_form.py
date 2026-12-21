@@ -1864,3 +1864,99 @@ def test_start_flags_disable_scheduled_jobs():
     idx = native_form._START_FLAGS.index("/AllowExecuteScheduledJobs")
     assert native_form._START_FLAGS[idx + 1] == "-Off"
 
+
+def test_run_session_propagates_web_notifications_and_enriches_form_open_error_from_event_log(monkeypatch, tmp_path):
+    import datetime
+    from edt_bridge_mcp import native_web, pii
+
+    def write_dcs_log(base: Path) -> None:
+        stamp = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
+        comment = (
+            "Ошибка компоновки данных\n"
+            "по причине:\n"
+            'Ошибка создания набора данных "ПродажиЗаПериод"\n'
+            "по причине:\n"
+            '{(14, 9)}: Неверные параметры "ДОБАВИТЬКДАТЕ"\n'
+            'ВЫБРАТЬ <<?>>ДОБАВИТЬКДАТЕ(&НачалоПериода, 1, "ДЕНЬ")'
+        ).replace('"', '""')
+        folder = base / "1Cv8Log"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "1Cv8.lgf").write_text(
+            '1CV8LOG(ver 2.0)\r\n0f1e2d3c-0000-4000-8000-000000000001\r\n\r\n'
+            '{1,071523a4-516f-4fce-ba4b-0d11ab7a1893,"",1},\r\n'
+            '{2,"host",1},\r\n{3,"1CV8C",1},\r\n{4,"_$PerformError$_",2},\r\n',
+            encoding="utf-8",
+            newline="",
+        )
+        (folder / "20261111220000.lgp").write_text(
+            f'1CV8LOG(ver 2.0)\r\n0f1e2d3c-0000-4000-8000-000000000001\r\n\r\n'
+            f'{{{stamp},N,\r\n{{0,0}},1,1,1,1,2,E,"{comment}",0,\r\n{{"U"}},"",0,0,0,1,0,\r\n{{0}}\r\n}},\r\n',
+            encoding="utf-8",
+            newline="",
+        )
+
+    # 1. Web session with notifications merges deduplicated notifications onto report.
+    args = _fixture_args(tmp_path)
+    args.output_dir.mkdir()
+    args.expect_message = "Done"
+    args._web_filter = pii.Filter()
+    args._web_paths = (tmp_path, args.test_infobase)
+    args._web_language = "ru"
+    args._web_screenshots = set()
+    args.web_screenshot = False
+
+    monkeypatch.setattr(native_web, "start", lambda *a, **kw: (SimpleNamespace(poll=lambda: None), object(), "Id1", []))
+    monkeypatch.setattr(native_web, "wait_for_browser", lambda page, seconds: None)
+    monkeypatch.setattr(native_web, "read_form", lambda *a, **kw: {"title": "Form", "items": []})
+    monkeypatch.setattr(
+        native_web,
+        "read_notifications",
+        lambda *a, **kw: [{"title": "Записано", "text": "Успешно"}],
+    )
+
+    def spawn_ok(_stack, argv, _env, _log):
+        if "/TestManager" in argv:
+            req = json.loads(Path(next(arg[2:] for arg in argv if arg.startswith("/C"))).read_text(encoding="utf-8"))
+            Path(req["result"]).write_text(
+                json.dumps({"status": "command_completed", "clickReturned": True, "messages": ["Done"]}),
+                encoding="utf-8",
+            )
+        return SimpleNamespace(poll=lambda: None)
+
+    monkeypatch.setattr(native_form, "_spawn", spawn_ok)
+    ok_report = native_form._run_session(
+        args, args.test_infobase, args.epf, args.output_dir,
+        tmp_path / "session-ok", tmp_path / "manager", {},
+        ["1cv8", "ENTERPRISE"], "Xvfb", time.monotonic() + 30, None,
+    )
+    assert ok_report["ok"] is True
+    assert ok_report["notifications"] == [{"title": "Записано", "text": "Успешно"}]
+
+    # 2. form_open_error reads 1Cv8Log of the temp infobase and enriches report["error"] & eventLogErrors.
+    monkeypatch.setattr(native_web, "read_notifications", lambda *a, **kw: [])
+
+    def spawn_fail(_stack, argv, _env, _log):
+        if "/TestManager" in argv:
+            write_dcs_log(args.test_infobase)
+            req = json.loads(Path(next(arg[2:] for arg in argv if arg.startswith("/C"))).read_text(encoding="utf-8"))
+            Path(req["result"]).write_text(
+                json.dumps({"status": "form_open_error", "stage": "form_lookup", "error": "Ошибка компоновки данных"},
+                           ensure_ascii=False),
+                encoding="utf-8",
+            )
+        return SimpleNamespace(poll=lambda: None)
+
+    monkeypatch.setattr(native_form, "_spawn", spawn_fail)
+    fail_report = native_form._run_session(
+        args, args.test_infobase, args.epf, args.output_dir,
+        tmp_path / "session-fail", tmp_path / "manager", {},
+        ["1cv8", "ENTERPRISE"], "Xvfb", time.monotonic() + 30, None,
+    )
+    assert fail_report["ok"] is False
+    assert fail_report["status"] == "form_open_error"
+    assert "notifications" not in fail_report
+    assert '{(14, 9)}: Неверные параметры "ДОБАВИТЬКДАТЕ"' in fail_report["error"]
+    assert fail_report["eventLogErrors"][0]["queryLine"] == 14
+    assert fail_report["eventLogErrors"][0]["queryColumn"] == 9
+
+

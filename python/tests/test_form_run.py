@@ -1103,6 +1103,97 @@ def test_thin_client_explicit_screenshot_attaches_screenshot_data_and_validates_
     assert bad["ok"] is False and bad["status"] == "invalid_input"
 
 
+def test_form_run_keeps_notifications_and_enriches_early_failures_with_temp_ib_event_log(tmp_path):
+    import datetime
+
+    ib = tmp_path / "ib"
+    ib.mkdir()
+    (ib / "1Cv8.1CD").write_bytes(b"ib")
+    erf = tmp_path / "Report.erf"
+    erf.write_bytes(b"erf")
+    env = {form_run.ENV_INFOBASE: str(ib), form_run.ENV_PLATFORM: str(tmp_path / "bin")}
+
+    # 1. Passing webClient run preserves notifications in compact answer right after messages; omits when absent.
+    passed = form_run.run_tool(
+        {
+            "path": str(erf),
+            "form": "ExternalReport.Sales.Form",
+            "webClient": True,
+            "screenshot": False,
+            "steps": [{"action": "read_form"}],
+        },
+        runner=lambda _args: {
+            "ok": True,
+            "status": "scenario_completed",
+            "clientType": "web",
+            "messages": ["Готово"],
+            "notifications": [{"title": "Запись выполнена", "text": "Отчет сохранен"}],
+            "reads": [{"step": 1, "action": "read_form", "actual": {"fields": []}}],
+        },
+        environ=env,
+    )
+    assert passed["ok"] is True
+    assert passed["notifications"] == [{"title": "Запись выполнена", "text": "Отчет сохранен"}]
+    pkeys = list(passed.keys())
+    assert pkeys.index("messages") < pkeys.index("notifications") < pkeys.index("reads")
+
+    # 2. Early form_open_error / client crash where runner did not collect eventLog yet:
+    # run_tool extracts 1Cv8Log from the temporary infobase copy before cleanup and surfaces {(line, col)} in error!
+    def crashing_runner(args):
+        stamp = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
+        comment = (
+            "Ошибка при вызове метода контекста (Выполнить)\n"
+            "{ВнешнийОтчет.АнализПродаж.Форма.ФормаОтчета.Форма(31)}:Макет = КомпоновщикМакета.Выполнить(Схема, Настройки);\n"
+            "по причине:\n"
+            "Ошибка компоновки данных\n"
+            "по причине:\n"
+            '{(8, 14)}: Несовместимые типы "ВЫРАЗИТЬ"\n'
+            "ГДЕ ВЫРАЗИТЬ(Сумма КАК <<?>>Дата) = &Период\n"
+            "[ОшибкаВоВремяВыполненияВстроенногоЯзыка]"
+        ).replace('"', '""')
+        folder = args.test_infobase / "1Cv8Log"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "1Cv8.lgf").write_text(
+            '1CV8LOG(ver 2.0)\r\n0f1e2d3c-0000-4000-8000-000000000001\r\n\r\n'
+            '{1,071523a4-516f-4fce-ba4b-0d11ab7a1893,"",1},\r\n'
+            '{2,"host",1},\r\n{3,"1CV8C",1},\r\n{4,"_$PerformError$_",2},\r\n',
+            encoding="utf-8",
+            newline="",
+        )
+        (folder / "20261111220000.lgp").write_text(
+            f'1CV8LOG(ver 2.0)\r\n0f1e2d3c-0000-4000-8000-000000000001\r\n\r\n'
+            f'{{{stamp},N,\r\n{{0,0}},1,1,1,1,2,E,"{comment}",0,\r\n{{"U"}},"",0,0,0,1,0,\r\n{{0}}\r\n}},\r\n',
+            encoding="utf-8",
+            newline="",
+        )
+        return {
+            "ok": False,
+            "status": "form_open_error",
+            "stage": "form_lookup",
+            "webForm": {"title": "Отчет", "items": ["A | input | A | 1 | 0,0 10x10 |"] * 30},
+            "interaction": {"status": "form_open_error", "stage": "form_lookup", "error": "Ошибка компоновки данных"},
+        }
+
+    failed = form_run.run_tool(
+        {
+            "path": str(erf),
+            "form": "ExternalReport.Sales.Form",
+            "webClient": False,
+            "steps": [{"action": "read_form"}],
+        },
+        runner=crashing_runner,
+        environ=env,
+    )
+    fkeys = list(failed.keys())
+    assert fkeys[:5] == ["ok", "status", "stage", "error", "eventLogErrors"]
+    assert fkeys.index("eventLogErrors") < fkeys.index("webForm") < fkeys.index("eventLog")
+    assert '{(8, 14)}: Несовместимые типы "ВЫРАЗИТЬ"' in failed["error"]
+    assert "{ВнешнийОтчет.АнализПродаж.Форма.ФормаОтчета.Форма(31)}" in failed["error"]
+    assert failed["eventLogErrors"][0]["queryLine"] == 8
+    assert failed["eventLogErrors"][0]["queryColumn"] == 14
+
+
+
 
 
 

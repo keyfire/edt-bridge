@@ -12,10 +12,10 @@ manager connects or the platform reports an access or license error.
 `connectAttempts` records the number of attempts for the phase.
 
 `edt_test_form` answers shorter than the command. A run that reached its verdict, passed or not,
-returns `ok`, `status`, `assertions`, `reads`, the messages, the window over the form, `observedFields`,
+returns `ok`, `status`, `assertions`, `reads`, the messages, `notifications` (transient user notifications captured in the web client), the window over the form, `observedFields`,
 `display` (`width`, `height`, and `screen` when a preset or `WxH` profile was passed),
 `loadedExtensions` (when extensions were loaded),
-the logged errors of `eventLog` and, for a failed scenario, its `interaction`. The stages, the client
+the logged errors of `eventLog` (plus top-level `eventLogErrors` on failure) and, for a failed scenario, its `interaction`. The stages, the client
 environment, the platform logs and the echo of the scenario come with `details=true`, or by
 themselves when the run did not reach a verdict: setup, license, timeout and the like. `omitted`
 says what was left out. `test-form` and its `result.json` keep the whole report.
@@ -203,8 +203,12 @@ line and remap highlight coordinates before drawing; the report adds `collapsedB
 `eventLog.errors` lists the errors the platform wrote to the event log of the test
 infobase while the check ran. A server call that fails shows the client only an error
 window, while the log keeps the description: each entry has `message`, `module` and
-`line` of the place the error was raised, `stack` with the calling lines, `event`
-(`_$PerformError$_` for a runtime error) and `time`. An error the code catches in
+`line` of the place the error was raised, optional `cause` and `queryLine` /
+`queryColumn` when the log contains a nested `"по причине:"` / `"Caused by:"` chain or
+a `{(line, col)}` query/DCS error position, `stack` with the calling lines, `event`
+(`_$PerformError$_` for a runtime error) and `time`. On a failed run, `edt_test_form`
+also places up to five concise summaries in top-level `eventLogErrors` and enriches
+`error` with the root cause. An error the code catches in
 `Try` is not logged and is not listed. The log is read in the platform's text format
 (`1Cv8Log/*.lgf`, `*.lgp`); for an infobase that keeps it in SQLite (`1Cv8.lgd`),
 `eventLog.read` is `false` with an explanation.

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import datetime as _dt
+import decimal
 import json
+import math
 import re
 
 
@@ -185,16 +188,49 @@ _VALUES = {
                "description": "How many messages with this text the preceding click added; messages already "
                               "on the panel before the click are not counted, 0 checks that none was added"},
               "a whole number from 0 to 10000"),
+    "compareAs": (
+        {
+            "type": "string",
+            "enum": ["string", "number", "date"],
+            "description": (
+                "Comparison mode for assert_field: \"string\" (exact presentation match, default), "
+                "\"number\" (numeric value ignoring space/NBSP thousands separators and comma/dot decimal separator), "
+                "or \"date\" (calendar date DD.MM.YYYY or YYYY-MM-DD ignoring time-of-day tails such as 0:00:00)"
+            ),
+        },
+        'one of "string", "number", "date"',
+    ),
+    "numberEquals": (
+        {
+            "description": (
+                "Shorthand for assert_field numeric comparison (compareAs=\"number\"): matches formatted 1C numbers "
+                "such as \"13\\u00a0724\\u00a0516,74\" against \"13724516.74\" or 13724516.74"
+            ),
+        },
+        "a valid number or numeric string",
+    ),
+    "dateEquals": (
+        {
+            "type": "string",
+            "description": (
+                "Shorthand for assert_field calendar-date comparison (compareAs=\"date\"): matches DD.MM.YYYY or "
+                "YYYY-MM-DD ignoring time-of-day tails such as \"0:00:00\" or \"00:00\""
+            ),
+        },
+        "a calendar date string in DD.MM.YYYY or YYYY-MM-DD format",
+    ),
 }
-#: equals differs by action: a string for one value, rows of strings for a table.
+#: equals differs by action: a string for one value (or number with compareAs="number"), rows of strings for a table.
 _EQUALS = {
-    "assert_field": ({"type": "string", "description": "Expected presentation, as the client shows it"},
+    "assert_field": ({"description": "Expected presentation as the client shows it (or number when compareAs=\"number\")"},
                      "a string, written as the client shows the value"),
     "assert_cell": ({"type": "string", "description": "Expected cell text"}, "a string"),
     "assert_table": ({"type": "array", "items": {"type": "array", "items": {"type": "string"}},
                       "description": "Expected rows, each a list of cell texts"},
                      f"a rectangular list of rows of strings, up to {MAX_ROWS} rows by {MAX_COLUMNS} columns"),
 }
+COMPARE_MODES = ("string", "number", "date")
+_ASSERT_FIELD_EXPECT_KEYS = ("equals", "numberEquals", "dateEquals")
 _DESCRIPTIONS = {
     "input": "Type text into a field and move to the next item",
     "click": "Press a button by its caption (button) or item name (button_name)",
@@ -219,6 +255,8 @@ def _shapes(action):
     if action == "click":
         return ([{"action", "button"}, {"action", "button_name"}],
                 {"expect_error_dialog", "expect_warning", "expect_question"})
+    if action == "assert_field":
+        return [_KEYS["assert_field"]], {"compareAs"}
     return [_KEYS[action]], set()
 
 
@@ -226,6 +264,8 @@ def _shape_text(action):
     if action == "click":
         return ("action and either button or button_name, optionally expect_error_dialog, "
                 "expect_warning or expect_question")
+    if action == "assert_field":
+        return "action, field and equals (with optional compareAs), or numberEquals / dateEquals"
     return ", ".join(["action"] + sorted(_KEYS[action] - {"action"}))
 
 
@@ -264,8 +304,11 @@ def flat_step_schema():
         "button_name": dict(_VALUES["button_name"][0]),
         "cell": dict(_VALUES["cell"][0]),
         "equals": {
-            "description": "Expected value: string for assert_field/assert_cell, or 2D string array for assert_table",
+            "description": "Expected value: string for assert_field/assert_cell (or number with compareAs=\"number\"), or 2D string array for assert_table",
         },
+        "compareAs": dict(_VALUES["compareAs"][0]),
+        "numberEquals": dict(_VALUES["numberEquals"][0]),
+        "dateEquals": dict(_VALUES["dateEquals"][0]),
         "rows": dict(_VALUES["rows"][0]),
         "columns": dict(_VALUES["columns"][0]),
         "count": dict(_VALUES["count"][0]),
@@ -278,7 +321,8 @@ def flat_step_schema():
         "description": (
             "One scenario step. Required keys depend on action: input(field, text), "
             "click(button or button_name, optional expect_warning/expect_error_dialog/expect_question), "
-            "read_form(), read_table(field), assert_field(field, equals), assert_cell(field, cell, equals), "
+            "read_form(), read_table(field), assert_field(field, equals [optional compareAs] or numberEquals/dateEquals), "
+            "assert_cell(field, cell, equals), "
             "assert_table(field, equals), assert_table_size(field, rows, columns), assert_messages(text, count)."
         ),
         "properties": properties,
@@ -432,10 +476,200 @@ def _dialog_expectation_problem(key, value):
     return None
 
 
+_SPACE_SEPS_RE = re.compile(r"[ \u00a0\u202f\u2007\u2009]")
+_DATE_DMY_RE = re.compile(r"^(?P<day>\d{1,2})\.(?P<month>\d{1,2})\.(?P<year>\d{4})(?P<tail>.*)$")
+_DATE_ISO_RE = re.compile(r"^(?P<year>\d{4})-(?P<month>\d{2})-(?P<day>\d{2})(?P<tail>.*)$")
+_TIME_TAIL_RE = re.compile(
+    r"^(?:[T ]|\s+)(?P<h>\d{1,2}):(?P<m>\d{2})(?::(?P<s>\d{2})(?:\.\d{1,9})?)?"
+    r"(?:\s*(?P<ampm>AM|PM))?(?:Z|[+-]\d{2}:?\d{2})?$",
+    re.IGNORECASE,
+)
+
+
+def parse_number_value(raw) -> decimal.Decimal | None:
+    """Parse a 1C formatted number (with space/NBSP thousands separators and comma/dot decimal) or int/float."""
+    if isinstance(raw, bool) or raw is None:
+        return None
+    if isinstance(raw, (int, float)):
+        if isinstance(raw, float) and not math.isfinite(raw):
+            return None
+        try:
+            return decimal.Decimal(str(raw))
+        except decimal.InvalidOperation:
+            return None
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    sign = ""
+    if text[0] in "+-\u2212\u2013":
+        sign = "-" if text[0] in "-\u2212\u2013" else ""
+        text = text[1:].lstrip(" \u00a0\u202f\u2007\u2009")
+    if not text or not re.fullmatch(r"[\d., \u00a0\u202f\u2007\u2009]+", text):
+        return None
+
+    has_comma = "," in text
+    has_dot = "." in text
+    if has_comma and has_dot:
+        if _SPACE_SEPS_RE.search(text):
+            return None
+        if text.rfind(".") > text.rfind(","):
+            int_part, frac_part = text.rsplit(".", 1)
+            if not (frac_part.isdigit() and re.fullmatch(r"\d{1,3}(?:,\d{3})+", int_part)):
+                return None
+            normalized = int_part.replace(",", "") + "." + frac_part
+        else:
+            int_part, frac_part = text.rsplit(",", 1)
+            if not (frac_part.isdigit() and re.fullmatch(r"\d{1,3}(?:\.\d{3})+", int_part)):
+                return None
+            normalized = int_part.replace(".", "") + "." + frac_part
+    elif has_comma:
+        if text.count(",") == 1:
+            int_part, frac_part = text.split(",", 1)
+            if not frac_part.isdigit():
+                return None
+            if _SPACE_SEPS_RE.search(int_part):
+                if not re.fullmatch(r"\d{1,3}(?:[ \u00a0\u202f\u2007\u2009]\d{3})+", int_part):
+                    return None
+                int_part = _SPACE_SEPS_RE.sub("", int_part)
+            elif not int_part.isdigit():
+                return None
+            normalized = f"{int_part}.{frac_part}"
+        else:
+            if _SPACE_SEPS_RE.search(text) or not re.fullmatch(r"\d{1,3}(?:,\d{3}){2,}", text):
+                return None
+            normalized = text.replace(",", "")
+    elif has_dot:
+        if text.count(".") > 1:
+            return None
+        int_part, frac_part = text.split(".", 1)
+        if not frac_part.isdigit():
+            return None
+        if _SPACE_SEPS_RE.search(int_part):
+            if not re.fullmatch(r"\d{1,3}(?:[ \u00a0\u202f\u2007\u2009]\d{3})+", int_part):
+                return None
+            int_part = _SPACE_SEPS_RE.sub("", int_part)
+        elif not int_part.isdigit():
+            return None
+        normalized = f"{int_part}.{frac_part}"
+    else:
+        if _SPACE_SEPS_RE.search(text):
+            if not re.fullmatch(r"\d{1,3}(?:[ \u00a0\u202f\u2007\u2009]\d{3})+", text):
+                return None
+            normalized = _SPACE_SEPS_RE.sub("", text)
+        elif text.isdigit():
+            normalized = text
+        else:
+            return None
+
+    try:
+        return decimal.Decimal(sign + normalized)
+    except decimal.InvalidOperation:
+        return None
+
+
+def parse_calendar_date(raw) -> _dt.date | None:
+    """Parse a calendar date in DD.MM.YYYY or YYYY-MM-DD format, ignoring a valid time-of-day tail."""
+    if not isinstance(raw, str):
+        return None
+    text = _SPACE_SEPS_RE.sub(" ", raw).strip()
+    if not text:
+        return None
+    match = _DATE_DMY_RE.match(text) or _DATE_ISO_RE.match(text)
+    if not match:
+        return None
+    tail = match["tail"]
+    if tail:
+        tmatch = _TIME_TAIL_RE.match(tail)
+        if not tmatch:
+            return None
+        hour = int(tmatch["h"])
+        minute = int(tmatch["m"])
+        second = int(tmatch["s"]) if tmatch["s"] is not None else 0
+        ampm = tmatch["ampm"]
+        hour_ok = (1 <= hour <= 12) if ampm else (0 <= hour <= 23)
+        if not (hour_ok and 0 <= minute <= 59 and 0 <= second <= 59):
+            return None
+    try:
+        return _dt.date(int(match["year"]), int(match["month"]), int(match["day"]))
+    except ValueError:
+        return None
+
+
+def _resolve_assert_field_expectation(step: dict) -> tuple[str, object]:
+    if "numberEquals" in step:
+        return "number", step["numberEquals"]
+    if "dateEquals" in step:
+        return "date", step["dateEquals"]
+    return step.get("compareAs", "string"), step.get("equals")
+
+
+def compare_field_value(actual: str, expected, mode: str = "string") -> bool:
+    """Compare an observed field presentation string with `expected` under `mode`."""
+    if mode == "number":
+        act_num = parse_number_value(actual)
+        exp_num = parse_number_value(expected)
+        return act_num is not None and exp_num is not None and act_num == exp_num
+    if mode == "date":
+        act_date = parse_calendar_date(actual)
+        exp_date = parse_calendar_date(expected)
+        return act_date is not None and exp_date is not None and act_date == exp_date
+    return actual == expected
+
+
+def _assert_field_problem(step: dict) -> str | None:
+    keys = set(step)
+    allowed = {"action", "field", "equals", "compareAs", "numberEquals", "dateEquals"}
+    extra = sorted(keys - allowed)
+    expect_keys = [k for k in _ASSERT_FIELD_EXPECT_KEYS if k in keys]
+    parts = []
+    if extra:
+        parts.append("unexpected " + ", ".join(extra))
+    if "field" not in keys:
+        parts.append("missing field")
+    if not expect_keys:
+        parts.append("missing equals")
+    elif len(expect_keys) > 1:
+        parts.append("multiple expectation keys (" + ", ".join(expect_keys) + ")")
+    if parts:
+        return "; ".join(parts) + f"; assert_field takes {_shape_text('assert_field')}"
+
+    field_val = step["field"]
+    if not (_text(field_val, selector=True) and field_val.isidentifier()):
+        return f"field must be {_VALUES['field'][1]}"
+
+    if "compareAs" in step:
+        mode_raw = step["compareAs"]
+        if not isinstance(mode_raw, str) or mode_raw not in COMPARE_MODES:
+            return f"compareAs must be {_VALUES['compareAs'][1]}"
+        if "numberEquals" in step and mode_raw != "number":
+            return 'numberEquals cannot be combined with compareAs other than "number"'
+        if "dateEquals" in step and mode_raw != "date":
+            return 'dateEquals cannot be combined with compareAs other than "date"'
+
+    mode, expected = _resolve_assert_field_expectation(step)
+    expect_key = expect_keys[0]
+    if mode == "string":
+        if not _text(expected):
+            return f"equals must be {_EQUALS['assert_field'][1]}"
+    elif mode == "number":
+        if isinstance(expected, str) and not _text(expected):
+            return f"{expect_key} must be {_VALUES['numberEquals'][1]}"
+        if parse_number_value(expected) is None:
+            return f"{expect_key} must be {_VALUES['numberEquals'][1]}"
+    elif mode == "date":
+        if not (_text(expected) and parse_calendar_date(expected) is not None):
+            return f"{expect_key} must be {_VALUES['dateEquals'][1]}"
+    return None
+
+
 def _step_problem(phase, action, step, has_click):
     """What is wrong with one step, in words that name the keys; None for a valid step."""
     if action != "click" and action not in _KEYS:
         return f"unknown action; the actions are {', '.join(ACTIONS)}"
+    if action == "assert_field":
+        return _assert_field_problem(step)
     alternatives, optional = _shapes(action)
     keys = set(step)
     if not any(keys - optional == required for required in alternatives):
@@ -734,7 +968,11 @@ def evaluate(steps, observations):
         expected = step.get("equals")
         valid = False
         baseline = panel = None
-        if action in ("assert_field", "assert_cell"):
+        compare_mode = None
+        if action == "assert_field":
+            valid = _text(actual)
+            compare_mode, expected = _resolve_assert_field_expectation(step)
+        elif action == "assert_cell":
             valid = _text(actual)
         elif action == "assert_table":
             valid = _table(actual)
@@ -753,8 +991,13 @@ def evaluate(steps, observations):
         if not valid:
             raise DriverResultError(f"The test manager returned invalid data for step {index + 1}.")
         undecided = panel == "unchanged" and baseline > 0
-        passed = actual == expected and not undecided
+        if action == "assert_field":
+            passed = compare_field_value(actual, expected, compare_mode or "string")
+        else:
+            passed = actual == expected and not undecided
         assertion = {"step": index + 1, "action": action, "expected": expected, "actual": actual, "ok": passed}
+        if action == "assert_field" and (compare_mode != "string" or "compareAs" in step):
+            assertion["compareAs"] = compare_mode
         if action == "assert_table" and observed.get("columns") is not None:
             if not _columns(observed["columns"]):
                 raise DriverResultError(f"The test manager returned invalid data for step {index + 1}.")
@@ -857,6 +1100,16 @@ def scenario_results(scenarios, parts, *, stopped=None):
                 result["observations"] = part["observations"]
         if _message_list(part.get("messages")):
             result["messages"] = list(part["messages"])
+        raw_notifs = part.get("notifications")
+        if isinstance(raw_notifs, list) and raw_notifs:
+            valid_notifs = [
+                {"title": item["title"], "text": item["text"]}
+                for item in raw_notifs
+                if isinstance(item, dict) and _text(item.get("title", "")) and _text(item.get("text", ""))
+                and (item.get("title") or item.get("text"))
+            ]
+            if valid_notifs:
+                result["notifications"] = valid_notifs
         results.append({"name": name, **result})
     return results
 

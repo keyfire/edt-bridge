@@ -31,7 +31,7 @@ infobase, so a refused step costs no run.
 | --- | --- | --- |
 | `input` | `field`, `text` | Replaces the input field text and moves to the next form element. Empty text invokes the field's `Clear()` action. |
 | `click` | `button` or `button_name` | Clicks an available button. Optional `expect_error_dialog`, `expect_warning`, or `expect_question` checks and handles a native dialog raised by the click. Reads the message panel before and after the click when a following `assert_messages` checks it. |
-| `assert_field` | `field`, `equals` | Reads `GetDataPresentation()` and compares the returned string. |
+| `assert_field` | `field`, and `equals` (or `numberEquals` / `dateEquals`) | Reads `GetDataPresentation()` and compares the value as a string (`compareAs="string"`, default), a formatted 1C number (`compareAs="number"` or `numberEquals`), or a calendar date (`compareAs="date"` or `dateEquals`). |
 | `assert_cell` | `field`, `cell`, `equals` | Reads one spreadsheet cell, for example `"cell": "R3C6"`, and compares its text. |
 | `assert_table` | `field`, `equals` | Reads the spreadsheet rectangle from `R1C1` to its last populated row and column, or every row of a form table; compares the complete array of row arrays. For a form table the result also names the columns. |
 | `assert_table_size` | `field`, `rows`, `columns` | Compares the last populated row and column numbers of the spreadsheet, or the number of rows and visible columns of a form table. |
@@ -39,11 +39,15 @@ infobase, so a refused step costs no run.
 | `read_form` | – | Returns the values of the whole form: every visible field with `name`, `title` and `presentation`, every visible form table with its `columns` and `rows`, and every spreadsheet field as rows. Compares nothing. |
 | `read_table` | `field` | Returns one form table, with its columns, or one spreadsheet field as rows. Compares nothing. |
 
-`text` and scalar `equals` values are strings, including dates and numbers. They are
-limited to 4096 characters. Comparisons preserve case, whitespace, and formatting.
-Use the actual input format and displayed values of the test client. The API does not
-return the underlying typed attribute value. If the returned presentation omits the
-time, that comparison cannot prove that the time was preserved.
+`text` and default `equals` values are strings, limited to 4096 characters. String
+comparisons preserve case, whitespace, and formatting. For `assert_field`, pass
+`compareAs: "number"` (or `numberEquals`, which accepts a number or numeric string) to
+compare numeric values regardless of space/NBSP thousands separators and comma/dot
+decimal separators, or `compareAs: "date"` (or `dateEquals` in `DD.MM.YYYY` or
+`YYYY-MM-DD` format) to compare calendar dates while ignoring valid time-of-day tails
+such as `0:00:00`. The API still reads `GetDataPresentation()` rather than the
+underlying typed attribute value. If the returned presentation omits the time, a string
+comparison cannot prove that the time was preserved.
 
 `assert_cell` applies to a spreadsheet document field only. `assert_table`,
 `assert_table_size` and `read_table` find the table the same way and take a spreadsheet
@@ -117,7 +121,7 @@ again before each scenario after the first, so each one starts on a new form.
   wrapper. Between scenarios the driver closes the previous form (discarding unsaved edits) and
   the browser navigates to the next `#e1cib/...` link. Each scenario entry may optionally override
   `navigationLink`, `form`, `formTitle` and `screenshot`, and returns its own `status`, `reads`,
-  `messages`, `webForm` and screenshot. Without `--web-client`, named scenarios still need an
+  `messages`, `notifications`, `webForm` and screenshot. Without `--web-client`, named scenarios still need an
   `.epf` or `.erf`.
 - All scenarios of one run work in one copy of the infobase: what one scenario writes, the next
   one sees. A scenario that needs clean data goes to a run of its own.
