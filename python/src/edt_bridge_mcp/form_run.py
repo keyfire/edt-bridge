@@ -348,18 +348,19 @@ _PRIORITY_KEYS = (
     "actualDialog", "dialogText", "warningText",
     "similarFields", "visibleFields",
     "dialog", "questionDialog", "expectedQuestion", "questionButtons",
-    "assertions", "warnings", "webFormError", "interaction",
+    "assertions", "warnings", "messages", "notifications", "answeredWindows", "summary",
+    "webFormError", "interaction",
 )
 #: Compact metadata fields placed after diagnostics and before large payloads.
 _COMPACT_KEYS = (
-    "messages", "notifications", "observedFields", "matchedButtons", "observedButtons", "matchedFields",
-    "observedForms", "observedTitles", "defaultForm", "summary", "piiFilter", "clientType",
+    "observedForms", "observedTitles", "defaultForm", "piiFilter", "clientType",
     "externalStand", "webUrl", "display", "interfaceRequested", "loadedExtensions",
-    "answeredWindows", "highlights", "screenshotMasked", "screenshotWithheld",
+    "highlights", "screenshotMasked", "screenshotWithheld",
     "screenshotCropped", "screenshotCrop", "collapsedBands", "omitted",
 )
 #: Large/verbose payloads always placed last so they never push error diagnostics past truncation limits.
 _TRAILING_KEYS = (
+    "observedFields", "matchedFields", "observedButtons", "matchedButtons",
     "reads", "scenarios", "webForm", "formTree", "eventLog", "screenshotData",
     "phases", "steps", "scenario", "timings", "clientEnvironment", "managerCache",
     "clientLog", "managerLog", "clientProcessLog", "managerProcessLog", "displayLog",
@@ -369,6 +370,7 @@ _TRAILING_KEYS = (
 _ANSWER_KEYS = (
     *(key for key in _PRIORITY_KEYS if key != "interaction"),
     *(key for key in _COMPACT_KEYS if key != "omitted"),
+    "observedFields", "matchedFields", "observedButtons", "matchedButtons",
     "reads", "scenarios", "webForm", "formTree", "screenshotData",
 )
 _FIELD_ERROR_STATUSES = frozenset({
@@ -733,22 +735,63 @@ def _extract_failure_diagnostics(report: dict, steps: list | None = None) -> dic
     return diag
 
 
-def _order_report_keys(payload: dict) -> dict:
-    """Return a copy of `payload` with diagnostic keys first and large trees/reads/logs last."""
+def _promote_web_messages(target: dict) -> None:
+    """Surface non-empty panel messages from webForm onto the scenario/report root so truncation of
+    large webForm trees never hides messages emitted during steps."""
+    if "messages" not in target:
+        web_form = target.get("webForm")
+        if isinstance(web_form, dict):
+            panel_msgs = web_form.get("messages")
+            if isinstance(panel_msgs, list) and panel_msgs:
+                target["messages"] = list(panel_msgs)
+    scenarios = target.get("scenarios")
+    if isinstance(scenarios, list):
+        for entry in scenarios:
+            if isinstance(entry, dict) and "messages" not in entry:
+                entry_wf = entry.get("webForm")
+                if isinstance(entry_wf, dict):
+                    entry_msgs = entry_wf.get("messages")
+                    if isinstance(entry_msgs, list) and entry_msgs:
+                        entry["messages"] = list(entry_msgs)
+
+
+def _order_dict_keys(payload: dict, *, leading: tuple[str, ...] = (), extra_trailing: tuple[str, ...] = ()) -> dict:
     ordered: dict = {}
-    for key in _PRIORITY_KEYS:
+    for key in leading:
         if key in payload:
+            ordered[key] = payload[key]
+    for key in _PRIORITY_KEYS:
+        if key in payload and key not in ordered:
             ordered[key] = payload[key]
     for key in _COMPACT_KEYS:
         if key in payload and key not in ordered:
             ordered[key] = payload[key]
-    trailing = set(_TRAILING_KEYS)
+    trailing_keys = (*_TRAILING_KEYS, *extra_trailing)
+    trailing_set = set(trailing_keys)
     for key, value in payload.items():
-        if key not in ordered and key not in trailing:
+        if key not in ordered and key not in trailing_set:
             ordered[key] = value
-    for key in _TRAILING_KEYS:
+    for key in trailing_keys:
         if key in payload and key not in ordered:
             ordered[key] = payload[key]
+    return ordered
+
+
+def _order_report_keys(payload: dict) -> dict:
+    """Return a copy of `payload` with diagnostic keys first and large trees/reads/logs last."""
+    ordered = _order_dict_keys(payload)
+    if isinstance(ordered.get("scenarios"), list):
+        ordered["scenarios"] = [
+            _order_dict_keys(item, leading=("name",), extra_trailing=("observations",))
+            if isinstance(item, dict) else item
+            for item in ordered["scenarios"]
+        ]
+    if isinstance(ordered.get("phases"), list):
+        ordered["phases"] = [
+            _order_dict_keys(item, leading=("name", "phase"), extra_trailing=("observations",))
+            if isinstance(item, dict) else item
+            for item in ordered["phases"]
+        ]
     return ordered
 
 
@@ -758,11 +801,15 @@ def answer(report: dict, details: bool = False, *, steps: list | None = None) ->
     the logs and the echo of the scenario come with details or when the run itself failed.
 
     Diagnostic fields (ok, status, stage, error, failedStep, actualDialog/dialogText/warningText,
-    similarFields/visibleFields) always precede large payloads (reads, webForm, logs, screenshotData).
+    messages/notifications/answeredWindows, similarFields/visibleFields) always precede large payloads
+    (observedFields, reads, scenarios, webForm, logs, screenshotData).
     """
     diag = _extract_failure_diagnostics(report, steps=steps)
     if details or report.get("status") not in VERDICTS:
         merged = dict(report)
+        if isinstance(merged.get("scenarios"), list):
+            merged["scenarios"] = [dict(item) if isinstance(item, dict) else item for item in merged["scenarios"]]
+        _promote_web_messages(merged)
         for key, value in diag.items():
             if key in ("error", "eventLogErrors"):
                 merged[key] = value
@@ -770,6 +817,8 @@ def answer(report: dict, details: bool = False, *, steps: list | None = None) ->
                 merged.setdefault(key, value)
         return _order_report_keys(merged)
     short = {key: report[key] for key in _ANSWER_KEYS if key in report}
+    if isinstance(short.get("scenarios"), list):
+        short["scenarios"] = [dict(item) if isinstance(item, dict) else item for item in short["scenarios"]]
     for key, value in diag.items():
         if key in ("error", "eventLogErrors"):
             short[key] = value
@@ -792,6 +841,7 @@ def answer(report: dict, details: bool = False, *, steps: list | None = None) ->
                     if key not in ("observedForm", "observedTitle", "timingMarks", "scenarios")}
             if kept:
                 short["interaction"] = kept
+    _promote_web_messages(short)
     log = report.get("eventLog")
     if isinstance(log, dict) and (log.get("errors") or log.get("read") is False):
         short["eventLog"] = log

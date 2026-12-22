@@ -377,7 +377,7 @@ public final class FormGateway {
                     fp.valueType = GatewaySupport.renderType(pm.getValueType());
                     r.parameters.add(fp);
                 }
-                for (EventHandler h : form.getHandlers()) {
+                for (EventHandler h : FormHandlerEdits.allHandlers(form)) {
                     r.handlers.add(eventOf(h));
                 }
                 collectConditionalAppearance(form, r);
@@ -593,8 +593,8 @@ public final class FormGateway {
                 n.representation = enumName(b.getRepresentation());
                 n.placement = enumName(b.getPlacementArea());
             }
-            if (item instanceof EventHandlerContainer) { // per-item (column/field) event handlers
-                for (EventHandler h : ((EventHandlerContainer) item).getHandlers()) {
+            if (item instanceof EventHandlerContainer) { // per-item and item-extInfo event handlers
+                for (EventHandler h : FormHandlerEdits.allHandlers(item)) {
                     n.handlers.add(eventOf(h));
                 }
             }

@@ -1042,10 +1042,16 @@ def _merge_scenario_web_states(report, per_scenario_web):
         if state.get("warnings"):
             entry.setdefault("warnings", []).extend(state["warnings"])
         if state.get("answeredWindows"):
+            entry.setdefault("answeredWindows", []).extend(state["answeredWindows"])
             report.setdefault("answeredWindows", []).extend(state["answeredWindows"])
         if state.get("notifications"):
             _merge_notifications(entry, state["notifications"])
             _merge_notifications(report, state["notifications"])
+        entry_wf = entry.get("webForm")
+        if "messages" not in entry and isinstance(entry_wf, dict):
+            panel_msgs = entry_wf.get("messages")
+            if isinstance(panel_msgs, list) and panel_msgs:
+                entry["messages"] = list(panel_msgs)
         if "webForm" in state or "webFormError" in state:
             last_web_form = state
         if any(k in state for k in ("screenshot", "screenshotWithheld", "screenshotError")):
@@ -1993,6 +1999,7 @@ def _external_web_check(args, output, report):
                 report["phases"] = []
                 need_any_screenshot = screenshot_required
                 previous_keys = set()
+                accumulated_notifs: dict = {}
                 for phase_idx, (phase_name, steps) in enumerate(phases):
                     for key in previous_keys:
                         report.pop(key, None)
@@ -2029,10 +2036,13 @@ def _external_web_check(args, output, report):
                     capture_notifications = state.pop("notifications", None)
                     _merge_notifications(phase_report, data.get("notifications"), args._web_filter)
                     _merge_notifications(phase_report, capture_notifications, args._web_filter)
+                    _merge_notifications(accumulated_notifs, phase_report.get("notifications"), args._web_filter)
                     phase_report.update(state)
                     report["phases"].append(dict(name=phase_name, **phase_report))
                     report.update(phase_report)
-                    previous_keys = set(phase_report)
+                    if accumulated_notifs.get("notifications"):
+                        report["notifications"] = list(accumulated_notifs["notifications"])
+                    previous_keys = set(phase_report) - {"notifications"}
                     if not phase_report["ok"]:
                         break
 

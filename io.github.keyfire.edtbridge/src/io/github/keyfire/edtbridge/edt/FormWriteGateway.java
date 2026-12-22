@@ -73,6 +73,7 @@ import com._1c.g5.v8.dt.form.model.Button;
 import com._1c.g5.v8.dt.form.model.DataItem;
 import com._1c.g5.v8.dt.form.model.EventHandler;
 import com._1c.g5.v8.dt.form.model.EventHandlerContainer;
+import com._1c.g5.v8.dt.form.model.ExtInfo;
 import com._1c.g5.v8.dt.form.model.ExtendedMethodCallType;
 import com._1c.g5.v8.dt.form.model.DataPath;
 import com._1c.g5.v8.dt.form.model.Decoration;
@@ -1907,7 +1908,9 @@ public final class FormWriteGateway {
                         return null;
                     }
                     EventHandler eventHandler = FormHandlerEdits.createHandler(allowed, handler, callType);
-                    ((EventHandlerContainer) entity).getHandlers().add(eventHandler);
+                    EventHandlerContainer targetContainer = FormHandlerEdits.targetContainer(
+                            entity, ext -> extInfoAllowsEvent(ext, entity, eventName));
+                    targetContainer.getHandlers().add(eventHandler);
                     return null;
                 }
             });
@@ -2056,7 +2059,9 @@ public final class FormWriteGateway {
                         failure[0] = "the handler binding changed between validation and apply";
                         return null;
                     }
-                    container.getHandlers().remove(exact.get(0));
+                    if (!FormHandlerEdits.removeHandler(entity, exact.get(0))) {
+                        failure[0] = "the handler binding disappeared before removal";
+                    }
                     return null;
                 }
             });
@@ -2369,6 +2374,23 @@ public final class FormWriteGateway {
             }
         }
         return null;
+    }
+
+    /** True when {@code englishName} belongs to {@code extInfo}'s own event list rather than the root entity. */
+    private static boolean extInfoAllowsEvent(ExtInfo extInfo, FormVisualEntity owner, String englishName) {
+        if (extInfo == null || englishName == null) {
+            return false;
+        }
+        FormItemInformationService service = formItemInformationService();
+        if (service == null) {
+            return false;
+        }
+        for (Event candidate : service.getAllowedEvents(extInfo, owner.eResource())) {
+            if (englishName.equals(candidate.getName())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

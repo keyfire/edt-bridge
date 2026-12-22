@@ -1193,8 +1193,104 @@ def test_form_run_keeps_notifications_and_enriches_early_failures_with_temp_ib_e
     assert failed["eventLogErrors"][0]["queryColumn"] == 14
 
 
+def test_web_messages_notifications_and_answered_windows_precede_large_inventories_and_scenarios(tmp_path):
+    ib = tmp_path / "ib"
+    ib.mkdir()
+    (ib / "1Cv8.1CD").write_bytes(b"ib")
+    env = {form_run.ENV_INFOBASE: str(ib), form_run.ENV_PLATFORM: str(tmp_path / "bin")}
 
+    huge_observed = {
+        "fields": [
+            {"name": f"Field{i:03d}", "title": f"Order field caption {i:03d}", "visible": True}
+            for i in range(150)
+        ]
+    }
+    huge_reads = [
+        {
+            "step": 3,
+            "action": "read_form",
+            "actual": {
+                "fields": [{"name": f"Field{i:03d}", "title": f"Caption {i}", "presentation": "Value"} for i in range(150)],
+                "tables": [],
+                "spreadsheets": [],
+                "truncated": False,
+            },
+        }
+    ]
+    huge_web_form = {
+        "title": "Sales order 19 dated 10.03.2024",
+        "items": [f"Field{i:03d} | input | Caption {i}: | Value {i} | 0,{i * 28} 320x28 |" for i in range(150)],
+        "messages": ["Planned shipment date is earlier than order date."],
+    }
 
+    nav_link = "e1cib/data/Document.SalesOrder?ref=" + "a" * 32
+    single = form_run.run_tool(
+        {
+            "form": "Document.SalesOrder.Form.DocumentForm",
+            "navigationLink": nav_link,
+            "webClient": True,
+            "screenshot": False,
+            "steps": [{"action": "read_form"}],
+        },
+        runner=lambda _args: {
+            "ok": True,
+            "status": "scenario_completed",
+            "clientType": "web",
+            "observedFields": huge_observed,
+            "reads": huge_reads,
+            "webForm": huge_web_form,
+            "notifications": [{"title": "Warning", "text": "Shipment date precedes order date."}],
+            "answeredWindows": [{"kind": "warning", "text": "Document state notice"}],
+        },
+        environ=env,
+    )
+    assert single["messages"] == ["Planned shipment date is earlier than order date."]
+    skeys = list(single.keys())
+    for early in ("messages", "notifications", "answeredWindows"):
+        assert skeys.index(early) < skeys.index("observedFields")
+        assert skeys.index(early) < skeys.index("reads")
+        assert skeys.index(early) < skeys.index("webForm")
+    rendered_single = json.dumps(single, ensure_ascii=False, indent=2)
+    assert len(rendered_single) > 25_000
+    assert rendered_single.index("Planned shipment date is earlier than order date.") < 700
+    assert rendered_single.index("Shipment date precedes order date.") < 700
+    assert rendered_single.index("Document state notice") < 700
 
-
+    multi = form_run.run_tool(
+        {
+            "form": "Document.SalesOrder.Form.DocumentForm",
+            "navigationLink": nav_link,
+            "webClient": True,
+            "screenshot": False,
+            "scenarios": [
+                {"name": "EarlierDate", "steps": [{"action": "read_form"}]},
+            ],
+        },
+        runner=lambda _args: {
+            "ok": True,
+            "status": "scenario_completed",
+            "clientType": "web",
+            "summary": {"passed": 1, "failed": []},
+            "scenarios": [
+                {
+                    "name": "EarlierDate",
+                    "ok": True,
+                    "status": "scenario_completed",
+                    "reads": huge_reads,
+                    "webForm": huge_web_form,
+                    "warnings": ["Notice"],
+                    "notifications": [{"title": "Warning", "text": "Shipment date precedes order date."}],
+                    "answeredWindows": [{"kind": "warning", "text": "Auto-closed dialog"}],
+                }
+            ],
+        },
+        environ=env,
+    )
+    entry = multi["scenarios"][0]
+    assert entry["messages"] == ["Planned shipment date is earlier than order date."]
+    ekeys = list(entry.keys())
+    assert ekeys[:3] == ["name", "ok", "status"]
+    for early in ("warnings", "messages", "notifications", "answeredWindows"):
+        assert ekeys.index(early) < ekeys.index("reads")
+        assert ekeys.index(early) < ekeys.index("webForm")
 

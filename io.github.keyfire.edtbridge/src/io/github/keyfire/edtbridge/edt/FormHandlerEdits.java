@@ -19,18 +19,25 @@ package io.github.keyfire.edtbridge.edt;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import com._1c.g5.v8.dt.form.model.Addition;
 import com._1c.g5.v8.dt.form.model.CommandHandler;
 import com._1c.g5.v8.dt.form.model.CommandHandlerExtension;
+import com._1c.g5.v8.dt.form.model.Decoration;
 import com._1c.g5.v8.dt.form.model.EventHandler;
 import com._1c.g5.v8.dt.form.model.EventHandlerContainer;
 import com._1c.g5.v8.dt.form.model.EventHandlerExtension;
+import com._1c.g5.v8.dt.form.model.ExtInfo;
 import com._1c.g5.v8.dt.form.model.ExtendedMethodCallType;
 import com._1c.g5.v8.dt.form.model.ExtensionAdoptedProperty;
 import com._1c.g5.v8.dt.form.model.Form;
 import com._1c.g5.v8.dt.form.model.FormFactory;
+import com._1c.g5.v8.dt.form.model.FormField;
+import com._1c.g5.v8.dt.form.model.FormGroup;
 import com._1c.g5.v8.dt.form.model.FormItem;
 import com._1c.g5.v8.dt.form.model.FormVisualEntity;
+import com._1c.g5.v8.dt.form.model.Table;
 import com._1c.g5.v8.dt.mcore.Event;
+import java.util.function.Predicate;
 
 /**
  * Shared rules for form event handlers, including extension {@link EventHandlerExtension} entries
@@ -161,17 +168,103 @@ public final class FormHandlerEdits {
         return entity instanceof ExtensionAdoptedProperty adopted && adopted.getAdopted() != null;
     }
 
-    /** Name of the handler registered for {@code eventName} (English or Russian) on a container, or null. */
+    /**
+     * Return the {@link ExtInfo} attached to {@code entity} (matching EDT's
+     * {@code FormItemInformationService.getExtensionInfo}), or {@code null} when absent.
+     */
+    public static ExtInfo extInfoOf(FormVisualEntity entity) {
+        if (entity instanceof Form f) {
+            return f.getExtInfo();
+        }
+        if (entity instanceof FormField ff) {
+            return ff.getExtInfo();
+        }
+        if (entity instanceof Table t) {
+            return t.getExtInfo();
+        }
+        if (entity instanceof Decoration d) {
+            return d.getExtInfo();
+        }
+        if (entity instanceof FormGroup g) {
+            return g.getExtInfo();
+        }
+        if (entity instanceof Addition a) {
+            return a.getExtInfo();
+        }
+        return null;
+    }
+
+    /**
+     * All {@link EventHandlerContainer}s holding event handlers for {@code entity}: the entity
+     * itself followed by its {@code extInfo} container when that {@code extInfo} also stores
+     * handlers (for example {@code DocumentFormExtInfo}, {@code CatalogFormExtInfo},
+     * {@code InputFieldExtInfo}, {@code DynamicListTableExtInfo}).
+     */
+    public static List<EventHandlerContainer> handlerContainers(FormVisualEntity entity) {
+        List<EventHandlerContainer> out = new ArrayList<>(2);
+        if (entity instanceof EventHandlerContainer primary) {
+            out.add(primary);
+        }
+        if (extInfoOf(entity) instanceof EventHandlerContainer ext && !out.contains(ext)) {
+            out.add(ext);
+        }
+        return out;
+    }
+
+    /** All registered {@link EventHandler}s on {@code entity} and its {@code extInfo} container. */
+    public static List<EventHandler> allHandlers(FormVisualEntity entity) {
+        List<EventHandler> out = new ArrayList<>();
+        for (EventHandlerContainer container : handlerContainers(entity)) {
+            out.addAll(container.getHandlers());
+        }
+        return out;
+    }
+
+    /**
+     * Choose the {@link EventHandlerContainer} that owns a newly added handler on {@code entity}:
+     * when {@code entity} carries an {@link ExtInfo} that implements {@link EventHandlerContainer}
+     * and {@code extInfoOwnsEvent} confirms the event belongs to that {@code ExtInfo} type (for
+     * example {@code AfterWrite} on {@code DocumentFormExtInfo} or {@code StartChoice} on
+     * {@code InputFieldExtInfo}), returns the {@code ExtInfo} container; otherwise returns
+     * {@code entity} itself.
+     */
+    public static EventHandlerContainer targetContainer(FormVisualEntity entity,
+            Predicate<ExtInfo> extInfoOwnsEvent) {
+        ExtInfo ext = extInfoOf(entity);
+        if (ext instanceof EventHandlerContainer extContainer
+                && extInfoOwnsEvent != null
+                && extInfoOwnsEvent.test(ext)) {
+            return extContainer;
+        }
+        return (EventHandlerContainer) entity;
+    }
+
+    /** Remove {@code handler} from {@code entity} or its {@code extInfo} handler container. */
+    public static boolean removeHandler(FormVisualEntity entity, EventHandler handler) {
+        if (entity == null || handler == null) {
+            return false;
+        }
+        for (EventHandlerContainer container : handlerContainers(entity)) {
+            if (container.getHandlers().remove(handler)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Name of the handler registered for {@code eventName} (English or Russian) on an entity or its extInfo, or null. */
     public static String findBaseHandler(FormVisualEntity baseCounterpart, String eventName) {
-        if (!(baseCounterpart instanceof EventHandlerContainer container) || eventName == null) {
+        if (baseCounterpart == null || eventName == null) {
             return null;
         }
-        for (EventHandler handler : container.getHandlers()) {
-            Event ev = handler == null ? null : handler.getEvent();
-            if (ev != null && !ev.eIsProxy()
-                    && (eventName.equalsIgnoreCase(ev.getName())
-                            || (ev.getNameRu() != null && eventName.equalsIgnoreCase(ev.getNameRu())))) {
-                return handler.getName();
+        for (EventHandlerContainer container : handlerContainers(baseCounterpart)) {
+            for (EventHandler handler : container.getHandlers()) {
+                Event ev = handler == null ? null : handler.getEvent();
+                if (ev != null && !ev.eIsProxy()
+                        && (eventName.equalsIgnoreCase(ev.getName())
+                                || (ev.getNameRu() != null && eventName.equalsIgnoreCase(ev.getNameRu())))) {
+                    return handler.getName();
+                }
             }
         }
         return null;
@@ -302,6 +395,16 @@ public final class FormHandlerEdits {
     private static List<EventHandler> handlersForEvent(EventHandlerContainer container, String eventName) {
         List<EventHandler> out = new ArrayList<>();
         if (container == null || eventName == null) {
+            return out;
+        }
+        if (container instanceof FormVisualEntity entity) {
+            for (EventHandlerContainer hc : handlerContainers(entity)) {
+                for (EventHandler h : hc.getHandlers()) {
+                    if (matchesEvent(h, eventName)) {
+                        out.add(h);
+                    }
+                }
+            }
             return out;
         }
         for (EventHandler h : container.getHandlers()) {

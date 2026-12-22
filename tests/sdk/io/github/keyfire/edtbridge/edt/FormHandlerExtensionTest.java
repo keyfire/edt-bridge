@@ -22,7 +22,9 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import com._1c.g5.v8.dt.form.model.CommandHandler;
 import com._1c.g5.v8.dt.form.model.CommandHandlerExtension;
+import com._1c.g5.v8.dt.form.model.DocumentFormExtInfo;
 import com._1c.g5.v8.dt.form.model.EventHandler;
+import com._1c.g5.v8.dt.form.model.EventHandlerContainer;
 import com._1c.g5.v8.dt.form.model.EventHandlerExtension;
 import com._1c.g5.v8.dt.form.model.ExtendedMethodCallType;
 import com._1c.g5.v8.dt.form.model.Form;
@@ -31,6 +33,7 @@ import com._1c.g5.v8.dt.form.model.FormCommandHandlerContainer;
 import com._1c.g5.v8.dt.form.model.FormExtensionCommandHandlerContainer;
 import com._1c.g5.v8.dt.form.model.FormFactory;
 import com._1c.g5.v8.dt.form.model.FormField;
+import com._1c.g5.v8.dt.form.model.InputFieldExtInfo;
 import com._1c.g5.v8.dt.mcore.Event;
 import com._1c.g5.v8.dt.mcore.McoreFactory;
 
@@ -246,6 +249,90 @@ class FormHandlerExtensionTest {
         assertEquals(2, extDescribed.handlers.size());
         assertEquals("Ext_PostAfter", extDescribed.handlers.get(1).name);
         assertEquals("After", extDescribed.handlers.get(1).callType);
+    }
+
+    @Test
+    void routesExtInfoEventsSeparatelyFromRootFormAndFieldEvents() {
+        Event onCreate = event("OnCreateAtServer");
+        Event afterWrite = event("AfterWrite");
+        Event onChange = event("OnChange");
+        Event startChoice = event("StartChoice");
+
+        Form baseForm = FormFactory.eINSTANCE.createForm();
+        DocumentFormExtInfo baseDocExt = FormFactory.eINSTANCE.createDocumentFormExtInfo();
+        baseForm.setExtInfo(baseDocExt);
+        baseForm.getHandlers().add(FormHandlerEdits.createHandler(onCreate, "ПриСозданииНаСервере", null));
+        baseDocExt.getHandlers().add(FormHandlerEdits.createHandler(afterWrite, "ПослеЗаписи", null));
+
+        FormField baseField = FormFactory.eINSTANCE.createFormField();
+        baseField.setName("ShipmentDate");
+        InputFieldExtInfo baseFieldExt = FormFactory.eINSTANCE.createInputFieldExtInfo();
+        baseField.setExtInfo(baseFieldExt);
+        baseFieldExt.getHandlers().add(FormHandlerEdits.createHandler(startChoice, "ДатаОтгрузкиНачалоВыбора", null));
+        baseForm.getItems().add(baseField);
+
+        // Base handlers inside DocumentFormExtInfo and InputFieldExtInfo must be discovered.
+        assertEquals("ПриСозданииНаСервере", FormHandlerEdits.findBaseHandler(baseForm, "OnCreateAtServer"));
+        assertEquals("ПослеЗаписи", FormHandlerEdits.findBaseHandler(baseForm, "AfterWrite"));
+        assertEquals("ДатаОтгрузкиНачалоВыбора", FormHandlerEdits.findBaseHandler(baseField, "StartChoice"));
+
+        Form adoptedForm = FormFactory.eINSTANCE.createForm();
+        adoptedForm.setBaseForm(baseForm);
+        DocumentFormExtInfo adoptedDocExt = FormFactory.eINSTANCE.createDocumentFormExtInfo();
+        adoptedForm.setExtInfo(adoptedDocExt);
+
+        FormField adoptedField = FormFactory.eINSTANCE.createFormField();
+        adoptedField.setName("ShipmentDate");
+        InputFieldExtInfo adoptedFieldExt = FormFactory.eINSTANCE.createInputFieldExtInfo();
+        adoptedField.setExtInfo(adoptedFieldExt);
+        adoptedForm.getItems().add(adoptedField);
+
+        // Omitting callType when base form handles AfterWrite inside DocumentFormExtInfo is refused.
+        var noCallTypeOnExtEvent = FormHandlerEdits.checkAdd(adoptedForm, adoptedForm, "AfterWrite",
+                "ПослеЗаписи", null);
+        assertFalse(noCallTypeOnExtEvent.ok());
+        assertEquals("ПослеЗаписи", noCallTypeOnExtEvent.baseHandler());
+
+        // Target container routing: root events stay on Form/FormField, extInfo events go to ExtInfo.
+        EventHandlerContainer rootTarget = FormHandlerEdits.targetContainer(adoptedForm, ext -> false);
+        EventHandlerContainer extTarget = FormHandlerEdits.targetContainer(adoptedForm, ext -> ext == adoptedDocExt);
+        assertSame(adoptedForm, rootTarget);
+        assertSame(adoptedDocExt, extTarget);
+
+        EventHandler onCreateExt = FormHandlerEdits.createHandler(onCreate,
+                "Расш1_ПриСозданииНаСервереПосле", ExtendedMethodCallType.AFTER);
+        EventHandler afterWriteExt = FormHandlerEdits.createHandler(afterWrite,
+                "Расш1_ПослеЗаписиПосле", ExtendedMethodCallType.AFTER);
+        rootTarget.getHandlers().add(onCreateExt);
+        extTarget.getHandlers().add(afterWriteExt);
+
+        assertEquals(1, adoptedForm.getHandlers().size());
+        assertEquals(1, adoptedDocExt.getHandlers().size());
+        assertEquals(List.of(onCreateExt, afterWriteExt), FormHandlerEdits.allHandlers(adoptedForm));
+
+        // Duplicate detection and removal must span extInfo handlers as well.
+        var dupAfterWrite = FormHandlerEdits.checkAdd(adoptedForm, adoptedForm, "AfterWrite",
+                "ПослеЗаписи", ExtendedMethodCallType.AFTER);
+        assertFalse(dupAfterWrite.ok());
+        assertEquals("Расш1_ПослеЗаписиПосле", dupAfterWrite.existingHandler());
+
+        var matchAfterWrite = FormHandlerEdits.selectForRemoval(adoptedForm, "AfterWrite", null,
+                ExtendedMethodCallType.AFTER);
+        assertEquals(1, matchAfterWrite.matches().size());
+        assertTrue(FormHandlerEdits.removeHandler(adoptedForm, matchAfterWrite.matches().get(0)));
+        assertTrue(adoptedDocExt.getHandlers().isEmpty());
+        assertEquals(1, adoptedForm.getHandlers().size());
+
+        // Field-level routing between FormField (OnChange) and InputFieldExtInfo (StartChoice).
+        EventHandlerContainer fieldRoot = FormHandlerEdits.targetContainer(adoptedField, ext -> false);
+        EventHandlerContainer fieldExt = FormHandlerEdits.targetContainer(adoptedField, ext -> ext == adoptedFieldExt);
+        assertSame(adoptedField, fieldRoot);
+        assertSame(adoptedFieldExt, fieldExt);
+        fieldRoot.getHandlers().add(FormHandlerEdits.createHandler(onChange,
+                "Расш1_ДатаПриИзмененииПосле", ExtendedMethodCallType.AFTER));
+        fieldExt.getHandlers().add(FormHandlerEdits.createHandler(startChoice,
+                "Расш1_ДатаНачалоВыбораПосле", ExtendedMethodCallType.AFTER));
+        assertEquals(2, FormHandlerEdits.allHandlers(adoptedField).size());
     }
 
     private static Event event(String name) {
