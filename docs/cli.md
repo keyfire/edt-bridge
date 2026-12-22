@@ -570,10 +570,11 @@ Build the offline index, search BSL methods and Gherkin scenarios, and download 
 usage: edt-bridge-mcp semantic [-h] [--project-path PATH] [--feature-path PATH]
                                [--doc-path PATH] [--scope {export_no_forms,export,all}]
                                [--query TEXT] [--mode {auto,hybrid,vector,keyword}]
-                               [--source {all,bsl,feature,docs}] [--visibility
+                               [--source {all,bsl,feature,docs,metadata}] [--visibility
                                {all,publicApi,internalApi,exported}] [--limit LIMIT]
-                               [--no-embed] [--clear-vectors] [--model-dir PATH]
-                               [--base-url URL] [--version]
+                               [--no-embed] [--audit] [--embed-metadata]
+                               [--clear-vectors] [--model-dir PATH] [--base-url URL]
+                               [--version]
                                {status,build,reindex,search,clear,download-model}
 ```
 
@@ -594,10 +595,12 @@ usage: edt-bridge-mcp semantic [-h] [--project-path PATH] [--feature-path PATH]
 | `--scope {export_no_forms,export,all}` | BSL indexing scope: export_no_forms (default), export, or all |
 | `--query TEXT` | search query text for the search action |
 | `--mode {auto,hybrid,vector,keyword}` | ranking mode for search: auto (default), hybrid, vector, or keyword |
-| `--source {all,bsl,feature,docs}` | source filter: all (default), bsl, feature, or docs |
+| `--source {all,bsl,feature,docs,metadata}` | source filter: all (default), bsl, feature, docs, or metadata |
 | `--visibility {all,publicApi,internalApi,exported}` | BSL visibility filter: all (default), publicApi, internalApi, or exported |
 | `--limit LIMIT` | maximum results for search, 1-50 (default 10) |
 | `--no-embed` | for build or reindex, build only the SQLite FTS5 keyword index without computing vectors |
+| `--audit` | for build or reindex, populate the offline SQLite audit layer (all methods including private and forms with bodies, .mdo metadata objects and attributes, and static call graph) without embedding bodies |
+| `--embed-metadata` | when building with `--audit`, also index compact metadata object cards (source=metadata) into the semantic search table |
 | `--clear-vectors` | for clear, also remove the machine-wide vector cache |
 | `--model-dir PATH` | destination directory for download-model (defaults to the model directory in the cache) |
 | `--base-url URL` | mirror base URL for download-model (overrides EDT_BRIDGE_SEMANTIC_MODEL_URL) |

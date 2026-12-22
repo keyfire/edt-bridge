@@ -16,11 +16,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Sequence
 
-from . import semantic_embed, semantic_extract
+from . import semantic_audit, semantic_embed, semantic_extract
 
 VALID_SCOPES = ("export_no_forms", "export", "all")
 VALID_MODES = ("auto", "hybrid", "vector", "keyword")
-VALID_SOURCES = ("all", "bsl", "feature", "docs")
+VALID_SOURCES = ("all", "bsl", "feature", "docs", "metadata")
 VALID_VISIBILITIES = ("all", "publicApi", "internalApi", "exported")
 
 _SKIP_DIRS = frozenset((
@@ -197,7 +197,11 @@ def _walk_files(root: Path, suffix: str) -> list[Path]:
     return found
 
 
-def _scan_sources(target: IndexTarget) -> list[tuple[str, str, str, Path, Path]]:
+def _scan_sources(
+    target: IndexTarget,
+    *,
+    include_audit: bool = False,
+) -> list[tuple[str, str, str, Path, Path]]:
     """Collect (file_key, source, project, root, file_path) for every configured directory."""
     entries: list[tuple[str, str, str, Path, Path]] = []
     for root in target.project_paths:
@@ -205,6 +209,13 @@ def _scan_sources(target: IndexTarget) -> list[tuple[str, str, str, Path, Path]]
         for fpath in _walk_files(root, ".bsl"):
             rel = fpath.relative_to(root).as_posix()
             entries.append((f"bsl|{root}|{rel}", "bsl", project, root, fpath))
+        if include_audit:
+            for fpath in _walk_files(root, ".mdo"):
+                rel = fpath.relative_to(root).as_posix()
+                entries.append((f"mdo|{root}|{rel}", "mdo", project, root, fpath))
+            for fpath in _walk_files(root, ".form"):
+                rel = fpath.relative_to(root).as_posix()
+                entries.append((f"form|{root}|{rel}", "form", project, root, fpath))
     for root in target.feature_paths:
         project = root.name
         for fpath in _walk_files(root, ".feature"):
@@ -237,6 +248,8 @@ def build_index(
     *,
     reindex: bool = False,
     embed: bool = True,
+    audit: bool = False,
+    embed_metadata: bool = False,
     environ=os.environ,
     provider: semantic_embed.Embedder | None = None,
     provider_status: semantic_embed.ProviderStatus | None = None,
@@ -244,7 +257,7 @@ def build_index(
     cancel_check: Callable[[], bool] | None = None,
     checkpoint_size: int = 256,
 ) -> dict:
-    """Build or incrementally update the FTS5 index and optionally populate vector embeddings."""
+    """Build or incrementally update the FTS5 index, optional offline audit tables, and vectors."""
     t0 = time.perf_counter()
     db_path = target.db_path(environ)
     db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -257,15 +270,33 @@ def build_index(
     conn = sqlite3.connect(str(db_path), timeout=30.0)
     try:
         _init_db(conn)
+        meta_before = dict(conn.execute("SELECT key, value FROM meta").fetchall())
+        prev_audit = meta_before.get("audit_enabled") == "1"
+        prev_audit_ver = meta_before.get("audit_schema_version")
+        prev_embed_md = meta_before.get("embed_metadata") == "1"
+
+        effective_audit = bool(audit or embed_metadata or prev_audit)
+        effective_embed_md = bool(embed_metadata or (effective_audit and prev_embed_md))
+        force_audit_bsl = effective_audit and (
+            not prev_audit or prev_audit_ver != semantic_audit.AUDIT_SCHEMA_VERSION
+        )
+        force_audit_mdo = effective_audit and (
+            force_audit_bsl or (effective_embed_md != prev_embed_md)
+        )
+
+        if effective_audit:
+            semantic_audit.init_audit_tables(conn)
+
         existing = {
             row[0]: (int(row[1]), int(row[2]))
             for row in conn.execute("SELECT file_key, mtime_ns, size FROM files").fetchall()
         }
-        scanned = _scan_sources(target)
+        scanned = _scan_sources(target, include_audit=effective_audit)
         seen_keys: set[str] = set()
         files_updated = 0
         files_unchanged = 0
         dirty = False
+        audit_dirty = False
 
         for file_key, source, project, root, fpath in scanned:
             if cancel_check and cancel_check():
@@ -276,11 +307,57 @@ def build_index(
             except OSError:
                 continue
             sig = (st.st_mtime_ns, st.st_size)
-            if existing.get(file_key) == sig:
+            unchanged = existing.get(file_key) == sig
+            if unchanged:
+                if source == "bsl" and force_audit_bsl:
+                    methods, edges = semantic_audit.extract_audit_bsl(root, fpath, project)
+                    semantic_audit.upsert_audit_bsl(conn, file_key, methods, edges)
+                    audit_dirty = True
+                elif source == "mdo" and force_audit_mdo:
+                    obj, members, edges = semantic_audit.extract_mdo_metadata(root, fpath, project)
+                    semantic_audit.upsert_audit_mdo(conn, file_key, obj, members, edges)
+                    conn.execute("DELETE FROM items WHERE file_key = ?", (file_key,))
+                    if effective_embed_md and obj is not None:
+                        it = semantic_audit.metadata_to_indexed_item(obj)
+                        conn.execute(
+                            """
+                            INSERT INTO items (
+                                file_key, source, project, path, line, call_path, owner_fqn,
+                                module_kind, name, name_tokens, signature, directive, visibility,
+                                deprecated, doc, first_doc, embed_text, content_hash
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                file_key, it.source, it.project, it.path, it.line, it.call_path,
+                                it.owner_fqn, it.module_kind, it.name, it.name_tokens,
+                                it.signature, it.directive, it.visibility, it.deprecated,
+                                it.doc, it.first_doc, it.embed_text, it.content_hash,
+                            ),
+                        )
+                        dirty = True
+                    audit_dirty = True
                 files_unchanged += 1
                 continue
 
-            items = _extract_file(source, root, fpath, project, target.scope)
+            items: list[semantic_extract.IndexedItem] = []
+            if source in ("bsl", "feature", "docs"):
+                items = _extract_file(source, root, fpath, project, target.scope)
+            if effective_audit:
+                if source == "bsl":
+                    methods, edges = semantic_audit.extract_audit_bsl(root, fpath, project)
+                    semantic_audit.upsert_audit_bsl(conn, file_key, methods, edges)
+                    audit_dirty = True
+                elif source == "mdo":
+                    obj, members, edges = semantic_audit.extract_mdo_metadata(root, fpath, project)
+                    semantic_audit.upsert_audit_mdo(conn, file_key, obj, members, edges)
+                    if effective_embed_md and obj is not None:
+                        items = [semantic_audit.metadata_to_indexed_item(obj)]
+                    audit_dirty = True
+                elif source == "form":
+                    edges = semantic_audit.extract_form_bindings(root, fpath, project)
+                    semantic_audit.upsert_audit_form(conn, file_key, edges)
+                    audit_dirty = True
+
             conn.execute("DELETE FROM items WHERE file_key = ?", (file_key,))
             if items:
                 conn.executemany(
@@ -313,12 +390,33 @@ def build_index(
             for key in removed:
                 conn.execute("DELETE FROM items WHERE file_key = ?", (key,))
                 conn.execute("DELETE FROM files WHERE file_key = ?", (key,))
+                if effective_audit:
+                    semantic_audit.delete_audit_file(conn, key)
+                    audit_dirty = True
             dirty = True
 
-        if dirty:
+        if effective_audit and audit_dirty:
             if on_stage:
-                on_stage("rebuilding_fts")
-            conn.execute("INSERT INTO items_fts(items_fts) VALUES('rebuild')")
+                on_stage("resolving_call_graph")
+            semantic_audit.resolve_call_edges(conn)
+            if on_stage:
+                on_stage("rebuilding_audit_fts")
+            semantic_audit.rebuild_audit_fts(conn)
+            conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('audit_enabled', '1')")
+            conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES ('audit_schema_version', ?)",
+                (semantic_audit.AUDIT_SCHEMA_VERSION,),
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES ('embed_metadata', ?)",
+                ("1" if effective_embed_md else "0",),
+            )
+
+        if dirty or audit_dirty:
+            if dirty:
+                if on_stage:
+                    on_stage("rebuilding_fts")
+                conn.execute("INSERT INTO items_fts(items_fts) VALUES('rebuild')")
             conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('scope', ?)", (target.scope,))
             conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('updated_at', ?)", (str(int(time.time())),))
             conn.execute(
@@ -334,6 +432,8 @@ def build_index(
                 (json.dumps([str(p) for p in target.doc_paths], ensure_ascii=False),),
             )
             conn.commit()
+
+        audit_summary = semantic_audit.audit_status(conn) if effective_audit else None
 
         total_items = int(conn.execute("SELECT COUNT(*) FROM items").fetchone()[0])
         by_source = dict(conn.execute("SELECT source, COUNT(*) FROM items GROUP BY source").fetchall())
@@ -385,7 +485,7 @@ def build_index(
         conn.close()
 
     elapsed = round(time.perf_counter() - t0, 2)
-    return {
+    report = {
         "ok": True,
         "action": "reindex" if reindex else "build",
         "indexPath": str(db_path),
@@ -407,6 +507,9 @@ def build_index(
         "cancelled": cancelled,
         "elapsedSeconds": elapsed,
     }
+    if audit_summary is not None:
+        report["audit"] = audit_summary
+    return report
 
 
 def index_status(
@@ -448,6 +551,7 @@ def index_status(
         by_source = dict(conn.execute("SELECT source, COUNT(*) FROM items GROUP BY source").fetchall())
         by_vis = dict(conn.execute("SELECT visibility, COUNT(*) FROM items GROUP BY visibility").fetchall())
         unique_hashes = [r[0] for r in conn.execute("SELECT DISTINCT content_hash FROM items").fetchall()]
+        audit_info = semantic_audit.audit_status(conn)
     finally:
         conn.close()
 
@@ -457,7 +561,7 @@ def index_status(
         with semantic_embed.VectorCache(vcache_path) as vcache:
             embedded = len(vcache.get_many(provider_status.model_id, provider_status.dims, unique_hashes))
 
-    return {
+    status_out = {
         "ok": True,
         "ready": True,
         "indexPath": str(db_path),
@@ -474,6 +578,9 @@ def index_status(
         "vectorCoverage": f"{embedded}/{len(unique_hashes)}",
         "vectorUnavailableReason": provider_status.reason,
     }
+    if audit_info.get("ready"):
+        status_out["audit"] = audit_info
+    return status_out
 
 
 def _json_str_list(raw: str | None) -> list[str]:
@@ -528,6 +635,8 @@ def list_cached_indexes(environ=os.environ) -> list[dict]:
             "totalItems": total_items,
             "updatedAt": updated_at,
         }
+        if meta.get("audit_enabled") == "1":
+            entry["auditReady"] = True
         project_paths = _json_str_list(meta.get("project_paths"))
         feature_paths = _json_str_list(meta.get("feature_paths"))
         doc_paths = _json_str_list(meta.get("doc_paths"))

@@ -149,12 +149,14 @@ def build_parser(command: str) -> argparse.ArgumentParser:
         parser.add_argument("--query", metavar="TEXT", help=i18n.t("semantic.query"))
         parser.add_argument("--mode", choices=("auto", "hybrid", "vector", "keyword"), default="auto",
                             help=i18n.t("semantic.mode"))
-        parser.add_argument("--source", choices=("all", "bsl", "feature", "docs"), default="all",
+        parser.add_argument("--source", choices=("all", "bsl", "feature", "docs", "metadata"), default="all",
                             help=i18n.t("semantic.source"))
         parser.add_argument("--visibility", choices=("all", "publicApi", "internalApi", "exported"), default="all",
                             help=i18n.t("semantic.visibility"))
         parser.add_argument("--limit", type=int, default=10, help=i18n.t("semantic.limit"))
         parser.add_argument("--no-embed", action="store_true", help=i18n.t("semantic.no-embed"))
+        parser.add_argument("--audit", action="store_true", help=i18n.t("semantic.audit"))
+        parser.add_argument("--embed-metadata", action="store_true", help=i18n.t("semantic.embed-metadata"))
         parser.add_argument("--clear-vectors", action="store_true", help=i18n.t("semantic.clear-vectors"))
         parser.add_argument("--model-dir", metavar="PATH", help=i18n.t("semantic.model-dir"))
         parser.add_argument("--base-url", metavar="URL", help=i18n.t("semantic.base-url"))
@@ -982,8 +984,13 @@ def _run_semantic(args: argparse.Namespace) -> int:
         report = semantic_tools.run_search(payload)
     else:
         payload["action"] = args.action
-        if args.action in ("build", "reindex") and args.no_embed:
-            payload["embed"] = False
+        if args.action in ("build", "reindex"):
+            if args.no_embed:
+                payload["embed"] = False
+            if args.audit:
+                payload["audit"] = True
+            if args.embed_metadata:
+                payload["embedMetadata"] = True
         if args.action == "clear" and args.clear_vectors:
             payload["clearVectors"] = True
         report = semantic_tools.run_index(
@@ -1075,14 +1082,15 @@ def _run(command: str, argv: list[str]) -> int:
             _print_result({"content": [{"type": "text", "text": toolsets.list_help(descriptors, selection)}]}, args.raw)
             return 0
 
-    if command == "call" and args.tool in ("edt_semantic_search", "edt_semantic_index"):
+    if command == "call" and args.tool in ("edt_semantic_search", "edt_semantic_index", "edt_semantic_audit"):
         from . import semantic_tools
 
-        descriptor = (
-            semantic_tools.SEARCH_DESCRIPTOR
-            if args.tool == semantic_tools.SEARCH_NAME
-            else semantic_tools.INDEX_DESCRIPTOR
-        )
+        descriptors = {
+            semantic_tools.SEARCH_NAME: semantic_tools.SEARCH_DESCRIPTOR,
+            semantic_tools.INDEX_NAME: semantic_tools.INDEX_DESCRIPTOR,
+            semantic_tools.AUDIT_NAME: semantic_tools.AUDIT_DESCRIPTOR,
+        }
+        descriptor = descriptors[args.tool]
         if not selection.shows(descriptor):
             print(selection.refusal(descriptor), file=sys.stderr)
             return 2
@@ -1099,8 +1107,10 @@ def _run(command: str, argv: list[str]) -> int:
             return 2
         if args.tool == semantic_tools.SEARCH_NAME:
             report = semantic_tools.run_search(arguments)
-        else:
+        elif args.tool == semantic_tools.INDEX_NAME:
             report = semantic_tools.run_index(arguments)
+        else:
+            report = semantic_tools.run_audit(arguments)
         _print_result(
             {
                 "content": [{"type": "text", "text": json.dumps(report, ensure_ascii=False, indent=2)}],

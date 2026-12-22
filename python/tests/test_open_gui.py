@@ -324,7 +324,7 @@ def test_tools_list_offers_the_wrapper_tool_next_to_the_bridge_tools(monkeypatch
     names = [tool["name"] for tool in stdio.sent[0]["result"]["tools"]]
     assert names == [
         "edt_projects", "edt_open_gui", "edt_test_form", "edt_unit_tests",
-        "edt_form_render", "edt_semantic_search", "edt_semantic_index",
+        "edt_form_render", "edt_semantic_search", "edt_semantic_index", "edt_semantic_audit",
     ]
 
 

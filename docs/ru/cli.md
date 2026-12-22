@@ -570,10 +570,11 @@ usage: edt-bridge-mcp unit-tests [-h] --platform-bin PLATFORM_BIN --test-infobas
 usage: edt-bridge-mcp semantic [-h] [--project-path PATH] [--feature-path PATH]
                                [--doc-path PATH] [--scope {export_no_forms,export,all}]
                                [--query TEXT] [--mode {auto,hybrid,vector,keyword}]
-                               [--source {all,bsl,feature,docs}] [--visibility
+                               [--source {all,bsl,feature,docs,metadata}] [--visibility
                                {all,publicApi,internalApi,exported}] [--limit LIMIT]
-                               [--no-embed] [--clear-vectors] [--model-dir PATH]
-                               [--base-url URL] [--version]
+                               [--no-embed] [--audit] [--embed-metadata]
+                               [--clear-vectors] [--model-dir PATH] [--base-url URL]
+                               [--version]
                                {status,build,reindex,search,clear,download-model}
 ```
 
@@ -594,10 +595,12 @@ usage: edt-bridge-mcp semantic [-h] [--project-path PATH] [--feature-path PATH]
 | `--scope {export_no_forms,export,all}` | охват методов BSL: export_no_forms (по умолчанию), export или all |
 | `--query TEXT` | текст поискового запроса для действия search |
 | `--mode {auto,hybrid,vector,keyword}` | режим ранжирования для search: auto (по умолчанию), hybrid, vector или keyword |
-| `--source {all,bsl,feature,docs}` | фильтр источника: all (по умолчанию), bsl, feature или docs |
+| `--source {all,bsl,feature,docs,metadata}` | фильтр источника: all (по умолчанию), bsl, feature, docs или metadata |
 | `--visibility {all,publicApi,internalApi,exported}` | фильтр видимости BSL: all (по умолчанию), publicApi, internalApi или exported |
 | `--limit LIMIT` | максимум результатов для search, 1-50 (по умолчанию 10) |
 | `--no-embed` | при build или reindex построить только ключевой индекс SQLite FTS5 без вычисления векторов |
+| `--audit` | при build или reindex добавить в SQLite слой аудита: все методы (включая неэкспортные и формы) с телами, объекты и реквизиты из .mdo и статический граф вызовов без векторизации тел |
+| `--embed-metadata` | при сборке с `--audit` также добавить краткие карточки объектов метаданных (source=metadata) в таблицу семантического поиска |
 | `--clear-vectors` | при clear дополнительно удалить общий кэш векторов машины |
 | `--model-dir PATH` | каталог назначения для download-model (по умолчанию каталог модели в кэше) |
 | `--base-url URL` | базовый URL зеркала для download-model (переопределяет EDT_BRIDGE_SEMANTIC_MODEL_URL) |

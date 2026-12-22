@@ -1904,6 +1904,7 @@ LOCAL_TOOLS = [
     form_render.DESCRIPTOR,
     semantic_tools.SEARCH_DESCRIPTOR,
     semantic_tools.INDEX_DESCRIPTOR,
+    semantic_tools.AUDIT_DESCRIPTOR,
 ]
 LOCAL_TOOL_NAMES = {tool["name"] for tool in LOCAL_TOOLS}
 
@@ -2498,6 +2499,7 @@ class StdioServer:
             unit_run.DESCRIPTOR["name"]: unit_run.run_tool,
             semantic_tools.SEARCH_NAME: semantic_tools.run_search,
             semantic_tools.INDEX_NAME: semantic_tools.run_index,
+            semantic_tools.AUDIT_NAME: semantic_tools.run_audit,
         }
         async_capable = {
             form_run.DESCRIPTOR["name"],
@@ -2518,6 +2520,7 @@ class StdioServer:
             is_err = isinstance(report, dict) and report.get("ok") is False and name in (
                 semantic_tools.SEARCH_NAME,
                 semantic_tools.INDEX_NAME,
+                semantic_tools.AUDIT_NAME,
             )
             self._json_result(req_id, report, is_error=is_err)
             return

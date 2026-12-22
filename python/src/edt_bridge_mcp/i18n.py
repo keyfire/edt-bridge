@@ -695,8 +695,8 @@ MESSAGES = {
         "en": "ranking mode for search: auto (default), hybrid, vector, or keyword",
     },
     "semantic.source": {
-        "ru": "фильтр источника: all (по умолчанию), bsl, feature или docs",
-        "en": "source filter: all (default), bsl, feature, or docs",
+        "ru": "фильтр источника: all (по умолчанию), bsl, feature, docs или metadata",
+        "en": "source filter: all (default), bsl, feature, docs, or metadata",
     },
     "semantic.visibility": {
         "ru": "фильтр видимости BSL: all (по умолчанию), publicApi, internalApi или exported",
@@ -709,6 +709,14 @@ MESSAGES = {
     "semantic.no-embed": {
         "ru": "при build или reindex построить только ключевой индекс SQLite FTS5 без вычисления векторов",
         "en": "for build or reindex, build only the SQLite FTS5 keyword index without computing vectors",
+    },
+    "semantic.audit": {
+        "ru": "при build или reindex добавить в SQLite слой аудита: все методы (включая неэкспортные и формы) с телами, объекты и реквизиты из .mdo и статический граф вызовов без векторизации тел",
+        "en": "for build or reindex, populate the offline SQLite audit layer (all methods including private and forms with bodies, .mdo metadata objects and attributes, and static call graph) without embedding bodies",
+    },
+    "semantic.embed-metadata": {
+        "ru": "при сборке с --audit также добавить краткие карточки объектов метаданных (source=metadata) в таблицу семантического поиска",
+        "en": "when building with --audit, also index compact metadata object cards (source=metadata) into the semantic search table",
     },
     "semantic.clear-vectors": {
         "ru": "при clear дополнительно удалить общий кэш векторов машины",

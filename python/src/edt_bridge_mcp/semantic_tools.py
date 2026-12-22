@@ -14,10 +14,11 @@ import urllib.error
 import urllib.request
 from typing import Callable
 
-from . import jobs, semantic_embed, semantic_index
+from . import jobs, semantic_audit, semantic_embed, semantic_index
 
 SEARCH_NAME = "edt_semantic_search"
 INDEX_NAME = "edt_semantic_index"
+AUDIT_NAME = "edt_semantic_audit"
 
 #: Short timeouts for optional live-bridge workspace discovery when no paths are passed.
 LIVE_PROBE_CONNECT_TIMEOUT = 0.4
@@ -97,7 +98,7 @@ SEARCH_DESCRIPTOR = {
             "source": {
                 "type": "string",
                 "enum": list(semantic_index.VALID_SOURCES),
-                "description": "Filter by source kind: all (default), bsl, feature, or docs.",
+                "description": "Filter by source kind: all (default), bsl, feature, docs, or metadata.",
             },
             "visibility": {
                 "type": "string",
@@ -176,12 +177,158 @@ INDEX_DESCRIPTOR = {
                     "configured (default true). Set false for a fast keyword-only index."
                 ),
             },
+            "audit": {
+                "type": "boolean",
+                "description": (
+                    "When action is build or reindex, also populate the offline audit tables "
+                    "(all BSL methods including private and form modules with full bodies, "
+                    "metadata objects and attributes from .mdo, form handler bindings, and a "
+                    "static call graph) in the same SQLite database without vectorizing private "
+                    "methods or bodies (default false)."
+                ),
+            },
+            "embedMetadata": {
+                "type": "boolean",
+                "description": (
+                    "When building with audit=true, also add compact metadata object cards "
+                    "(source='metadata') to the semantic/vector search table (default false)."
+                ),
+            },
             "clearVectors": {
                 "type": "boolean",
                 "description": "When action is clear, also delete the machine-wide vector cache (default false).",
             },
             "async": {"type": "boolean", "description": jobs.ASYNC_DESCRIPTION},
         },
+    },
+    "toolsets": ["processor", "report", "extension"],
+}
+
+AUDIT_DESCRIPTOR = {
+    "name": "edt_semantic_audit",
+    "description": (
+        "Query the offline audit layer of a semantic SQLite index without starting EDT: "
+        "read any BSL method body (including private methods and form modules), search full "
+        "method texts via FTS5, inspect metadata objects and their attributes/tabular sections "
+        "from .mdo files, and traverse the static call graph (outgoing calls, incoming callers, "
+        "event subscriptions, scheduled jobs, HTTP/web service handlers, and form bindings). "
+        "Requires building the index with audit=true first."
+    ),
+    "descriptionRu": (
+        "Запросы к оффлайн-слою аудита в SQLite-индексе без запуска EDT: чтение текста любого "
+        "метода BSL (включая неэкспортные и модули форм), полнотекстовый поиск FTS5 по телам "
+        "методов, описание объектов метаданных и их реквизитов из файлов .mdo и обход "
+        "статического графа вызовов (исходящие, входящие, подписки, регламентные задания, "
+        "HTTP/веб-сервисы и обработчики форм). Требует предварительной сборки индекса с audit=true."
+    ),
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "action": {
+                "type": "string",
+                "enum": ["method", "search_methods", "metadata", "calls"],
+                "description": (
+                    "Audit query to run: method (read method details/body/immediate calls), "
+                    "search_methods (FTS5 search across all methods and bodies), "
+                    "metadata (object descriptions and attributes from .mdo), or "
+                    "calls (traverse outgoing/incoming static call graph)."
+                ),
+            },
+            "projectPaths": _PATHS_SCHEMA,
+            "featurePaths": _FEATURE_PATHS_SCHEMA,
+            "docPaths": _DOC_PATHS_SCHEMA,
+            "scope": _SCOPE_SCHEMA,
+            "callPath": {
+                "type": "string",
+                "description": "Method call path (e.g. 'CommonMod.MyProc' or 'Catalog.Items.Form.ItemForm.OnOpen').",
+            },
+            "ownerFqn": {
+                "type": "string",
+                "description": "Owning metadata object or form FQN (e.g. 'Catalog.Products').",
+            },
+            "fqn": {
+                "type": "string",
+                "description": "Exact metadata object FQN for action='metadata' (e.g. 'Catalog.Products').",
+            },
+            "name": {
+                "type": "string",
+                "description": "Method name filter for action='method'.",
+            },
+            "query": {
+                "type": "string",
+                "description": "FTS5 search text for action='search_methods' or action='metadata'.",
+            },
+            "kind": {
+                "type": "string",
+                "description": "Metadata object kind filter for action='metadata' (e.g. 'Catalog', 'Document').",
+            },
+            "project": {
+                "type": "string",
+                "description": "Single project folder name filter for action='method'.",
+            },
+            "projects": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Limit results to specific project folder names.",
+            },
+            "moduleKinds": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Filter by module kind for search_methods (e.g. ['FormModule', 'CommonModule']).",
+            },
+            "visibility": {
+                "type": "string",
+                "enum": ["all", "publicApi", "internalApi", "exported", "private"],
+                "description": "Visibility filter for search_methods (default 'all').",
+            },
+            "direction": {
+                "type": "string",
+                "enum": ["outgoing", "incoming", "both"],
+                "description": "Call graph traversal direction for action='calls' (default 'both').",
+            },
+            "depth": {
+                "type": "integer",
+                "description": "Maximum hop depth for action='calls', 1-5 (default 1).",
+            },
+            "edgeKinds": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": (
+                    "Optional edge kind filter for action='calls' (e.g. ['common_module', 'local', "
+                    "'global_module', 'manager', 'event_subscription', 'scheduled_job', 'form_handler', "
+                    "'dynamic_exec', 'unresolved'])."
+                ),
+            },
+            "includeBody": {
+                "type": "boolean",
+                "description": "Include full BSL method body (default true for 'method', false for 'search_methods').",
+            },
+            "maxBodyChars": {
+                "type": "integer",
+                "description": "Maximum characters of method body to return (default 20000 for 'method', 8000 for 'search_methods').",
+            },
+            "includeCalls": {
+                "type": "boolean",
+                "description": "Include immediate outgoingCalls and incomingCallers in action='method' (default true).",
+            },
+            "includeMembers": {
+                "type": "boolean",
+                "description": "Include attributes, tabular sections, dimensions and resources in action='metadata' (default true).",
+            },
+            "includeUnresolved": {
+                "type": "boolean",
+                "description": "Include statically unresolved qualified calls (Var.Method) in call results (default false).",
+            },
+            "limit": {
+                "type": "integer",
+                "description": "Maximum results to return (default 10 for method, 20 for search/metadata, 100 for calls).",
+            },
+            "offset": {
+                "type": "integer",
+                "description": "Zero-based pagination offset for search_methods / metadata (default 0).",
+            },
+        },
+        "required": ["action"],
     },
     "toolsets": ["processor", "report", "extension"],
 }
@@ -394,11 +541,81 @@ def run_index(
             target,
             reindex=(action == "reindex"),
             embed=embed,
+            audit=bool(arguments.get("audit", False)),
+            embed_metadata=bool(arguments.get("embedMetadata", False)),
             environ=environ,
             provider=provider,
             provider_status=provider_status,
             on_stage=on_stage,
             cancel_check=cancel_check,
+        )
+    except (ValueError, OSError, RuntimeError) as exc:
+        msg = str(exc)
+        out = {"ok": False, "error": msg}
+        if "no projectPaths" in msg:
+            out["hint"] = _no_target_hint()
+        return out
+
+
+def run_audit(arguments: dict, *, environ=os.environ) -> dict:
+    """Execute edt_semantic_audit offline against an audit-enabled semantic SQLite index."""
+    if not isinstance(arguments, dict):
+        return {"ok": False, "error": "arguments must be an object"}
+    action = str(arguments.get("action") or "").strip().lower()
+    if action not in ("method", "search_methods", "metadata", "calls"):
+        return {
+            "ok": False,
+            "error": f"invalid action '{action}'; expected one of: method, search_methods, metadata, calls",
+        }
+    try:
+        target = _target_from_args(arguments, environ)
+        db_path = target.db_path(environ)
+        if action == "method":
+            return semantic_audit.get_method(
+                db_path,
+                call_path=arguments.get("callPath"),
+                owner_fqn=arguments.get("ownerFqn"),
+                name=arguments.get("name"),
+                project=arguments.get("project"),
+                include_body=bool(arguments.get("includeBody", True)),
+                max_body_chars=int(arguments.get("maxBodyChars", 20000)),
+                include_calls=bool(arguments.get("includeCalls", True)),
+                include_unresolved=bool(arguments.get("includeUnresolved", False)),
+                limit=int(arguments.get("limit", 10)),
+            )
+        if action == "search_methods":
+            return semantic_audit.search_methods(
+                db_path,
+                str(arguments.get("query") or ""),
+                projects=_as_str_list(arguments.get("projects"), "projects"),
+                module_kinds=_as_str_list(arguments.get("moduleKinds"), "moduleKinds"),
+                visibility=str(arguments.get("visibility") or "all"),
+                owner_fqn=arguments.get("ownerFqn"),
+                include_body=bool(arguments.get("includeBody", False)),
+                max_body_chars=int(arguments.get("maxBodyChars", 8000)),
+                limit=int(arguments.get("limit", 20)),
+                offset=int(arguments.get("offset", 0)),
+            )
+        if action == "metadata":
+            return semantic_audit.query_metadata(
+                db_path,
+                fqn=arguments.get("fqn"),
+                query=arguments.get("query"),
+                kind=arguments.get("kind"),
+                projects=_as_str_list(arguments.get("projects"), "projects"),
+                include_members=bool(arguments.get("includeMembers", True)),
+                limit=int(arguments.get("limit", 20)),
+                offset=int(arguments.get("offset", 0)),
+            )
+        return semantic_audit.query_calls(
+            db_path,
+            call_path=arguments.get("callPath"),
+            owner_fqn=arguments.get("ownerFqn"),
+            direction=str(arguments.get("direction") or "both"),
+            depth=int(arguments.get("depth", 1)),
+            edge_kinds=_as_str_list(arguments.get("edgeKinds"), "edgeKinds"),
+            include_unresolved=bool(arguments.get("includeUnresolved", False)),
+            limit=int(arguments.get("limit", 100)),
         )
     except (ValueError, OSError, RuntimeError) as exc:
         msg = str(exc)
