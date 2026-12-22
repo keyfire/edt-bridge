@@ -13,7 +13,7 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
-## 2026-12-22 – 0.76.0
+## 2026-12-22 – 0.76.1
 
 ### Added
 
@@ -22,6 +22,8 @@ to the code and the reasoning behind it.
 
 ### Fixed
 
+- Form and element event handlers stored inside `ExtInfo` (such as `AfterWrite` on object forms or item extension containers) are now read, validated, added, matched against base handlers, and removed across both the entity and its `ExtInfo` container.
+- `edt_test_form` now promotes `messages`, `notifications`, `answeredWindows`, and `summary` ahead of large field, button, and read inventories, includes non-empty `webForm.messages` and per-scenario `answeredWindows`, and keeps accumulated `notifications` across multi-phase web checks.
 - `edt_test_form` now extracts nested 1C exception chains (`по причине:` / `Caused by:`) and query or DCS error coordinates `{(line, col)}` from the infobase event log, surfaces concise `eventLogErrors` near the top of failed reports, and enriches `error` with the underlying root cause even on early session failures.
 
 ## 2026-12-21 – 0.75.1
