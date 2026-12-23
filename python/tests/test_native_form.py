@@ -1960,3 +1960,102 @@ def test_run_session_propagates_web_notifications_and_enriches_form_open_error_f
     assert fail_report["eventLogErrors"][0]["queryColumn"] == 9
 
 
+def test_web_session_fail_fast_on_blocking_error_window(monkeypatch, tmp_path):
+    """A blocking 1C ErrorWindow in the web client aborts the manager wait early instead of timing out."""
+    from edt_bridge_mcp import native_web, pii
+
+    monkeypatch.setattr(native_form, "_OVERLAY_POLL_INTERVAL", 0.0)
+    monkeypatch.setattr(native_form, "_ERROR_WINDOW_STALL_SECONDS", 0.02)
+    monkeypatch.setattr(native_web, "start", lambda *a, **kw: (SimpleNamespace(poll=lambda: None), object(), "IdErr", []))
+    monkeypatch.setattr(native_web, "wait_for_browser", lambda page, seconds: time.sleep(min(0.01, seconds)))
+    monkeypatch.setattr(native_web, "dismiss_known_start_dialogs", lambda page, deadline: [])
+    monkeypatch.setattr(native_web, "read_form", lambda *a, **kw: {"title": "", "items": ["ErrorInfo | text | ..."]})
+    monkeypatch.setattr(native_web, "read_notifications", lambda *a, **kw: [])
+
+    # 1. ErrorWindow during form open (no manager progress yet) -> form_open_error with dialog details.
+    monkeypatch.setattr(
+        native_web,
+        "find_error_dialog",
+        lambda _page: {
+            "kind": "error",
+            "title": "",
+            "text": "К сожалению, возникла непредвиденная ошибка",
+            "detail": "Таблица не найдена &ТаблицаЗапасов",
+            "buttons": ["OK", "Сообщить об ошибке"],
+        },
+    )
+    monkeypatch.setattr(native_form, "_spawn", lambda *_a, **_kw: SimpleNamespace(poll=lambda: None))
+
+    args = _fixture_args(tmp_path)
+    args.output_dir.mkdir()
+    args._web_filter = pii.Filter()
+    args._web_paths = (tmp_path, args.test_infobase)
+    args._web_language = "ru"
+    args._web_screenshots = set()
+    args.web_screenshot = False
+
+    open_report = native_form._run_session(
+        args, args.test_infobase, args.epf, args.output_dir,
+        tmp_path / "session-open-err", tmp_path / "manager", {},
+        ["1cv8", "ENTERPRISE"], "Xvfb", time.monotonic() + 30, [{"action": "read_form"}],
+    )
+    assert open_report["ok"] is False
+    assert open_report["status"] == "form_open_error"
+    assert "Таблица не найдена &ТаблицаЗапасов" in open_report["error"]
+    assert open_report["dialog"]["kind"] == "error"
+    assert open_report["dialog"]["detail"] == "Таблица не найдена &ТаблицаЗапасов"
+    assert open_report["dialog"]["buttons"] == ["OK", "Сообщить об ошибке"]
+
+    # 2. ErrorWindow after manager progress started -> unexpected_dialog.
+    def spawn_with_progress(_stack, argv, _env, _log):
+        if "/TestManager" in argv:
+            req = json.loads(Path(next(arg[2:] for arg in argv if arg.startswith("/C"))).read_text(encoding="utf-8"))
+            Path(req["progress"]).write_text(json.dumps({"stage": "click", "step": 1}), encoding="utf-8")
+        return SimpleNamespace(poll=lambda: None)
+
+    monkeypatch.setattr(native_form, "_spawn", spawn_with_progress)
+    step_report = native_form._run_session(
+        args, args.test_infobase, args.epf, args.output_dir,
+        tmp_path / "session-step-err", tmp_path / "manager", {},
+        ["1cv8", "ENTERPRISE"], "Xvfb", time.monotonic() + 30, [{"action": "read_form"}],
+    )
+    assert step_report["ok"] is False
+    assert step_report["status"] == "unexpected_dialog"
+    assert step_report["dialog"]["kind"] == "error"
+
+    # 3. Transient ErrorWindow that clears before stall threshold lets manager finish normally.
+    monkeypatch.setattr(native_form, "_ERROR_WINDOW_STALL_SECONDS", 12.0)
+    polls = {"n": 0}
+    req_holder: dict[str, Path] = {}
+
+    def spawn_slow_ok(_stack, argv, _env, _log):
+        if "/TestManager" in argv:
+            req = json.loads(Path(next(arg[2:] for arg in argv if arg.startswith("/C"))).read_text(encoding="utf-8"))
+            req_holder["result"] = Path(req["result"])
+        return SimpleNamespace(poll=lambda: None)
+
+    def transient_dialog(_page):
+        polls["n"] += 1
+        if polls["n"] == 1:
+            return {"kind": "error", "title": "", "text": "Ошибка", "detail": "", "buttons": ["OK"]}
+        if "result" in req_holder and not req_holder["result"].is_file():
+            req_holder["result"].write_text(
+                json.dumps({
+                    "status": "scenario_observed",
+                    "observations": [{"action": "read_form", "actual": _EMPTY}],
+                }),
+                encoding="utf-8",
+            )
+        return None
+
+    monkeypatch.setattr(native_form, "_spawn", spawn_slow_ok)
+    monkeypatch.setattr(native_web, "find_error_dialog", transient_dialog)
+    ok_report = native_form._run_session(
+        args, args.test_infobase, args.epf, args.output_dir,
+        tmp_path / "session-transient", tmp_path / "manager", {},
+        ["1cv8", "ENTERPRISE"], "Xvfb", time.monotonic() + 30, [{"action": "read_form"}],
+    )
+    assert ok_report["ok"] is True
+
+
+

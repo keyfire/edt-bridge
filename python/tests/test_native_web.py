@@ -1619,3 +1619,72 @@ def test_chromium_transient_user_notifications_captured_and_isolated_from_messag
             browser.close()
 
 
+def test_wait_test_port_timeout_reports_budget_diagnostics(monkeypatch):
+    class Apache:
+        def poll(self):
+            return None
+
+    apache = Apache()
+    monkeypatch.setattr(native_web, "_accepting", lambda _port: False)
+
+    # Low remaining budget (< 90s): hint explicitly tells caller to increase timeoutSeconds.
+    clock = [100.0]
+    monkeypatch.setattr(native_web.time, "monotonic", lambda: clock[0])
+
+    def advance_low(seconds):
+        clock[0] += max(seconds, 5.0)
+
+    with pytest.raises(native_web.WebError) as low_exc:
+        native_web._wait_test_port(apache, (1538, 1545), 160.0, pause=advance_low)
+    assert low_exc.value.status == "web_publication_failed"
+    assert "increase timeoutSeconds" in str(low_exc.value)
+    assert low_exc.value.details["remainingBudgetAtStartSeconds"] == 60.0
+    assert low_exc.value.details["waitedSeconds"] >= 60.0
+
+    # Ample remaining budget (>= 90s): reports waited time without blaming timeoutSeconds.
+    clock[0] = 200.0
+
+    def advance_high(seconds):
+        clock[0] += max(seconds, 20.0)
+
+    with pytest.raises(native_web.WebError) as high_exc:
+        native_web._wait_test_port(apache, (1538, 1545), 320.0, pause=advance_high)
+    assert high_exc.value.status == "web_publication_failed"
+    assert "increase timeoutSeconds" not in str(high_exc.value)
+    assert high_exc.value.details["remainingBudgetAtStartSeconds"] == 120.0
+    assert high_exc.value.details["waitedSeconds"] >= 120.0
+
+
+def test_find_error_dialog_inspects_error_window_and_hidden_details():
+    assert native_web.find_error_dialog(None) is None
+    assert native_web.find_error_dialog(object()) is None
+
+    sync_api = pytest.importorskip("playwright.sync_api")
+    with sync_api.sync_playwright() as playwright:
+        try:
+            browser = playwright.chromium.launch()
+        except sync_api.Error:
+            pytest.skip("no Chromium for Playwright")
+        try:
+            page = browser.new_page(viewport={"width": 1000, "height": 700})
+            page.set_content(
+                "<html><body>"
+                "<div id='ps1_win' class='errorWindow' style='position:fixed;z-index:50;width:534px;height:295px;'>"
+                "  <div id='form0_ErrorInfo'>К сожалению, возникла непредвиденная ошибка</div>"
+                "  <div id='form0_AdditionalInfo' style='display:none;'>Ошибка запроса: Таблица не найдена</div>"
+                "  <button id='form0_OK' class='press'>OK</button>"
+                "  <a id='form0_OpenReport' class='press'>Сообщить об ошибке</a>"
+                "</div>"
+                "</body></html>"
+            )
+            found = native_web.find_error_dialog(page)
+            assert found is not None
+            assert found["kind"] == "error"
+            assert "непредвиденная ошибка" in found["text"]
+            assert "Таблица не найдена" in found["detail"]
+            assert found["buttons"] == ["OK", "Сообщить об ошибке"]
+        finally:
+            browser.close()
+
+
+

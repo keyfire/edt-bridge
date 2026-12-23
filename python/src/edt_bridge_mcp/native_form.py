@@ -51,6 +51,10 @@ _LANGUAGE_SETTING = "SystemLanguage"
 _RUN_COPY_PREFIX = "edt-bridge-form-run-"
 #: The test driver the manager infobase runs: its module is loaded into the manager configuration.
 _DRIVER = Path(__file__).with_name("native_form_manager.bsl")
+#: Seconds between web-client overlay/error-dialog polls while waiting for the test manager.
+_OVERLAY_POLL_INTERVAL = 1.5
+#: Seconds a blocking 1C ErrorWindow in the web client must remain unchanged without progress before fail-fast.
+_ERROR_WINDOW_STALL_SECONDS = 8.0
 
 
 class _CheckError(Exception):
@@ -1180,6 +1184,8 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
                 _seconds_left(deadline)
                 attempt_started = time.monotonic()
                 last_overlay_check = attempt_started
+                error_dialog_since = None
+                error_dialog_progress_mtime = None
                 manager = _spawn(manager_stack, manager_args, manager_env, manager_process_log)
                 report["connectAttempts"] += 1
                 while not result.is_file():
@@ -1188,12 +1194,45 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
                                                  per_scenario_web, screenshot_required, deadline)
                     if web_action_dir is not None:
                         _service_web_question_actions(web_action_dir, page, deadline)
-                    if page is not None and time.monotonic() - last_overlay_check >= 1.5:
-                        last_overlay_check = time.monotonic()
+                    if page is not None and time.monotonic() - last_overlay_check >= _OVERLAY_POLL_INTERVAL:
+                        now = time.monotonic()
+                        last_overlay_check = now
                         with contextlib.suppress(Exception):
                             dismissed = native_web.dismiss_known_start_dialogs(page, deadline)
                             if dismissed:
                                 report.setdefault("answeredWindows", []).extend(dismissed)
+                        err_dialog = None
+                        with contextlib.suppress(Exception):
+                            err_dialog = native_web.find_error_dialog(page)
+                        if isinstance(err_dialog, dict) and (err_dialog.get("text") or err_dialog.get("detail")):
+                            prog_mtime = progress.stat().st_mtime if progress.is_file() else None
+                            if error_dialog_since is None or prog_mtime != error_dialog_progress_mtime:
+                                error_dialog_since = now
+                                error_dialog_progress_mtime = prog_mtime
+                            elif now - error_dialog_since >= _ERROR_WINDOW_STALL_SECONDS and not result.is_file():
+                                dialog_info = {
+                                    "kind": "error",
+                                    "text": str(err_dialog.get("text") or ""),
+                                    "buttons": list(err_dialog.get("buttons") or []),
+                                }
+                                if err_dialog.get("title"):
+                                    dialog_info["title"] = str(err_dialog["title"])
+                                if err_dialog.get("detail"):
+                                    dialog_info["detail"] = str(err_dialog["detail"])
+                                report["dialog"] = dialog_info
+                                summary = (dialog_info.get("detail") or dialog_info["text"]).strip()[:600]
+                                if progress.is_file():
+                                    raise _CheckError(
+                                        "unexpected_dialog",
+                                        f"The web client displayed a blocking error dialog: {summary}",
+                                    )
+                                raise _CheckError(
+                                    "form_open_error",
+                                    f"The web client displayed an error dialog while opening the form: {summary}",
+                                )
+                        else:
+                            error_dialog_since = None
+                            error_dialog_progress_mtime = None
                     if client.poll() is not None or manager.poll() is not None:
                         raise _CheckError("session_exited", "A native session exited before reporting a result.")
                     pause(min(0.15, _seconds_left(deadline)))

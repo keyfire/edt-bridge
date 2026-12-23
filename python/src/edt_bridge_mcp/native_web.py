@@ -751,6 +751,8 @@ def _wait_slot(ports, deadline, pause=time.sleep):
 
 
 def _wait_test_port(process, ports, deadline, owns_listener=None, pause=time.sleep):
+    started = time.monotonic()
+    initial_budget = max(0.0, deadline - started)
     while process.poll() is None and time.monotonic() < deadline:
         for port in ports:
             if (owns_listener is None or owns_listener(process, port)) and _accepting(port):
@@ -758,8 +760,20 @@ def _wait_test_port(process, ports, deadline, owns_listener=None, pause=time.sle
         pause(min(0.1, max(0.0, deadline - time.monotonic())))
     if process.poll() is not None:
         raise WebError("web_publication_failed", f"Apache exited with code {process.returncode} while opening a web test port.")
+    waited = max(0.0, time.monotonic() - started)
     span = f"{ports[0]}–{ports[-1]}" if len(ports) > 1 else str(ports[0])
-    raise WebError("web_publication_failed", f"Apache did not open a web test port ({span}) before the time limit.")
+    budget_note = (
+        f"; remaining budget at client start was {initial_budget:.1f}s, increase timeoutSeconds for heavy configurations or extensions"
+        if initial_budget < 90.0 else ""
+    )
+    raise WebError(
+        "web_publication_failed",
+        f"Apache did not open a web test port ({span}) before the time limit (waited {waited:.1f}s{budget_note}).",
+        {
+            "waitedSeconds": round(waited, 2),
+            "remainingBudgetAtStartSeconds": round(initial_budget, 2),
+        },
+    )
 
 
 #: The buttons that answer a window a configuration opens over the main window when a session starts. The
@@ -1206,6 +1220,98 @@ _QUESTION_DIALOG_OPEN_JS = r"""
     return el.getClientRects().length > 0 && box.width > 0 && box.height > 0;
 }
 """
+
+
+_ERROR_WINDOW_INSPECT_JS = r"""
+() => {
+    const shown = el => {
+        if (!el || !el.isConnected) return false;
+        const style = getComputedStyle(el);
+        if (style.display === "none" || style.visibility !== "visible") return false;
+        if (Number(style.opacity || "1") === 0) return false;
+        const box = el.getBoundingClientRect();
+        return el.getClientRects().length > 0 && box.width > 0 && box.height > 0;
+    };
+    const clean = text => String(text || "").replace(/\u00a0/g, " ").replace(/[ \t\r\n]+/g, " ").trim();
+    const cleanMultiline = text => String(text || "")
+        .replace(/\u00a0/g, " ")
+        .replace(/\r\n/g, "\n")
+        .split("\n")
+        .map(line => line.replace(/[ \t]+/g, " ").trim())
+        .filter(Boolean)
+        .join("\n");
+
+    const errorNodes = [...document.querySelectorAll(".errorWindow, [id$=_ErrorInfo]")].filter(shown);
+    if (!errorNodes.length) return null;
+
+    const containers = [];
+    const seen = new Set();
+    for (const node of errorNodes) {
+        const root = node.closest(".errorWindow, [id^=ps][id$=win], .modal, [role=dialog], [role=alertdialog]") || node.parentElement || node;
+        if (!root || seen.has(root) || !shown(root)) continue;
+        seen.add(root);
+        let z = 0;
+        let cur = root;
+        while (cur && cur !== document.body) {
+            const parsed = Number.parseInt(getComputedStyle(cur).zIndex || "", 10);
+            if (Number.isFinite(parsed) && parsed > z) z = parsed;
+            cur = cur.parentElement;
+        }
+        containers.push({root, z});
+    }
+    if (!containers.length) return null;
+    containers.sort((a, b) => b.z - a.z);
+    const root = containers[0].root;
+
+    const HEADER_SEL = "[id$=headerTopLine], .dialogHeader, .boxHeader, .winHeader, .modalHeader";
+    const BUTTON_SEL = "a.press, .press, button, [role=button], input[type=button], input[type=submit]";
+    const TITLE_SEL = "[id$=headerTopLine_title], [id$=captionText], .dialogTitle, .boxTitle, [role=heading]";
+
+    const titleNode = root.querySelector(TITLE_SEL);
+    const title = titleNode && shown(titleNode)
+        ? clean(titleNode.getAttribute("title") || titleNode.innerText)
+        : "";
+
+    const rawButtons = [...root.querySelectorAll(BUTTON_SEL)].filter(shown);
+    const buttons = [];
+    for (const el of rawButtons) {
+        if (el.closest(HEADER_SEL)) continue;
+        if (rawButtons.some(other => other !== el && other.contains(el))) continue;
+        const caption = el.matches("input[type=button], input[type=submit]")
+            ? clean(el.value)
+            : clean(el.innerText || el.getAttribute("title") || el.getAttribute("aria-label") || "");
+        if (caption) buttons.push(caption);
+    }
+
+    const textNodes = [...root.querySelectorAll("[id$=_ErrorInfo]")].filter(shown);
+    let text = textNodes.map(el => cleanMultiline(el.innerText)).filter(Boolean).join("\n").trim();
+    if (!text) {
+        const fallback = [...root.querySelectorAll(".staticText, .messageBoxText, .dialogMessage, p")]
+            .filter(el => shown(el) && !el.closest(HEADER_SEL));
+        text = fallback.map(el => cleanMultiline(el.innerText)).filter(Boolean).join("\n").trim();
+    }
+
+    const detailParts = [];
+    for (const sel of ["[id$=_AdditionalInfo]", "[id$=_ServerText]"]) {
+        for (const el of root.querySelectorAll(sel)) {
+            const val = cleanMultiline(el.textContent || "");
+            if (val && val !== text && !detailParts.includes(val)) {
+                detailParts.push(val);
+            }
+        }
+    }
+    const detail = detailParts.join("\n").trim();
+    if (!text && !detail) return null;
+    return {kind: "error", title, text, detail, buttons};
+}
+"""
+
+
+def find_error_dialog(page):
+    """Inspect a visible 1C ErrorWindow modal in the web client DOM without mutating it, or return None."""
+    if page is None or not callable(getattr(page, "evaluate", None)):
+        return None
+    return page.evaluate(_ERROR_WINDOW_INSPECT_JS)
 
 
 def find_question_dialog(page):
