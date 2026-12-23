@@ -13,6 +13,14 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
+## 2026-12-23 – 0.77.0
+
+### Added
+
+- `edt_semantic_index` and `edt-bridge-mcp semantic build` now accept `audit=true` (`--audit`) to populate an offline SQLite audit layer alongside the API index without starting EDT or vectorizing private code. It stores all BSL methods (including private procedures and form modules) with full bodies and FTS5 search, `.mdo` metadata objects and their attributes or tabular sections, `Form.form` handler bindings, and a static call graph (`local`, `common_module`, `global_module`, `manager`, `event_subscription`, `scheduled_job`, `http_service`, `web_service`, `form_handler`, `dynamic_exec`, and `unresolved`).
+- Added the offline `edt_semantic_audit` tool (`method`, `search_methods`, `metadata`, `calls`) to read full method bodies, search across bodies with FTS5, inspect `.mdo` metadata descriptions and attributes, and traverse outgoing or incoming call graphs up to five hops.
+- Added opt-in `embedMetadata=true` (`--embed-metadata`) and `source="metadata"` in `edt_semantic_search` to include compact metadata object cards in semantic search.
+
 ## 2026-12-22 – 0.76.1
 
 ### Added
