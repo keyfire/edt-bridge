@@ -726,6 +726,8 @@ def _validate(backend, args: argparse.Namespace) -> int:
         print(f"warning: {result['cleanupWarning']}", file=sys.stderr)
     if result.get("error"):
         print(result["error"], file=sys.stderr)
+        if result.get("hint"):
+            print(f"hint: {result['hint']}", file=sys.stderr)
         return 2 if result["timedOut"] else 1
     return 0 if result["ok"] else 2
 
@@ -779,6 +781,8 @@ def _export(backend, args: argparse.Namespace) -> int:
         print(f"warning: {result['cleanupWarning']}", file=sys.stderr)
     if result.get("error"):
         print(result["error"], file=sys.stderr)
+        if result.get("hint"):
+            print(f"hint: {result['hint']}", file=sys.stderr)
         return 2 if result["timedOut"] else 1
     return 0 if result["ok"] else 2
 

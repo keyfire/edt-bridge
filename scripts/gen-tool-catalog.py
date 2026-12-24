@@ -19,6 +19,8 @@ _JAVA_VERSION_RE = re.compile(r'^JAVA_VERSION="(?:1\.)?([0-9]+)', re.M)
 _JAVAC_VERSION_RE = re.compile(r"\bjavac\s+(?:1\.)?([0-9]+)")
 _REQUIRED_JAVA_RE = re.compile(r"^\s*-Dosgi\.requiredJavaVersion=([0-9]+)\s*$", re.M)
 _CLASS_MAGIC = b"\xca\xfe\xba\xbe"
+_MCP_SERVER_CLASS = "io.github.keyfire.edtbridge.mcp.McpServer"
+_MCP_SERVER_RELPATH = Path("io/github/keyfire/edtbridge/mcp/McpServer.class")
 
 
 def _suffix() -> str:
@@ -270,15 +272,65 @@ def resolve_jdk(
     )
 
 
-def _run_tool(cmd: list[str], label: str) -> int:
+def _has_compiled_bridge_classes(classes: Path) -> bool:
+    """True when compiled bridge classes (including McpServer) exist in a directory or jar."""
+    if (classes / _MCP_SERVER_RELPATH).is_file():
+        return True
+    if classes.is_file() and classes.suffix.lower() == ".jar":
+        try:
+            with zipfile.ZipFile(classes) as zf:
+                return _MCP_SERVER_RELPATH.as_posix() in zf.namelist()
+        except (OSError, zipfile.BadZipFile):
+            return False
+    return False
+
+
+def _missing_classes_message(classes: Path) -> str:
+    return (
+        f"Compiled Java bridge classes were not found in {classes} "
+        f"(missing {_MCP_SERVER_CLASS}).\n"
+        "Compile the plugin classes first (for example in a fresh worktree):\n"
+        "  Windows:       .\\scripts\\build-nomaven.ps1\n"
+        "  Linux / macOS: ./scripts/build-nomaven.sh\n"
+        "Or pass --classes <dir> pointing to an existing compiled build/bin directory."
+    )
+
+
+def _run_tool(cmd: list[str], label: str, *, classes_dir: Path | None = None) -> int:
     try:
-        res = subprocess.run(cmd, check=False, stdin=subprocess.DEVNULL)
+        res = subprocess.run(
+            cmd,
+            check=False,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
     except OSError as exc:
         print(f"failed to start {label}: {exc}", file=sys.stderr)
         return 1
+    stdout = getattr(res, "stdout", None) or ""
+    stderr = getattr(res, "stderr", None) or ""
     if res.returncode != 0:
+        combined = f"{stdout}\n{stderr}"
+        if (
+            label == "java"
+            and "ClassNotFoundException" in combined
+            and _MCP_SERVER_CLASS in combined
+        ):
+            print(_missing_classes_message(classes_dir or (ROOT / "build/bin")), file=sys.stderr)
+            return res.returncode
+        if stdout:
+            sys.stdout.write(stdout)
+        if stderr:
+            sys.stderr.write(stderr)
         print(f"{label} failed with exit code {res.returncode}", file=sys.stderr)
         return res.returncode
+    if stdout:
+        sys.stdout.write(stdout)
+    if stderr:
+        sys.stderr.write(stderr)
     return 0
 
 
@@ -289,6 +341,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--classes", type=Path, default=ROOT / "build/bin")
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args(argv)
+
+    if not _has_compiled_bridge_classes(args.classes):
+        print(_missing_classes_message(args.classes), file=sys.stderr)
+        return 1
 
     level = required_java_level(args.pool, args.classes)
     try:
@@ -312,6 +368,7 @@ def main(argv: list[str] | None = None) -> int:
             [java_exe, "-Dlog4j.defaultInitOverride=true", "-cp", classpath,
              "ExportToolCatalog", str(output)],
             "java",
+            classes_dir=args.classes,
         )
         if rc != 0:
             return rc

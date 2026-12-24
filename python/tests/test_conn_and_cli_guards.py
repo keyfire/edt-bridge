@@ -1276,4 +1276,100 @@ def test_call_args_file_alias_reads_utf8_and_conflicts_with_other_sources(tmp_pa
     )
 
 
+def test_run_validate_timeout_adds_heap_hint_only_when_heap_not_explicit(monkeypatch, tmp_path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    out_file = tmp_path / "report.tsv"
+
+    def fake_timeout(cli_exe, workspace, tokens, *, timeout, vmargs, env):
+        return {
+            "ok": False,
+            "timedOut": True,
+            "exitCode": None,
+            "timeoutSeconds": timeout,
+            "command": tokens,
+            "workspace": str(workspace),
+            "edtInstall": str(cli_exe.parent),
+            "stdout": "",
+            "stderr": "",
+            "error": f"1cedtcli timed out after {timeout} s and its process tree was terminated",
+        }
+
+    monkeypatch.setattr(headless, "run_cli_command", fake_timeout)
+
+    monkeypatch.setenv("EDT_BRIDGE_LANG", "en")
+    en_res = headless.run_validate(tmp_path / "1cedtcli", ws, out_file, projects=["Demo"], timeout=60)
+    assert "hint" in en_res
+    assert "--heap 6g" in en_res["hint"]
+    assert "--timeout" in en_res["hint"]
+
+    monkeypatch.setenv("EDT_BRIDGE_LANG", "ru")
+    ru_res = headless.run_validate(
+        tmp_path / "1cedtcli", ws, out_file, projects=["Demo"], timeout=60, vmargs=["-Dfoo=bar"],
+    )
+    assert "hint" in ru_res
+    assert "--heap 6g" in ru_res["hint"]
+    assert "--timeout" in ru_res["hint"]
+    assert ru_res["hint"] != en_res["hint"]
+
+    # Explicit -Xmx in vmargs (from --heap, EDT_BRIDGE_HEAP, or --vmargs) suppresses the heap hint.
+    with_heap = headless.run_validate(
+        tmp_path / "1cedtcli", ws, out_file, projects=["Demo"], timeout=60, vmargs=["-Xmx4g"],
+    )
+    assert "hint" not in with_heap
+
+    # Non-timeout failures and successful runs never add the timeout heap hint.
+    monkeypatch.setattr(
+        headless, "run_cli_command",
+        lambda cli_exe, workspace, tokens, **_kwargs: {
+            "ok": False, "timedOut": False, "exitCode": 1, "workspace": str(workspace),
+        },
+    )
+    non_timeout = headless.run_validate(tmp_path / "1cedtcli", ws, out_file, projects=["Demo"])
+    assert "hint" not in non_timeout
+
+
+def test_cli_validate_prints_timeout_heap_hint_in_json_and_stderr(monkeypatch, tmp_path, capsys):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    out_file = tmp_path / "report.tsv"
+    monkeypatch.setattr(server.Backend, "_find_cli", lambda _self: tmp_path / "1cedtcli")
+    monkeypatch.setenv("EDT_BRIDGE_LANG", "en")
+
+    monkeypatch.setattr(
+        headless, "run_cli_command",
+        lambda cli_exe, workspace, tokens, *, timeout, vmargs, env: {
+            "ok": False,
+            "timedOut": True,
+            "exitCode": None,
+            "timeoutSeconds": timeout,
+            "command": tokens,
+            "workspace": str(workspace),
+            "edtInstall": str(cli_exe.parent),
+            "stdout": "",
+            "stderr": "",
+            "error": f"1cedtcli timed out after {timeout} s and its process tree was terminated",
+        },
+    )
+
+    rc = cli.run("validate", ["--workspace", str(ws), "--output", str(out_file), "--project", "Demo"])
+    captured = capsys.readouterr()
+    assert rc == 2
+    payload = json.loads(captured.out)
+    assert "--heap 6g" in payload["hint"]
+    assert "--timeout" in payload["hint"]
+    assert "hint:" in captured.err and "--heap 6g" in captured.err
+
+    rc_heap = cli.run(
+        "validate",
+        ["--workspace", str(ws), "--output", str(out_file), "--project", "Demo", "--heap", "6g"],
+    )
+    captured_heap = capsys.readouterr()
+    assert rc_heap == 2
+    payload_heap = json.loads(captured_heap.out)
+    assert "hint" not in payload_heap
+    assert "hint:" not in captured_heap.err
+
+
+
 

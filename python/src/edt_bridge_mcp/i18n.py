@@ -398,6 +398,14 @@ MESSAGES = {
         "ru": "предел времени выполнения 1cedtcli в секундах (по умолчанию 600)",
         "en": "hard time limit for 1cedtcli in seconds (default 600)",
     },
+    "validate.timeout-heap-hint": {
+        "ru": "Проверка не уложилась в отведенное время, а размер кучи JVM (--heap) не был задан. "
+              "Для крупных проектов памяти по умолчанию из 1cedt.ini часто не хватает: повторите "
+              "запуск с --heap 6g (или больше) и при необходимости увеличьте --timeout.",
+        "en": "Validation timed out without an explicit JVM heap limit (--heap). Large projects "
+              "often exhaust the default heap in 1cedt.ini; retry with --heap 6g (or higher) and "
+              "increase --timeout if needed.",
+    },
     "export.description": {
         "ru": "Выгрузить проект EDT в XML-файлы конфигурации через неинтерактивный запуск "
               "1cedtcli -command export с закрытым потоком ввода, проверкой версии Java и "

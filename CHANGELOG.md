@@ -13,6 +13,13 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
+## 2026-12-24 – 0.77.2
+
+### Fixed
+
+- `edt-bridge-mcp validate` (and `headless.run_validate()`) now includes a localized `hint` in its JSON output and stderr when `1cedtcli validate` times out without an explicit `--heap` (or `-Xmx`) setting. Large configurations often exhaust the default heap from `1cedt.ini`, so the message points straight to retrying with `--heap 6g` (or higher) and raising `--timeout` if needed.
+- `scripts/gen-tool-catalog.py` now checks for compiled plugin classes up front and intercepts `ClassNotFoundException` for `McpServer`, printing a short build hint (`scripts/build-nomaven.ps1` on Windows or `scripts/build-nomaven.sh` on Linux/macOS) with a non-zero exit code instead of dumping a raw Java stack trace in a fresh worktree.
+
 ## 2026-12-23 – 0.77.1
 
 ### Added

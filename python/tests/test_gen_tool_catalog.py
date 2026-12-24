@@ -72,13 +72,20 @@ def test_resolve_jdk_rejects_explicit_too_old_jdk_home(tmp_path):
         mod.resolve_jdk(jdk17, 25, {})
 
 
+def _make_compiled_mcp_server(classes_dir: Path, major_class_version: int = 61) -> Path:
+    target = classes_dir / "io" / "github" / "keyfire" / "edtbridge" / "mcp" / "McpServer.class"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(_make_class_bytes(major_class_version))
+    return target
+
+
 def test_main_propagates_nonzero_returncode_on_javac_and_java_failure(tmp_path, monkeypatch, capsys):
     mod = _load_module()
     jdk25 = _make_fake_jdk(tmp_path / "jdk25", 25)
     pool = tmp_path / "pool"
     pool.mkdir()
     classes = tmp_path / "classes"
-    classes.mkdir()
+    _make_compiled_mcp_server(classes)
 
     # 1. javac fails with exit code 2 -> main returns 2
     monkeypatch.setattr(
@@ -110,3 +117,59 @@ def test_main_propagates_nonzero_returncode_on_javac_and_java_failure(tmp_path, 
     rc3 = mod.main(["--jdk-home", str(jdk25), "--pool", str(pool), "--classes", str(classes)])
     assert rc3 == 1
     assert "did not produce tools.json" in capsys.readouterr().err
+
+
+def test_main_reports_missing_compiled_classes_without_invoking_javac(tmp_path, monkeypatch, capsys):
+    mod = _load_module()
+    jdk25 = _make_fake_jdk(tmp_path / "jdk25", 25)
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("must not invoke javac/java"))
+
+    # Missing directory altogether (typical fresh git worktree).
+    missing_dir = tmp_path / "no-build-bin"
+    rc_missing = mod.main(["--jdk-home", str(jdk25), "--pool", str(pool), "--classes", str(missing_dir)])
+    err_missing = capsys.readouterr().err
+    assert rc_missing == 1
+    assert "io.github.keyfire.edtbridge.mcp.McpServer" in err_missing
+    assert "build-nomaven.ps1" in err_missing
+    assert "build-nomaven.sh" in err_missing
+    assert "ClassNotFoundException" not in err_missing
+
+    # Empty directory without compiled McpServer.class.
+    empty_dir = tmp_path / "empty-bin"
+    empty_dir.mkdir()
+    rc_empty = mod.main(["--jdk-home", str(jdk25), "--pool", str(pool), "--classes", str(empty_dir)])
+    err_empty = capsys.readouterr().err
+    assert rc_empty == 1
+    assert "build-nomaven.ps1" in err_empty
+
+
+def test_main_formats_class_not_found_from_java_without_raw_stacktrace(tmp_path, monkeypatch, capsys):
+    mod = _load_module()
+    jdk25 = _make_fake_jdk(tmp_path / "jdk25", 25)
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    classes = tmp_path / "classes"
+    _make_compiled_mcp_server(classes)
+
+    java_trace = (
+        'Exception in thread "main" java.lang.ClassNotFoundException: '
+        "io.github.keyfire.edtbridge.mcp.McpServer\n"
+        "\tat java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)\n"
+        "\tat ExportToolCatalog.main(ExportToolCatalog.java:8)\n"
+    )
+    outcomes = iter([
+        types.SimpleNamespace(returncode=0, stdout="", stderr=""),
+        types.SimpleNamespace(returncode=1, stdout="", stderr=java_trace),
+    ])
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kwargs: next(outcomes))
+
+    rc = mod.main(["--jdk-home", str(jdk25), "--pool", str(pool), "--classes", str(classes)])
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert "io.github.keyfire.edtbridge.mcp.McpServer" in err
+    assert "build-nomaven.ps1" in err
+    assert "build-nomaven.sh" in err
+    assert 'Exception in thread "main"' not in err
+    assert "BuiltinClassLoader" not in err

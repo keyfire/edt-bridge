@@ -385,6 +385,11 @@ def _remove_tree(path: Path, *, attempts: int = 10, delay: float = 0.2) -> str |
     return str(last_error) if last_error is not None else f"temporary workspace still exists: {path}"
 
 
+def _has_explicit_heap(vmargs: list[str] | tuple[str, ...] | None) -> bool:
+    """True when JVM options already set an explicit maximum heap (-Xmx...)."""
+    return any(str(arg).startswith("-Xmx") for arg in (vmargs or ()))
+
+
 def run_validate(
     cli: Path,
     workspace: Path | None,
@@ -429,6 +434,10 @@ def run_validate(
             target_workspace = Path(workspace)
 
         result = run_cli_command(cli, target_workspace, tokens, timeout=timeout, vmargs=vmargs, env=env)
+        if result.get("timedOut") and not _has_explicit_heap(vmargs):
+            from . import i18n
+
+            result["hint"] = i18n.t("validate.timeout-heap-hint")
         if temp_output_dir is None:
             result["outputFile"] = str(target_output)
         else:
