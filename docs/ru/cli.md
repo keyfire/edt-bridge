@@ -482,10 +482,10 @@ usage: edt-bridge-mcp run-update [-h] [--platform-bin PATH] [--ib-path PATH]
 usage: edt-bridge-mcp test-form [-h] [--platform-bin PLATFORM_BIN] [--test-infobase
                                 TEST_INFOBASE] --scope {empty,fixture,application}
                                 [--epf EPF | --erf ERF | --navigation-link
-                                NAVIGATION_LINK] --form FORM [--form-title FORM_TITLE]
-                                (--button BUTTON | --scenario SCENARIO)
-                                [--expect-message EXPECT_MESSAGE] [--user USER]
-                                [--password-env VAR] [--extension NAME=PATH]
+                                NAVIGATION_LINK] [--print-form PRINT_FORM] --form FORM
+                                [--form-title FORM_TITLE] (--button BUTTON | --scenario
+                                SCENARIO) [--expect-message EXPECT_MESSAGE] [--user
+                                USER] [--password-env VAR] [--extension NAME=PATH]
                                 [--web-client] [--web-url URL] [--allow-external-stand]
                                 [--in-place] [--interface {taxi,v85}] [--screen SCREEN]
                                 [--width WIDTH] [--height HEIGHT] [--crop-to-form]
@@ -504,6 +504,7 @@ usage: edt-bridge-mcp test-form [-h] [--platform-bin PLATFORM_BIN] [--test-infob
 | `--epf EPF` | файл проверяемой внешней обработки |
 | `--erf ERF` | файл проверяемого внешнего отчета |
 | `--navigation-link NAVIGATION_LINK` | внутренняя навигационная ссылка e1cib/ (e1cib/data/, e1cib/list/, e1cib/app/, e1cib/command/, e1cib/navigationpoint/) в тестовой базе |
+| `--print-form PRINT_FORM` | запустить внешнюю печатную форму БСП (Вид=ПечатнаяФорма) через Печать(...) и ОбщаяФорма.ПечатьДокументов: true либо JSON {"command"?: "...", "objects"?: ["e1cib/data/..."]} |
 | `--form FORM` | полное имя управляемой формы (FQN), например Catalog.Items.Form.ItemForm, DataProcessor.Tool.Form.Form, CommonForm.Settings или ExternalReport.Sales.Form |
 | `--form-title FORM_TITLE` | заголовок окна формы в клиенте; * и ? – знаки подстановки. Окно формы объекта дописывает к заголовку представление объекта, поэтому передавать шаблон вида "Заголовок*". Без флага форма ищется по имени из `--form` |
 | `--button BUTTON` | точный заголовок кнопки, выполняющей команду |

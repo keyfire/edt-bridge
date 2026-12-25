@@ -77,7 +77,9 @@ DESCRIPTOR = {
         "collapseEmpty=true (or a threshold object) collapses "
         "tall empty vertical areas into a double wavy break line and recalculates highlight coordinates "
         "before drawing. In that mode use "
-        "path and button, steps or scenarios for an external file, or navigationLink (e1cib/data/, "
+        "path and button, steps or scenarios for an external file (or path to a BSP external print form .epf "
+        "with printForm={command?, objects?} and form=CommonForm.ПечатьДокументов to invoke Печать(...) in "
+        "safe mode and open the standard BSP print form), or navigationLink (e1cib/data/, "
         "e1cib/list/, e1cib/app/, e1cib/command/, e1cib/navigationpoint/) with form (FQN) and steps or "
         "scenarios for configuration objects and forms. With webClient=true and scenarios, all named "
         "scenarios run in one Apache and browser start without a launcher wrapper (individual scenarios "
@@ -143,7 +145,10 @@ DESCRIPTOR = {
         "с обходом наложений (labelPosition), возвращая координаты, номера и список ненайденных целей. "
         "Параметр collapseEmpty схлопывает высокие пустые вертикальные области двойной волнистой линией "
         "разрыва и пересчитывает координаты выносок до отрисовки. Для внешнего файла укажите path, form (FQN) и button, steps или "
-        "scenarios. Для объектов и форм конфигурации укажите webClient=true, navigationLink (e1cib/data/, "
+        "scenarios; для внешней печатной формы БСП (.epf без собственной формы) передайте path, "
+        "printForm={command?, objects?} (или true), form=CommonForm.ПечатьДокументов и steps или scenarios "
+        "(запускает Печать(...) в безопасном режиме и открывает штатную ОбщаяФорма.ПечатьДокументов). "
+        "Для объектов и форм конфигурации укажите webClient=true, navigationLink (e1cib/data/, "
         "e1cib/list/, e1cib/app/, e1cib/command/, e1cib/navigationpoint/), form (FQN) и steps или scenarios. "
         "При webClient=true и scenarios все именованные сценарии выполняются за один старт Apache и "
         "веб-клиента без обертки загрузчика (отдельный сценарий может переопределить navigationLink, form, "
@@ -174,6 +179,16 @@ DESCRIPTOR = {
         "properties": {
             "path": {"type": "string",
                      "description": "Absolute path of the built .epf or .erf"},
+            "printForm": {
+                "description": (
+                    "Run a BSP external print form (.epf with Вид=ПечатнаяФорма and exported "
+                    "Печать(МассивОбъектов, КоллекцияПечатныхФорм, ОбъектыПечати, ПараметрыВывода)) in safe mode "
+                    "and open the standard BSP CommonForm.ПечатьДокументов. Pass true (auto command and first "
+                    "object from СведенияОВнешнейОбработке().Назначение) or an object {\"command\"?: \"<id>\", "
+                    "\"objects\"?: [\"e1cib/data/<Kind>.<Name>?ref=<uuid>\"]} (pass objects=[] to test empty_base). "
+                    "Requires path (.epf), form=CommonForm.ПечатьДокументов, and steps or scenarios."
+                ),
+            },
             "extensions": native_extensions.extension_schema(
                 "Configuration extensions (.cfe from edt_build_extension) to load and apply into the fresh "
                 "copy of the test infobase in this order before starting the client. Combine with "
@@ -268,7 +283,8 @@ DESCRIPTOR = {
             "form": {"type": "string",
                      "description": "Required fully qualified managed form name (FQN; RU/EN kinds accepted): "
                                     "for path use ExternalDataProcessor.<Name>.Form.<FormName>, "
-                                    "ExternalReport.<Name>.Form.<FormName> or ExternalReport.<Name>.Form; "
+                                    "ExternalReport.<Name>.Form.<FormName>, ExternalReport.<Name>.Form, or "
+                                    "CommonForm.ПечатьДокументов (with printForm for a BSP external print form .epf); "
                                     "for navigationLink use Catalog.<Name>.Form.<FormName>, "
                                     "Document.<Name>.Form.<FormName>, DataProcessor.<Name>.Form.<FormName>, "
                                     "Report.<Name>.Form, CommonForm.<FormName>, Constant.<Name>.Form, or "
@@ -309,7 +325,10 @@ DESCRIPTOR = {
                                                                                 "this scenario (webClient without path)"},
                                                    "screenshot": {"type": "boolean",
                                                                   "description": "Optional per-scenario screenshot "
-                                                                                 "toggle (webClient without path)"}},
+                                                                                 "toggle (webClient without path)"},
+                                                   "printForm": {"description": "Optional per-scenario printForm "
+                                                                                "override ({command?, objects?} or true) "
+                                                                                "when testing a BSP external print form .epf"}},
                                     "required": ["name", "steps"], "additionalProperties": False},
                           "description": "Named scenarios played one after another in one start of the "
                                          "client, the form opened again before each next one, e.g. "
@@ -881,6 +900,8 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
             return _refusal("invalid_input", "webUrl requires the web client (do not pass webClient=false)")
         if arguments.get("path") is not None:
             return _refusal("invalid_input", "path cannot be combined with webUrl")
+        if arguments.get("printForm") is not None:
+            return _refusal("invalid_input", "printForm cannot be combined with webUrl")
         if arguments.get("extensions") is not None:
             return _refusal("invalid_input", "extensions cannot be combined with webUrl")
         if in_place:
@@ -957,9 +978,29 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
             return _refusal("invalid_input", "path must name an existing .epf or .erf file")
     if sum(value is not None for value in (button, steps, scenarios)) != 1:
         return _refusal("invalid_input", "pass one of button, steps and scenarios")
-    raw_form = arguments.get("form")
+    raw_print_form = arguments.get("printForm")
+    scenario_has_print_form = isinstance(scenarios, list) and any(
+        isinstance(item, dict) and "printForm" in item for item in scenarios
+    )
+    has_print_form = raw_print_form is not None or scenario_has_print_form
+    if has_print_form:
+        if not has_path or suffix != ".epf":
+            return _refusal("invalid_input", "printForm requires path to an existing .epf file")
+        if button is not None:
+            return _refusal("invalid_input", "printForm requires steps or scenarios (button is not supported)")
     try:
-        native_form.validate_form_fqn(raw_form, external_suffix=suffix if has_path else None)
+        normalized_print_form = native_form.normalize_print_form_spec(raw_print_form)
+    except ValueError as error:
+        return _refusal("invalid_input", str(error))
+    raw_form = arguments.get("form")
+    if has_print_form and (raw_form is None or (isinstance(raw_form, str) and not raw_form.strip())):
+        raw_form = native_form.PRINT_FORM_CANONICAL_FQN
+    try:
+        native_form.validate_form_fqn(
+            raw_form,
+            external_suffix=suffix if has_path else None,
+            print_form=has_print_form,
+        )
     except ValueError as error:
         return _refusal("invalid_input", str(error))
     form_fqn = raw_form.strip()
@@ -989,7 +1030,18 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
                             f"Scenario {item['name']!r}: {forbidden} is only supported with webClient=true "
                             "and navigationLink (without path).",
                         )
+            if has_print_form:
+                try:
+                    native_form.resolve_print_form_scenarios(normalized_print_form, scenarios)
+                except ValueError as error:
+                    return _refusal("invalid_input", str(error))
         else:
+            for item in scenarios:
+                if "printForm" in item:
+                    return _refusal(
+                        "invalid_input",
+                        f"Scenario {item['name']!r}: printForm is only supported with path to a .epf file.",
+                    )
             check_ns = argparse.Namespace(
                 form=form_fqn,
                 navigation_link=navigation_link,
@@ -1086,6 +1138,7 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
             test_infobase=None if external_stand else (source if (web_client or in_place) else copy),
             scope="application" if not has_path else "fixture",
             epf=path if suffix == ".epf" else None, erf=path if suffix == ".erf" else None,
+            print_form=raw_print_form,
             web_client=web_client,
             web_url=web_url,
             allow_external_stand=external_stand,

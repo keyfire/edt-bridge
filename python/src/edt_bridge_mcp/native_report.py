@@ -29,19 +29,27 @@ def launcher_form(name):
     return f"ExternalDataProcessor.{name}.Form.Main"
 
 
-def write_launcher(root, external, form_name, format_version, *, kind="ExternalReport", request_dir=None):
+def write_launcher(root, external, form_name, format_version, *, kind="ExternalReport", request_dir=None,
+                   print_form=None, print_forms=None):
     """Write the launcher sources into root; returns the root XML file to build it from.
 
     kind is ExternalReport or ExternalDataProcessor. A report is connected in safe mode, as before; a
-    data processor in unsafe mode, as the client runs an .epf it opens itself."""
+    data processor in unsafe mode, as the client runs an .epf it opens itself (unless print_form or
+    print_forms is given, which runs an external print form in safe mode like cloud deployments)."""
     if not re.fullmatch(r"[0-9]+\.[0-9]+", format_version):
         raise ValueError("The platform exported an unsupported metadata format version.")
     if kind not in ("ExternalReport", "ExternalDataProcessor"):
         raise ValueError(f"Unsupported external object kind: {kind}.")
+    if print_form is not None and print_forms is not None:
+        raise ValueError("Pass either print_form or print_forms, not both.")
     name = REPORT_LAUNCHER if kind == "ExternalReport" else FORM_LAUNCHER
     request = (Path(request_dir) if request_dir is not None else root) / "report-request.json"
-    request.write_text(json.dumps({"file": str(external), "formName": form_name, "kind": kind}),
-                       encoding="utf-8", newline="")
+    payload = {"file": str(external), "formName": form_name, "kind": kind}
+    if print_form is not None:
+        payload["printForm"] = print_form
+    elif print_forms is not None:
+        payload["printForms"] = print_forms
+    request.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8", newline="")
     directory = root / f"{name}/Forms/Main/Ext"
     (directory / "Form").mkdir(parents=True)
     source = root / f"{name}.xml"
@@ -91,6 +99,7 @@ def write_launcher(root, external, form_name, format_version, *, kind="ExternalR
  <Attribute name="ReportName" id="2"><Type><v8:Type>xs:string</v8:Type></Type></Attribute>
  <Attribute name="MainFormName" id="3"><Type><v8:Type>xs:string</v8:Type></Type></Attribute>
  <Attribute name="TargetKind" id="4"><Type><v8:Type>xs:string</v8:Type></Type></Attribute>
+ <Attribute name="PrintFormMode" id="5"><Type><v8:Type>xs:boolean</v8:Type></Type></Attribute>
  </Attributes>
  <Commands>
   <Command name="{REOPEN_BUTTON}" id="1">

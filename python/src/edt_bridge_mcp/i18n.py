@@ -59,6 +59,10 @@ MESSAGES = {
         "ru": "файл проверяемой внешней обработки",
         "en": "external data processor file to check",
     },
+    "test-form.print-form": {
+        "ru": "запустить внешнюю печатную форму БСП (Вид=ПечатнаяФорма) через Печать(...) и ОбщаяФорма.ПечатьДокументов: true либо JSON {\"command\"?: \"...\", \"objects\"?: [\"e1cib/data/...\"]}",
+        "en": "run a BSP external print form (.epf, Вид=ПечатнаяФорма) via Печать(...) and CommonForm.ПечатьДокументов: true or JSON {\"command\"?: \"...\", \"objects\"?: [\"e1cib/data/...\"]}",
+    },
     "test-form.erf": {
         "ru": "файл проверяемого внешнего отчета",
         "en": "external report file to check",

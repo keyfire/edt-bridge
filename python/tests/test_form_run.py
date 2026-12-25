@@ -1294,3 +1294,133 @@ def test_web_messages_notifications_and_answered_windows_precede_large_inventori
         assert ekeys.index(early) < ekeys.index("reads")
         assert ekeys.index(early) < ekeys.index("webForm")
 
+
+
+def test_print_form_spec_normalization_and_uuid_byte_order():
+    import pytest
+    from edt_bridge_mcp import native_form
+
+    assert native_form.normalize_print_form_spec(None) is None
+    assert native_form.normalize_print_form_spec(True) == {}
+    assert native_form.normalize_print_form_spec("true") == {}
+
+    # 1C navigation link uses swapped byte order: R16 + M2 + M1 + L8.
+    # For RFC UUID 11223344-5566-7788-99aa-bbccddeeff00, nav ref is 99aabbccddeeff007788556611223344.
+    nav = "e1cib/data/Документ.РасходнаяНакладная?ref=99aabbccddeeff007788556611223344"
+    spec = native_form.normalize_print_form_spec({"command": " ПечатьНакладной ", "objects": [nav]})
+    assert spec["command"] == "ПечатьНакладной"
+    assert spec["objects"] == [{
+        "kind": "Document",
+        "name": "РасходнаяНакладная",
+        "uuidNav": "11223344-5566-7788-99aa-bbccddeeff00",
+        "uuidStd": "99aabbcc-ddee-ff00-7788-556611223344",
+        "preferStd": False,
+        "link": "e1cib/data/Document.РасходнаяНакладная?ref=99aabbccddeeff007788556611223344",
+    }]
+
+    # Hyphenated RFC UUID sets preferStd=True while keeping fallback uuidNav.
+    std = "e1cib/data/Document.СчетФактура?ref=11223344-5566-7788-99aa-bbccddeeff00"
+    spec_std = native_form.normalize_print_form_spec({"objects": [std]})
+    assert spec_std["objects"][0]["preferStd"] is True
+    assert spec_std["objects"][0]["uuidStd"] == "11223344-5566-7788-99aa-bbccddeeff00"
+
+    # Explicit empty objects list is preserved (for empty_base testing).
+    assert native_form.normalize_print_form_spec({"objects": []}) == {"objects": []}
+
+    with pytest.raises(ValueError):
+        native_form.normalize_print_form_spec(False)
+    with pytest.raises(ValueError):
+        native_form.normalize_print_form_spec({"unknown": 1})
+    with pytest.raises(ValueError):
+        native_form.normalize_print_form_spec({"objects": ["e1cib/list/Document.РасходнаяНакладная"]})
+    with pytest.raises(ValueError):
+        native_form.normalize_print_form_spec({"objects": ["e1cib/data/InformationRegister.Цены?ref=112233445566778899aabbccddeeff00"]})
+
+
+def test_form_run_accepts_print_form_single_and_multi_scenario_and_rejects_invalid(tmp_path):
+    ib = tmp_path / "ib"
+    ib.mkdir()
+    (ib / "1Cv8.1CD").write_bytes(b"ib")
+    epf = tmp_path / "PrintForm.epf"
+    epf.write_bytes(b"epf")
+    erf = tmp_path / "Report.erf"
+    erf.write_bytes(b"erf")
+    env = {form_run.ENV_INFOBASE: str(ib), form_run.ENV_PLATFORM: str(tmp_path / "bin")}
+
+    seen = []
+
+    def fake_runner(args):
+        seen.append(args)
+        return {
+            "ok": True,
+            "status": "scenario_completed",
+            "reads": [{"step": 1, "action": "read_form", "actual": {"fields": []}}],
+        }
+
+    # 1. Single-step printForm with CommonForm.ПечатьДокументов (Russian alias also accepted).
+    res = form_run.run_tool(
+        {
+            "path": str(epf),
+            "form": "ОбщаяФорма.ПечатьДокументов",
+            "printForm": {
+                "command": "ПечатнаяФорма",
+                "objects": ["e1cib/data/Document.РасходнаяНакладная?ref=99aabbccddeeff007788556611223344"],
+            },
+            "webClient": True,
+            "screenshot": False,
+            "steps": [{"action": "read_form"}],
+        },
+        runner=fake_runner,
+        environ=env,
+    )
+    assert res["ok"] is True
+    assert seen[-1].form == "ОбщаяФорма.ПечатьДокументов"
+    assert seen[-1].print_form["command"] == "ПечатнаяФорма"
+
+    # 2. Multi-document scenarios with per-scenario printForm overrides and omitted form default.
+    res_multi = form_run.run_tool(
+        {
+            "path": str(epf),
+            "printForm": {"command": "ПечатнаяФорма"},
+            "webClient": True,
+            "screenshot": False,
+            "scenarios": [
+                {
+                    "name": "РасходнаяНакладная",
+                    "printForm": {"objects": ["e1cib/data/Document.РасходнаяНакладная?ref=99aabbccddeeff007788556611223344"]},
+                    "steps": [{"action": "read_form"}],
+                },
+                {
+                    "name": "СчетФактура",
+                    "printForm": {"objects": ["e1cib/data/Document.СчетФактура?ref=112233445566778899aabbccddeeff00"]},
+                    "steps": [{"action": "read_form"}],
+                },
+            ],
+        },
+        runner=fake_runner,
+        environ=env,
+    )
+    assert res_multi["ok"] is True
+    assert seen[-1].form == "CommonForm.ПечатьДокументов"
+
+    # 3. Refusals: .erf, wrong form, button, navigationLink.
+    bad_erf = form_run.run_tool(
+        {"path": str(erf), "form": "CommonForm.ПечатьДокументов", "printForm": True, "steps": [{"action": "read_form"}]},
+        runner=fake_runner,
+        environ=env,
+    )
+    assert bad_erf["ok"] is False and bad_erf["status"] == "invalid_input"
+
+    bad_form = form_run.run_tool(
+        {"path": str(epf), "form": "ExternalDataProcessor.PrintForm.Form.Форма", "printForm": True, "steps": [{"action": "read_form"}]},
+        runner=fake_runner,
+        environ=env,
+    )
+    assert bad_form["ok"] is False and bad_form["status"] == "invalid_input"
+
+    bad_btn = form_run.run_tool(
+        {"path": str(epf), "form": "CommonForm.ПечатьДокументов", "printForm": True, "button": "Печать"},
+        runner=fake_runner,
+        environ=env,
+    )
+    assert bad_btn["ok"] is False and bad_btn["status"] == "invalid_input"

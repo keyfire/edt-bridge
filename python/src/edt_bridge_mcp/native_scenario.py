@@ -755,7 +755,7 @@ def _validate_steps(steps, phase, where):
 
 
 _SCENARIO_REQUIRED_KEYS = frozenset({"name", "steps"})
-_SCENARIO_OPTIONAL_KEYS = frozenset({"navigationLink", "form", "formTitle", "screenshot"})
+_SCENARIO_OPTIONAL_KEYS = frozenset({"navigationLink", "form", "formTitle", "screenshot", "printForm"})
 _SCENARIO_ALLOWED_KEYS = _SCENARIO_REQUIRED_KEYS | _SCENARIO_OPTIONAL_KEYS
 
 
@@ -778,7 +778,7 @@ def _validate_scenarios(scenarios):
                 parts.append("missing " + ", ".join(missing))
             raise ScenarioError(
                 f"Scenario {index + 1} has invalid keys ({'; '.join(parts)}): required name and steps, "
-                "optional navigationLink, form, formTitle, screenshot."
+                "optional navigationLink, form, formTitle, screenshot, printForm."
             )
         name = scenario["name"]
         if not _text(name) or not name.strip() or len(name) > MAX_NAME:
@@ -797,6 +797,10 @@ def _validate_scenarios(scenarios):
                 raise ScenarioError(f"Scenario {name!r}: formTitle must be a string with text in it; * and ? are wildcards.")
         if "screenshot" in scenario and not isinstance(scenario["screenshot"], bool):
             raise ScenarioError(f"Scenario {name!r}: screenshot must be a boolean.")
+        if "printForm" in scenario:
+            pf = scenario["printForm"]
+            if pf is not True and not isinstance(pf, dict):
+                raise ScenarioError(f"Scenario {name!r}: printForm must be true or an object {{command?, objects?}}.")
         _validate_steps(scenario["steps"], "steps", f"scenario {name!r}")
 
 

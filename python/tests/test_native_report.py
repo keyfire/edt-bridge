@@ -56,3 +56,56 @@ def test_an_unknown_kind_gets_no_launcher(tmp_path):
     import pytest
     with pytest.raises(ValueError):
         native_report.write_launcher(tmp_path, Path("x.epf"), "Form", "2.21", kind="Catalog")
+
+
+def test_print_form_launcher_writes_spec_and_uses_safe_mode(tmp_path):
+    spec = {
+        "command": "СчетФактураИРеализация",
+        "objects": [
+            {
+                "kind": "Document",
+                "name": "РасходнаяНакладная",
+                "uuidNav": "11223344-5566-7788-99aa-bbccddeeff00",
+                "uuidStd": "99aabbcc-ddee-ff00-7788-556611223344",
+                "preferStd": False,
+                "link": "e1cib/data/Document.РасходнаяНакладная?ref=99aabbccddeeff007788556611223344",
+            }
+        ],
+    }
+    root_xml = native_report.write_launcher(
+        tmp_path, Path("print.epf"), "", "2.21",
+        kind="ExternalDataProcessor", print_form=spec,
+    )
+    request = json.loads((tmp_path / "report-request.json").read_text(encoding="utf-8"))
+    assert request["kind"] == "ExternalDataProcessor"
+    assert request["formName"] == ""
+    assert request["printForm"] == spec
+    assert "printForms" not in request
+    form = ET.parse(next(tmp_path.rglob("Form.xml"))).getroot()
+    attr_names = [a.get("name") for a in form.findall("./{*}Attributes/{*}Attribute")]
+    assert "PrintFormMode" in attr_names
+    module = next(tmp_path.rglob("Module.bsl")).read_text(encoding="utf-8-sig")
+    assert "ExternalDataProcessors.Connect(Address, , True)" in module
+    assert "Processor.Печать(ObjectsArray, PrintFormsTable, PrintObjects, OutputParams)" in module
+    assert "УправлениеПечатьюКлиент.ПечатьДокументов(PrintCollection, Prepared.PrintObjects, PrintParams)" in module
+    assert "PrintFormIndex = PrintFormIndex + 1" in module
+    assert ET.parse(root_xml).getroot().findtext("./{*}ExternalDataProcessor/{*}Properties/{*}Name") == native_report.FORM_LAUNCHER
+
+
+def test_print_form_launcher_supports_per_scenario_print_forms_and_rejects_both(tmp_path):
+    import pytest
+
+    specs = [{"command": "Форма1", "objects": []}, {"command": "Форма2"}]
+    native_report.write_launcher(
+        tmp_path, Path("print.epf"), "", "2.21",
+        kind="ExternalDataProcessor", print_forms=specs,
+    )
+    request = json.loads((tmp_path / "report-request.json").read_text(encoding="utf-8"))
+    assert request["printForms"] == specs
+    assert "printForm" not in request
+
+    with pytest.raises(ValueError):
+        native_report.write_launcher(
+            tmp_path / "both", Path("print.epf"), "", "2.21",
+            kind="ExternalDataProcessor", print_form={}, print_forms=specs,
+        )

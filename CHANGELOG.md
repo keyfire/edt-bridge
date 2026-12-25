@@ -13,6 +13,12 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
+## 2026-12-25 – 0.78.0
+
+### Added
+
+- `edt_test_form` and `edt-bridge-mcp test-form` now accept `printForm` (`--print-form`) to test external print forms built for the Standard Subsystems Library. The loader connects the `.epf` in safe mode, calls its exported `Печать` method for the requested documents, and opens the standard `CommonForm.ПечатьДокументов` window in both thin and web clients. Per-scenario `printForm` overrides allow testing several target documents in a single run.
+
 ## 2026-12-24 – 0.77.2
 
 ### Fixed
