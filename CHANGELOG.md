@@ -13,7 +13,16 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
-## 2026-12-26 – 0.78.1
+## 2026-12-26 – 0.78.2
+
+### Added
+
+- `edt-bridge-mcp validate`, `export`, and `check` now accept `--json` for compatibility with scripts that request JSON output explicitly. All three commands already print JSON to stdout, so the flag leaves output unchanged instead of failing argument parsing.
+
+### Changed
+
+- Updated `edt_platform_help` descriptions in the tool catalog and docs to state explicitly that it needs a live EDT bridge and to recommend offline `edt_platform_doc_search`, `edt_platform_doc_page`, and `edt_platform_doc_grep` when EDT is unavailable or `EDT_BRIDGE_AUTOSTART=0`.
+- Unavailable-bridge and request-failure errors for `edt_project_errors` now include a direct hint to run offline validation with `edt-bridge-mcp validate --project-path <path>` (or `--workspace <ws> --project <name>`).
 
 ### Fixed
 

@@ -1371,5 +1371,34 @@ def test_cli_validate_prints_timeout_heap_hint_in_json_and_stderr(monkeypatch, t
     assert "hint:" not in captured_heap.err
 
 
+def test_cli_validate_and_export_accept_json_noop_flag(monkeypatch, tmp_path, capsys):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    proj = tmp_path / "DemoProj"
+    proj.mkdir()
+    out_file = tmp_path / "report.tsv"
+    xml_out = tmp_path / "xml"
+    monkeypatch.setattr(server.Backend, "_find_cli", lambda _self: tmp_path / "1cedtcli")
+
+    monkeypatch.setattr(
+        headless, "run_validate",
+        lambda *_a, **_k: {"ok": True, "timedOut": False, "exitCode": 0, "outputFile": str(out_file)},
+    )
+    assert cli._parse("validate", ["--project-path", str(proj), "--json"]).json is True
+    rc_val = cli.run("validate", ["--workspace", str(ws), "--output", str(out_file), "--project", "Demo", "--json"])
+    assert rc_val == 0
+    assert json.loads(capsys.readouterr().out)["ok"] is True
+
+    monkeypatch.setattr(
+        headless, "run_export",
+        lambda *_a, **_k: {"ok": True, "timedOut": False, "exitCode": 0, "configurationFiles": str(xml_out)},
+    )
+    assert cli._parse("export", ["--project-path", str(proj), "--out", str(xml_out), "--json"]).json is True
+    rc_exp = cli.run("export", ["--project-path", str(proj), "--out", str(xml_out), "--json"])
+    assert rc_exp == 0
+    assert json.loads(capsys.readouterr().out)["ok"] is True
+
+
+
 
 

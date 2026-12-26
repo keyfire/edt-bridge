@@ -558,6 +558,51 @@ def test_platform_help_catalog_description_mentions_offline_doc_plugins():
     from edt_bridge_mcp import catalog
 
     descriptor = next(t for t in catalog.bridge_tools() if t["name"] == "edt_platform_help")
-    assert "Requires a running EDT bridge" in descriptor["description"]
-    assert "offline documentation plugins" in descriptor["description"]
-    assert "Требует запущенный мост EDT" in descriptor["descriptionRu"]
+    desc = descriptor["description"]
+    desc_ru = descriptor["descriptionRu"]
+    assert "live running EDT bridge" in desc
+    assert "EDT_BRIDGE_AUTOSTART=0" in desc
+    assert "offline documentation plugins" in desc
+    for tool_name in ("edt_platform_doc_search", "edt_platform_doc_page", "edt_platform_doc_grep"):
+        assert tool_name in desc
+        assert tool_name in desc_ru
+    assert "живой запущенный мост EDT" in desc_ru
+    assert "EDT_BRIDGE_AUTOSTART=0" in desc_ru
+
+
+def test_project_errors_unavailable_and_forward_failure_hint_offline_validate(monkeypatch, capsys):
+    srv, sent = _make_server_with_plugins(monkeypatch, {})
+    srv.handle({
+        "jsonrpc": "2.0", "id": 20, "method": "tools/call",
+        "params": {"name": "edt_project_errors", "arguments": {"projectName": "Demo"}},
+    })
+    answer = result_of(sent)
+    assert answer["isError"] is True
+    text = answer["content"][0]["text"]
+    assert "For offline project validation without a live EDT bridge" in text
+    assert "edt-bridge-mcp validate --project-path <path>" in text
+
+    monkeypatch.setattr(server, "load_plugin_tools", lambda: ({}, None))
+    backend = server.Backend()
+    monkeypatch.setattr(backend, "ensure", lambda wait=True, allow_empty_workspace=False: (True, "up"))
+    monkeypatch.setattr(backend, "forward", lambda payload: (_ for _ in ()).throw(OSError("connection refused")))
+    srv2 = server.StdioServer(backend)
+    sent2 = []
+    monkeypatch.setattr(srv2, "_send", sent2.append)
+    srv2.handle({
+        "jsonrpc": "2.0", "id": 21, "method": "tools/call",
+        "params": {"name": "edt_project_errors", "arguments": {"projectName": "Demo"}},
+    })
+    text2 = result_of(sent2)["content"][0]["text"]
+    assert "edt-bridge request failed" in text2
+    assert "edt-bridge-mcp validate --project-path <path>" in text2
+
+    monkeypatch.setattr(plugins, "entry_points", scan_of())
+    monkeypatch.setattr(
+        server.Backend, "ensure",
+        lambda self, wait=True, allow_empty_workspace=False: (False, "bridge is not running"),
+    )
+    assert cli.run("call", ["edt_project_errors", "--json", '{"projectName": "Demo"}']) == 1
+    err = capsys.readouterr().err
+    assert "no bridge to call: bridge is not running" in err
+    assert "edt-bridge-mcp validate --project-path <path>" in err

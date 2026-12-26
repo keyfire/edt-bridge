@@ -372,8 +372,8 @@ Run non-interactive 1cedtcli `-command` validate with closed stdin, automatic JD
 ```bash
 usage: edt-bridge-mcp validate [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR]
                                [--output PATH] [--project NAME] [--project-path PATH]
-                               [--timeout TIMEOUT] [--heap HEAP] [--vmargs OPTIONS]
-                               [--version]
+                               [--timeout TIMEOUT] [--json] [--heap HEAP] [--vmargs
+                               OPTIONS] [--version]
 ```
 
 **Options**
@@ -387,6 +387,7 @@ usage: edt-bridge-mcp validate [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR]
 | `--project NAME` | project name in the workspace to validate (`--project-name-list`); repeatable |
 | `--project-path PATH` | project directory path to validate (`--project-list`); repeatable |
 | `--timeout TIMEOUT` | hard time limit for 1cedtcli in seconds (default 600) |
+| `--json` | print the result as JSON (JSON is already the default output; accepted as a no-op for compatibility) |
 | `--heap HEAP` | maximum JVM heap of an auto-started headless EDT, e.g. 4096m or 6g |
 | `--vmargs OPTIONS` | further JVM options of an auto-started headless EDT, separated by spaces; join them to the flag with = because they start with a dash |
 | `--version` | show the version and exit |
@@ -398,7 +399,8 @@ Export an EDT project to configuration XML files via non-interactive 1cedtcli `-
 ```bash
 usage: edt-bridge-mcp export [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR] [--out
                              PATH] [--project NAME] [--project-path PATH] [--timeout
-                             TIMEOUT] [--heap HEAP] [--vmargs OPTIONS] [--version]
+                             TIMEOUT] [--json] [--heap HEAP] [--vmargs OPTIONS]
+                             [--version]
 ```
 
 **Options**
@@ -412,6 +414,7 @@ usage: edt-bridge-mcp export [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR] [-
 | `--project NAME` | project name in the workspace to export (`--project-name`) |
 | `--project-path PATH` | project directory path to export (`--project`) |
 | `--timeout TIMEOUT` | hard time limit for 1cedtcli in seconds (default 600) |
+| `--json` | print the result as JSON (JSON is already the default output; accepted as a no-op for compatibility) |
 | `--heap HEAP` | maximum JVM heap of an auto-started headless EDT, e.g. 4096m or 6g |
 | `--vmargs OPTIONS` | further JVM options of an auto-started headless EDT, separated by spaces; join them to the flag with = because they start with a dash |
 | `--version` | show the version and exit |
@@ -424,7 +427,7 @@ Fast local configuration or extension check via ibcmd config check without start
 usage: edt-bridge-mcp check [-h] [--xml-dir PATH | --cf PATH | --cfe PATH |
                             --project-path PATH] [--infobase PATH] [--extension NAME]
                             [--platform-bin PATH] [--user USER] [--password-env VAR]
-                            [--timeout TIMEOUT] [--version]
+                            [--timeout TIMEOUT] [--json] [--version]
 ```
 
 **Options**
@@ -442,6 +445,7 @@ usage: edt-bridge-mcp check [-h] [--xml-dir PATH | --cf PATH | --cfe PATH |
 | `--user USER` | infobase user name for ibcmd |
 | `--password-env VAR` | environment variable name holding the infobase password; the secret value is never printed or returned |
 | `--timeout TIMEOUT` | hard time limit for ibcmd in seconds (default 300) |
+| `--json` | print the result as JSON (JSON is already the default output; accepted as a no-op for compatibility) |
 | `--version` | show the version and exit |
 
 ## `edt-bridge-mcp run-update`

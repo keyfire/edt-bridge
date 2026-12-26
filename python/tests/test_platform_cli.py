@@ -325,6 +325,11 @@ def test_cli_check_and_run_update_exit_codes(monkeypatch, capsys):
     payload = json.loads(capsys.readouterr().out)
     assert payload["ok"] is True
 
+    assert cli._parse("check", ["--infobase", "/tmp/base", "--json"]).json is True
+    assert cli.run("check", ["--infobase", "/tmp/base", "--json"]) == 0
+    payload_json = json.loads(capsys.readouterr().out)
+    assert payload_json["ok"] is True
+
     monkeypatch.setattr(platform_cli, "run_check", lambda args: {
         "ok": False, "exitCode": 1, "timedOut": False, "stage": "config_check",
         "command": ["ibcmd"], "errors": ["bad"], "output": "bad", "durationSec": 0.1, "error": "bad",

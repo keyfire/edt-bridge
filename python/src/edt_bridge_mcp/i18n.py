@@ -402,6 +402,10 @@ MESSAGES = {
         "ru": "предел времени выполнения 1cedtcli в секундах (по умолчанию 600)",
         "en": "hard time limit for 1cedtcli in seconds (default 600)",
     },
+    "output.json": {
+        "ru": "вывести результат в формате JSON (JSON используется по умолчанию; флаг принимается для совместимости)",
+        "en": "print the result as JSON (JSON is already the default output; accepted as a no-op for compatibility)",
+    },
     "validate.timeout-heap-hint": {
         "ru": "Проверка не уложилась в отведенное время, а размер кучи JVM (--heap) не был задан. "
               "Для крупных проектов памяти по умолчанию из 1cedt.ini часто не хватает: повторите "

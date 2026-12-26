@@ -351,6 +351,7 @@ def add_check_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--password-env", metavar="VAR", help=i18n.t("check.password-env"))
     parser.add_argument("--timeout", type=_positive_seconds, default=DEFAULT_CHECK_TIMEOUT,
                         help=i18n.t("check.timeout"))
+    parser.add_argument("--json", action="store_true", help=i18n.t("output.json"))
 
 
 def _check_error(message: str, *, stage: str = "validation", started: float) -> dict:

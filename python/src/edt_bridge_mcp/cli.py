@@ -168,6 +168,7 @@ def build_parser(command: str) -> argparse.ArgumentParser:
         parser.add_argument("--project-path", action="append", metavar="PATH",
                             help=i18n.t("validate.project-path"))
         parser.add_argument("--timeout", type=_positive, default=600, help=i18n.t("validate.timeout"))
+        parser.add_argument("--json", action="store_true", help=i18n.t("output.json"))
         parser.add_argument("--heap", help=i18n.t("conn.heap"))
         parser.add_argument("--vmargs", metavar="OPTIONS", help=i18n.t("conn.vmargs"))
     elif command == "export":
@@ -178,6 +179,7 @@ def build_parser(command: str) -> argparse.ArgumentParser:
         parser.add_argument("--project", metavar="NAME", help=i18n.t("export.project"))
         parser.add_argument("--project-path", metavar="PATH", help=i18n.t("export.project-path"))
         parser.add_argument("--timeout", type=_positive, default=600, help=i18n.t("export.timeout"))
+        parser.add_argument("--json", action="store_true", help=i18n.t("output.json"))
         parser.add_argument("--heap", help=i18n.t("conn.heap"))
         parser.add_argument("--vmargs", metavar="OPTIONS", help=i18n.t("conn.vmargs"))
     else:
@@ -1271,9 +1273,9 @@ def _run(command: str, argv: list[str]) -> int:
                     sep = " " if detail.endswith(".") else ". "
                     detail = f"{detail}{sep}{hint_fn()}"
                 if command == "call":
-                    from . import plugins
+                    from .server import offline_tool_hint
 
-                    hint = plugins.offline_doc_hint(args.tool, plugin_tools, selection)
+                    hint = offline_tool_hint(args.tool, plugin_tools, selection)
                     if hint:
                         detail = f"{detail} {hint}"
                 print(detail, file=sys.stderr)

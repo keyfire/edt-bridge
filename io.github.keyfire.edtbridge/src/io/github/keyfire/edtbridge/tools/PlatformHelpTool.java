@@ -59,14 +59,16 @@ public final class PlatformHelpTool {
                 "READ: the 1C:Enterprise platform Syntax Helper bundled with EDT (real API reference – "
                 + "objects, methods, properties, events, Ru+En). Search by name, or read a page by its "
                 + "path. Use this to consult the actual API instead of guessing signatures. "
-                + "Requires a running EDT bridge; when offline documentation plugins are installed, "
-                + "use their tools without starting EDT.");
+                + "Requires a live running EDT bridge; when EDT is unavailable or EDT_BRIDGE_AUTOSTART=0, "
+                + "prefer offline documentation plugins (edt_platform_doc_search, edt_platform_doc_page, "
+                + "edt_platform_doc_grep) without starting EDT.");
         t.addProperty("descriptionRu",
                 "ЧТЕНИЕ: Синтакс-помощник платформы 1С:Предприятие из поставки EDT (реальная справка API – "
                 + "объекты, методы, свойства, события, рус+англ). Поиск по имени или чтение страницы по "
                 + "пути. Свериться с фактическим API вместо угадывания сигнатур. "
-                + "Требует запущенный мост EDT; если установлены автономные плагины документации, "
-                + "их инструменты работают без запуска EDT.");
+                + "Требует живой запущенный мост EDT; если EDT недоступна или задано EDT_BRIDGE_AUTOSTART=0, "
+                + "предпочтительны автономные плагины документации (edt_platform_doc_search, "
+                + "edt_platform_doc_page, edt_platform_doc_grep) без запуска EDT.");
         t.add("inputSchema", schema);
         return t;
     }

@@ -1924,6 +1924,24 @@ def load_plugin_tools() -> tuple[dict[str, plugins.Tool], str | None]:
     return {tool.name: tool for tool in found}, None
 
 
+_PROJECT_ERRORS_OFFLINE_HINT = (
+    "For offline project validation without a live EDT bridge, run "
+    "`edt-bridge-mcp validate --project-path <path>` "
+    "(or `--workspace <ws> --project <name>`)."
+)
+
+
+def offline_tool_hint(
+    tool_name: str | None,
+    plugin_tools_map: dict[str, plugins.Tool],
+    selection=None,
+) -> str:
+    """Return a tool-specific offline fallback hint when the live EDT bridge cannot answer."""
+    if tool_name == "edt_project_errors":
+        return _PROJECT_ERRORS_OFFLINE_HINT
+    return plugins.offline_doc_hint(tool_name, plugin_tools_map, selection)
+
+
 _SHORT_ARG_NAME = 5
 _MIN_TOKEN_LEN = 3
 _SEMANTIC_ARG_HINTS: dict[str, tuple[str, ...]] = {
@@ -2437,7 +2455,7 @@ class StdioServer:
                 ready, msg = self.backend.ensure(wait=True)
             if not ready:
                 detail = f"edt-bridge backend is unavailable: {msg}. " + self.backend.start_hint()
-                hint = plugins.offline_doc_hint(name, self._plugin_tools, self._toolset)
+                hint = offline_tool_hint(name, self._plugin_tools, self._toolset)
                 if hint:
                     detail = f"{detail} {hint}"
                 self._tool_error(req_id, detail)
@@ -2726,7 +2744,7 @@ class StdioServer:
             if message.get("method") == "tools/call":
                 params = message.get("params") or {}
                 detail = f"edt-bridge request failed: {request_failure(exc)}"
-                hint = plugins.offline_doc_hint(params.get("name"), self._plugin_tools, self._toolset)
+                hint = offline_tool_hint(params.get("name"), self._plugin_tools, self._toolset)
                 if hint:
                     detail = f"{detail} {hint}"
                 self._tool_error(req_id, detail)

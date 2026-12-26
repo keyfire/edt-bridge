@@ -372,8 +372,8 @@ usage: edt-bridge-mcp workspace [-h] [--archive PATH] [--output PATH] [--compare
 ```bash
 usage: edt-bridge-mcp validate [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR]
                                [--output PATH] [--project NAME] [--project-path PATH]
-                               [--timeout TIMEOUT] [--heap HEAP] [--vmargs OPTIONS]
-                               [--version]
+                               [--timeout TIMEOUT] [--json] [--heap HEAP] [--vmargs
+                               OPTIONS] [--version]
 ```
 
 **Параметры**
@@ -387,6 +387,7 @@ usage: edt-bridge-mcp validate [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR]
 | `--project NAME` | имя проекта в рабочей области для проверки (`--project-name-list`); можно повторять |
 | `--project-path PATH` | путь к каталогу проекта для проверки (`--project-list`); можно повторять |
 | `--timeout TIMEOUT` | предел времени выполнения 1cedtcli в секундах (по умолчанию 600) |
+| `--json` | вывести результат в формате JSON (JSON используется по умолчанию; флаг принимается для совместимости) |
 | `--heap HEAP` | наибольший размер кучи JVM для автозапуска headless EDT, например 4096m или 6g |
 | `--vmargs OPTIONS` | другие параметры JVM для автозапуска headless EDT через пробел; присоединять к флагу знаком =, потому что они начинаются с дефиса |
 | `--version` | показать версию и выйти |
@@ -398,7 +399,8 @@ usage: edt-bridge-mcp validate [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR]
 ```bash
 usage: edt-bridge-mcp export [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR] [--out
                              PATH] [--project NAME] [--project-path PATH] [--timeout
-                             TIMEOUT] [--heap HEAP] [--vmargs OPTIONS] [--version]
+                             TIMEOUT] [--json] [--heap HEAP] [--vmargs OPTIONS]
+                             [--version]
 ```
 
 **Параметры**
@@ -412,6 +414,7 @@ usage: edt-bridge-mcp export [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR] [-
 | `--project NAME` | имя проекта в рабочей области для выгрузки (`--project-name`) |
 | `--project-path PATH` | путь к каталогу проекта для выгрузки (`--project`) |
 | `--timeout TIMEOUT` | предел времени выполнения 1cedtcli в секундах (по умолчанию 600) |
+| `--json` | вывести результат в формате JSON (JSON используется по умолчанию; флаг принимается для совместимости) |
 | `--heap HEAP` | наибольший размер кучи JVM для автозапуска headless EDT, например 4096m или 6g |
 | `--vmargs OPTIONS` | другие параметры JVM для автозапуска headless EDT через пробел; присоединять к флагу знаком =, потому что они начинаются с дефиса |
 | `--version` | показать версию и выйти |
@@ -424,7 +427,7 @@ usage: edt-bridge-mcp export [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR] [-
 usage: edt-bridge-mcp check [-h] [--xml-dir PATH | --cf PATH | --cfe PATH |
                             --project-path PATH] [--infobase PATH] [--extension NAME]
                             [--platform-bin PATH] [--user USER] [--password-env VAR]
-                            [--timeout TIMEOUT] [--version]
+                            [--timeout TIMEOUT] [--json] [--version]
 ```
 
 **Параметры**
@@ -442,6 +445,7 @@ usage: edt-bridge-mcp check [-h] [--xml-dir PATH | --cf PATH | --cfe PATH |
 | `--user USER` | имя пользователя информационной базы для ibcmd |
 | `--password-env VAR` | имя переменной окружения с паролем пользователя ИБ; значение пароля не попадает в вывод и отчет |
 | `--timeout TIMEOUT` | предел времени выполнения ibcmd в секундах (по умолчанию 300) |
+| `--json` | вывести результат в формате JSON (JSON используется по умолчанию; флаг принимается для совместимости) |
 | `--version` | показать версию и выйти |
 
 ## `edt-bridge-mcp run-update`
