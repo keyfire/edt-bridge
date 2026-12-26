@@ -86,6 +86,9 @@ def test_print_form_launcher_writes_spec_and_uses_safe_mode(tmp_path):
     assert "PrintFormMode" in attr_names
     module = next(tmp_path.rglob("Module.bsl")).read_text(encoding="utf-8-sig")
     assert "ExternalDataProcessors.Connect(Address, , True)" in module
+    assert "УправлениеПечатью.ПодготовитьКоллекциюПечатныхФорм(CommandId)" in module
+    assert 'Table.Columns.Add("ИмяВРЕГ");' in module
+    assert 'Table.Indexes.Add("ИмяВРЕГ");' in module
     assert "Processor.Печать(ObjectsArray, PrintFormsTable, PrintObjects, OutputParams)" in module
     assert "УправлениеПечатьюКлиент.ПечатьДокументов(PrintCollection, Prepared.PrintObjects, PrintParams)" in module
     assert "PrintFormIndex = PrintFormIndex + 1" in module

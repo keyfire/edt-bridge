@@ -13,6 +13,12 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
+## 2026-12-26 – 0.78.1
+
+### Fixed
+
+- `edt_test_form` (`printForm` mode) now prepares the print forms collection through `УправлениеПечатью.ПодготовитьКоллекциюПечатныхФорм`, matching the table schema expected by BSP print helpers. The fallback table also defines and indexes the `ИмяВРЕГ` column, preventing runtime column errors when an external print form calls `УправлениеПечатью.СведенияОПечатнойФорме`.
+
 ## 2026-12-25 – 0.78.0
 
 ### Added

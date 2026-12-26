@@ -273,8 +273,28 @@ EndFunction
 
 &AtServerNoContext
 Function BuildPrintFormsTable(CommandId, DefaultSynonym)
+    Table = Undefined;
+    Try
+        Table = УправлениеПечатью.ПодготовитьКоллекциюПечатныхФорм(CommandId);
+    Except
+        Table = Undefined;
+    EndTry;
+
+    If TypeOf(Table) = Type("ValueTable") Then
+        For Each Row In Table Do
+            If Row.СинонимМакета = Undefined Or IsBlankString(String(Row.СинонимМакета)) Then
+                Row.СинонимМакета = DefaultSynonym;
+            EndIf;
+            If Row.Экземпляров = Undefined Or Row.Экземпляров <= 0 Then
+                Row.Экземпляров = 1;
+            EndIf;
+        EndDo;
+        Return Table;
+    EndIf;
+
     Table = New ValueTable;
     Table.Columns.Add("ИмяМакета");
+    Table.Columns.Add("ИмяВРЕГ");
     Table.Columns.Add("СинонимМакета");
     Table.Columns.Add("ТабличныйДокумент");
     Table.Columns.Add("ОфисныеДокументы");
@@ -283,6 +303,7 @@ Function BuildPrintFormsTable(CommandId, DefaultSynonym)
     Table.Columns.Add("ПолныйПутьКМакету");
     Table.Columns.Add("Картинка");
     Table.Columns.Add("ДоступенВыводНаДругихЯзыках");
+    Table.Indexes.Add("ИмяВРЕГ");
 
     For Each Part In StrSplit(CommandId, ",", False) Do
         Trimmed = TrimAll(Part);
@@ -291,6 +312,7 @@ Function BuildPrintFormsTable(CommandId, DefaultSynonym)
         EndIf;
         Row = Table.Add();
         Row.ИмяМакета = Trimmed;
+        Row.ИмяВРЕГ = Upper(Trimmed);
         Row.СинонимМакета = DefaultSynonym;
         Row.Экземпляров = 1;
         Row.ПолныйПутьКМакету = "";
