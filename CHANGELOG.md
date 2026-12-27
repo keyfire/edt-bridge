@@ -13,10 +13,12 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
-## 2026-12-27 – 0.79.0
+## 2026-12-27 – 0.80.0
 
 ### Added
 
+- Added non-interactive CLI wrappers for 1C:EDT 2027.1+ commands: `edt-bridge-mcp change-platform-version` (`changePlatformVersion` with `--target-version`, `--use-fast-ibcmd`, `--change-compatibility-mode`, `--strict-conversion`, `--with-extensions` / `--extension`, `--resume` / `--discard`), `edt-bridge-mcp clean-refs` (`experimental:clean-refs`, dry-run by default until `--apply`), and `edt-bridge-mcp fix-form-ids` (`fix-form-element-ids`, with automatic temporary workspace for `--project-path`). All three reject older EDT installs before starting `1cedtcli`.
+- `edt_enable_configuration_editing` now accepts optional `changesAllowedMode` and `changesNotRecommendedMode` (`CHANGES_NOT_ALLOWED`, `CHANGES_ALLOWED`, `CANCELLED`). Both default to `CHANGES_NOT_ALLOWED` for safety, while `changesAllowedMode="CHANGES_ALLOWED"` matches the new EDT 2027.1 dialog default.
 - Full compatibility with 1C:EDT 2027.1 alongside 1C:EDT 2026.2 in a single plugin jar. The bundle compiles and runs on both EDT pools, and `edt_compare_configurations` exposes the new `NAME_THEN_UUID` matching strategy on EDT 2027.1+ (returning a clear version requirement error when requested on EDT 2026.2).
 
 ### Changed

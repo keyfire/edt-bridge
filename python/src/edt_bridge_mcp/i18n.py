@@ -223,6 +223,9 @@ MESSAGES = {
               "  workspace           упаковать, восстановить и сверить рабочую область EDT\n"
               "  validate            проверить проекты через неинтерактивный запуск 1cedtcli\n"
               "  export              выгрузить проект в XML-файлы конфигурации через 1cedtcli\n"
+              "  change-platform-version перевести проект на другую версию платформы (EDT 2027.1+)\n"
+              "  clean-refs          очистить битые ссылки в проекте через 1cedtcli (EDT 2027.1+)\n"
+              "  fix-form-ids        исправить идентификаторы элементов форм через 1cedtcli (EDT 2027.1+)\n"
               "  check               быстро проверить конфигурацию или расширение через ibcmd без EDT\n"
               "  run-update          запустить обработчики обновления ИБ через 1cv8 ENTERPRISE\n"
               "  test-form           проверить форму и результат сценария в тестовой базе\n"
@@ -245,6 +248,9 @@ MESSAGES = {
               "  workspace     pack, restore and compare an EDT workspace\n"
               "  validate      validate projects via non-interactive 1cedtcli\n"
               "  export        export a project to configuration XML files via non-interactive 1cedtcli\n"
+              "  change-platform-version convert a project to another platform version via 1cedtcli (EDT 2027.1+)\n"
+              "  clean-refs    clean stale references in a project via 1cedtcli (EDT 2027.1+)\n"
+              "  fix-form-ids  fix duplicate and missing form element IDs via 1cedtcli (EDT 2027.1+)\n"
               "  check         check a configuration or extension via ibcmd without starting EDT\n"
               "  run-update    run infobase update handlers via 1cv8 ENTERPRISE\n"
               "  test-form     check a form and scenario results in a test infobase\n"
@@ -443,6 +449,114 @@ MESSAGES = {
         "en": "project directory path to export (--project)",
     },
     "export.timeout": {
+        "ru": "предел времени выполнения 1cedtcli в секундах (по умолчанию 600)",
+        "en": "hard time limit for 1cedtcli in seconds (default 600)",
+    },
+    "change-platform-version.description": {
+        "ru": "Перевести проект конфигурации (и при необходимости его расширения) на другую версию "
+              "платформы 1С:Предприятия через неинтерактивный запуск 1cedtcli -command "
+              "changePlatformVersion (требуется 1C:EDT 2027.1+).",
+        "en": "Convert an EDT configuration project (and optionally its extensions) to another "
+              "1C:Enterprise platform version via non-interactive 1cedtcli -command "
+              "changePlatformVersion (requires 1C:EDT 2027.1+).",
+    },
+    "change-platform-version.workspace": {
+        "ru": "рабочая область EDT, содержащая проект (обязательна)",
+        "en": "EDT workspace containing the project (required)",
+    },
+    "change-platform-version.project": {
+        "ru": "имя проекта конфигурации в рабочей области (--project)",
+        "en": "configuration project name in the workspace (--project)",
+    },
+    "change-platform-version.target-version": {
+        "ru": "целевая версия платформы, например 8.5.1 или 8.3.27 (обязательна без --resume/--discard)",
+        "en": "target platform version, e.g. 8.5.1 or 8.3.27 (required unless --resume or --discard)",
+    },
+    "change-platform-version.resume": {
+        "ru": "продолжить прерванный перевод версии платформы (--resume true)",
+        "en": "resume an interrupted platform version conversion task (--resume true)",
+    },
+    "change-platform-version.discard": {
+        "ru": "отменить прерванный перевод и удалить его временные файлы (--discard true)",
+        "en": "discard an interrupted conversion task and remove temporary files (--discard true)",
+    },
+    "change-platform-version.strict-conversion": {
+        "ru": "строгий перевод: удалять файлы, отсутствующие в новом дереве (--strict-conversion true)",
+        "en": "strict conversion: remove files absent from the converted tree (--strict-conversion true)",
+    },
+    "change-platform-version.change-compatibility-mode": {
+        "ru": "изменить режим совместимости конфигурации через временную ИБ (--change-compatibility-mode true)",
+        "en": "update configuration compatibility mode via temporary infobase (--change-compatibility-mode true)",
+    },
+    "change-platform-version.use-fast-ibcmd": {
+        "ru": "ускорить операции с временной ИБ через ibcmd (--use-fast-ibcmd true)",
+        "en": "use native ibcmd for eligible temporary infobase operations (--use-fast-ibcmd true)",
+    },
+    "change-platform-version.with-extensions": {
+        "ru": "перевести вместе с конфигурацией все ее расширения той же версии (--with-extensions true)",
+        "en": "convert all matching extension projects together with the configuration (--with-extensions true)",
+    },
+    "change-platform-version.extension": {
+        "ru": "имя расширения для совместного перевода (можно указывать несколько раз)",
+        "en": "extension project name to convert together with the configuration (repeatable)",
+    },
+    "change-platform-version.timeout": {
+        "ru": "предел времени выполнения 1cedtcli в секундах (по умолчанию 1800)",
+        "en": "hard time limit for 1cedtcli in seconds (default 1800)",
+    },
+    "clean-refs.description": {
+        "ru": "Найти и очистить некорректные ссылки в проекте через 1cedtcli -command "
+              "experimental:clean-refs (требуется 1C:EDT 2027.1+). По умолчанию выполняется "
+              "пробный запуск (--dry-run true); для фактического удаления передайте --apply.",
+        "en": "Find and clean stale references in a project via 1cedtcli -command "
+              "experimental:clean-refs (requires 1C:EDT 2027.1+). Runs in dry-run mode by "
+              "default; pass --apply to delete stale references.",
+    },
+    "clean-refs.workspace": {
+        "ru": "рабочая область EDT, содержащая проект (обязательна)",
+        "en": "EDT workspace containing the project (required)",
+    },
+    "clean-refs.project": {
+        "ru": "имя проекта в рабочей области",
+        "en": "project name in the workspace",
+    },
+    "clean-refs.apply": {
+        "ru": "фактически удалить найденные битые ссылки (без флага передается --dry-run true)",
+        "en": "actually remove stale references (without this flag --dry-run true is passed)",
+    },
+    "clean-refs.verbose": {
+        "ru": "выводить список обрабатываемых ссылок в консоль (--verbose true)",
+        "en": "print references being removed to stdout (--verbose true)",
+    },
+    "clean-refs.clean-spreadsheets": {
+        "ru": "дополнительно очищать табличные документы (--clean-spreadsheets true; медленнее)",
+        "en": "also clean spreadsheet documents (--clean-spreadsheets true; slower)",
+    },
+    "clean-refs.timeout": {
+        "ru": "предел времени выполнения 1cedtcli в секундах (по умолчанию 600)",
+        "en": "hard time limit for 1cedtcli in seconds (default 600)",
+    },
+    "fix-form-ids.description": {
+        "ru": "Исправить дублирующиеся и отсутствующие идентификаторы элементов форм через "
+              "неинтерактивный запуск 1cedtcli -command fix-form-element-ids (требуется 1C:EDT 2027.1+).",
+        "en": "Fix duplicate and missing form element identifiers via non-interactive "
+              "1cedtcli -command fix-form-element-ids (requires 1C:EDT 2027.1+).",
+    },
+    "fix-form-ids.workspace": {
+        "ru": "рабочая область EDT; обязательна для --project. При --project-path без флага "
+              "и EDT_BRIDGE_WORKSPACE создается и удаляется временная рабочая область",
+        "en": "EDT workspace path; required for --project. With --project-path and no "
+              "EDT_BRIDGE_WORKSPACE, a temporary workspace is created and removed automatically",
+    },
+    "fix-form-ids.project": {
+        "ru": "имя проекта в рабочей области (--project-name)",
+        "en": "project name in the workspace (--project-name)",
+    },
+    "fix-form-ids.project-path": {
+        "ru": "путь к каталогу проекта (--project)",
+        "en": "project directory path (--project)",
+    },
+    "fix-form-ids.timeout": {
         "ru": "предел времени выполнения 1cedtcli в секундах (по умолчанию 600)",
         "en": "hard time limit for 1cedtcli in seconds (default 600)",
     },

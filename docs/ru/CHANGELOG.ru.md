@@ -11,10 +11,12 @@
 Записи о выпущенных версиях заканчиваются ссылкой на пул-реквест, в котором внесли изменение –
 `([#12](https://github.com/keyfire/edt-bridge/pull/12))`. В пул-реквесте можно найти код и причину изменения.
 
-## 27.12.2026 – 0.79.0
+## 27.12.2026 – 0.80.0
 
 ### Добавлено
 
+- Добавлены неинтерактивные CLI-команды для возможностей 1C:EDT 2027.1+: `edt-bridge-mcp change-platform-version` (`changePlatformVersion` с поддержкой `--target-version`, `--use-fast-ibcmd`, `--change-compatibility-mode`, `--strict-conversion`, `--with-extensions` / `--extension`, `--resume` / `--discard`), `edt-bridge-mcp clean-refs` (`experimental:clean-refs`, по умолчанию в режиме dry-run до передачи `--apply`) и `edt-bridge-mcp fix-form-ids` (`fix-form-element-ids` с автоматическим временным workspace для `--project-path`). Все три команды заранее проверяют версию EDT и не запускают `1cedtcli` на более старых установках.
+- Инструмент `edt_enable_configuration_editing` теперь принимает необязательные параметры `changesAllowedMode` и `changesNotRecommendedMode` (`CHANGES_NOT_ALLOWED`, `CHANGES_ALLOWED`, `CANCELLED`). По умолчанию оба равны `CHANGES_NOT_ALLOWED`, а значение `changesAllowedMode="CHANGES_ALLOWED"` повторяет новый стандартный режим диалога EDT 2027.1.
 - Поддержка 1C:EDT 2027.1 наравне с 1C:EDT 2026.2 в одном универсальном jar плагина. Сборка компилируется и проходит тесты на обоих пулах EDT, а `edt_compare_configurations` поддерживает новую стратегию сопоставления `NAME_THEN_UUID` на EDT 2027.1+ (при вызове на EDT 2026.2 возвращается понятное сообщение о требуемой версии EDT).
 
 ### Изменено

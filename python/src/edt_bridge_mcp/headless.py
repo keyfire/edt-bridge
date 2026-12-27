@@ -336,6 +336,119 @@ def build_validate_command(
     return tokens
 
 
+def require_edt_min_version(
+    cli: Path,
+    min_version: tuple[int, int, int],
+    feature: str,
+) -> str | None:
+    """Return an error when EDT's recorded build is older than ``min_version``; None otherwise.
+
+    When ``config.ini`` carries no recorded build (e.g. a mock or custom layout), returns None so
+    the caller proceeds to invoke ``1cedtcli`` directly.
+    """
+    from . import update
+
+    recorded = update._installed_build(Path(cli).parent)
+    if recorded is None:
+        return None
+    if recorded[0] < min_version:
+        wanted = ".".join(map(str, min_version))
+        found = ".".join(map(str, recorded[0]))
+        return (
+            f"{feature} requires 1C:EDT {wanted} or newer, found {found} in {Path(cli).parent}. "
+            f"Pass --edt-dir or set EDT_BRIDGE_EDT_DIR to an EDT {wanted}+ installation."
+        )
+    return None
+
+
+def build_change_platform_version_command(
+    project: str,
+    *,
+    target_version: str | None = None,
+    resume: bool = False,
+    discard: bool = False,
+    strict_conversion: bool = False,
+    change_compatibility_mode: bool = False,
+    use_fast_ibcmd: bool = False,
+    with_extensions: bool = False,
+    extensions: list[str] | tuple[str, ...] | None = None,
+) -> list[str]:
+    """Build the ``changePlatformVersion`` command tokens for 1cedtcli 2027.1+."""
+    name = (project or "").strip()
+    if not name:
+        raise ValueError("change-platform-version requires --project")
+    if resume and discard:
+        raise ValueError("--resume and --discard are mutually exclusive")
+    target = (target_version or "").strip()
+    if not target and not (resume or discard):
+        raise ValueError("change-platform-version requires --target-version unless --resume or --discard is set")
+    ext_list = [item.strip() for item in (extensions or ()) if item and item.strip()]
+    if with_extensions and ext_list:
+        raise ValueError("--with-extensions and --extension are mutually exclusive")
+
+    tokens = ["changePlatformVersion", "--project", name]
+    if target:
+        tokens += ["--target-version", target]
+    if resume:
+        tokens += ["--resume", "true"]
+    if discard:
+        tokens += ["--discard", "true"]
+    if strict_conversion:
+        tokens += ["--strict-conversion", "true"]
+    if change_compatibility_mode:
+        tokens += ["--change-compatibility-mode", "true"]
+    if use_fast_ibcmd:
+        tokens += ["--use-fast-ibcmd", "true"]
+    if with_extensions:
+        tokens += ["--with-extensions", "true"]
+    if ext_list:
+        tokens += ["--extensions", *ext_list]
+    return tokens
+
+
+def build_clean_refs_command(
+    project: str,
+    *,
+    apply: bool = False,
+    verbose: bool = False,
+    clean_spreadsheets: bool = False,
+) -> list[str]:
+    """Build the ``experimental:clean-refs`` command tokens for 1cedtcli 2027.1+.
+
+    Runs with ``--dry-run true`` by default unless ``apply=True`` is requested explicitly.
+    """
+    name = (project or "").strip()
+    if not name:
+        raise ValueError("clean-refs requires --project")
+    tokens = ["experimental:clean-refs"]
+    if not apply:
+        tokens += ["--dry-run", "true"]
+    if verbose:
+        tokens += ["--verbose", "true"]
+    if clean_spreadsheets:
+        tokens += ["--clean-spreadsheets", "true"]
+    tokens.append(name)
+    return tokens
+
+
+def build_fix_form_ids_command(
+    *,
+    project: str | None = None,
+    project_path: Path | str | None = None,
+) -> list[str]:
+    """Build the ``fix-form-element-ids`` command tokens for 1cedtcli 2027.1+."""
+    name = (project or "").strip()
+    path = str(project_path).strip() if project_path is not None else ""
+    if bool(name) == bool(path):
+        raise ValueError("fix-form-ids requires exactly one of --project or --project-path")
+    tokens = ["fix-form-element-ids"]
+    if name:
+        tokens += ["--project-name", name]
+    else:
+        tokens += ["--project", path]
+    return tokens
+
+
 def build_export_command(
     configuration_files: Path | str,
     *,
@@ -527,6 +640,166 @@ def run_export(
 
         result = run_cli_command(cli, target_workspace, tokens, timeout=timeout, vmargs=vmargs, env=env)
         result["configurationFiles"] = str(target_out)
+        if temp_workspace is not None:
+            result["temporaryWorkspace"] = True
+    finally:
+        if temp_workspace is not None:
+            ws_err = _remove_tree(temp_workspace)
+            if ws_err:
+                cleanup_warning = f"could not fully remove temporary workspace {temp_workspace}: {ws_err}"
+    if cleanup_warning:
+        result["cleanupWarning"] = cleanup_warning
+    return result
+
+
+def run_change_platform_version(
+    cli: Path,
+    workspace: Path,
+    project: str,
+    *,
+    target_version: str | None = None,
+    resume: bool = False,
+    discard: bool = False,
+    strict_conversion: bool = False,
+    change_compatibility_mode: bool = False,
+    use_fast_ibcmd: bool = False,
+    with_extensions: bool = False,
+    extensions: list[str] | tuple[str, ...] | None = None,
+    timeout: float = 1800,
+    vmargs: list[str] | None = None,
+    env: dict[str, str] | None = None,
+) -> dict:
+    """Run headless ``1cedtcli -command changePlatformVersion`` (EDT 2027.1+)."""
+    tokens = build_change_platform_version_command(
+        project,
+        target_version=target_version,
+        resume=resume,
+        discard=discard,
+        strict_conversion=strict_conversion,
+        change_compatibility_mode=change_compatibility_mode,
+        use_fast_ibcmd=use_fast_ibcmd,
+        with_extensions=with_extensions,
+        extensions=extensions,
+    )
+    cli = Path(cli)
+    workspace = Path(workspace)
+    version_error = require_edt_min_version(cli, (2027, 1, 0), "change-platform-version")
+    if version_error:
+        return {
+            "ok": False,
+            "timedOut": False,
+            "exitCode": None,
+            "timeoutSeconds": timeout,
+            "command": tokens,
+            "project": project.strip(),
+            "workspace": str(workspace),
+            "edtInstall": str(cli.parent),
+            "stdout": "",
+            "stderr": "",
+            "error": version_error,
+        }
+    result = run_cli_command(cli, workspace, tokens, timeout=timeout, vmargs=vmargs, env=env)
+    result["project"] = project.strip()
+    if result.get("timedOut") and not _has_explicit_heap(vmargs):
+        from . import i18n
+
+        result["hint"] = i18n.t("validate.timeout-heap-hint")
+    return result
+
+
+def run_clean_refs(
+    cli: Path,
+    workspace: Path,
+    project: str,
+    *,
+    apply: bool = False,
+    verbose: bool = False,
+    clean_spreadsheets: bool = False,
+    timeout: float = DEFAULT_COMMAND_TIMEOUT,
+    vmargs: list[str] | None = None,
+    env: dict[str, str] | None = None,
+) -> dict:
+    """Run headless ``1cedtcli -command experimental:clean-refs`` (EDT 2027.1+)."""
+    tokens = build_clean_refs_command(
+        project,
+        apply=apply,
+        verbose=verbose,
+        clean_spreadsheets=clean_spreadsheets,
+    )
+    cli = Path(cli)
+    workspace = Path(workspace)
+    version_error = require_edt_min_version(cli, (2027, 1, 0), "clean-refs")
+    if version_error:
+        return {
+            "ok": False,
+            "applied": False,
+            "dryRun": not bool(apply),
+            "timedOut": False,
+            "exitCode": None,
+            "timeoutSeconds": timeout,
+            "command": tokens,
+            "project": project.strip(),
+            "workspace": str(workspace),
+            "edtInstall": str(cli.parent),
+            "stdout": "",
+            "stderr": "",
+            "error": version_error,
+        }
+    result = run_cli_command(cli, workspace, tokens, timeout=timeout, vmargs=vmargs, env=env)
+    result["project"] = project.strip()
+    result["dryRun"] = not bool(apply)
+    result["applied"] = bool(apply) and bool(result.get("ok"))
+    return result
+
+
+def run_fix_form_ids(
+    cli: Path,
+    workspace: Path | None = None,
+    *,
+    project: str | None = None,
+    project_path: Path | str | None = None,
+    timeout: float = DEFAULT_COMMAND_TIMEOUT,
+    vmargs: list[str] | None = None,
+    env: dict[str, str] | None = None,
+) -> dict:
+    """Run headless ``1cedtcli -command fix-form-element-ids`` (EDT 2027.1+).
+
+    When ``workspace`` is None and ``project_path`` is given, an isolated temporary workspace is
+    created via ``tempfile.mkdtemp`` and removed in a ``finally`` block.
+    """
+    name = (project or "").strip()
+    path = str(project_path).strip() if project_path is not None else ""
+    if bool(name) == bool(path):
+        raise ValueError("fix-form-ids requires exactly one of --project or --project-path")
+    if workspace is None and name:
+        raise ValueError("fix-form-ids requires --workspace when using --project")
+
+    tokens = build_fix_form_ids_command(project=name or None, project_path=path or None)
+    cli = Path(cli)
+    version_error = require_edt_min_version(cli, (2027, 1, 0), "fix-form-ids")
+    if version_error:
+        return {
+            "ok": False,
+            "timedOut": False,
+            "exitCode": None,
+            "timeoutSeconds": timeout,
+            "command": tokens,
+            "workspace": str(workspace) if workspace is not None else None,
+            "edtInstall": str(cli.parent),
+            "stdout": "",
+            "stderr": "",
+            "error": version_error,
+        }
+
+    temp_workspace: Path | None = None
+    cleanup_warning: str | None = None
+    try:
+        if workspace is None:
+            temp_workspace = Path(tempfile.mkdtemp(prefix="edt-bridge-fix-form-ids-"))
+            target_workspace = temp_workspace
+        else:
+            target_workspace = Path(workspace)
+        result = run_cli_command(cli, target_workspace, tokens, timeout=timeout, vmargs=vmargs, env=env)
         if temp_workspace is not None:
             result["temporaryWorkspace"] = True
     finally:

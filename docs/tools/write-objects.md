@@ -52,9 +52,11 @@ accepted the request to write the settings to disk. Select `CANCELLED` to remove
 selected objects from support when their supplier allows it.
 
 For a project on full support, preview and apply `edt_enable_configuration_editing`
-with `projectName`. Add `"apply": true` to perform the transition. EDT starts
-objects of the converted suppliers in `CHANGES_NOT_ALLOWED` mode. Use the example above to enable
-editing for the objects you need.
+with `projectName`. Add `"apply": true` to perform the transition. By default the tool starts
+objects of the converted suppliers in `CHANGES_NOT_ALLOWED` mode; pass `changesAllowedMode`
+(for example `CHANGES_ALLOWED`, matching the EDT 2027.1 dialog default) and
+`changesNotRecommendedMode` (`CHANGES_NOT_ALLOWED`, `CHANGES_ALLOWED` or `CANCELLED`) to
+choose another initial mode. Use the example above to change individual objects afterward.
 
 To restore `CHANGES_NOT_ALLOWED`, use the same tool with that mode. The bridge
 compares each selected top-level object with the recorded supplier release in

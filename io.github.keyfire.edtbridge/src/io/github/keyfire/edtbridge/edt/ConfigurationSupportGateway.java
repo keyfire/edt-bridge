@@ -77,7 +77,7 @@ public final class ConfigurationSupportGateway {
     public record Edit(UUID supplierId, boolean applied, boolean exportScheduled, List<Change> changes, String warning) { }
 
     public record EnableEdit(String project, boolean applied, boolean fullSupport, boolean exportScheduled, List<Supplier> suppliers,
-            String initialUserMode, String warning) { }
+            String initialUserMode, String changesAllowedMode, String changesNotRecommendedMode, String warning) { }
 
     private ConfigurationSupportGateway() { }
 
@@ -111,6 +111,16 @@ public final class ConfigurationSupportGateway {
     }
 
     public static synchronized EnableEdit enableEditing(String projectName, boolean apply) {
+        return enableEditing(projectName, UserSupportMode.CHANGES_NOT_ALLOWED,
+                UserSupportMode.CHANGES_NOT_ALLOWED, apply);
+    }
+
+    public static synchronized EnableEdit enableEditing(String projectName,
+            UserSupportMode changesAllowedMode, UserSupportMode changesNotRecommendedMode, boolean apply) {
+        UserSupportMode allowedMode = changesAllowedMode == null
+                ? UserSupportMode.CHANGES_NOT_ALLOWED : changesAllowedMode;
+        UserSupportMode notRecommendedMode = changesNotRecommendedMode == null
+                ? UserSupportMode.CHANGES_NOT_ALLOWED : changesNotRecommendedMode;
         Project project = project(projectName);
         IDistributionSupportManager supportService = service();
         var updateService = ServiceAccess.get(ILibraryUpdateService.class);
@@ -134,14 +144,14 @@ public final class ConfigurationSupportGateway {
                                 local.stream().map(ConfigurationSupportGateway::describeSupplier).toList(), null);
                     }
                 });
-        UserSupportMode initialMode = UserSupportMode.CHANGES_NOT_ALLOWED;
         if (!apply || plan.parents().isEmpty()) {
             ExportConfirmation export = apply && plan.exportFqn() != null
                     ? requestExport(project, plan.exportFqn()) : new ExportConfirmation(false, null);
             return new EnableEdit(projectName, false, !plan.parents().isEmpty(), export.scheduled(),
-                    plan.suppliers(), initialMode.name(), export.warning());
+                    plan.suppliers(), allowedMode.name(), allowedMode.name(), notRecommendedMode.name(),
+                    export.warning());
         }
-        updateService.enableModification(plan.parents(), initialMode, initialMode, new NullProgressMonitor());
+        updateService.enableModification(plan.parents(), allowedMode, notRecommendedMode, new NullProgressMonitor());
         EnableResult result = project.model().executeReadonlyTask(
                 new AbstractBmTask<EnableResult>("edt-bridge.support.enable.verify") {
                     @Override
@@ -154,11 +164,12 @@ public final class ConfigurationSupportGateway {
         boolean applied = !result.fullSupport() && result.suppliersRetained();
         if (!applied) {
             return new EnableEdit(projectName, false, result.fullSupport(), false, plan.suppliers(),
-                    initialMode.name(), "EDT did not confirm the transition for all selected suppliers. Check support settings.");
+                    allowedMode.name(), allowedMode.name(), notRecommendedMode.name(),
+                    "EDT did not confirm the transition for all selected suppliers. Check support settings.");
         }
         ExportConfirmation export = requestExport(project, result.exportFqn());
         return new EnableEdit(projectName, true, false, export.scheduled(), plan.suppliers(),
-                initialMode.name(), export.warning());
+                allowedMode.name(), allowedMode.name(), notRecommendedMode.name(), export.warning());
     }
 
     private record EnablePlan(List<ParentConfigurationInfo> parents, List<Supplier> suppliers, String exportFqn) { }

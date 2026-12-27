@@ -54,6 +54,9 @@ usage: edt-bridge-mcp [опции]                   (без команды: з�
 | `workspace` | упаковать, восстановить и сверить рабочую область EDT |
 | `validate` | проверить проекты через неинтерактивный запуск 1cedtcli |
 | `export` | выгрузить проект в XML-файлы конфигурации через 1cedtcli |
+| `change-platform-version перевести проект на другую версию платформы (EDT 2027.1+)` |  |
+| `clean-refs` | очистить битые ссылки в проекте через 1cedtcli (EDT 2027.1+) |
+| `fix-form-ids` | исправить идентификаторы элементов форм через 1cedtcli (EDT 2027.1+) |
 | `check` | быстро проверить конфигурацию или расширение через ibcmd без EDT |
 | `run-update` | запустить обработчики обновления ИБ через 1cv8 ENTERPRISE |
 | `test-form` | проверить форму и результат сценария в тестовой базе |
@@ -413,6 +416,98 @@ usage: edt-bridge-mcp export [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR] [-
 | `--out, --configuration-files PATH` | целевой каталог для выгрузки XML-файлов конфигурации (`--configuration-files`); создается при необходимости |
 | `--project NAME` | имя проекта в рабочей области для выгрузки (`--project-name`) |
 | `--project-path PATH` | путь к каталогу проекта для выгрузки (`--project`) |
+| `--timeout TIMEOUT` | предел времени выполнения 1cedtcli в секундах (по умолчанию 600) |
+| `--json` | вывести результат в формате JSON (JSON используется по умолчанию; флаг принимается для совместимости) |
+| `--heap HEAP` | наибольший размер кучи JVM для автозапуска headless EDT, например 4096m или 6g |
+| `--vmargs OPTIONS` | другие параметры JVM для автозапуска headless EDT через пробел; присоединять к флагу знаком =, потому что они начинаются с дефиса |
+| `--version` | показать версию и выйти |
+
+## `edt-bridge-mcp change-platform-version`
+
+Перевести проект конфигурации (и при необходимости его расширения) на другую версию платформы 1С:Предприятия через неинтерактивный запуск 1cedtcli `-command` changePlatformVersion (требуется 1C:EDT 2027.1+).
+
+```bash
+usage: edt-bridge-mcp change-platform-version [-h] [--workspace WORKSPACE] [--edt-dir
+                                              EDT_DIR] [--project NAME]
+                                              [--target-version VERSION] [--resume]
+                                              [--discard] [--strict-conversion]
+                                              [--change-compatibility-mode]
+                                              [--use-fast-ibcmd] [--with-extensions]
+                                              [--extension NAME] [--timeout TIMEOUT]
+                                              [--json] [--heap HEAP] [--vmargs OPTIONS]
+                                              [--version]
+```
+
+**Параметры**
+
+| Параметр | Описание |
+|---|---|
+| `-h, --help` | показать эту справку и выйти |
+| `--workspace WORKSPACE` | рабочая область EDT, содержащая проект (обязательна) |
+| `--edt-dir EDT_DIR` | каталог установки EDT (папка с 1cedtcli и dropins); без флага определяется сам |
+| `--project NAME` | имя проекта конфигурации в рабочей области (`--project`) |
+| `--target-version VERSION` | целевая версия платформы, например 8.5.1 или 8.3.27 (обязательна без `--resume`/`--discard`) |
+| `--resume` | продолжить прерванный перевод версии платформы (`--resume` true) |
+| `--discard` | отменить прерванный перевод и удалить его временные файлы (`--discard` true) |
+| `--strict-conversion` | строгий перевод: удалять файлы, отсутствующие в новом дереве (`--strict-conversion` true) |
+| `--change-compatibility-mode` | изменить режим совместимости конфигурации через временную ИБ (`--change-compatibility-mode` true) |
+| `--use-fast-ibcmd` | ускорить операции с временной ИБ через ibcmd (`--use-fast-ibcmd` true) |
+| `--with-extensions` | перевести вместе с конфигурацией все ее расширения той же версии (`--with-extensions` true) |
+| `--extension NAME` | имя расширения для совместного перевода (можно указывать несколько раз) |
+| `--timeout TIMEOUT` | предел времени выполнения 1cedtcli в секундах (по умолчанию 1800) |
+| `--json` | вывести результат в формате JSON (JSON используется по умолчанию; флаг принимается для совместимости) |
+| `--heap HEAP` | наибольший размер кучи JVM для автозапуска headless EDT, например 4096m или 6g |
+| `--vmargs OPTIONS` | другие параметры JVM для автозапуска headless EDT через пробел; присоединять к флагу знаком =, потому что они начинаются с дефиса |
+| `--version` | показать версию и выйти |
+
+## `edt-bridge-mcp clean-refs`
+
+Найти и очистить некорректные ссылки в проекте через 1cedtcli `-command` experimental:clean-refs (требуется 1C:EDT 2027.1+). По умолчанию выполняется пробный запуск (`--dry-run` true); для фактического удаления передайте `--apply`.
+
+```bash
+usage: edt-bridge-mcp clean-refs [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR]
+                                 [--project NAME] [--apply] [--verbose]
+                                 [--clean-spreadsheets] [--timeout TIMEOUT] [--json]
+                                 [--heap HEAP] [--vmargs OPTIONS] [--version]
+```
+
+**Параметры**
+
+| Параметр | Описание |
+|---|---|
+| `-h, --help` | показать эту справку и выйти |
+| `--workspace WORKSPACE` | рабочая область EDT, содержащая проект (обязательна) |
+| `--edt-dir EDT_DIR` | каталог установки EDT (папка с 1cedtcli и dropins); без флага определяется сам |
+| `--project NAME` | имя проекта в рабочей области |
+| `--apply` | фактически удалить найденные битые ссылки (без флага передается `--dry-run` true) |
+| `--verbose` | выводить список обрабатываемых ссылок в консоль (`--verbose` true) |
+| `--clean-spreadsheets` | дополнительно очищать табличные документы (`--clean-spreadsheets` true; медленнее) |
+| `--timeout TIMEOUT` | предел времени выполнения 1cedtcli в секундах (по умолчанию 600) |
+| `--json` | вывести результат в формате JSON (JSON используется по умолчанию; флаг принимается для совместимости) |
+| `--heap HEAP` | наибольший размер кучи JVM для автозапуска headless EDT, например 4096m или 6g |
+| `--vmargs OPTIONS` | другие параметры JVM для автозапуска headless EDT через пробел; присоединять к флагу знаком =, потому что они начинаются с дефиса |
+| `--version` | показать версию и выйти |
+
+## `edt-bridge-mcp fix-form-ids`
+
+Исправить дублирующиеся и отсутствующие идентификаторы элементов форм через неинтерактивный запуск 1cedtcli `-command` fix-form-element-ids (требуется 1C:EDT 2027.1+).
+
+```bash
+usage: edt-bridge-mcp fix-form-ids [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR]
+                                   [--project NAME] [--project-path PATH] [--timeout
+                                   TIMEOUT] [--json] [--heap HEAP] [--vmargs OPTIONS]
+                                   [--version]
+```
+
+**Параметры**
+
+| Параметр | Описание |
+|---|---|
+| `-h, --help` | показать эту справку и выйти |
+| `--workspace WORKSPACE` | рабочая область EDT; обязательна для `--project`. При `--project-path` без флага и EDT_BRIDGE_WORKSPACE создается и удаляется временная рабочая область |
+| `--edt-dir EDT_DIR` | каталог установки EDT (папка с 1cedtcli и dropins); без флага определяется сам |
+| `--project NAME` | имя проекта в рабочей области (`--project-name`) |
+| `--project-path PATH` | путь к каталогу проекта (`--project`) |
 | `--timeout TIMEOUT` | предел времени выполнения 1cedtcli в секундах (по умолчанию 600) |
 | `--json` | вывести результат в формате JSON (JSON используется по умолчанию; флаг принимается для совместимости) |
 | `--heap HEAP` | наибольший размер кучи JVM для автозапуска headless EDT, например 4096m или 6g |

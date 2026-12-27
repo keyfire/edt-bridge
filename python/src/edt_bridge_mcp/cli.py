@@ -34,7 +34,7 @@ from pathlib import Path
 from . import __version__, i18n
 
 BRIDGE_COMMANDS = ("call", "tools", "start", "status", "doctor", "wait-ready", "shutdown", "gui", "plugins")
-COMMANDS = (*BRIDGE_COMMANDS, "workspace", "validate", "export", "check", "run-update", "test-form", "unit-tests", "semantic")
+COMMANDS = (*BRIDGE_COMMANDS, "workspace", "validate", "export", "change-platform-version", "clean-refs", "fix-form-ids", "check", "run-update", "test-form", "unit-tests", "semantic")
 
 _TOKEN_HINT = (
     "the bridge refused the request (401). Write tools - and, on a token-protected server, every "
@@ -179,6 +179,50 @@ def build_parser(command: str) -> argparse.ArgumentParser:
         parser.add_argument("--project", metavar="NAME", help=i18n.t("export.project"))
         parser.add_argument("--project-path", metavar="PATH", help=i18n.t("export.project-path"))
         parser.add_argument("--timeout", type=_positive, default=600, help=i18n.t("export.timeout"))
+        parser.add_argument("--json", action="store_true", help=i18n.t("output.json"))
+        parser.add_argument("--heap", help=i18n.t("conn.heap"))
+        parser.add_argument("--vmargs", metavar="OPTIONS", help=i18n.t("conn.vmargs"))
+    elif command == "change-platform-version":
+        parser.add_argument("--workspace", help=i18n.t("change-platform-version.workspace"))
+        parser.add_argument("--edt-dir", help=i18n.t("conn.edt-dir"))
+        parser.add_argument("--project", metavar="NAME", help=i18n.t("change-platform-version.project"))
+        parser.add_argument("--target-version", metavar="VERSION",
+                            help=i18n.t("change-platform-version.target-version"))
+        parser.add_argument("--resume", action="store_true", help=i18n.t("change-platform-version.resume"))
+        parser.add_argument("--discard", action="store_true", help=i18n.t("change-platform-version.discard"))
+        parser.add_argument("--strict-conversion", action="store_true",
+                            help=i18n.t("change-platform-version.strict-conversion"))
+        parser.add_argument("--change-compatibility-mode", action="store_true",
+                            help=i18n.t("change-platform-version.change-compatibility-mode"))
+        parser.add_argument("--use-fast-ibcmd", action="store_true",
+                            help=i18n.t("change-platform-version.use-fast-ibcmd"))
+        parser.add_argument("--with-extensions", action="store_true",
+                            help=i18n.t("change-platform-version.with-extensions"))
+        parser.add_argument("--extension", action="append", dest="extensions", metavar="NAME",
+                            help=i18n.t("change-platform-version.extension"))
+        parser.add_argument("--timeout", type=_positive, default=1800,
+                            help=i18n.t("change-platform-version.timeout"))
+        parser.add_argument("--json", action="store_true", help=i18n.t("output.json"))
+        parser.add_argument("--heap", help=i18n.t("conn.heap"))
+        parser.add_argument("--vmargs", metavar="OPTIONS", help=i18n.t("conn.vmargs"))
+    elif command == "clean-refs":
+        parser.add_argument("--workspace", help=i18n.t("clean-refs.workspace"))
+        parser.add_argument("--edt-dir", help=i18n.t("conn.edt-dir"))
+        parser.add_argument("--project", metavar="NAME", help=i18n.t("clean-refs.project"))
+        parser.add_argument("--apply", action="store_true", help=i18n.t("clean-refs.apply"))
+        parser.add_argument("--verbose", action="store_true", help=i18n.t("clean-refs.verbose"))
+        parser.add_argument("--clean-spreadsheets", action="store_true",
+                            help=i18n.t("clean-refs.clean-spreadsheets"))
+        parser.add_argument("--timeout", type=_positive, default=600, help=i18n.t("clean-refs.timeout"))
+        parser.add_argument("--json", action="store_true", help=i18n.t("output.json"))
+        parser.add_argument("--heap", help=i18n.t("conn.heap"))
+        parser.add_argument("--vmargs", metavar="OPTIONS", help=i18n.t("conn.vmargs"))
+    elif command == "fix-form-ids":
+        parser.add_argument("--workspace", help=i18n.t("fix-form-ids.workspace"))
+        parser.add_argument("--edt-dir", help=i18n.t("conn.edt-dir"))
+        parser.add_argument("--project", metavar="NAME", help=i18n.t("fix-form-ids.project"))
+        parser.add_argument("--project-path", metavar="PATH", help=i18n.t("fix-form-ids.project-path"))
+        parser.add_argument("--timeout", type=_positive, default=600, help=i18n.t("fix-form-ids.timeout"))
         parser.add_argument("--json", action="store_true", help=i18n.t("output.json"))
         parser.add_argument("--heap", help=i18n.t("conn.heap"))
         parser.add_argument("--vmargs", metavar="OPTIONS", help=i18n.t("conn.vmargs"))
@@ -789,6 +833,130 @@ def _export(backend, args: argparse.Namespace) -> int:
     return 0 if result["ok"] else 2
 
 
+def _emit_headless_result(result: dict) -> int:
+    _emit(json.dumps(result, ensure_ascii=False, indent=2))
+    if result.get("cleanupWarning"):
+        print(f"warning: {result['cleanupWarning']}", file=sys.stderr)
+    if result.get("error"):
+        print(result["error"], file=sys.stderr)
+        if result.get("hint"):
+            print(f"hint: {result['hint']}", file=sys.stderr)
+        return 2 if result["timedOut"] else 1
+    return 0 if result["ok"] else 2
+
+
+def _change_platform_version(backend, args: argparse.Namespace) -> int:
+    """Run non-interactive 1cedtcli changePlatformVersion (EDT 2027.1+)."""
+    from . import headless
+    from .server import jvm_options
+
+    project = (args.project or "").strip()
+    if not backend.workspace:
+        print("change-platform-version needs --workspace or EDT_BRIDGE_WORKSPACE", file=sys.stderr)
+        return 1
+    if not project:
+        print("change-platform-version needs --project", file=sys.stderr)
+        return 1
+    cli_exe = backend._find_cli()
+    if cli_exe is None:
+        print("1cedtcli not found - pass --edt-dir or set EDT_BRIDGE_EDT_DIR to the "
+              "EDT install directory (the folder with 1cedtcli and dropins)", file=sys.stderr)
+        return 1
+    try:
+        options = jvm_options(backend.heap, backend.vmargs)
+        result = headless.run_change_platform_version(
+            cli_exe,
+            Path(backend.workspace),
+            project,
+            target_version=args.target_version,
+            resume=bool(args.resume),
+            discard=bool(args.discard),
+            strict_conversion=bool(args.strict_conversion),
+            change_compatibility_mode=bool(args.change_compatibility_mode),
+            use_fast_ibcmd=bool(args.use_fast_ibcmd),
+            with_extensions=bool(args.with_extensions),
+            extensions=args.extensions,
+            timeout=args.timeout,
+            vmargs=options,
+        )
+    except (OSError, ValueError) as bad:
+        print(f"change-platform-version failed: {bad}", file=sys.stderr)
+        return 1
+    return _emit_headless_result(result)
+
+
+def _clean_refs(backend, args: argparse.Namespace) -> int:
+    """Run non-interactive 1cedtcli experimental:clean-refs (EDT 2027.1+)."""
+    from . import headless
+    from .server import jvm_options
+
+    project = (args.project or "").strip()
+    if not backend.workspace:
+        print("clean-refs needs --workspace or EDT_BRIDGE_WORKSPACE", file=sys.stderr)
+        return 1
+    if not project:
+        print("clean-refs needs --project", file=sys.stderr)
+        return 1
+    cli_exe = backend._find_cli()
+    if cli_exe is None:
+        print("1cedtcli not found - pass --edt-dir or set EDT_BRIDGE_EDT_DIR to the "
+              "EDT install directory (the folder with 1cedtcli and dropins)", file=sys.stderr)
+        return 1
+    try:
+        options = jvm_options(backend.heap, backend.vmargs)
+        result = headless.run_clean_refs(
+            cli_exe,
+            Path(backend.workspace),
+            project,
+            apply=bool(args.apply),
+            verbose=bool(args.verbose),
+            clean_spreadsheets=bool(args.clean_spreadsheets),
+            timeout=args.timeout,
+            vmargs=options,
+        )
+    except (OSError, ValueError) as bad:
+        print(f"clean-refs failed: {bad}", file=sys.stderr)
+        return 1
+    return _emit_headless_result(result)
+
+
+def _fix_form_ids(backend, args: argparse.Namespace) -> int:
+    """Run non-interactive 1cedtcli fix-form-element-ids (EDT 2027.1+)."""
+    from . import headless
+    from .server import jvm_options
+
+    project = (args.project or "").strip()
+    project_path = (args.project_path or "").strip()
+    if not project and not project_path:
+        print("fix-form-ids needs --project or --project-path", file=sys.stderr)
+        return 1
+    if project and project_path:
+        print("fix-form-ids accepts either --project or --project-path, not both", file=sys.stderr)
+        return 1
+    if project and not backend.workspace:
+        print("fix-form-ids with --project needs --workspace or EDT_BRIDGE_WORKSPACE", file=sys.stderr)
+        return 1
+    cli_exe = backend._find_cli()
+    if cli_exe is None:
+        print("1cedtcli not found - pass --edt-dir or set EDT_BRIDGE_EDT_DIR to the "
+              "EDT install directory (the folder with 1cedtcli and dropins)", file=sys.stderr)
+        return 1
+    try:
+        options = jvm_options(backend.heap, backend.vmargs)
+        result = headless.run_fix_form_ids(
+            cli_exe,
+            Path(backend.workspace) if backend.workspace else None,
+            project=project or None,
+            project_path=project_path or None,
+            timeout=args.timeout,
+            vmargs=options,
+        )
+    except (OSError, ValueError) as bad:
+        print(f"fix-form-ids failed: {bad}", file=sys.stderr)
+        return 1
+    return _emit_headless_result(result)
+
+
 def run(command: str, argv: list[str]) -> int:
     try:
         return _run(command, argv)
@@ -1214,6 +1382,15 @@ def _run(command: str, argv: list[str]) -> int:
 
     if command == "export":
         return _export(backend, args)
+
+    if command == "change-platform-version":
+        return _change_platform_version(backend, args)
+
+    if command == "clean-refs":
+        return _clean_refs(backend, args)
+
+    if command == "fix-form-ids":
+        return _fix_form_ids(backend, args)
 
     if command == "gui":
         # Never starts a backend on the way: the point of the command is to END the headless

@@ -54,6 +54,9 @@ usage: edt-bridge-mcp [options]           (no command: run as an MCP server)
 | `workspace` | pack, restore and compare an EDT workspace |
 | `validate` | validate projects via non-interactive 1cedtcli |
 | `export` | export a project to configuration XML files via non-interactive 1cedtcli |
+| `change-platform-version convert a project to another platform version via 1cedtcli (EDT 2027.1+)` |  |
+| `clean-refs` | clean stale references in a project via 1cedtcli (EDT 2027.1+) |
+| `fix-form-ids` | fix duplicate and missing form element IDs via 1cedtcli (EDT 2027.1+) |
 | `check` | check a configuration or extension via ibcmd without starting EDT |
 | `run-update` | run infobase update handlers via 1cv8 ENTERPRISE |
 | `test-form` | check a form and scenario results in a test infobase |
@@ -413,6 +416,98 @@ usage: edt-bridge-mcp export [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR] [-
 | `--out, --configuration-files PATH` | target directory for exported configuration XML files (`--configuration-files`); created if missing |
 | `--project NAME` | project name in the workspace to export (`--project-name`) |
 | `--project-path PATH` | project directory path to export (`--project`) |
+| `--timeout TIMEOUT` | hard time limit for 1cedtcli in seconds (default 600) |
+| `--json` | print the result as JSON (JSON is already the default output; accepted as a no-op for compatibility) |
+| `--heap HEAP` | maximum JVM heap of an auto-started headless EDT, e.g. 4096m or 6g |
+| `--vmargs OPTIONS` | further JVM options of an auto-started headless EDT, separated by spaces; join them to the flag with = because they start with a dash |
+| `--version` | show the version and exit |
+
+## `edt-bridge-mcp change-platform-version`
+
+Convert an EDT configuration project (and optionally its extensions) to another 1C:Enterprise platform version via non-interactive 1cedtcli `-command` changePlatformVersion (requires 1C:EDT 2027.1+).
+
+```bash
+usage: edt-bridge-mcp change-platform-version [-h] [--workspace WORKSPACE] [--edt-dir
+                                              EDT_DIR] [--project NAME]
+                                              [--target-version VERSION] [--resume]
+                                              [--discard] [--strict-conversion]
+                                              [--change-compatibility-mode]
+                                              [--use-fast-ibcmd] [--with-extensions]
+                                              [--extension NAME] [--timeout TIMEOUT]
+                                              [--json] [--heap HEAP] [--vmargs OPTIONS]
+                                              [--version]
+```
+
+**Options**
+
+| Option | Description |
+|---|---|
+| `-h, --help` | show this help message and exit |
+| `--workspace WORKSPACE` | EDT workspace containing the project (required) |
+| `--edt-dir EDT_DIR` | EDT install dir (the folder with 1cedtcli and dropins); auto-detected when omitted |
+| `--project NAME` | configuration project name in the workspace (`--project`) |
+| `--target-version VERSION` | target platform version, e.g. 8.5.1 or 8.3.27 (required unless `--resume` or `--discard`) |
+| `--resume` | resume an interrupted platform version conversion task (`--resume` true) |
+| `--discard` | discard an interrupted conversion task and remove temporary files (`--discard` true) |
+| `--strict-conversion` | strict conversion: remove files absent from the converted tree (`--strict-conversion` true) |
+| `--change-compatibility-mode` | update configuration compatibility mode via temporary infobase (`--change-compatibility-mode` true) |
+| `--use-fast-ibcmd` | use native ibcmd for eligible temporary infobase operations (`--use-fast-ibcmd` true) |
+| `--with-extensions` | convert all matching extension projects together with the configuration (`--with-extensions` true) |
+| `--extension NAME` | extension project name to convert together with the configuration (repeatable) |
+| `--timeout TIMEOUT` | hard time limit for 1cedtcli in seconds (default 1800) |
+| `--json` | print the result as JSON (JSON is already the default output; accepted as a no-op for compatibility) |
+| `--heap HEAP` | maximum JVM heap of an auto-started headless EDT, e.g. 4096m or 6g |
+| `--vmargs OPTIONS` | further JVM options of an auto-started headless EDT, separated by spaces; join them to the flag with = because they start with a dash |
+| `--version` | show the version and exit |
+
+## `edt-bridge-mcp clean-refs`
+
+Find and clean stale references in a project via 1cedtcli `-command` experimental:clean- refs (requires 1C:EDT 2027.1+). Runs in dry-run mode by default; pass `--apply` to delete stale references.
+
+```bash
+usage: edt-bridge-mcp clean-refs [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR]
+                                 [--project NAME] [--apply] [--verbose]
+                                 [--clean-spreadsheets] [--timeout TIMEOUT] [--json]
+                                 [--heap HEAP] [--vmargs OPTIONS] [--version]
+```
+
+**Options**
+
+| Option | Description |
+|---|---|
+| `-h, --help` | show this help message and exit |
+| `--workspace WORKSPACE` | EDT workspace containing the project (required) |
+| `--edt-dir EDT_DIR` | EDT install dir (the folder with 1cedtcli and dropins); auto-detected when omitted |
+| `--project NAME` | project name in the workspace |
+| `--apply` | actually remove stale references (without this flag `--dry-run` true is passed) |
+| `--verbose` | print references being removed to stdout (`--verbose` true) |
+| `--clean-spreadsheets` | also clean spreadsheet documents (`--clean-spreadsheets` true; slower) |
+| `--timeout TIMEOUT` | hard time limit for 1cedtcli in seconds (default 600) |
+| `--json` | print the result as JSON (JSON is already the default output; accepted as a no-op for compatibility) |
+| `--heap HEAP` | maximum JVM heap of an auto-started headless EDT, e.g. 4096m or 6g |
+| `--vmargs OPTIONS` | further JVM options of an auto-started headless EDT, separated by spaces; join them to the flag with = because they start with a dash |
+| `--version` | show the version and exit |
+
+## `edt-bridge-mcp fix-form-ids`
+
+Fix duplicate and missing form element identifiers via non-interactive 1cedtcli `-command` fix-form-element-ids (requires 1C:EDT 2027.1+).
+
+```bash
+usage: edt-bridge-mcp fix-form-ids [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR]
+                                   [--project NAME] [--project-path PATH] [--timeout
+                                   TIMEOUT] [--json] [--heap HEAP] [--vmargs OPTIONS]
+                                   [--version]
+```
+
+**Options**
+
+| Option | Description |
+|---|---|
+| `-h, --help` | show this help message and exit |
+| `--workspace WORKSPACE` | EDT workspace path; required for `--project`. With `--project-path` and no EDT_BRIDGE_WORKSPACE, a temporary workspace is created and removed automatically |
+| `--edt-dir EDT_DIR` | EDT install dir (the folder with 1cedtcli and dropins); auto-detected when omitted |
+| `--project NAME` | project name in the workspace (`--project-name`) |
+| `--project-path PATH` | project directory path (`--project`) |
 | `--timeout TIMEOUT` | hard time limit for 1cedtcli in seconds (default 600) |
 | `--json` | print the result as JSON (JSON is already the default output; accepted as a no-op for compatibility) |
 | `--heap HEAP` | maximum JVM heap of an auto-started headless EDT, e.g. 4096m or 6g |
