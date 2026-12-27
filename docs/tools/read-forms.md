@@ -134,10 +134,12 @@ edt-bridge-mcp call edt_form_render --json-file $argumentsFile
 The command saves `product-form.png` and `product-form.html` in the temporary directory and
 returns their paths in `pngPath` and `htmlPath`.
 
-`engine="edt"` returns EDT's form editor preview, as before; `variant`, `density`, `ratio`, `width`
-and `height` apply to it. It uses the native EDT renderer for `TAXI` and `VERSION8_5`. Enable native
-rendering and buffered image capture with the JVM options `-DnativeFormLayoutRender=true` and
-`-DnativeFormBufferedLayoutRender=true`. Headless EDT with GTK also needs a working graphical
+`engine="edt"` returns EDT's form editor preview on 1C:EDT 2026.2 and earlier; `variant`,
+`density`, `ratio`, `width` and `height` apply to it. It uses the native EDT buffered renderer for
+`TAXI` and `VERSION8_5`. Enable native rendering and buffered image capture with the JVM options
+`-DnativeFormLayoutRender=true` and `-DnativeFormBufferedLayoutRender=true`. 1C:EDT 2027.1 removed
+the buffered offscreen renderer, so on 2027.1 and newer use `engine="client"` (the default in
+`edt-bridge-mcp`) or `edt_test_form`. Headless EDT with GTK also needs a working graphical
 session, for example an X server provided by Xvfb.
 When passing extra JVM options to the GUI launcher `1cedt`, use `--launcher.appendVmargs`
 to preserve the arguments from the product INI file.

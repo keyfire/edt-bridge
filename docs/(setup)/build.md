@@ -8,12 +8,14 @@ sidebar:
 
 **To build the plugin from source.** This is for contributors; end users install through pipx.
 
-- A **JDK that matches the EDT bundles**. EDT 2026.2 ships Java 25 class files, so compiling against
-  them needs a JDK 25. The build script reads the level from the pool and finds a suitable JDK
-  itself, including the one installed alongside EDT. The jar still targets Java 17, so one build
-  also loads in EDT versions that run on Java 17.
-- The local **EDT bundle pool**. On **Windows** that is the p2 pool
-  `%USERPROFILE%\.p2\pool\plugins`. On **macOS** it sits inside the installed component:
+- A **JDK that matches the EDT bundles**. EDT 2026.2 and 2027.1 ship Java 25 class files, so
+  compiling against them needs a JDK 25. The build script reads the level from the pool and finds a
+  suitable JDK itself, including the one installed alongside EDT. The jar still targets Java 17, so
+  one build loads in EDT 2026.2, EDT 2027.1 and older versions that run on Java 17.
+- The local **EDT bundle pool**. On **Windows** installations from 1C:EDT Start use the p2 pool
+  `%USERPROFILE%\.p2\pool\plugins`, while standalone 1C:Installer components (such as
+  `C:\Program Files\1C\1CE\components\1c-edt-2027.1.0+609-x86_64`) keep bundles in `<EDT>\plugins`
+  (pass it via `-Pool`). On **macOS** it sits inside the installed component:
   `.../1C/1CE/components/1c-edt-<ver>-x86_64/1cedt (<ver>).app/Contents/Eclipse/plugins`, and the
   shell build finds it by itself.
 

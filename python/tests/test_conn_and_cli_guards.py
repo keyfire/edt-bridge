@@ -1399,6 +1399,46 @@ def test_cli_validate_and_export_accept_json_noop_flag(monkeypatch, tmp_path, ca
     assert json.loads(capsys.readouterr().out)["ok"] is True
 
 
+def test_run_cli_command_isolates_windows_temp_and_cleans_up(monkeypatch, tmp_path):
+    cli_exe = tmp_path / "1cedtcli.exe"
+    cli_exe.write_bytes(b"")
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    seen = {}
+
+    class _Proc:
+        pid = 1234
+        returncode = 0
+        stdout = None
+        stderr = None
+
+        def communicate(self, timeout=None):
+            return b"2027.1.0.609\n", b""
+
+    def fake_popen(argv, *, cwd, env, stdin, stdout, stderr, **kwargs):
+        seen["temp"] = env.get("TEMP") or env.get("Temp")
+        seen["tmp"] = env.get("TMP") or env.get("Tmp")
+        if seen["temp"]:
+            seen["existed_during_run"] = Path(seen["temp"]).is_dir()
+        return _Proc()
+
+    monkeypatch.setattr(update, "with_edt_java", lambda env, _dir: env)
+    monkeypatch.setattr(update, "java_problem", lambda _dir, _env: None)
+    monkeypatch.setattr(headless.subprocess, "Popen", fake_popen)
+
+    base_env = {"PATH": "", "TEMP": str(tmp_path), "TMP": str(tmp_path)}
+    result = headless.run_cli_command(cli_exe, ws, ["version"], env=base_env)
+    assert result["ok"] is True
+    if os.name == "nt":
+        assert seen["temp"] and seen["temp"] == seen["tmp"]
+        assert Path(seen["temp"]) != tmp_path
+        assert seen["existed_during_run"] is True
+        assert not Path(seen["temp"]).exists()
+    else:
+        assert seen["temp"] == str(tmp_path)
+
+
+
 
 
 

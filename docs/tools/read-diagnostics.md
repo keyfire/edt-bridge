@@ -77,7 +77,9 @@ Call `edt_compare_configurations` with `main` and `other`. Each side has a
 for a local Git ref of that project. Omit `revision` to compare the live model.
 For a three-way comparison, pass `ancestor` with the same fields. To track a
 supplier update, pass the adapted project as `main`, the new supplier revision
-as `other`, and the previous supplier revision as `ancestor`.
+as `other`, and the previous supplier revision as `ancestor`. The optional
+`matching` strategy defaults to `UUID_THEN_NAME`; `NAME_THEN_UUID` is supported
+starting with 1C:EDT 2027.1.
 
 EDT runs the comparison in read-only mode. For large projects, pass `async=true`
 and poll `edt_job_status`. The result includes counts for the whole comparison

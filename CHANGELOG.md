@@ -13,6 +13,23 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
+## 2026-12-27 – 0.79.0
+
+### Added
+
+- Full compatibility with 1C:EDT 2027.1 alongside 1C:EDT 2026.2 in a single plugin jar. The bundle compiles and runs on both EDT pools, and `edt_compare_configurations` exposes the new `NAME_THEN_UUID` matching strategy on EDT 2027.1+ (returning a clear version requirement error when requested on EDT 2026.2).
+
+### Changed
+
+- Isolated `TEMP` and `TMP` per `1cedtcli` launch on Windows in `edt-bridge-mcp`. Concurrent launches of different EDT versions (such as 2026.2 and 2027.1) no longer overwrite each other's shared `%TEMP%\1cedt.ini` and `%TEMP%\1cedtcli-startup.txt`.
+- `edt_form_render` with `engine="edt"` now probes EDT's buffered offscreen renderer reflectively: it continues to work on EDT 2026.2 and earlier, and returns a clear diagnostic message on EDT 2027.1+ (where EDT removed buffered offscreen rendering), recommending `engine="client"` or `edt_test_form`.
+
+### Fixed
+
+- `edt_rename` on form command handlers now preserves the native `FormCommandHandlerNameChange` when EDT already targets `CommandHandler` (EDT 2026.2.2 and 2027.1+), instead of rejecting it as a broken legacy `FormCommand` change.
+- `edt_designer_agent` (`list`) safely stringifies `DesignerSessionKey.installationVersionWithBuild`, avoiding a runtime `ClassCastException` on EDT 2027.1 where the field changed from `String` to `VersionWithBuild`.
+- `edt_evaluate` no longer calls the removed `EvaluationRequestBuilder.setMultiLine(boolean)` setter (defaulting to `false` on both 2026.2 and 2027.1), and `edt_platform_installations` avoids removal warnings for `getVersionMask()` with a fallback to `getMask()`.
+
 ## 2026-12-26 – 0.78.2
 
 ### Added

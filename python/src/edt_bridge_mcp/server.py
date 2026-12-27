@@ -1548,6 +1548,7 @@ class Backend:
                 folder = Path(tempfile.mkdtemp(prefix="edtbridge-headless-"))
                 self._headless_state = folder / "state.json"
                 self._headless_output = folder / "output.log"
+                environment = headless.isolate_cli_temp(environment, folder / "tmp")
                 command = [sys.executable, str(Path(__file__).with_name("headless.py")),
                            "--state", str(self._headless_state),
                            "--output", str(self._headless_output), "--lock", str(lock),

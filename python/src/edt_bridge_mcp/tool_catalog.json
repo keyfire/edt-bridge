@@ -186,11 +186,12 @@
           },
           "matching": {
             "type": "string",
-            "description": "Matching strategy, default UUID_THEN_NAME.",
+            "description": "Matching strategy, default UUID_THEN_NAME (NAME_THEN_UUID requires 1C:EDT 2027.1+).",
             "enum": [
               "UUID",
               "NAME",
-              "UUID_THEN_NAME"
+              "UUID_THEN_NAME",
+              "NAME_THEN_UUID"
             ]
           },
           "waitSeconds": {
@@ -6233,5 +6234,5 @@
       ]
     }
   ],
-  "version": "0.78.2"
+  "version": "0.79.0"
 }

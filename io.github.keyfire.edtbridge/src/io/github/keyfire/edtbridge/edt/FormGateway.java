@@ -17,10 +17,12 @@
 package io.github.keyfire.edtbridge.edt;
 
 import java.lang.reflect.Constructor;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Supplier;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -43,6 +45,7 @@ import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.swt.SWT;
 import org.eclipse.swt.custom.ScrolledComposite;
 import org.eclipse.swt.events.MouseAdapter;
+import org.eclipse.swt.events.MouseListener;
 import org.eclipse.swt.graphics.Color;
 import org.eclipse.swt.graphics.GC;
 import org.eclipse.swt.graphics.Image;
@@ -81,7 +84,6 @@ import com._1c.g5.v8.dt.form.model.FormStandardCommand;
 import com._1c.g5.v8.dt.form.model.FormStandardCommandSource;
 import com._1c.g5.v8.dt.form.model.InputFieldExtInfo;
 import io.github.keyfire.edtbridge.core.FormClientLayout;
-import com._1c.g5.v8.dt.form.model.NativeRenderEvent;
 import com._1c.g5.v8.dt.form.model.Titled;
 import com._1c.g5.v8.dt.form.model.Table;
 import com._1c.g5.v8.dt.form.model.Visible;
@@ -1452,7 +1454,15 @@ public final class FormGateway {
         try {
             diagnostics.stage = "renderer-settings";
             diagnostics.nativeRendererEnabled = NativeRenderService.isNativeRender();
-            diagnostics.bufferedRendererEnabled = NativeRenderService.isBufferedRender();
+            BufferedEdtRenderer bufferedApi = BufferedEdtRenderer.probe();
+            if (bufferedApi == null) {
+                diagnostics.bufferedRendererEnabled = false;
+                r.message = "EDT's buffered offscreen form renderer is not available in this EDT version "
+                        + "(removed in EDT 2027.1). Use engine=\"client\" (the default in edt-bridge-mcp) "
+                        + "or edt_test_form for live client screenshots.";
+                return;
+            }
+            diagnostics.bufferedRendererEnabled = bufferedApi.isBufferedRender();
             if (!diagnostics.nativeRendererEnabled) {
                 r.message = "EDT's native form renderer is disabled. Start EDT with -DnativeFormLayoutRender=true.";
                 return;
@@ -1498,12 +1508,13 @@ public final class FormGateway {
             transformator = new TransformatorServiceProvider().get();
             winImg = new Image(d, w, h);
             final Image suppliedImg = winImg;
-            renderService.setWindows(formComposite, bg, () -> suppliedImg, scrolled, new MouseAdapter() {
+            bufferedApi.setWindows(renderService, formComposite, bg, () -> suppliedImg, scrolled, new MouseAdapter() {
             });
 
             final ILayoutRenderService rs = renderService;
             final LayoutTransformationService ts = transformator;
             final IPlatformVisualComputer fpvc = pvc;
+            final BufferedEdtRenderer api = bufferedApi;
             final ImageData[] out = {null};
             final String[] err = {null};
             // 4) drive the render in a read-WRITE transaction that is ROLLED BACK: the layout/render
@@ -1530,14 +1541,17 @@ public final class FormGateway {
                         return null;
                     }
                     CommandInterfaceMapping cmi = buildCmi(form, model, mm);
-                    IHippoLayModelSession session = HippoLayoutService.INSTANCE.createHippoSession(
-                            tx, form, ts, rs, fpvc, cmi, variant, theme, targetPlatform, scale,
-                            w, h, false, 0, 0, 0, 0, false, version,
-                            NativeRenderEvent.buildUpdateEvent(), false);
                     try {
-                        out[0] = session.getFormImageData();
-                    } finally {
-                        session.dispose();
+                        IHippoLayModelSession session = api.createHippoSession(
+                                tx, form, ts, rs, fpvc, cmi, variant, theme, targetPlatform, scale,
+                                w, h, version);
+                        try {
+                            out[0] = api.getFormImageData(session);
+                        } finally {
+                            session.dispose();
+                        }
+                    } catch (Throwable t) {
+                        err[0] = describeThrowable(t);
                     }
                     return null;
                 }
@@ -1803,6 +1817,82 @@ public final class FormGateway {
         Class<?> abstractTheme = b.loadClass("com._1c.g5.v8.dt.form.presentation.theme.hippo.AbstractHippoTheme");
         Method setter = IThemeProjection.class.getMethod("setHippoTheme", abstractTheme);
         setter.invoke(projection, hippoTheme);
+    }
+
+    /**
+     * Reflective adapter for EDT 2026.2 and earlier offscreen buffered form rendering.
+     * EDT 2027.1 removed {@code NativeRenderEvent}, {@code NativeRenderService.isBufferedRender()},
+     * {@code ILayoutRenderService.setWindows(...)}, and {@code IHippoLayModelSession.getFormImageData()}.
+     * Probing these members lets one bundle compile and run cleanly on both EDT 2026.2 and 2027.1+.
+     */
+    private static final class BufferedEdtRenderer {
+        private final Method isBufferedRender;
+        private final Method setWindows;
+        private final Method buildUpdateEvent;
+        private final Method createHippoSession;
+        private final Method getFormImageData;
+
+        private BufferedEdtRenderer(Method isBufferedRender, Method setWindows, Method buildUpdateEvent,
+                Method createHippoSession, Method getFormImageData) {
+            this.isBufferedRender = isBufferedRender;
+            this.setWindows = setWindows;
+            this.buildUpdateEvent = buildUpdateEvent;
+            this.createHippoSession = createHippoSession;
+            this.getFormImageData = getFormImageData;
+        }
+
+        static BufferedEdtRenderer probe() {
+            try {
+                Method isBuffered = NativeRenderService.class.getMethod("isBufferedRender");
+                Method setWin = ILayoutRenderService.class.getMethod("setWindows",
+                        Composite.class, Color.class, Supplier.class, Composite.class, MouseListener.class);
+                Class<?> eventClass = Form.class.getClassLoader()
+                        .loadClass("com._1c.g5.v8.dt.form.model.NativeRenderEvent");
+                Method buildEvent = eventClass.getMethod("buildUpdateEvent");
+                Method createSession = HippoLayoutService.class.getMethod("createHippoSession",
+                        IBmTransaction.class, Form.class, LayoutTransformationService.class,
+                        ILayoutRenderService.class, IPlatformVisualComputer.class,
+                        CommandInterfaceMapping.class, ClientInterfaceVariant.class,
+                        ClientInterfaceTheme.class, LFTargetPlatform.class, ClientInterfaceScale.class,
+                        int.class, int.class, boolean.class, int.class, int.class, int.class, int.class,
+                        boolean.class, Version.class, eventClass, boolean.class);
+                Method getImage = IHippoLayModelSession.class.getMethod("getFormImageData");
+                return new BufferedEdtRenderer(isBuffered, setWin, buildEvent, createSession, getImage);
+            } catch (ReflectiveOperationException | LinkageError unavailable) {
+                return null;
+            }
+        }
+
+        boolean isBufferedRender() throws Throwable {
+            return Boolean.TRUE.equals(invoke(isBufferedRender, null));
+        }
+
+        void setWindows(ILayoutRenderService service, Composite formComposite, Color bg,
+                Supplier<Image> imageSupplier, Composite parentWindow, MouseListener listener) throws Throwable {
+            invoke(setWindows, service, formComposite, bg, imageSupplier, parentWindow, listener);
+        }
+
+        IHippoLayModelSession createHippoSession(IBmTransaction tx, Form form, LayoutTransformationService ts,
+                ILayoutRenderService rs, IPlatformVisualComputer pvc, CommandInterfaceMapping cmi,
+                ClientInterfaceVariant variant, ClientInterfaceTheme theme, LFTargetPlatform targetPlatform,
+                ClientInterfaceScale scale, int width, int height, Version version) throws Throwable {
+            Object event = invoke(buildUpdateEvent, null);
+            return (IHippoLayModelSession) invoke(createHippoSession, HippoLayoutService.INSTANCE,
+                    tx, form, ts, rs, pvc, cmi, variant, theme, targetPlatform, scale,
+                    width, height, false, 0, 0, 0, 0, false, version, event, false);
+        }
+
+        ImageData getFormImageData(IHippoLayModelSession session) throws Throwable {
+            return (ImageData) invoke(getFormImageData, session);
+        }
+
+        private static Object invoke(Method method, Object target, Object... args) throws Throwable {
+            try {
+                return method.invoke(target, args);
+            } catch (InvocationTargetException wrapped) {
+                throw wrapped.getCause() != null ? wrapped.getCause() : wrapped;
+            }
+        }
     }
 
     private ClientInterfaceVariant parseVariant(String name) {

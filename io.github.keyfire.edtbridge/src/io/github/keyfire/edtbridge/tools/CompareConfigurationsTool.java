@@ -42,9 +42,12 @@ public final class CompareConfigurationsTool {
         props.add("main", sourceProperty("Original side of the comparison."));
         props.add("other", sourceProperty("New side of the comparison."));
         props.add("ancestor", sourceProperty("Optional common ancestor for a three-way comparison."));
-        var matching = ToolJson.strProp("Matching strategy, default UUID_THEN_NAME.");
+        var matching = ToolJson.strProp("Matching strategy, default UUID_THEN_NAME (NAME_THEN_UUID requires 1C:EDT 2027.1+).");
         var choices = new JsonArray();
-        for (var strategy : MatchingStrategy.values()) choices.add(strategy.name());
+        var seen = new java.util.LinkedHashSet<String>();
+        for (var strategy : MatchingStrategy.values()) seen.add(strategy.name());
+        seen.add("NAME_THEN_UUID");
+        for (var name : seen) choices.add(name);
         matching.add("enum", choices);
         props.add("matching", matching);
         props.add("waitSeconds", boundedProperty("Comparison timeout, default 300.", 1, 1800));
@@ -70,8 +73,7 @@ public final class CompareConfigurationsTool {
                 Source other = source(args, "other", true);
                 Source ancestor = source(args, "ancestor", false);
                 String matching = ToolJson.getStr(args, "matching");
-                var strategy = matching == null ? MatchingStrategy.UUID_THEN_NAME
-                        : MatchingStrategy.valueOf(matching.toUpperCase(Locale.ROOT));
+                var strategy = parseMatchingStrategy(matching);
                 comparison = gateway.compare(main, other, ancestor, strategy, integer(args, "waitSeconds", 300, 1, 1800));
                 id = remember(comparison);
             } else {
@@ -91,6 +93,25 @@ public final class CompareConfigurationsTool {
             Throwable cause = failure.getCause();
             return McpServer.toolError("edt_compare_configurations failed: " + failure
                     + (cause == null ? "" : " (" + cause.getMessage() + ")"));
+        }
+    }
+
+    static MatchingStrategy parseMatchingStrategy(String matching) {
+        if (matching == null) return MatchingStrategy.UUID_THEN_NAME;
+        String normalized = matching.toUpperCase(Locale.ROOT);
+        try {
+            return MatchingStrategy.valueOf(normalized);
+        } catch (IllegalArgumentException unsupported) {
+            String available = java.util.Arrays.stream(MatchingStrategy.values())
+                    .map(Enum::name)
+                    .collect(java.util.stream.Collectors.joining(", "));
+            if ("NAME_THEN_UUID".equals(normalized)) {
+                throw new IllegalArgumentException(
+                        "Matching strategy NAME_THEN_UUID requires 1C:EDT 2027.1 or newer (available in this EDT: "
+                        + available + ")");
+            }
+            throw new IllegalArgumentException("Unknown matching strategy: " + matching
+                    + " (available: " + available + ")");
         }
     }
 

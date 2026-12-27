@@ -451,7 +451,7 @@ public final class PlatformGateway {
             for (IResolvableRuntimeInstallation entry : all) {
                 PlatformInstallInfo info = new PlatformInstallInfo();
                 info.name = entry.getName();
-                info.versionMask = entry.getVersionMask();
+                info.versionMask = versionMaskOf(entry);
                 info.typeId = entry.getRuntimeTypeId();
                 // First resolve the base install (no component requirement) to surface its version and
                 // path; then probe separately for a thick client (what create-file-infobase needs).
@@ -518,6 +518,20 @@ public final class PlatformGateway {
                     + "preferences (1C:Enterprise runtimes); EDT auto-discovers the standard locations.";
         }
         return r;
+    }
+
+    @SuppressWarnings("removal")
+    private static String versionMaskOf(IResolvableRuntimeInstallation entry) {
+        try {
+            return entry.getVersionMask();
+        } catch (NoSuchMethodError removed) {
+            try {
+                Object mask = entry.getClass().getMethod("getMask").invoke(entry);
+                return mask == null ? null : mask.toString();
+            } catch (ReflectiveOperationException ignored) {
+                return null;
+            }
+        }
     }
 
     private static String toLocalPath(java.net.URI uri) {

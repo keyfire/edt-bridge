@@ -641,7 +641,7 @@ public final class DebugGateway {
                     .setInterfaces(java.util.List.of(ViewInterface.CONTEXT, ViewInterface.ENUM,
                             ViewInterface.COLLECTION)) // non-null required (engine reads .size())
                     .setMaxTestSize(4096)
-                    .setMultiLine(false)
+                    // isMultiLine defaults to false on EDT 2026.x and 2027.1+ (setter removed in 2027.1)
                     .setEvaluationListener(result -> {
                         holder[0] = result;
                         latch.countDown();

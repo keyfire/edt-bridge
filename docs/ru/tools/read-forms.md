@@ -140,11 +140,14 @@ edt-bridge-mcp call edt_form_render --json-file $argumentsFile
 Команда сохраняет `product-form.png` и `product-form.html` во временном каталоге.
 Пути к файлам возвращаются в `pngPath` и `htmlPath`.
 
-`engine="edt"` возвращает снимок редактора форм EDT, как раньше; к нему относятся `variant`,
-`density`, `ratio`, `width` и `height`. Он использует штатный отрисовщик EDT для `TAXI` и `VERSION8_5`. Чтобы включить
-отрисовку и получение изображения из буфера, передайте JVM параметры
-`-DnativeFormLayoutRender=true` и `-DnativeFormBufferedLayoutRender=true`. Для headless EDT
-с GTK также нужен работающий графический сеанс, например X-сервер Xvfb.
+`engine="edt"` возвращает снимок редактора форм EDT в 1C:EDT 2026.2 и более ранних версиях; к нему
+относятся `variant`, `density`, `ratio`, `width` и `height`. Он использует штатный буферизованный
+отрисовщик EDT для `TAXI` и `VERSION8_5`. Чтобы включить отрисовку и получение изображения из
+буфера, передайте JVM параметры `-DnativeFormLayoutRender=true` и
+`-DnativeFormBufferedLayoutRender=true`. В 1C:EDT 2027.1 буферизованный offscreen-отрисовщик
+удален, поэтому в 2027.1 и более новых версиях используйте `engine="client"` (значение по умолчанию в
+`edt-bridge-mcp`) или `edt_test_form`. Для headless EDT с GTK также нужен работающий графический
+сеанс, например X-сервер Xvfb.
 При передаче дополнительных параметров JVM графической программе запуска `1cedt`
 используйте `--launcher.appendVmargs`, чтобы сохранить параметры из файла INI поставки.
 

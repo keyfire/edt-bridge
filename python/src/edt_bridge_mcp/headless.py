@@ -170,6 +170,21 @@ def kill_process_tree(pid: int) -> None:
             time.sleep(0.5)
 
 
+def isolate_cli_temp(environment: dict[str, str], temp_dir: Path) -> dict[str, str]:
+    """Point Windows TEMP/TMP at a per-launch directory so concurrent 1cedtcli launches
+    from different EDT installations (e.g. 2026.2 and 2027.1) do not overwrite each other's
+    shared ``%TEMP%\\1cedt.ini`` and ``%TEMP%\\1cedtcli-startup.txt``."""
+    if os.name != "nt":
+        return environment
+    from . import update
+
+    temp_dir.mkdir(parents=True, exist_ok=True)
+    isolated = dict(environment)
+    isolated[update._env_key(isolated, "TEMP")] = str(temp_dir)
+    isolated[update._env_key(isolated, "TMP")] = str(temp_dir)
+    return isolated
+
+
 def run_cli_command(
     cli: Path,
     workspace: Path,
@@ -215,6 +230,11 @@ def run_cli_command(
             "error": problem,
         }
 
+    cli_temp_dir: Path | None = None
+    if os.name == "nt":
+        cli_temp_dir = Path(tempfile.mkdtemp(prefix="edt-bridge-cli-tmp-"))
+        environment = isolate_cli_temp(environment, cli_temp_dir)
+
     argv = [str(cli), "-data", str(workspace), "-nl", "en_US", "-command", *tokens]
     if vmargs:
         argv += ["-vmargs", *vmargs]
@@ -223,56 +243,60 @@ def run_cli_command(
         if os.name == "nt" else {"start_new_session": True}
     )
     try:
-        proc = subprocess.Popen(
-            argv,
-            cwd=str(cli.parent),
-            env=environment,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            **popen_kwargs,
-        )
-    except OSError as exc:
-        return {
-            "ok": False,
-            "timedOut": False,
-            "exitCode": None,
-            "timeoutSeconds": timeout,
-            "command": tokens,
-            "workspace": str(workspace),
-            "edtInstall": str(cli.parent),
-            "stdout": "",
-            "stderr": "",
-            "error": f"failed to launch {cli.name}: {exc}",
-        }
-
-    timed_out = False
-    raw_out = b""
-    raw_err = b""
-    try:
         try:
-            raw_out, raw_err = proc.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            kill_process_tree(proc.pid)
-            with contextlib.suppress(OSError):
-                proc.kill()
+            proc = subprocess.Popen(
+                argv,
+                cwd=str(cli.parent),
+                env=environment,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                **popen_kwargs,
+            )
+        except OSError as exc:
+            return {
+                "ok": False,
+                "timedOut": False,
+                "exitCode": None,
+                "timeoutSeconds": timeout,
+                "command": tokens,
+                "workspace": str(workspace),
+                "edtInstall": str(cli.parent),
+                "stdout": "",
+                "stderr": "",
+                "error": f"failed to launch {cli.name}: {exc}",
+            }
+
+        timed_out = False
+        raw_out = b""
+        raw_err = b""
+        try:
             try:
-                raw_out, raw_err = proc.communicate(timeout=5)
+                raw_out, raw_err = proc.communicate(timeout=timeout)
             except subprocess.TimeoutExpired:
-                raw_out, raw_err = b"", b""
-        except BaseException:
-            kill_process_tree(proc.pid)
-            with contextlib.suppress(OSError):
-                proc.kill()
-            with contextlib.suppress(OSError, subprocess.SubprocessError):
-                proc.wait(timeout=5)
-            raise
-    finally:
-        for stream in (proc.stdout, proc.stderr):
-            if stream is not None:
+                timed_out = True
+                kill_process_tree(proc.pid)
                 with contextlib.suppress(OSError):
-                    stream.close()
+                    proc.kill()
+                try:
+                    raw_out, raw_err = proc.communicate(timeout=5)
+                except subprocess.TimeoutExpired:
+                    raw_out, raw_err = b"", b""
+            except BaseException:
+                kill_process_tree(proc.pid)
+                with contextlib.suppress(OSError):
+                    proc.kill()
+                with contextlib.suppress(OSError, subprocess.SubprocessError):
+                    proc.wait(timeout=5)
+                raise
+        finally:
+            for stream in (proc.stdout, proc.stderr):
+                if stream is not None:
+                    with contextlib.suppress(OSError):
+                        stream.close()
+    finally:
+        if cli_temp_dir is not None:
+            _remove_tree(cli_temp_dir)
 
     stdout = (raw_out or b"").decode("utf-8", errors="replace")
     stderr = (raw_err or b"").decode("utf-8", errors="replace")

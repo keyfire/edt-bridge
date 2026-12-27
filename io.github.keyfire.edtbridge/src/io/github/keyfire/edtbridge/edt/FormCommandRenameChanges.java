@@ -21,6 +21,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IProgressMonitor;
 import org.eclipse.core.runtime.IStatus;
@@ -60,17 +61,29 @@ public final class FormCommandRenameChanges {
     }
 
     static Change adapt(Change change, String oldName, String newName, Access access) throws CoreException {
+        return adapt(change, oldName, newName, access,
+                candidate -> BROKEN_CLASS.equals(candidate.getClass().getName()));
+    }
+
+    static Change adapt(Change change, String oldName, String newName, Access access,
+            Predicate<Change> isNativeCommandChange) throws CoreException {
         Map<Change, Change> replacements = new IdentityHashMap<>();
         Map<FormCommand, Boolean> targets = new IdentityHashMap<>();
-        collect(change, oldName, newName, access, replacements, targets);
+        collect(change, oldName, newName, access, isNativeCommandChange, replacements, targets);
         return replace(change, replacements);
     }
 
     private static void collect(Change change, String oldName, String newName, Access access,
+            Predicate<Change> isNativeCommandChange,
             Map<Change, Change> replacements, Map<FormCommand, Boolean> targets) throws CoreException {
         if (!change.isEnabled()) return;
-        if (BROKEN_CLASS.equals(change.getClass().getName())) {
-            if (!(change.getModifiedElement() instanceof FormCommand command)) {
+        if (isNativeCommandChange.test(change)) {
+            Object modified = change.getModifiedElement();
+            if (modified instanceof CommandHandler) {
+                // EDT 2026.2.2+ and 2027.1+ already target CommandHandler directly; keep the native change.
+                return;
+            }
+            if (!(modified instanceof FormCommand command)) {
                 throw failure("native command rename has no FormCommand target", null);
             }
             if (targets.put(command, Boolean.TRUE) != null) {
@@ -94,7 +107,9 @@ public final class FormCommandRenameChanges {
             replacements.put(change, new NativeParticipantAccess.TypedCommandHandlerNameChange(change.getName(), command,
                     state[0], selected[0], newName, access));
         } else if (change instanceof CompositeChange composite) {
-            for (Change child : composite.getChildren()) collect(child, oldName, newName, access, replacements, targets);
+            for (Change child : composite.getChildren()) {
+                collect(child, oldName, newName, access, isNativeCommandChange, replacements, targets);
+            }
         }
     }
 

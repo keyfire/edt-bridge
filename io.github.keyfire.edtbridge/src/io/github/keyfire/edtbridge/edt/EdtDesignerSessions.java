@@ -175,7 +175,9 @@ final class EdtDesignerSessions {
         s.key = key;
         Object uuid = field(key, "infobaseUuid");
         s.infobaseUuid = uuid == null ? null : uuid.toString();
-        s.platformVersion = (String) field(key, "installationVersionWithBuild");
+        // String in EDT 2026.2, VersionWithBuild in EDT 2027.1+.
+        Object platformVersion = field(key, "installationVersionWithBuild");
+        s.platformVersion = platformVersion == null ? null : platformVersion.toString();
         s.launchedByEdt = Boolean.TRUE.equals(field(connection, "isLaunchedByIde"));
         s.host = (String) field(connection, "hostname");
         Object port = field(connection, "port");
