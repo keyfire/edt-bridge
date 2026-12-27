@@ -581,10 +581,12 @@ Check an EPF, ERF or configuration object form in an explicitly selected file te
 usage: edt-bridge-mcp test-form [-h] [--platform-bin PLATFORM_BIN] [--test-infobase
                                 TEST_INFOBASE] --scope {empty,fixture,application}
                                 [--epf EPF | --erf ERF | --navigation-link
-                                NAVIGATION_LINK] [--print-form PRINT_FORM] --form FORM
-                                [--form-title FORM_TITLE] (--button BUTTON | --scenario
-                                SCENARIO) [--expect-message EXPECT_MESSAGE] [--user
-                                USER] [--password-env VAR] [--extension NAME=PATH]
+                                NAVIGATION_LINK] [--print-form PRINT_FORM]
+                                [--assigned-command ASSIGNED_COMMAND] [--form-parameters
+                                FORM_PARAMETERS] [--form FORM] [--form-title FORM_TITLE]
+                                (--button BUTTON | --scenario SCENARIO)
+                                [--expect-message EXPECT_MESSAGE] [--user USER]
+                                [--password-env VAR] [--extension NAME=PATH]
                                 [--web-client] [--web-url URL] [--allow-external-stand]
                                 [--in-place] [--interface {taxi,v85}] [--screen SCREEN]
                                 [--width WIDTH] [--height HEIGHT] [--crop-to-form]
@@ -604,6 +606,8 @@ usage: edt-bridge-mcp test-form [-h] [--platform-bin PLATFORM_BIN] [--test-infob
 | `--erf ERF` | external report file to check |
 | `--navigation-link NAVIGATION_LINK` | internal e1cib/ navigation link (e1cib/data/, e1cib/list/, e1cib/app/, e1cib/command/, e1cib/navigationpoint/) in the test infobase |
 | `--print-form PRINT_FORM` | run a BSP external print form (.epf, Вид=ПечатнаяФорма) via Печать(...) and CommonForm.ПечатьДокументов: true or JSON {"command"?: "...", "objects"?: ["e1cib/data/..."]} |
+| `--assigned-command ASSIGNED_COMMAND` | run a BSP assigned external object command from СведенияОВнешнейОбработке().Команды: true or JSON {"command"?: "...", "objects"?: ["e1cib/data/..."]} |
+| `--form-parameters FORM_PARAMETERS` | JSON object of OpenForm parameters (e1cib/data/... strings are resolved to 1C references) |
 | `--form FORM` | fully qualified managed form name (FQN), e.g. Catalog.Items.Form.ItemForm, DataProcessor.Tool.Form.Form, CommonForm.Settings or ExternalReport.Sales.Form |
 | `--form-title FORM_TITLE` | window title of the form in the client; * and ? are wildcards. The window of an object form adds the object presentation to the title, so pass a pattern such as "Title*". Without it the form is found by its `--form` name |
 | `--button BUTTON` | exact title of the button that invokes the command |

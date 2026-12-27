@@ -531,8 +531,7 @@ def test_web_client_accepts_named_scenarios_for_external_and_navigation_link(set
     (123, False, "Catalog.<Name>.Form.<FormName>"),
     ("Catalog.Items", False, "Catalog.<Name>.Form.<FormName>"),
     ("ExternalDataProcessor.Check.Form.Form", False, "cannot be opened with navigationLink"),
-    (None, True, "ExternalDataProcessor.<Name>.Form.<FormName>"),
-    ("", True, "ExternalDataProcessor.<Name>.Form.<FormName>"),
+    (123, True, "ExternalDataProcessor.<Name>.Form.<FormName>"),
     ("BadForm", True, "ExternalDataProcessor.<Name>.Form.<FormName>"),
     ("ExternalReport.Check.Form", True, "does not match .epf"),
 ])

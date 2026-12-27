@@ -736,6 +736,12 @@ Procedure RunScenario(Application, Target, MessageWindow, Request, Steps, Report
                         Field.Clear();
                     Else
                         Field.InputText(Step.text);
+                        If Step.Property("choose") And Step.choose = True Then
+                            Try
+                                Field.ChooseFromList(Step.text);
+                            Except
+                            EndTry;
+                        EndIf;
                     EndIf;
                     Target.GotoNextItem();
                     Observation.Insert("completed", True);

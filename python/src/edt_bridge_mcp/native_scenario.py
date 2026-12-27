@@ -219,6 +219,16 @@ _VALUES = {
         },
         "a calendar date string in DD.MM.YYYY or YYYY-MM-DD format",
     ),
+    "choose": (
+        {
+            "type": "boolean",
+            "description": (
+                "For input on a reference field in 1C Taxi: confirm selection from the autocomplete dropdown "
+                "(or ChooseFromList) after typing text (default false)"
+            ),
+        },
+        "a boolean",
+    ),
 }
 #: equals differs by action: a string for one value (or number with compareAs="number"), rows of strings for a table.
 _EQUALS = {
@@ -252,6 +262,8 @@ EXAMPLE = ('[{"action": "input", "field": "Article", "text": "A-100"}, '
 
 def _shapes(action):
     """The key sets a step of this action takes, and its optional keys."""
+    if action == "input":
+        return [_KEYS["input"]], {"choose"}
     if action == "click":
         return ([{"action", "button"}, {"action", "button_name"}],
                 {"expect_error_dialog", "expect_warning", "expect_question"})
@@ -261,6 +273,8 @@ def _shapes(action):
 
 
 def _shape_text(action):
+    if action == "input":
+        return "action, field, text (optionally choose)"
     if action == "click":
         return ("action and either button or button_name, optionally expect_error_dialog, "
                 "expect_warning or expect_question")
@@ -300,6 +314,7 @@ def flat_step_schema():
             "type": "string",
             "description": "Text to type for input (empty string clears the field) or message text for assert_messages",
         },
+        "choose": dict(_VALUES["choose"][0]),
         "button": dict(_VALUES["button"][0]),
         "button_name": dict(_VALUES["button_name"][0]),
         "cell": dict(_VALUES["cell"][0]),
@@ -706,6 +721,8 @@ def _step_problem(phase, action, step, has_click):
             valid = _text(value, selector=True) and (key == "button" or value.isidentifier())
         elif key == "text":
             valid = _text(value)
+        elif key == "choose":
+            valid = isinstance(value, bool)
         elif key == "equals":
             valid = _table(value) if action == "assert_table" else _text(value)
         elif key == "cell":
@@ -755,7 +772,7 @@ def _validate_steps(steps, phase, where):
 
 
 _SCENARIO_REQUIRED_KEYS = frozenset({"name", "steps"})
-_SCENARIO_OPTIONAL_KEYS = frozenset({"navigationLink", "form", "formTitle", "screenshot", "printForm"})
+_SCENARIO_OPTIONAL_KEYS = frozenset({"navigationLink", "form", "formTitle", "screenshot", "printForm", "assignedCommand"})
 _SCENARIO_ALLOWED_KEYS = _SCENARIO_REQUIRED_KEYS | _SCENARIO_OPTIONAL_KEYS
 
 
@@ -801,6 +818,10 @@ def _validate_scenarios(scenarios):
             pf = scenario["printForm"]
             if pf is not True and not isinstance(pf, dict):
                 raise ScenarioError(f"Scenario {name!r}: printForm must be true or an object {{command?, objects?}}.")
+        if "assignedCommand" in scenario:
+            ac = scenario["assignedCommand"]
+            if ac is not True and not isinstance(ac, dict):
+                raise ScenarioError(f"Scenario {name!r}: assignedCommand must be true or an object {{command?, objects?}}.")
         _validate_steps(scenario["steps"], "steps", f"scenario {name!r}")
 
 

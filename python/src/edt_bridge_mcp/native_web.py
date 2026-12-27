@@ -3178,15 +3178,20 @@ _NOTIFICATION_OBSERVER_JS = r"""
         ".notification",
         "#notification",
         ".userNotification",
+        ".notificationWindow",
+        "[id^=\"notification_\"]",
         ".toast",
         "[data-notification]",
         "[data-role=notification]",
+        "[role=alert]:not([role=alertdialog])",
+        "[role=status]",
+        ".cloud:not(.balloonJump)",
         ".balloon",
     ].join(", ");
-    const TITLE_SEL = ".notificationTitle, .toastTitle, .balloonTitle, [data-role=notification-title]";
+    const TITLE_SEL = ".notificationTitle, .notificationCaption, .toastTitle, .balloonTitle, .cloudTitle, [data-role=notification-title]";
     const BODY_SEL = [
-        ".notificationBody", ".notificationText", ".toastBody", ".toastText",
-        ".balloonMessage", "[data-role=notification-text]",
+        ".notificationBody", ".notificationText", ".notificationLink", ".toastBody", ".toastText",
+        ".balloonMessage", ".balloonText", ".cloudText", "[data-role=notification-text]",
     ].join(", ");
     const SKIP_SEL = [
         ".notificationClose", ".balloonClose", ".toastClose", ".closeBtn", ".close",
@@ -3480,6 +3485,27 @@ def execute_web_steps(page, steps, form_title, deadline):
                     })
                 loc = page.locator(f"[id={json.dumps(res['id'], ensure_ascii=False)}]")
                 loc.fill(step["text"], timeout=min(10_000, _milliseconds(deadline)))
+                if step.get("choose"):
+                    # Reference fields in 1C Taxi open a completion dropdown after typing; wait briefly
+                    # for a selectable option and confirm with a click or Enter before blurring.
+                    wait_for_browser(page, min(0.6, max(0.05, deadline - time.monotonic())), Error)
+                    dropdown_sel = (
+                        ".selectList .selectListItem, [role=listbox] [role=option], "
+                        ".dropDownList .dropDownItem, .cloud .select, .selectItem"
+                    )
+                    picked = False
+                    try:
+                        opt = page.locator(dropdown_sel).first
+                        if opt.is_visible():
+                            opt.click(timeout=min(3_000, _milliseconds(deadline)))
+                            picked = True
+                    except Exception:
+                        picked = False
+                    if not picked:
+                        try:
+                            loc.press("Enter", timeout=min(3_000, _milliseconds(deadline)))
+                        except Exception:
+                            pass
                 loc.dispatch_event("change")
                 loc.blur()
                 wait_for_browser(page, min(0.1, max(0.02, deadline - time.monotonic())), Error)

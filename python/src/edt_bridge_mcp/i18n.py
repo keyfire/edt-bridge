@@ -63,6 +63,14 @@ MESSAGES = {
         "ru": "запустить внешнюю печатную форму БСП (Вид=ПечатнаяФорма) через Печать(...) и ОбщаяФорма.ПечатьДокументов: true либо JSON {\"command\"?: \"...\", \"objects\"?: [\"e1cib/data/...\"]}",
         "en": "run a BSP external print form (.epf, Вид=ПечатнаяФорма) via Печать(...) and CommonForm.ПечатьДокументов: true or JSON {\"command\"?: \"...\", \"objects\"?: [\"e1cib/data/...\"]}",
     },
+    "test-form.assigned-command": {
+        "ru": "запустить назначаемую команду БСП из СведенияОВнешнейОбработке().Команды с объектами назначения: true либо JSON {\"command\"?: \"...\", \"objects\"?: [\"e1cib/data/...\"]}",
+        "en": "run a BSP assigned external object command from СведенияОВнешнейОбработке().Команды: true or JSON {\"command\"?: \"...\", \"objects\"?: [\"e1cib/data/...\"]}",
+    },
+    "test-form.form-parameters": {
+        "ru": "JSON-объект параметров для ОткрытьФорму (строки e1cib/data/... преобразуются в ссылки 1С)",
+        "en": "JSON object of OpenForm parameters (e1cib/data/... strings are resolved to 1C references)",
+    },
     "test-form.erf": {
         "ru": "файл проверяемого внешнего отчета",
         "en": "external report file to check",

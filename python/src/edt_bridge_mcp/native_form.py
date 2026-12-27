@@ -154,7 +154,9 @@ def add_arguments(parser):
     target.add_argument("--erf", type=Path, help=i18n.t("test-form.erf"))
     target.add_argument("--navigation-link", help=i18n.t("test-form.navigation-link"))
     parser.add_argument("--print-form", help=i18n.t("test-form.print-form"))
-    parser.add_argument("--form", required=True, help=i18n.t("test-form.form"))
+    parser.add_argument("--assigned-command", help=i18n.t("test-form.assigned-command"))
+    parser.add_argument("--form-parameters", help=i18n.t("test-form.form-parameters"))
+    parser.add_argument("--form", help=i18n.t("test-form.form"))
     parser.add_argument("--form-title", help=i18n.t("test-form.form-title"))
     operation = parser.add_mutually_exclusive_group(required=True)
     operation.add_argument("--button", help=i18n.t("test-form.button"))
@@ -392,6 +394,109 @@ def resolve_print_form_scenarios(base_spec, scenarios):
     return resolved
 
 
+def normalize_assigned_command_spec(raw):
+    """Validate and normalize assignedCommand argument (True, JSON string, or {command?, objects?})."""
+    if raw is None:
+        return None
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            raise ValueError("assignedCommand must be true or a JSON object {command?, objects?}.")
+        if text.lower() == "true":
+            raw = True
+        else:
+            try:
+                raw = json.loads(text)
+            except json.JSONDecodeError as error:
+                raise ValueError(
+                    f"assignedCommand must be true or valid JSON object {{command?, objects?}}: {error}."
+                ) from error
+    if raw is True:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError("assignedCommand must be true or an object {command?, objects?}.")
+    extra = sorted(set(raw) - {"command", "objects"})
+    if extra:
+        raise ValueError(
+            f"assignedCommand has unexpected keys ({', '.join(extra)}): allowed keys are command, objects."
+        )
+    result = {}
+    if "command" in raw and raw["command"] is not None:
+        cmd = raw["command"]
+        if not isinstance(cmd, str) or not cmd.strip() or len(cmd.strip()) > 512 or any(ch in cmd for ch in "\r\n\x00"):
+            raise ValueError("assignedCommand.command must be a nonempty single-line string of up to 512 characters.")
+        result["command"] = cmd.strip()
+    if "objects" in raw and raw["objects"] is not None:
+        objs = raw["objects"]
+        if not isinstance(objs, list):
+            raise ValueError("assignedCommand.objects must be an array of e1cib/data/<Kind>.<Name>?ref=<uuid> links.")
+        if len(objs) > _MAX_PRINT_FORM_OBJECTS:
+            raise ValueError(f"assignedCommand.objects may contain at most {_MAX_PRINT_FORM_OBJECTS} links.")
+        result["objects"] = [_parse_print_form_object_ref(item) for item in objs]
+    return result
+
+
+def resolve_assigned_command_scenarios(base_spec, scenarios):
+    """Resolve per-scenario assignedCommand specs."""
+    has_any = base_spec is not None or any(
+        isinstance(item, dict) and "assignedCommand" in item for item in (scenarios or ())
+    )
+    if not has_any:
+        return None
+    resolved = []
+    for item in scenarios:
+        merged = dict(base_spec or {})
+        if "assignedCommand" in item:
+            try:
+                override = normalize_assigned_command_spec(item["assignedCommand"])
+            except ValueError as error:
+                raise ValueError(f"Scenario {item['name']!r}: {error}") from error
+            if override is not None:
+                merged.update(override)
+        resolved.append(merged)
+    return resolved
+
+
+def _normalize_form_param_value(val, *, depth: int = 0):
+    if depth > 6:
+        raise ValueError("formParameters nesting depth exceeds 6.")
+    if val is None or isinstance(val, (bool, int, float)):
+        return val
+    if isinstance(val, str):
+        if val.startswith("e1cib/data/"):
+            return {"__edtBridgeRef": _parse_print_form_object_ref(val)}
+        return val
+    if isinstance(val, list):
+        return [_normalize_form_param_value(item, depth=depth + 1) for item in val]
+    if isinstance(val, dict):
+        out = {}
+        for k, v in val.items():
+            if not isinstance(k, str) or not k.strip() or not k.strip().isidentifier():
+                raise ValueError(f"formParameters key {k!r} must be a valid 1C identifier.")
+            out[k.strip()] = _normalize_form_param_value(v, depth=depth + 1)
+        return out
+    raise ValueError(f"formParameters contains unsupported value type {type(val).__name__}.")
+
+
+def normalize_form_parameters(raw):
+    """Validate and normalize formParameters dict (resolving e1cib/data/... strings into ref descriptors)."""
+    if raw is None:
+        return None
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return None
+        try:
+            raw = json.loads(text)
+        except json.JSONDecodeError as error:
+            raise ValueError(f"formParameters must be a valid JSON object: {error}.") from error
+    if not isinstance(raw, dict):
+        raise ValueError("formParameters must be an object mapping parameter names to values.")
+    if not raw:
+        return None
+    return _normalize_form_param_value(raw, depth=0)
+
+
 def _form_key(name):
     if not isinstance(name, str) or not name:
         return None
@@ -404,7 +509,9 @@ def _form_key(name):
         canonical = _ALL_FORM_KINDS.get(parts[0])
         if canonical is None or not parts[1].isidentifier():
             return None
-        if parts[2] in ("Form", "Форма") and (canonical == "ExternalReport" or canonical in _CONFIG_AUTO_FORM_KINDS):
+        if parts[2] in ("Form", "Форма") and (
+            canonical in ("ExternalReport", "ExternalDataProcessor") or canonical in _CONFIG_AUTO_FORM_KINDS
+        ):
             return canonical, parts[1].casefold(), None
         std_form = _STANDARD_LIST_OBJECT_FORMS.get(parts[2])
         if std_form is not None and canonical in _LIST_CANONICAL:
@@ -418,26 +525,33 @@ def _form_key(name):
     return None
 
 
-def validate_form_fqn(name, *, external_suffix=None, print_form=False):
+def validate_form_fqn(name, *, external_suffix=None, print_form=False, assigned_command=False):
     """Validate a managed form FQN and return its normalized key, or raise ValueError with format hints."""
-    if not isinstance(name, str) or not name.strip():
+    if name is None or (isinstance(name, str) and not name.strip()):
+        if external_suffix in (".epf", ".erf") and not print_form:
+            return None
         if print_form:
             raise ValueError(f"form is required: pass {PRINT_FORM_CANONICAL_FQN} for printForm.")
-        if external_suffix in (".epf", ".erf"):
-            hint = ("ExternalDataProcessor.<Name>.Form.<FormName>" if external_suffix == ".epf"
-                    else "ExternalReport.<Name>.Form.<FormName> or ExternalReport.<Name>.Form")
-            raise ValueError(f"form is required: pass the managed form FQN, e.g. {hint}.")
         raise ValueError(
             "form is required: pass the managed form FQN, e.g. "
             "Catalog.<Name>.Form.<FormName>, Document.<Name>.Form.<FormName>, "
             "DataProcessor.<Name>.Form.<FormName>, CommonForm.<FormName> for navigationLink, "
             "or ExternalDataProcessor.<Name>.Form.<FormName> / ExternalReport.<Name>.Form for path."
         )
+    if not isinstance(name, str):
+        if external_suffix in (".epf", ".erf") and not print_form:
+            hint = ("ExternalDataProcessor.<Name>.Form.<FormName>" if external_suffix == ".epf"
+                    else "ExternalReport.<Name>.Form.<FormName> or ExternalReport.<Name>.Form")
+            raise ValueError(f"Invalid form FQN {name!r}: expected {hint}.")
+        raise ValueError(
+            f"Invalid form FQN {name!r}: expected Catalog.<Name>.Form.<FormName>, "
+            "Document.<Name>.Form.<FormName>, DataProcessor.<Name>.Form.<FormName>, or CommonForm.<FormName>."
+        )
     key = _form_key(name.strip())
     if key is None:
         if print_form:
             raise ValueError(f"Invalid form FQN {name!r}: expected {PRINT_FORM_CANONICAL_FQN} for printForm.")
-        if external_suffix in (".epf", ".erf"):
+        if external_suffix in (".epf", ".erf") and not assigned_command:
             hint = ("ExternalDataProcessor.<Name>.Form.<FormName>" if external_suffix == ".epf"
                     else "ExternalReport.<Name>.Form.<FormName> or ExternalReport.<Name>.Form")
             raise ValueError(f"Invalid form FQN {name!r}: expected {hint}.")
@@ -455,10 +569,15 @@ def validate_form_fqn(name, *, external_suffix=None, print_form=False):
                 "(or ОбщаяФорма.ПечатьДокументов)."
             )
         return key
+    if assigned_command:
+        # assignedCommand may open either the external object's own form or a configuration target form
+        # (e.g. Document.<Name>.Form.<FormName> for linked_object_creation).
+        return key
     if external_suffix == ".epf" and key[0] != "ExternalDataProcessor":
         raise ValueError(
             f"form {name!r} does not match .epf path: use ExternalDataProcessor.<Name>.Form.<FormName> "
-            f"(or pass printForm with {PRINT_FORM_CANONICAL_FQN} for an external print form)."
+            f"(or pass printForm with {PRINT_FORM_CANONICAL_FQN} for an external print form, "
+            "or assignedCommand for a BSP assigned command)."
         )
     if external_suffix == ".erf" and key[0] != "ExternalReport":
         raise ValueError(
@@ -678,8 +797,11 @@ def _validated_paths(args):
         raise _CheckError("invalid_input", str(error)) from error
     args._display_size = (disp_w, disp_h)
     args._display_screen = disp_screen
-    key = _form_key(args.form)
-    if key is None:
+    external = args.epf or args.erf
+    key = _form_key(args.form) if args.form else None
+    if key is None and not external:
+        raise _CheckError("invalid_input", "Use the fully qualified managed form name of the selected target.")
+    if args.form and key is None:
         raise _CheckError("invalid_input", "Use the fully qualified managed form name of the selected target.")
     # The platform reads * and ? in a title as wildcards. A form title may carry them: the form
     # is still selected by its exact name. A button has no second selector, so it stays exact.
@@ -698,10 +820,14 @@ def _validated_paths(args):
         raise _CheckError("invalid_input", "The test infobase must contain 1Cv8.1CD.")
     try:
         args._print_form = normalize_print_form_spec(getattr(args, "print_form", None))
+        args._assigned_command = normalize_assigned_command_spec(getattr(args, "assigned_command", None))
+        args._form_parameters = normalize_form_parameters(getattr(args, "form_parameters", None))
     except ValueError as error:
         raise _CheckError("invalid_input", str(error)) from error
     args._print_forms = None
-    external = args.epf or args.erf
+    args._assigned_commands = None
+    if args._print_form is not None and args._assigned_command is not None:
+        raise _CheckError("invalid_input", "--print-form and --assigned-command cannot be combined.")
     if args._print_form is not None:
         if not args.epf:
             raise _CheckError("invalid_input", "--print-form requires --epf (external print form .epf).")
@@ -712,6 +838,8 @@ def _validated_paths(args):
                 "invalid_input",
                 f"--print-form requires --form {PRINT_FORM_CANONICAL_FQN} (or ОбщаяФорма.ПечатьДокументов).",
             )
+    if args._assigned_command is not None and not external:
+        raise _CheckError("invalid_input", "--assigned-command requires --epf or --erf.")
     if external:
         external = external.resolve()
         extension, kind = (".epf", "ExternalDataProcessor") if args.epf else (".erf", "ExternalReport")
@@ -719,8 +847,9 @@ def _validated_paths(args):
             bool(args.epf) and key == _PRINT_FORM_CANONICAL_KEY
             and (args._print_form is not None or bool(args.scenario))
         )
+        assigned_candidate = args._assigned_command is not None
         if (not _is_regular_file(external) or external.suffix.lower() != extension
-                or (key[0] != kind and not print_form_candidate)):
+                or (key is not None and key[0] != kind and not print_form_candidate and not assigned_candidate)):
             raise _CheckError("invalid_input", "Select an existing EPF/ERF file and its matching main form.")
     else:
         if key[0] in _EXTERNAL_CANONICAL:
@@ -1778,38 +1907,72 @@ def _prepare_manager(args, external, ibcmd, client_exe, stack, manager_env, root
     print_form_spec = getattr(args, "_print_form", None)
     print_form_specs = getattr(args, "_print_forms", None)
     is_print_form = print_form_spec is not None or print_form_specs is not None
+    assigned_cmd_spec = getattr(args, "_assigned_command", None)
+    assigned_cmd_specs = getattr(args, "_assigned_commands", None)
+    is_assigned_command = assigned_cmd_spec is not None or assigned_cmd_specs is not None
+    form_parameters = getattr(args, "_form_parameters", None)
+    launcher_form_name = ""
     if external:
         timeline.enter("targetMetadata")
         report["stage"] = "target_metadata"
         metadata = _export_target(stack, ibcmd, designer, root, manager_base, external, manager_env, deadline, report)
+        ext_kind = "ExternalReport" if args.erf else "ExternalDataProcessor"
+        try:
+            properties = ET.parse(metadata).find("./{*}" + ext_kind + "/{*}Properties")
+            default = properties.findtext("{*}DefaultForm", "").strip() if properties is not None else ""
+            obj_name = properties.findtext("{*}Name", "").strip() if properties is not None else ""
+        except PermissionError:
+            raise
+        except (OSError, ET.ParseError) as error:
+            raise _CheckError("metadata_unavailable", "The platform did not export readable external object metadata.") from error
         if is_print_form:
-            try:
-                properties = ET.parse(metadata).find("./{*}ExternalDataProcessor/{*}Properties")
-            except PermissionError:
-                raise
-            except (OSError, ET.ParseError) as error:
-                raise _CheckError("metadata_unavailable", "The platform did not export readable external object metadata.") from error
             if properties is None:
                 raise _CheckError("metadata_unavailable", "The platform did not export readable external data processor metadata.")
+        elif is_assigned_command:
+            if properties is None:
+                raise _CheckError("metadata_unavailable", "The platform did not export readable external object metadata.")
+            if default and _form_key(default) is not None and _form_key(default)[2]:
+                launcher_form_name = default.rsplit(".", 1)[1]
+            if not args.form:
+                if default:
+                    args.form = default
+                    report["form"] = default
+                elif obj_name:
+                    args.form = f"{ext_kind}.{obj_name}.Form"
+                    report["form"] = args.form
         else:
+            if not args.form:
+                if default:
+                    args.form = default
+                    report["form"] = default
+                elif ext_kind == "ExternalReport" and properties is not None and obj_name and properties.findtext("{*}MainDataCompositionSchema", "").strip():
+                    args.form = f"ExternalReport.{obj_name}.Form"
+                    report["form"] = args.form
+                else:
+                    report["defaultForm"] = default
+                    raise _CheckError(
+                        "form_not_default",
+                        "This external object declares no DefaultForm; pass form, printForm, or assignedCommand.",
+                    )
             form_key = _form_key(args.form)
             kind, object_name, form_name = form_key
-            try:
-                properties = ET.parse(metadata).find("./{*}" + kind + "/{*}Properties")
-                default = properties.findtext("{*}DefaultForm", "").strip() if properties is not None else ""
-            except PermissionError:
-                raise
-            except (OSError, ET.ParseError) as error:
-                raise _CheckError("metadata_unavailable", "The platform did not export readable external object metadata.") from error
-            if form_name is None and properties is not None and not default:
-                standard_report_form = (
-                    properties.findtext("{*}Name", "").casefold() == object_name
-                    and bool(properties.findtext("{*}MainDataCompositionSchema", "").strip())
-                )
+            if form_name is None and properties is not None:
+                if default and _form_key(default) is not None and _form_key(default)[0] == kind and _form_key(default)[1] == object_name:
+                    args.form = default
+                    report["form"] = default
+                    form_key = _form_key(default)
+                    form_name = form_key[2]
+                elif not default:
+                    standard_report_form = (
+                        properties.findtext("{*}Name", "").casefold() == object_name
+                        and bool(properties.findtext("{*}MainDataCompositionSchema", "").strip())
+                    )
             explicit_main_form = form_name is not None and _form_key(default) == form_key
             if not (standard_report_form or explicit_main_form):
                 report["defaultForm"] = default
                 raise _CheckError("form_not_default", "Select the main managed form declared by this external object.")
+            if form_name is not None:
+                launcher_form_name = args.form.rsplit(".", 1)[1]
 
     if manifest is None:
         format_version = _build_manager(stack, designer, root, manager_env, deadline, timeline, report)
@@ -1821,9 +1984,10 @@ def _prepare_manager(args, external, ibcmd, client_exe, stack, manager_env, root
     launch_external = external
     scenario = getattr(args, "_scenario", None)
     named = isinstance(scenario, dict) and "scenarios" in scenario
-    if is_print_form or (args.erf and not getattr(args, "_web_filter", None)) or (external and named):
-        # A print form or report is opened by the launcher; a regular data processor when named scenarios
-        # need the form opened again between them.
+    if (is_print_form or is_assigned_command or bool(form_parameters)
+            or (args.erf and not getattr(args, "_web_filter", None)) or (external and named)):
+        # A print form, assigned command, parameterized form or report is opened by the launcher;
+        # a regular data processor also uses it when named scenarios need the form reopened between them.
         timeline.enter("reportLauncher")
         report["stage"] = "report_launcher_setup"
         launcher = root / "report-loader"
@@ -1840,11 +2004,14 @@ def _prepare_manager(args, external, ibcmd, client_exe, stack, manager_env, root
             request_dir, launcher_target = native_web.stage_launcher_files(web_paths[0], external)
         launcher_xml = native_report.write_launcher(
             launcher, launcher_target,
-            "" if (standard_report_form or is_print_form) else args.form.rsplit(".", 1)[1],
+            "" if (standard_report_form or is_print_form) else launcher_form_name,
             format_version,
             kind=kind, request_dir=request_dir,
             print_form=print_form_spec if not print_form_specs else None,
-            print_forms=print_form_specs)
+            print_forms=print_form_specs,
+            form_parameters=form_parameters,
+            assigned_command=assigned_cmd_spec if not assigned_cmd_specs else None,
+            assigned_commands=assigned_cmd_specs)
         if web_paths is not None:
             native_web.allow_worker_read(request_dir / "report-request.json")
         args._launcher_form = native_report.launcher_form(
@@ -2292,6 +2459,9 @@ def run(args):
                         )
                 try:
                     args._print_forms = resolve_print_form_scenarios(args._print_form, args._scenario["scenarios"])
+                    args._assigned_commands = resolve_assigned_command_scenarios(
+                        args._assigned_command, args._scenario["scenarios"]
+                    )
                 except ValueError as error:
                     raise _CheckError("invalid_input", str(error)) from error
                 if args._print_forms is not None and _form_key(args.form) != _PRINT_FORM_CANONICAL_KEY:

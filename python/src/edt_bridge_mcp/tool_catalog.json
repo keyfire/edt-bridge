@@ -48,7 +48,7 @@
           },
           "details": {
             "type": "boolean",
-            "description": "countOnly only: true = keep the readiness diagnostics (diagnostics, modelStatus, refreshed.diagnostics) in the report even when nothing made the counts partial. Default false."
+            "description": "true = include the verbose readiness diagnostics (diagnostics, modelStatus, refreshed.diagnostics) even when the model is ready and nothing degraded the snapshot. Default false (omitted on clean snapshots to keep answers compact; still included automatically when degraded)."
           },
           "limit": {
             "type": "integer",
@@ -103,7 +103,12 @@
       "descriptionRu": "ЧТЕНИЕ: список проектов рабочей области – имя, путь на диске, natures, открыт ли, и является ли проектом 1C:EDT. Помогает понять, что вообще можно адресовать (какое имя проекта какой папке соответствует), до вызова остальных инструментов. Диагностика различает блокировку модели, стадии вычисляемых данных и фоновые работы. Указаны время наблюдения и причины недоступности показателей. Чтение не запускает проверку.",
       "inputSchema": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "details": {
+            "type": "boolean",
+            "description": "true = include verbose readiness diagnostics (observation timestamps/values) and full backgroundJobs even when models are ready. Default false (compact output)."
+          }
+        }
       },
       "toolsets": [
         "processor",
@@ -443,6 +448,13 @@
           "fqn": {
             "type": "string",
             "description": "Top object FQN with English type prefix, e.g. Catalog.Контрагенты, Document.МойДокумент, CommonModule.ОбщегоНазначения"
+          },
+          "sections": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional list of structure sections to include (e.g. [\"attributes\", \"tabularSections\"], forms, commands, templates, dimensions, resources, enumValues, properties, content). Omit to return all sections."
           }
         },
         "required": [
@@ -1286,13 +1298,13 @@
           },
           "edits": {
             "type": "array",
-            "description": "Changes, applied in order. addField: dataSet, dataPath, optional field (defaults to dataPath) and titleRu - adds a field to a data set. addParameter: name, optional titleRu and type - String(N), Number(D,F), Date, DateTime, Boolean or StandardPeriod (Russian names accepted; default String). addTotalField: dataPath, expression (e.g. Сумма(Остаток)) - adds a schema resource (<totalField>). setQuery: dataSet, query - the whole new query text of a query data set. replaceFragment: fragment, replacement, optional replaceAll (default false) - an exact piece of the schema text, as edt_read_dcs returns it, replaced; refused when it matches no place or several unless replaceAll=true. setField: dataSet, dataPath, titleRu and/or format (a format string such as ЧДЦ=2 or ДФ=dd.MM.yyyy) - sets the title or the format of a field. removeField: dataSet, dataPath. removeTotalField: dataPath. A duplicate field, parameter or totalField is refused.",
+            "description": "Changes, applied in order. addField: dataSet, dataPath, optional field (defaults to dataPath) and titleRu - adds a field to a data set. addParameter: name, optional titleRu and type - String(N), Number(D,F), Date, DateTime, Boolean or StandardPeriod (Russian names accepted; default String). addTotalField: dataPath, expression (e.g. Сумма(Остаток)) - adds a schema resource (<totalField>). setQuery: dataSet, query - the whole new query text of a query data set. replaceFragment: fragment, replacement, optional replaceAll (default false) - an exact piece of the schema text, as edt_read_dcs returns it, replaced; refused when it matches no place or several unless replaceAll=true. setField: dataSet, dataPath, titleRu and/or format (a format string such as ЧДЦ=2 or ДФ=dd.MM.yyyy) - sets the title or the format of a field. removeField: dataSet, dataPath. removeTotalField: dataPath. addGrouping: optional variant, fields (grouping fields; empty = detailed records), optional parentGroup, includeDetails (default false), replaceStructure (default false). setSelection: optional variant, fields (e.g. [\"Auto\"] or field names). setOrder: optional variant, fields (e.g. [\"Сумма Убыв\", \"Номенклатура Возр\"] or [\"Auto\"]). setOutputParameter: optional variant, name (e.g. Заголовок, ВыводитьЗаголовок, ВыводитьПараметрыДанных), value, optional valueType (LocalString, OutputType, Boolean, String). A duplicate field, parameter or totalField is refused.",
             "items": {
               "type": "object",
               "properties": {
                 "action": {
                   "type": "string",
-                  "description": "addField, addParameter, addTotalField, setQuery, replaceFragment, setField, removeField, removeTotalField",
+                  "description": "addField, addParameter, addTotalField, setQuery, replaceFragment, setField, removeField, removeTotalField, addGrouping, setSelection, setOrder, setOutputParameter",
                   "enum": [
                     "addField",
                     "addParameter",
@@ -1301,7 +1313,11 @@
                     "replaceFragment",
                     "setField",
                     "removeField",
-                    "removeTotalField"
+                    "removeTotalField",
+                    "addGrouping",
+                    "setSelection",
+                    "setOrder",
+                    "setOutputParameter"
                   ]
                 },
                 "dataSet": {
@@ -1347,6 +1363,37 @@
                 "expression": {
                   "type": "string",
                   "description": "expression"
+                },
+                "variant": {
+                  "type": "string",
+                  "description": "variant"
+                },
+                "parentGroup": {
+                  "type": "string",
+                  "description": "parentGroup"
+                },
+                "value": {
+                  "type": "string",
+                  "description": "value"
+                },
+                "valueType": {
+                  "type": "string",
+                  "description": "valueType"
+                },
+                "fields": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Field list for addGrouping / setSelection / setOrder."
+                },
+                "includeDetails": {
+                  "type": "boolean",
+                  "description": "For addGrouping: nest a detailed records group inside the created grouping (default false)."
+                },
+                "replaceStructure": {
+                  "type": "boolean",
+                  "description": "For addGrouping: replace existing top-level groupings in the settingsVariant (default false)."
                 },
                 "replaceAll": {
                   "type": "boolean",
@@ -1428,7 +1475,7 @@
           },
           "areas": {
             "type": "array",
-            "description": "Named row areas in order - what ПолучитьОбласть(\"Name\") returns. Each is {name, rows}, rows is a list of rows, a row is a list of cells from column 0. A cell is an object with exactly one of text, parameter (filled by Область.Параметры.Name) or template (text with [Name] substitutions), and optional bold, fontSize, align (Left, Center, Right), border (thin line on all sides), colspan and wrap.",
+            "description": "Named row areas in order - what ПолучитьОбласть(\"Name\") returns. Each is {name, rows}, rows is a list of rows, a row is a list of cells from column 0. A cell is an object with exactly one of text, parameter (filled by Область.Параметры.Name) or template (text with [Name] substitutions), and optional bold, fontSize, align (Left, Center, Right), border (thin line on all sides), borderBottom (thin line on bottom edge only), colspan and wrap.",
             "items": {
               "type": "object"
             }
@@ -1459,8 +1506,8 @@
     },
     {
       "name": "edt_spreadsheet_render",
-      "description": "READ: draw a SPREADSHEET_DOCUMENT template to a PNG the way the template editor shows it: column widths, cell text, <Parameter> for a parameter, bold, alignment, borders, merged cells and the names of the row areas on the left. Returns the PNG path and size; unsupported names what the picture leaves out (pictures, colors, drawings). Needs no platform and no display.",
-      "descriptionRu": "ЧТЕНИЕ: нарисовать макет SPREADSHEET_DOCUMENT в PNG так, как его показывает редактор макетов: ширины колонок, текст ячеек, <Параметр> для параметра, жирность, выравнивание, рамки, объединения и имена областей строк слева. Возвращает путь к PNG и размер; unsupported называет то, чего на картинке нет (картинки, цвета, рисунки). Платформа и экран не нужны.",
+      "description": "READ: draw a SPREADSHEET_DOCUMENT template to a PNG the way the template editor shows it: column widths, cell text, <Parameter> for a parameter, bold, alignment, borders, merged cells and the names of the row areas on the left. Returns the PNG path, size, and an inline MCP image block (unless includeImage=false); unsupported names what the picture leaves out (pictures, colors, drawings). Needs no platform and no display.",
+      "descriptionRu": "ЧТЕНИЕ: нарисовать макет SPREADSHEET_DOCUMENT в PNG так, как его показывает редактор макетов: ширины колонок, текст ячеек, <Параметр> для параметра, жирность, выравнивание, рамки, объединения и имена областей строк слева. Возвращает путь к PNG, размер и встроенный блок изображения MCP (если не задан includeImage=false); unsupported называет то, чего на картинке нет (картинки, цвета, рисунки). Платформа и экран не нужны.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1475,6 +1522,10 @@
           "outPath": {
             "type": "string",
             "description": "Absolute PNG output path. Optional - a temporary file by default."
+          },
+          "includeImage": {
+            "type": "boolean",
+            "description": "true (default) = also return the rendered PNG inline as an MCP ImageContent block (when <= 4 MB), so multimodal clients can inspect it directly without reading the file."
           }
         },
         "required": [
@@ -1561,6 +1612,18 @@
           "rootItem": {
             "type": "string",
             "description": "Optional name of a form item to start the visual items subtree from instead of the whole form."
+          },
+          "section": {
+            "type": "string",
+            "description": "Optional section filter: summary, items, attributes, commands, standardCommands, autoCommandBar, parameters, handlers, conditionalAppearance (comma-separated for multiple). Omit for all sections."
+          },
+          "kindFilter": {
+            "type": "string",
+            "description": "Optional visual item kind/itemType filter (comma-separated, case-insensitive, e.g. Field,Table,Button). Keeps matching items (and their container path in tree mode)."
+          },
+          "compact": {
+            "type": "boolean",
+            "description": "true = omit verbose item properties, standardCommands and autoCommandBar to keep large form answers small. Default false."
           },
           "queryLimit": {
             "type": "integer",
@@ -4115,6 +4178,10 @@
           "region": {
             "type": "string",
             "description": "Region name or full nested path, e.g. Public/Helpers. A short name must be unique. Methods are inserted directly in the chosen region."
+          },
+          "createRegion": {
+            "type": "boolean",
+            "description": "When region is given and does not exist yet in the module, true creates #Область <region> ... #КонецОбласти (or #Region ... #EndRegion for English code) and inserts the method inside it. Default false."
           },
           "beforeMethod": {
             "type": "string",

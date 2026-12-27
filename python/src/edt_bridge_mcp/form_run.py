@@ -189,6 +189,24 @@ DESCRIPTOR = {
                     "Requires path (.epf), form=CommonForm.ПечатьДокументов, and steps or scenarios."
                 ),
             },
+            "assignedCommand": {
+                "description": (
+                    "Run a BSP assigned external data processor / report command from СведенияОВнешнейОбработке().Команды "
+                    "(ВызовКлиентскогоМетода, ОткрытиеФормы, or ВызовСерверногоМетода) with resolved object references "
+                    "(ОбъектыНазначения). Pass true (first command + auto-picked object from Назначение) or "
+                    "{\"command\"?: \"<id>\", \"objects\"?: [\"e1cib/data/<Kind>.<Name>?ref=<uuid>\"]}. "
+                    "With path (.epf/.erf); form may name either the external object's form or the configuration form "
+                    "opened by the command (e.g. Document.<Name>.Form.<FormName>)."
+                ),
+            },
+            "formParameters": {
+                "type": "object",
+                "description": (
+                    "Parameters passed to OpenForm() when opening an external .epf/.erf form (e.g. "
+                    "{\"ОбъектыНазначения\": [\"e1cib/data/Document.Order?ref=...\"]}). Any string starting with "
+                    "e1cib/data/ (including inside arrays or nested objects) is resolved to a live 1C reference."
+                ),
+            },
             "extensions": native_extensions.extension_schema(
                 "Configuration extensions (.cfe from edt_build_extension) to load and apply into the fresh "
                 "copy of the test infobase in this order before starting the client. Combine with "
@@ -983,13 +1001,30 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
         isinstance(item, dict) and "printForm" in item for item in scenarios
     )
     has_print_form = raw_print_form is not None or scenario_has_print_form
+    raw_assigned_cmd = arguments.get("assignedCommand")
+    scenario_has_assigned_cmd = isinstance(scenarios, list) and any(
+        isinstance(item, dict) and "assignedCommand" in item for item in scenarios
+    )
+    has_assigned_cmd = raw_assigned_cmd is not None or scenario_has_assigned_cmd
+    raw_form_params = arguments.get("formParameters")
+    if has_print_form and has_assigned_cmd:
+        return _refusal("invalid_input", "printForm and assignedCommand cannot be combined")
     if has_print_form:
         if not has_path or suffix != ".epf":
             return _refusal("invalid_input", "printForm requires path to an existing .epf file")
         if button is not None:
             return _refusal("invalid_input", "printForm requires steps or scenarios (button is not supported)")
+    if has_assigned_cmd:
+        if not has_path or suffix not in (".epf", ".erf"):
+            return _refusal("invalid_input", "assignedCommand requires path to an existing .epf or .erf file")
+        if button is not None:
+            return _refusal("invalid_input", "assignedCommand requires steps or scenarios (button is not supported)")
+    if raw_form_params is not None and (not has_path or suffix not in (".epf", ".erf")):
+        return _refusal("invalid_input", "formParameters requires path to an existing .epf or .erf file")
     try:
         normalized_print_form = native_form.normalize_print_form_spec(raw_print_form)
+        normalized_assigned_cmd = native_form.normalize_assigned_command_spec(raw_assigned_cmd)
+        native_form.normalize_form_parameters(raw_form_params)
     except ValueError as error:
         return _refusal("invalid_input", str(error))
     raw_form = arguments.get("form")
@@ -1000,10 +1035,11 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
             raw_form,
             external_suffix=suffix if has_path else None,
             print_form=has_print_form,
+            assigned_command=has_assigned_cmd,
         )
     except ValueError as error:
         return _refusal("invalid_input", str(error))
-    form_fqn = raw_form.strip()
+    form_fqn = raw_form.strip() if isinstance(raw_form, str) and raw_form.strip() else None
     if navigation_link is not None:
         try:
             navigation_link = native_form._validate_navigation_link(navigation_link, form_fqn)
@@ -1033,6 +1069,11 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
             if has_print_form:
                 try:
                     native_form.resolve_print_form_scenarios(normalized_print_form, scenarios)
+                except ValueError as error:
+                    return _refusal("invalid_input", str(error))
+            if has_assigned_cmd:
+                try:
+                    native_form.resolve_assigned_command_scenarios(normalized_assigned_cmd, scenarios)
                 except ValueError as error:
                     return _refusal("invalid_input", str(error))
         else:
@@ -1139,6 +1180,8 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
             scope="application" if not has_path else "fixture",
             epf=path if suffix == ".epf" else None, erf=path if suffix == ".erf" else None,
             print_form=raw_print_form,
+            assigned_command=raw_assigned_cmd,
+            form_parameters=raw_form_params,
             web_client=web_client,
             web_url=web_url,
             allow_external_stand=external_stand,

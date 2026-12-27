@@ -24,6 +24,7 @@ Procedure OnCreateAtServer(Cancel, StandardProcessing)
     Address = PutToTempStorage(New BinaryData(Request.file), UUID);
     TargetKind = Request.kind;
     PrintFormMode = Request.Property("printForm") Or Request.Property("printForms");
+    AssignedCommandMode = Request.Property("assignedCommand") Or Request.Property("assignedCommands");
     If TargetKind = "ExternalDataProcessor" Then
         If PrintFormMode Then
             // Cloud deployments run external print forms in safe mode; verify the same mode here.
@@ -56,7 +57,7 @@ Procedure EdtBridgeReopen(Command)
     If OpenedForm <> Undefined And OpenedForm.IsOpen() Then
         OpenedForm.Close();
     EndIf;
-    If PrintFormMode Then
+    If PrintFormMode Or AssignedCommandMode Then
         PrintFormIndex = PrintFormIndex + 1;
     EndIf;
     OpenTarget();
@@ -72,12 +73,173 @@ Procedure OpenTarget()
         OpenPrintForm(PrintFormIndex);
         Return;
     EndIf;
+    If AssignedCommandMode Then
+        OpenAssignedCommand(PrintFormIndex);
+        Return;
+    EndIf;
     FormPath = TargetKind + "." + ReportName + ".Form";
     If Not IsBlankString(MainFormName) Then
         FormPath = FormPath + "." + MainFormName;
     EndIf;
-    OpenedForm = OpenForm(FormPath, , , True);
+    FormParams = PrepareFormParametersAtServer();
+    If FormParams <> Undefined Then
+        OpenedForm = OpenForm(FormPath, FormParams, , True);
+    Else
+        OpenedForm = OpenForm(FormPath, , , True);
+    EndIf;
 EndProcedure
+
+&AtServer
+Function PrepareFormParametersAtServer()
+    Reader = New JSONReader;
+    Reader.OpenFile("@REQUEST_PATH@");
+    Request = ReadJSON(Reader);
+    Reader.Close();
+
+    If Not Request.Property("formParameters") Or TypeOf(Request.formParameters) <> Type("Structure") Then
+        Return Undefined;
+    EndIf;
+    Result = New Structure;
+    For Each Pair In Request.formParameters Do
+        Result.Insert(Pair.Key, ResolveFormParamValue(Pair.Value));
+    EndDo;
+    Return Result;
+EndFunction
+
+&AtServerNoContext
+Function ResolveFormParamValue(Val)
+    If TypeOf(Val) = Type("Structure") Then
+        If Val.Property("__edtBridgeRef") And TypeOf(Val.__edtBridgeRef) = Type("Structure") Then
+            Return ResolveObjectRef(Val.__edtBridgeRef);
+        EndIf;
+        OutStruct = New Structure;
+        For Each Pair In Val Do
+            OutStruct.Insert(Pair.Key, ResolveFormParamValue(Pair.Value));
+        EndDo;
+        Return OutStruct;
+    ElsIf TypeOf(Val) = Type("Array") Then
+        OutArr = New Array;
+        For Each Item In Val Do
+            OutArr.Add(ResolveFormParamValue(Item));
+        EndDo;
+        Return OutArr;
+    EndIf;
+    Return Val;
+EndFunction
+
+&AtClient
+Procedure OpenAssignedCommand(Index)
+    Prepared = PrepareAssignedCommandAtServer(Index);
+    If Prepared.Mode = "ServerExecuted" Then
+        Message("edt-bridge: assignedCommand executed: " + Prepared.CommandId);
+        Return;
+    EndIf;
+    FormPath = TargetKind + "." + ReportName + ".Form";
+    If Not IsBlankString(MainFormName) Then
+        FormPath = FormPath + "." + MainFormName;
+    EndIf;
+    If Prepared.Mode = "ClientMethod" Then
+        ProcForm = GetForm(FormPath);
+        ProcForm.ВыполнитьКоманду(Prepared.CommandId, Prepared.Objects);
+    Else
+        Params = New Structure("ОбъектыНазначения", Prepared.Objects);
+        OpenedForm = OpenForm(FormPath, Params, , True);
+    EndIf;
+EndProcedure
+
+&AtServer
+Function PrepareAssignedCommandAtServer(Index)
+    Reader = New JSONReader;
+    Reader.OpenFile("@REQUEST_PATH@");
+    Request = ReadJSON(Reader);
+    Reader.Close();
+
+    Spec = Undefined;
+    If Request.Property("assignedCommands") And TypeOf(Request.assignedCommands) = Type("Array") And Request.assignedCommands.Count() > 0 Then
+        EffectiveIndex = Index;
+        If EffectiveIndex < 0 Then
+            EffectiveIndex = 0;
+        ElsIf EffectiveIndex >= Request.assignedCommands.Count() Then
+            EffectiveIndex = Request.assignedCommands.Count() - 1;
+        EndIf;
+        Spec = Request.assignedCommands[EffectiveIndex];
+    ElsIf Request.Property("assignedCommand") Then
+        Spec = Request.assignedCommand;
+    EndIf;
+    If TypeOf(Spec) <> Type("Structure") Then
+        Spec = New Structure;
+    EndIf;
+
+    If TargetKind = "ExternalDataProcessor" Then
+        Processor = ExternalDataProcessors.Create(ReportName);
+    Else
+        Processor = ExternalReports.Create(ReportName);
+    EndIf;
+    Info = Processor.СведенияОВнешнейОбработке();
+    CommandInfo = ResolveAssignedCommand(Info, Spec);
+    ObjectsArray = ResolvePrintObjects(Info, Spec);
+
+    UsageUpper = Upper(CommandInfo.Usage);
+    Mode = "OpenForm";
+    If UsageUpper = "ВЫЗОВКЛИЕНТСКОГОМЕТОДА" Or UsageUpper = "CLIENTMETHODCALL" Then
+        Mode = "ClientMethod";
+    ElsIf UsageUpper = "ВЫЗОВСЕРВЕРНОГОМЕТОДА" Or UsageUpper = "SERVERMETHODCALL" Then
+        Processor.ВыполнитьКоманду(CommandInfo.Id, ObjectsArray);
+        Mode = "ServerExecuted";
+    EndIf;
+
+    Result = New Structure;
+    Result.Insert("Mode", Mode);
+    Result.Insert("CommandId", CommandInfo.Id);
+    Result.Insert("Objects", ObjectsArray);
+    Return Result;
+EndFunction
+
+&AtServerNoContext
+Function ResolveAssignedCommand(Info, Spec)
+    RequestedId = "";
+    If Spec.Property("command") And TypeOf(Spec.command) = Type("String") Then
+        RequestedId = TrimAll(Spec.command);
+    EndIf;
+    FoundId = "";
+    FoundUsage = "";
+    FirstId = "";
+    FirstUsage = "";
+    If TypeOf(Info) = Type("Structure") And Info.Property("Команды") And Info.Команды <> Undefined Then
+        For Each Row In Info.Команды Do
+            RowId = TrimAll(String(Row.Идентификатор));
+            If IsBlankString(RowId) Then
+                Continue;
+            EndIf;
+            RowUsage = "";
+            Try
+                RowUsage = TrimAll(String(Row.Использование));
+            Except
+            EndTry;
+            If IsBlankString(FirstId) Then
+                FirstId = RowId;
+                FirstUsage = RowUsage;
+            EndIf;
+            If Not IsBlankString(RequestedId) And Upper(RowId) = Upper(RequestedId) Then
+                FoundId = RowId;
+                FoundUsage = RowUsage;
+                Break;
+            EndIf;
+        EndDo;
+    EndIf;
+    If IsBlankString(FoundId) Then
+        If Not IsBlankString(RequestedId) Then
+            FoundId = RequestedId;
+        Else
+            FoundId = FirstId;
+            FoundUsage = FirstUsage;
+        EndIf;
+    EndIf;
+    If IsBlankString(FoundId) Then
+        Raise "External object declared no command in СведенияОВнешнейОбработке().";
+    EndIf;
+    Return New Structure("Id, Usage", FoundId, FoundUsage);
+EndFunction
 
 &AtClient
 Procedure OpenPrintForm(Index)
