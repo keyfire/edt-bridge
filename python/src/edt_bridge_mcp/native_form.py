@@ -1956,17 +1956,11 @@ def _prepare_manager(args, external, ibcmd, client_exe, stack, manager_env, root
                     )
             form_key = _form_key(args.form)
             kind, object_name, form_name = form_key
-            if form_name is None and properties is not None:
-                if default and _form_key(default) is not None and _form_key(default)[0] == kind and _form_key(default)[1] == object_name:
-                    args.form = default
-                    report["form"] = default
-                    form_key = _form_key(default)
-                    form_name = form_key[2]
-                elif not default:
-                    standard_report_form = (
-                        properties.findtext("{*}Name", "").casefold() == object_name
-                        and bool(properties.findtext("{*}MainDataCompositionSchema", "").strip())
-                    )
+            if form_name is None and properties is not None and not default:
+                standard_report_form = (
+                    properties.findtext("{*}Name", "").casefold() == object_name
+                    and bool(properties.findtext("{*}MainDataCompositionSchema", "").strip())
+                )
             explicit_main_form = form_name is not None and _form_key(default) == form_key
             if not (standard_report_form or explicit_main_form):
                 report["defaultForm"] = default
