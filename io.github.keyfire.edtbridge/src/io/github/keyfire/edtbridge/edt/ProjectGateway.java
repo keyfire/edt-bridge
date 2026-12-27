@@ -27,6 +27,7 @@ import io.github.keyfire.edtbridge.core.MarkerFreshness;
 import io.github.keyfire.edtbridge.core.MetadataPaths;
 import io.github.keyfire.edtbridge.core.ModelReadinessWait;
 import io.github.keyfire.edtbridge.core.ProblemFilter;
+import io.github.keyfire.edtbridge.core.UnreadableFiles;
 import io.github.keyfire.edtbridge.core.ServiceWait;
 import io.github.keyfire.edtbridge.core.ValidationSettle;
 import org.eclipse.core.resources.IContainer;
@@ -286,7 +287,7 @@ public final class ProjectGateway {
             throws CoreException {
         Jobs.stage("reading validation problems");
         boolean modelReadyAtStart = modelsReady(projectName);
-        List<Problem> all = getProjectErrors(projectName);
+        List<Problem> all = new ArrayList<>(getProjectErrors(projectName));
         List<IProject> projects = selectProjects(projectName);
         java.util.Map<String, String> locations = new java.util.LinkedHashMap<>();
         for (IProject p : projects) {
@@ -296,6 +297,34 @@ public final class ProjectGateway {
         String pathPrefix = locationPrefix(fqn, modulePath);
         java.util.List<String> nameTokens = locationNames(fqn, modulePath);
         java.util.Set<String> sevFilter = ProblemFilter.severities(severity);
+        for (IProject p : projects) {
+            if (p.getLocation() == null) {
+                continue;
+            }
+            java.nio.file.Path projectRoot = p.getLocation().toFile().toPath();
+            java.nio.file.Path scanRoot = projectRoot.resolve("src");
+            if (!java.nio.file.Files.exists(scanRoot)) {
+                scanRoot = projectRoot;
+            }
+            if (pathPrefix != null && !pathPrefix.isBlank()) {
+                java.nio.file.Path narrowed = projectRoot.resolve(pathPrefix);
+                if (java.nio.file.Files.exists(narrowed)) {
+                    scanRoot = narrowed;
+                }
+            }
+            for (UnreadableFiles.Entry u : UnreadableFiles.scan(projectRoot, scanRoot, pathPrefix, nameTokens)) {
+                Problem up = new Problem();
+                up.project = p.getName();
+                up.severity = "ERROR";
+                up.message = UnreadableFiles.describe(u);
+                up.resource = u.relativePath();
+                up.filePath = u.relativePath();
+                up.line = 0;
+                up.source = "eclipse";
+                up.markerType = "edtbridge.unreadableFile";
+                all.add(up);
+            }
+        }
         int cap = (limit > 0) ? limit : 1000;
         ProblemReport r = new ProblemReport();
         r.project = projectName;
@@ -506,7 +535,7 @@ public final class ProjectGateway {
      * caller acts on.
      */
     static void finishFreshness(ProblemReport report, IResourceLookup lookup) {
-        report.markerFreshnessComplete = !report.countOnly && !report.truncated;
+        report.markerFreshnessComplete = (!report.countOnly || report.total == 0) && !report.truncated;
         if (report.countOnly) return;
         judgeFreshness(report.problems, lookup);
         report.staleCount = 0;
@@ -936,9 +965,15 @@ public final class ProjectGateway {
         boolean several = projects.size() > 1;
         long started = System.currentTimeMillis();
         Jobs.stage("refreshing project resources");
+        boolean allSyncedBefore = !projects.isEmpty();
         for (IProject p : projects) {
             IResource scope = scopeResource(p, pathPrefix);
             if (scope == p) {
+                for (IResource root : validatedRoots(p)) {
+                    if (!root.isSynchronized(IResource.DEPTH_INFINITE)) {
+                        allSyncedBefore = false;
+                    }
+                }
                 // Depth one first, so a sources folder new at the root is discovered; then what
                 // validation reads, in full - the same roots the synchronization check walks.
                 p.refreshLocal(IResource.DEPTH_ONE, monitor);
@@ -947,6 +982,9 @@ public final class ProjectGateway {
                 }
                 r.resources.add(p.getName());
             } else {
+                if (!scope.isSynchronized(IResource.DEPTH_INFINITE)) {
+                    allSyncedBefore = false;
+                }
                 scope.refreshLocal(IResource.DEPTH_INFINITE, monitor);
                 String path = scope.getProjectRelativePath().toString();
                 r.resources.add(several ? p.getName() + "/" + path : path);
@@ -1021,7 +1059,10 @@ public final class ProjectGateway {
                 r.warning = appendHint(r.warning, "Validation unavailable: " + failureDescription(failure));
             }
         }
-        ValidationSettle settle = new ValidationSettle();
+        boolean fastSettle = allSyncedBefore && !narrowed && !r.validationRequested
+                && r.validationCompleted && r.buildMs < 500
+                && Job.getJobManager().isIdle() && modelsReady(projectName);
+        ValidationSettle settle = fastSettle ? ValidationSettle.immediate() : new ValidationSettle();
         r.settled = r.validationCompleted && awaitSettle(projectName, settle,
                 Math.max(0L, deadline - System.currentTimeMillis()), 1000L,
                 () -> Job.getJobManager().isIdle());
@@ -1161,6 +1202,7 @@ public final class ProjectGateway {
         public boolean open;
         public boolean dtProject;          // has a 1C:EDT (DT) nature / a BM model
         public List<String> natures = new ArrayList<>();
+        public List<String> rootFqns = new ArrayList<>();
         public boolean modelPresent;
         public boolean modelReady;
         public boolean derivedDataPending;
@@ -1267,6 +1309,9 @@ public final class ProjectGateway {
                         // no BM model
                     }
                 }
+                if (p.getLocation() != null) {
+                    discoverExternalRootFqns(p.getLocation().toFile().toPath(), pi.rootFqns);
+                }
             }
             if (pi.open && pi.dtProject) {
                 Boolean locked = null;
@@ -1299,6 +1344,35 @@ public final class ProjectGateway {
             out.add(pi);
         }
         return out;
+    }
+
+    private static void discoverExternalRootFqns(java.nio.file.Path projectRoot, List<String> out) {
+        String[][] kinds = {
+            {"ExternalDataProcessors", "ExternalDataProcessor"},
+            {"ExternalReports", "ExternalReport"}
+        };
+        java.nio.file.Path src = projectRoot.resolve("src");
+        if (!java.nio.file.Files.isDirectory(src)) {
+            return;
+        }
+        for (String[] pair : kinds) {
+            java.nio.file.Path dir = src.resolve(pair[0]);
+            if (!java.nio.file.Files.isDirectory(dir)) {
+                continue;
+            }
+            try (var stream = java.nio.file.Files.list(dir)) {
+                stream.filter(java.nio.file.Files::isDirectory)
+                        .sorted()
+                        .forEach(child -> {
+                            String name = child.getFileName().toString();
+                            if (java.nio.file.Files.isRegularFile(child.resolve(name + ".mdo"))) {
+                                out.add(pair[1] + "." + name);
+                            }
+                        });
+            } catch (java.io.IOException ignored) {
+                // best-effort discovery
+            }
+        }
     }
 
     /** Current workspace jobs, including unavailable-state reasons; never starts work. */

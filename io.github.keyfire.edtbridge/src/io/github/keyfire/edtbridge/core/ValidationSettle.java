@@ -38,9 +38,28 @@ public final class ValidationSettle {
     /** How many consecutive quiet polls make a count final. */
     public static final int REQUIRED_QUIET_POLLS = 3;
 
+    private final int requiredQuietPolls;
+    private final boolean immediateQuiet;
     private int previous = Integer.MIN_VALUE;
     private int quiet;
     private boolean sawBusy;
+
+    public ValidationSettle() {
+        this(REQUIRED_QUIET_POLLS, false);
+    }
+
+    private ValidationSettle(int requiredQuietPolls, boolean immediateQuiet) {
+        this.requiredQuietPolls = Math.max(1, requiredQuietPolls);
+        this.immediateQuiet = immediateQuiet;
+    }
+
+    /**
+     * Single-observation settle for a no-op refresh where nothing was unsynchronized on disk,
+     * no object checks were requested, and the workspace is already idle and ready.
+     */
+    public static ValidationSettle immediate() {
+        return new ValidationSettle(1, true);
+    }
 
     /**
      * Record one poll.
@@ -53,7 +72,11 @@ public final class ValidationSettle {
         if (!jobsIdle) {
             sawBusy = true;
         }
-        quiet = (problems >= 0 && problems == previous && jobsIdle) ? quiet + 1 : 0;
+        if (immediateQuiet && previous == Integer.MIN_VALUE && problems >= 0 && jobsIdle) {
+            quiet = 1;
+        } else {
+            quiet = (problems >= 0 && problems == previous && jobsIdle) ? quiet + 1 : 0;
+        }
         previous = problems;
         return settled();
     }
@@ -71,7 +94,7 @@ public final class ValidationSettle {
 
     /** True when the last {@link #poll} left the count final. */
     public boolean settled() {
-        return quiet >= REQUIRED_QUIET_POLLS;
+        return quiet >= requiredQuietPolls;
     }
 
     /** Consecutive quiet observations; exposed without changing the settling decision. */

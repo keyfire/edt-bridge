@@ -36,9 +36,12 @@ public final class ProjectsTool {
     }
 
     public JsonObject descriptor() {
+        JsonObject props = new JsonObject();
+        props.add("details", ToolJson.boolProp("true = include verbose readiness diagnostics (observation timestamps/values) "
+                + "and full backgroundJobs even when models are ready. Default false (compact output)."));
         JsonObject schema = new JsonObject();
         schema.addProperty("type", "object");
-        schema.add("properties", new JsonObject());
+        schema.add("properties", props);
 
         JsonObject t = new JsonObject();
         t.addProperty("name", name());
@@ -59,9 +62,12 @@ public final class ProjectsTool {
     }
 
     public JsonObject call(JsonObject args) {
+        boolean details = args != null && args.has("details")
+                && !args.get("details").isJsonNull() && args.get("details").getAsBoolean();
         try {
             java.util.List<ProjectGateway.ProjInfo> projects = gateway.listProjectsDetailed();
             JsonArray arr = new JsonArray();
+            boolean anyPending = false;
             for (ProjectGateway.ProjInfo pi : projects) {
                 JsonObject o = new JsonObject();
                 o.addProperty("name", pi.name);
@@ -73,7 +79,17 @@ public final class ProjectsTool {
                 o.addProperty("modelPresent", pi.modelPresent);
                 o.addProperty("modelReady", pi.modelReady);
                 o.addProperty("derivedDataPending", pi.derivedDataPending);
-                if (pi.diagnostics != null) o.add("diagnostics", new GsonBuilder().create().toJsonTree(pi.diagnostics));
+                if (!pi.rootFqns.isEmpty()) {
+                    JsonArray rf = new JsonArray();
+                    pi.rootFqns.forEach(rf::add);
+                    o.add("rootFqns", rf);
+                }
+                if (pi.open && pi.dtProject && !pi.modelReady) {
+                    anyPending = true;
+                }
+                if (pi.diagnostics != null && (details || !pi.modelReady)) {
+                    o.add("diagnostics", new GsonBuilder().create().toJsonTree(pi.diagnostics));
+                }
                 if (pi.modelHint != null) {
                     o.addProperty("modelHint", pi.modelHint);
                 }
@@ -87,7 +103,9 @@ public final class ProjectsTool {
             JsonObject payload = new JsonObject();
             payload.addProperty("count", arr.size());
             payload.add("projects", arr);
-            payload.add("backgroundJobs", new GsonBuilder().create().toJsonTree(gateway.backgroundJobs()));
+            if (details || anyPending) {
+                payload.add("backgroundJobs", new GsonBuilder().create().toJsonTree(gateway.backgroundJobs()));
+            }
             return McpServer.textResult(new GsonBuilder().setPrettyPrinting().create().toJson(payload));
         } catch (Exception e) {
             return McpServer.toolError("edt_projects failed: " + e.getMessage());

@@ -57,6 +57,9 @@ public final class AddMethodTool {
                 + "\"Процедура Имя() Экспорт ... КонецПроцедуры\". Must parse as one method."));
         props.add("region", strProp("Region name or full nested path, e.g. Public/Helpers. "
                 + "A short name must be unique. Methods are inserted directly in the chosen region."));
+        props.add("createRegion", boolProp("When region is given and does not exist yet in the module, "
+                + "true creates #Область <region> ... #КонецОбласти (or #Region ... #EndRegion for English code) "
+                + "and inserts the method inside it. Default false."));
         props.add("beforeMethod", strProp("Insert before this method, including its attached documentation "
                 + "and pragmas. Mutually exclusive with afterMethod; must be unique in the selected scope."));
         props.add("afterMethod", strProp("Insert after this method. Mutually exclusive with beforeMethod; "
@@ -119,10 +122,12 @@ public final class AddMethodTool {
         }
         Boolean serverBlock = (args.has("serverBlock") && !args.get("serverBlock").isJsonNull())
                 ? Boolean.valueOf(args.get("serverBlock").getAsBoolean()) : null;
+        boolean createRegion = args.has("createRegion") && !args.get("createRegion").isJsonNull()
+                && args.get("createRegion").getAsBoolean();
         boolean apply = args.has("apply") && !args.get("apply").isJsonNull() && args.get("apply").getAsBoolean();
         try {
             BslGateway.AddMethodResult res = gateway.addMethod(project, fqn, moduleType, modulePath,
-                    methodText, region, serverBlock, beforeMethod, afterMethod, apply);
+                    methodText, region, createRegion, serverBlock, beforeMethod, afterMethod, apply);
             JsonObject o = new JsonObject();
             o.addProperty("ok", res.ok);
             o.addProperty("applied", res.applied);
@@ -152,6 +157,9 @@ public final class AddMethodTool {
             if (res.regionFound != null) {
                 o.addProperty("regionFound", res.regionFound.booleanValue());
             }
+            if (res.regionCreated) {
+                o.addProperty("regionCreated", true);
+            }
             if (res.serverBlock) {
                 o.addProperty("serverBlock", true);
             }
@@ -171,6 +179,9 @@ public final class AddMethodTool {
             }
             if (res.plan != null) {
                 o.addProperty("plan", res.plan);
+            }
+            if (res.hint != null) {
+                o.addProperty("hint", res.hint);
             }
             if (res.message != null) {
                 o.addProperty("message", res.message);

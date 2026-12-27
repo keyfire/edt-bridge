@@ -46,6 +46,9 @@ public final class FormStructureTool {
         props.add("flat", boolProp("Return the visual items as a flat preorder list with parent and depth fields instead of nested items arrays (keeps JSON depth shallow on large forms)."));
         props.add("maxDepth", intProp("Max visual-tree nesting depth from the root (<=0 means unlimited; 1 = top level only). Containers cut off by maxDepth carry hasChildren: true."));
         props.add("rootItem", strProp("Optional name of a form item to start the visual items subtree from instead of the whole form."));
+        props.add("section", strProp("Optional section filter: summary, items, attributes, commands, standardCommands, autoCommandBar, parameters, handlers, conditionalAppearance (comma-separated for multiple). Omit for all sections."));
+        props.add("kindFilter", strProp("Optional visual item kind/itemType filter (comma-separated, case-insensitive, e.g. Field,Table,Button). Keeps matching items (and their container path in tree mode)."));
+        props.add("compact", boolProp("true = omit verbose item properties, standardCommands and autoCommandBar to keep large form answers small. Default false."));
 
         props.add("queryLimit", intProp("Maximum queryText characters per dynamic-list attribute (1-100000, default 20000). The response includes queryTextLength and queryTextTruncated."));
 
@@ -97,8 +100,11 @@ public final class FormStructureTool {
         }
         int limit = getInt(args, "limit", DEFAULT_LIMIT);
         boolean flat = getBool(args, "flat", false);
+        boolean compact = getBool(args, "compact", false);
         int maxDepth = getInt(args, "maxDepth", 0);
         String rootItem = getStr(args, "rootItem");
+        java.util.Set<String> sections = parseCsvSet(args, "section");
+        java.util.Set<String> kindFilter = parseCsvSet(args, "kindFilter");
         try {
             int queryLimit = args.has("queryLimit") && !args.get("queryLimit").isJsonNull()
                     ? args.get("queryLimit").getAsBigDecimal().intValueExact() : FormGateway.DEFAULT_QUERY_LIMIT;
@@ -123,20 +129,47 @@ public final class FormStructureTool {
             if (flat) {
                 o.addProperty("flat", true);
             }
-            o.add("attributes", attributesJson(d));
-            o.add("commands", commandsJson(d));
-            if (!d.standardCommands.isEmpty()) {
-                o.add("standardCommands", standardCommandsJson(d));
+            if (compact) {
+                o.addProperty("compact", true);
             }
-            if (d.autoCommandBar != null) {
-                o.add("autoCommandBar", nodeTreeJson(d.autoCommandBar));
+            boolean summaryOnly = sections.size() == 1 && sections.contains("summary");
+            if (summaryOnly || sections.contains("summary")) {
+                JsonObject summary = new JsonObject();
+                summary.addProperty("attributeCount", d.attributes.size());
+                summary.addProperty("commandCount", d.commands.size());
+                summary.addProperty("parameterCount", d.parameters.size());
+                summary.addProperty("handlerCount", d.handlers.size());
+                summary.addProperty("itemCount", countNodes(d.items));
+                o.add("summary", summary);
             }
-            o.add("parameters", parametersJson(d));
-            o.add("handlers", handlersJson(d));
-            if (!d.conditionalAppearance.isEmpty()) {
-                o.add("conditionalAppearance", condAppearanceJson(d));
+            if (!summaryOnly) {
+                if (wantSection(sections, "attributes")) {
+                    o.add("attributes", attributesJson(d));
+                }
+                if (wantSection(sections, "commands")) {
+                    o.add("commands", commandsJson(d));
+                }
+                if (!compact && wantSection(sections, "standardcommands") && !d.standardCommands.isEmpty()) {
+                    o.add("standardCommands", standardCommandsJson(d));
+                }
+                if (!compact && wantSection(sections, "autocommandbar") && d.autoCommandBar != null) {
+                    o.add("autoCommandBar", nodeTreeJson(d.autoCommandBar, false));
+                }
+                if (wantSection(sections, "parameters")) {
+                    o.add("parameters", parametersJson(d));
+                }
+                if (wantSection(sections, "handlers")) {
+                    o.add("handlers", handlersJson(d));
+                }
+                if (wantSection(sections, "conditionalappearance") && !d.conditionalAppearance.isEmpty()) {
+                    o.add("conditionalAppearance", condAppearanceJson(d));
+                }
+                if (wantSection(sections, "items")) {
+                    java.util.List<FormGateway.FormNode> filtered = kindFilter.isEmpty()
+                            ? d.items : filterNodesByKind(d.items, kindFilter, flat);
+                    o.add("items", flat ? flatNodesJson(filtered, compact) : nodesJson(filtered, compact));
+                }
             }
-            o.add("items", flat ? flatNodesJson(d.items) : nodesJson(d.items));
             return McpServer.textResult(pretty(o));
         } catch (Exception e) {
             return McpServer.toolError("edt_form_structure failed: " + e.getMessage());
@@ -319,9 +352,11 @@ public final class FormStructureTool {
         return arr;
     }
 
-    private static JsonObject nodeFieldsJson(FormGateway.FormNode n) {
+    private static JsonObject nodeFieldsJson(FormGateway.FormNode n, boolean compact) {
         JsonObject o = new JsonObject();
-        o.addProperty("id", n.id);
+        if (!compact) {
+            o.addProperty("id", n.id);
+        }
         o.addProperty("name", n.name);
         o.addProperty("kind", n.kind);
         if (n.itemType != null) {
@@ -333,40 +368,40 @@ public final class FormStructureTool {
         if (n.title != null) {
             o.addProperty("title", n.title);
         }
-        if (n.visible != null) {
+        if (n.visible != null && (!compact || !n.visible.booleanValue())) {
             o.addProperty("visible", n.visible.booleanValue());
         }
-        if (n.enabled != null) {
+        if (n.enabled != null && (!compact || !n.enabled.booleanValue())) {
             o.addProperty("enabled", n.enabled.booleanValue());
         }
-        if (n.readOnly != null) {
+        if (n.readOnly != null && (!compact || n.readOnly.booleanValue())) {
             o.addProperty("readOnly", n.readOnly.booleanValue());
         }
-        if (n.cellHyperlink != null) {
+        if (!compact && n.cellHyperlink != null) {
             o.addProperty("cellHyperlink", n.cellHyperlink.booleanValue());
         }
-        if (n.passwordMode != null) {
+        if (!compact && n.passwordMode != null) {
             o.addProperty("passwordMode", n.passwordMode.booleanValue());
         }
-        if (n.choiceButton != null) {
+        if (!compact && n.choiceButton != null) {
             o.addProperty("choiceButton", n.choiceButton.booleanValue());
         }
-        if (n.choiceButtonPicture != null) {
+        if (!compact && n.choiceButtonPicture != null) {
             o.addProperty("choiceButtonPicture", n.choiceButtonPicture.booleanValue());
         }
-        if (n.choiceButtonRepresentation != null) {
+        if (!compact && n.choiceButtonRepresentation != null) {
             o.addProperty("choiceButtonRepresentation", n.choiceButtonRepresentation);
         }
         if (n.command != null) {
             o.addProperty("command", n.command);
         }
-        if (n.representation != null) {
+        if (!compact && n.representation != null) {
             o.addProperty("representation", n.representation);
         }
-        if (n.placement != null) {
+        if (!compact && n.placement != null) {
             o.addProperty("placement", n.placement);
         }
-        if (n.properties != null && !n.properties.isEmpty()) {
+        if (!compact && n.properties != null && !n.properties.isEmpty()) {
             o.add("properties", new com.google.gson.Gson().toJsonTree(n.properties));
         }
         if (n.handlers != null && !n.handlers.isEmpty()) {
@@ -379,46 +414,153 @@ public final class FormStructureTool {
     }
 
     static JsonObject nodeTreeJson(FormGateway.FormNode n) {
-        JsonObject o = nodeFieldsJson(n);
+        return nodeTreeJson(n, false);
+    }
+
+    static JsonObject nodeTreeJson(FormGateway.FormNode n, boolean compact) {
+        JsonObject o = nodeFieldsJson(n, compact);
         if (n.children != null && !n.children.isEmpty()) {
-            o.add("items", nodesJson(n.children));
+            o.add("items", nodesJson(n.children, compact));
         }
         return o;
     }
 
     static JsonArray nodesJson(java.util.List<FormGateway.FormNode> nodes) {
+        return nodesJson(nodes, false);
+    }
+
+    static JsonArray nodesJson(java.util.List<FormGateway.FormNode> nodes, boolean compact) {
         JsonArray arr = new JsonArray();
         if (nodes == null) {
             return arr;
         }
         for (FormGateway.FormNode n : nodes) {
-            arr.add(nodeTreeJson(n));
+            arr.add(nodeTreeJson(n, compact));
         }
         return arr;
     }
 
     static JsonArray flatNodesJson(java.util.List<FormGateway.FormNode> nodes) {
+        return flatNodesJson(nodes, false);
+    }
+
+    static JsonArray flatNodesJson(java.util.List<FormGateway.FormNode> nodes, boolean compact) {
         JsonArray arr = new JsonArray();
-        appendFlatNodes(arr, nodes, null, 0);
+        appendFlatNodes(arr, nodes, null, 0, compact);
         return arr;
     }
 
     private static void appendFlatNodes(JsonArray out, java.util.List<FormGateway.FormNode> nodes,
-            String parent, int depth) {
+            String parent, int depth, boolean compact) {
         if (nodes == null) {
             return;
         }
         for (FormGateway.FormNode n : nodes) {
-            JsonObject o = nodeFieldsJson(n);
+            JsonObject o = nodeFieldsJson(n, compact);
             o.addProperty("depth", depth);
             if (parent != null) {
                 o.addProperty("parent", parent);
             }
             out.add(o);
             if (n.children != null && !n.children.isEmpty()) {
-                appendFlatNodes(out, n.children, n.name, depth + 1);
+                appendFlatNodes(out, n.children, n.name, depth + 1, compact);
             }
         }
+    }
+
+    private static boolean wantSection(java.util.Set<String> sections, String key) {
+        return sections.isEmpty() || sections.contains(key);
+    }
+
+    private static int countNodes(java.util.List<FormGateway.FormNode> nodes) {
+        if (nodes == null) return 0;
+        int total = 0;
+        for (FormGateway.FormNode n : nodes) {
+            total += 1 + countNodes(n.children);
+        }
+        return total;
+    }
+
+    private static boolean matchesKind(FormGateway.FormNode n, java.util.Set<String> kinds) {
+        if (n.kind != null && kinds.contains(n.kind.toLowerCase(java.util.Locale.ROOT))) {
+            return true;
+        }
+        if (n.itemType != null && kinds.contains(n.itemType.toLowerCase(java.util.Locale.ROOT))) {
+            return true;
+        }
+        return false;
+    }
+
+    private static java.util.List<FormGateway.FormNode> filterNodesByKind(
+            java.util.List<FormGateway.FormNode> nodes, java.util.Set<String> kinds, boolean flat) {
+        java.util.List<FormGateway.FormNode> out = new java.util.ArrayList<>();
+        if (nodes == null) return out;
+        for (FormGateway.FormNode n : nodes) {
+            boolean self = matchesKind(n, kinds);
+            java.util.List<FormGateway.FormNode> childMatches = filterNodesByKind(n.children, kinds, flat);
+            if (flat) {
+                if (self) {
+                    FormGateway.FormNode copy = shallowCopy(n);
+                    copy.children = java.util.List.of();
+                    out.add(copy);
+                }
+                out.addAll(childMatches);
+            } else if (self || !childMatches.isEmpty()) {
+                FormGateway.FormNode copy = shallowCopy(n);
+                copy.children = childMatches;
+                out.add(copy);
+            }
+        }
+        return out;
+    }
+
+    private static FormGateway.FormNode shallowCopy(FormGateway.FormNode n) {
+        FormGateway.FormNode c = new FormGateway.FormNode();
+        c.id = n.id;
+        c.name = n.name;
+        c.kind = n.kind;
+        c.itemType = n.itemType;
+        c.dataPath = n.dataPath;
+        c.title = n.title;
+        c.visible = n.visible;
+        c.enabled = n.enabled;
+        c.readOnly = n.readOnly;
+        c.cellHyperlink = n.cellHyperlink;
+        c.passwordMode = n.passwordMode;
+        c.choiceButton = n.choiceButton;
+        c.choiceButtonPicture = n.choiceButtonPicture;
+        c.choiceButtonRepresentation = n.choiceButtonRepresentation;
+        c.command = n.command;
+        c.representation = n.representation;
+        c.placement = n.placement;
+        c.properties = n.properties;
+        c.handlers = n.handlers;
+        c.hasChildren = n.hasChildren;
+        return c;
+    }
+
+    private static java.util.Set<String> parseCsvSet(JsonObject args, String key) {
+        java.util.Set<String> out = new java.util.LinkedHashSet<>();
+        if (!args.has(key) || args.get(key).isJsonNull()) {
+            return out;
+        }
+        var el = args.get(key);
+        if (el.isJsonArray()) {
+            for (var item : el.getAsJsonArray()) {
+                if (item != null && item.isJsonPrimitive()) {
+                    for (String part : item.getAsString().split(",")) {
+                        String trimmed = part.trim().toLowerCase(java.util.Locale.ROOT);
+                        if (!trimmed.isEmpty()) out.add(trimmed);
+                    }
+                }
+            }
+        } else if (el.isJsonPrimitive()) {
+            for (String part : el.getAsString().split(",")) {
+                String trimmed = part.trim().toLowerCase(java.util.Locale.ROOT);
+                if (!trimmed.isEmpty()) out.add(trimmed);
+            }
+        }
+        return out;
     }
 
     private static String pretty(JsonObject o) {

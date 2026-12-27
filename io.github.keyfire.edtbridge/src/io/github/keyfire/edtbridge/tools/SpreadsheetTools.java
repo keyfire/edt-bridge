@@ -30,7 +30,7 @@ final class SpreadsheetTools {
 
     static final String CELL_HELP = "A cell is an object with exactly one of text, parameter (filled by "
             + "Область.Параметры.Name) or template (text with [Name] substitutions), and optional bold, fontSize, "
-            + "align (Left, Center, Right), border (thin line on all sides), colspan and wrap.";
+            + "align (Left, Center, Right), border (thin line on all sides), borderBottom (thin line on bottom edge only), colspan and wrap.";
 
     /** projectName and templateFqn of a spreadsheet template. */
     static JsonObject identity() {
@@ -87,7 +87,7 @@ final class SpreadsheetTools {
                     JsonObject c = cell.getAsJsonObject();
                     cells.add(new SpreadsheetLayout.Cell(text(c, "text"), text(c, "parameter"), text(c, "template"),
                             flag(c, "bold"), number(c, "fontSize"), text(c, "align"), flag(c, "border"),
-                            number(c, "colspan"), flag(c, "wrap")));
+                            number(c, "colspan"), flag(c, "wrap"), flag(c, "borderBottom")));
                 }
                 rows.add(cells);
             }
@@ -122,6 +122,7 @@ final class SpreadsheetTools {
                     if (cell.fontSize() != null) c.addProperty("fontSize", cell.fontSize());
                     if (cell.align() != null) c.addProperty("align", cell.align());
                     if (Boolean.TRUE.equals(cell.border())) c.addProperty("border", true);
+                    if (Boolean.TRUE.equals(cell.borderBottom())) c.addProperty("borderBottom", true);
                     if (cell.colspan() != null && cell.colspan() > 1) c.addProperty("colspan", cell.colspan());
                     if (Boolean.TRUE.equals(cell.wrap())) c.addProperty("wrap", true);
                     cells.add(c);

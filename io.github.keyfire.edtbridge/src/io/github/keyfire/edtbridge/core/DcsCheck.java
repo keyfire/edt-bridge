@@ -93,11 +93,20 @@ public final class DcsCheck {
             return new Inspection(problems, false);
         }
         Set<String> sources = new LinkedHashSet<>();
+        List<Problem> warnings = new ArrayList<>();
         for (Element source : children(root, SCHEMA_NS, "dataSource")) {
             String name = childText(source, "name");
             if (!name.isEmpty()) sources.add(name);
+            String sourceType = childText(source, "dataSourceType");
+            String connStr = childText(source, "connectionString");
+            if (!"Local".equalsIgnoreCase(sourceType) && connStr.isEmpty()) {
+                int line = lineOf(text, "<name>" + DcsEdit.escape(name) + "</name>");
+                problems.add(new Problem("error", "data source " + (name.isEmpty() ? "(unnamed)" : name)
+                        + " has an empty connectionString without <dataSourceType>Local</dataSourceType>: "
+                        + "forming the report will fail at runtime. Add <dataSourceType>Local</dataSourceType> "
+                        + "for the current infobase.", line, 0));
+            }
         }
-        List<Problem> warnings = new ArrayList<>();
         for (Element set : children(root, SCHEMA_NS, "dataSet")) {
             checkDataSet(text, set, sources, problems);
         }

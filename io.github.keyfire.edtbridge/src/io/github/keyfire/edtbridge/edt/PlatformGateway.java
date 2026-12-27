@@ -153,6 +153,22 @@ public final class PlatformGateway {
         return r;
     }
 
+    /** True when EDT has a default associated infobase for this project. */
+    public boolean hasAssociatedInfobase(IProject p) {
+        if (p == null) {
+            return false;
+        }
+        try {
+            IInfobaseAssociationManager am = ServiceAccess.get(IInfobaseAssociationManager.class);
+            if (am == null) {
+                return false;
+            }
+            return am.getAssociation(p).map(a -> a.getDefaultInfobase()).orElse(null) != null;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
     /** Result of {@link #updateInfobase}. */
     public static final class UpdateInfobaseResult {
         public boolean ok;

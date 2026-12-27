@@ -152,6 +152,9 @@ public final class ModuleTextTool {
                 o.addProperty("sourceHash", res.sourceHash);
                 o.addProperty("totalLines", res.totalLines);
             }
+            if (res.permissionDenied) {
+                o.addProperty("permissionDenied", true);
+            }
             if (res.message != null) {
                 o.addProperty("message", res.message);
             }

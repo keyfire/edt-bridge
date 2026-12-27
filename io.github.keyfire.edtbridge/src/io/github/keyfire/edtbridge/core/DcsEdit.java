@@ -36,27 +36,92 @@ import org.w3c.dom.Node;
 public final class DcsEdit {
     /** The kinds of change, in the order the descriptor lists them. */
     public static final List<String> ACTIONS = List.of("addField", "addParameter", "addTotalField", "setQuery",
-            "replaceFragment", "setField", "removeField", "removeTotalField");
+            "replaceFragment", "setField", "removeField", "removeTotalField",
+            "addGrouping", "setSelection", "setOrder", "setOutputParameter");
+
+    /**
+     * Minimal valid starter DataCompositionSchema XML in designer 1-tab layout:
+     * Local dataSource, DataSetQuery bound to it, and a default settingsVariant with detailed records.
+     */
+    public static final String STARTER_SCHEMA =
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n"
+            + "<DataCompositionSchema xmlns=\"http://v8.1c.ru/8.1/data-composition-system/schema\""
+            + " xmlns:dcscom=\"http://v8.1c.ru/8.1/data-composition-system/common\""
+            + " xmlns:dcscor=\"http://v8.1c.ru/8.1/data-composition-system/core\""
+            + " xmlns:dcsset=\"http://v8.1c.ru/8.1/data-composition-system/settings\""
+            + " xmlns:v8=\"http://v8.1c.ru/8.1/data/core\""
+            + " xmlns:v8ui=\"http://v8.1c.ru/8.1/data/ui\""
+            + " xmlns:xs=\"http://www.w3.org/2001/XMLSchema\""
+            + " xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">\r\n"
+            + "\t<dataSource>\r\n"
+            + "\t\t<name>ИсточникДанных1</name>\r\n"
+            + "\t\t<dataSourceType>Local</dataSourceType>\r\n"
+            + "\t</dataSource>\r\n"
+            + "\t<dataSet xsi:type=\"DataSetQuery\">\r\n"
+            + "\t\t<name>НаборДанных1</name>\r\n"
+            + "\t\t<dataSource>ИсточникДанных1</dataSource>\r\n"
+            + "\t\t<query>ВЫБРАТЬ\r\n"
+            + "\t1 КАК Поле1</query>\r\n"
+            + "\t</dataSet>\r\n"
+            + "\t<settingsVariant>\r\n"
+            + "\t\t<dcsset:name>Основной</dcsset:name>\r\n"
+            + "\t\t<dcsset:presentation xsi:type=\"v8:LocalStringType\">\r\n"
+            + "\t\t\t<v8:item>\r\n"
+            + "\t\t\t\t<v8:lang>ru</v8:lang>\r\n"
+            + "\t\t\t\t<v8:content>Основной</v8:content>\r\n"
+            + "\t\t\t</v8:item>\r\n"
+            + "\t\t</dcsset:presentation>\r\n"
+            + "\t\t<dcsset:settings xmlns:style=\"http://v8.1c.ru/8.1/data/ui/style\""
+            + " xmlns:sys=\"http://v8.1c.ru/8.1/data/ui/fonts/system\""
+            + " xmlns:web=\"http://v8.1c.ru/8.1/data/ui/colors/web\""
+            + " xmlns:win=\"http://v8.1c.ru/8.1/data/ui/colors/windows\">\r\n"
+            + "\t\t\t<dcsset:selection>\r\n"
+            + "\t\t\t\t<dcsset:item xsi:type=\"dcsset:SelectedItemAuto\"/>\r\n"
+            + "\t\t\t</dcsset:selection>\r\n"
+            + "\t\t\t<dcsset:order>\r\n"
+            + "\t\t\t\t<dcsset:item xsi:type=\"dcsset:OrderItemAuto\"/>\r\n"
+            + "\t\t\t</dcsset:order>\r\n"
+            + "\t\t\t<dcsset:item xsi:type=\"dcsset:StructureItemGroup\">\r\n"
+            + "\t\t\t\t<dcsset:order>\r\n"
+            + "\t\t\t\t\t<dcsset:item xsi:type=\"dcsset:OrderItemAuto\"/>\r\n"
+            + "\t\t\t\t</dcsset:order>\r\n"
+            + "\t\t\t\t<dcsset:selection>\r\n"
+            + "\t\t\t\t\t<dcsset:item xsi:type=\"dcsset:SelectedItemAuto\"/>\r\n"
+            + "\t\t\t\t</dcsset:selection>\r\n"
+            + "\t\t\t</dcsset:item>\r\n"
+            + "\t\t</dcsset:settings>\r\n"
+            + "\t</settingsVariant>\r\n"
+            + "</DataCompositionSchema>";
 
     /** One change. {@code action} is one of {@link #ACTIONS}; the other fields depend on it. */
     public record Operation(String action, String dataSet, String dataPath, String field, String name,
             String titleRu, String type, String query, String fragment, String replacement, String format,
-            boolean replaceAll, String expression) {
+            boolean replaceAll, String expression, String variant, List<String> fields, String parentGroup,
+            boolean includeDetails, boolean replaceStructure, String value, String valueType) {
+        public Operation(String action, String dataSet, String dataPath, String field, String name,
+                String titleRu, String type, String query, String fragment, String replacement, String format,
+                boolean replaceAll, String expression) {
+            this(action, dataSet, dataPath, field, name, titleRu, type, query, fragment, replacement, format,
+                    replaceAll, expression, null, null, null, false, false, null, null);
+        }
+
         public Operation(String action, String dataSet, String dataPath, String field, String name,
                 String titleRu, String type, String query, String fragment, String replacement, String format,
                 boolean replaceAll) {
             this(action, dataSet, dataPath, field, name, titleRu, type, query, fragment, replacement, format,
-                    replaceAll, null);
+                    replaceAll, null, null, null, null, false, false, null, null);
         }
 
         public Operation(String action, String dataSet, String dataPath, String field, String name,
                 String titleRu, String type, String query, String fragment, String replacement, String format) {
-            this(action, dataSet, dataPath, field, name, titleRu, type, query, fragment, replacement, format, false, null);
+            this(action, dataSet, dataPath, field, name, titleRu, type, query, fragment, replacement, format,
+                    false, null, null, null, null, false, false, null, null);
         }
 
         public Operation(String action, String dataSet, String dataPath, String field, String name,
                 String titleRu, String type) {
-            this(action, dataSet, dataPath, field, name, titleRu, type, null, null, null, null, false, null);
+            this(action, dataSet, dataPath, field, name, titleRu, type, null, null, null, null,
+                    false, null, null, null, null, false, false, null, null);
         }
     }
 
@@ -93,6 +158,10 @@ public final class DcsEdit {
                 case "setField" -> current = setField(current, document, operation, nl, plan);
                 case "removeField" -> current = removeField(current, document, operation, plan);
                 case "removeTotalField" -> current = removeTotalField(current, document, operation, plan);
+                case "addGrouping" -> current = addGrouping(current, document, operation, nl, plan);
+                case "setSelection" -> current = setSelection(current, document, operation, nl, plan);
+                case "setOrder" -> current = setOrder(current, document, operation, nl, plan);
+                case "setOutputParameter" -> current = setOutputParameter(current, document, operation, nl, plan);
                 default -> throw new IllegalArgumentException(AllowedValues.unknownValue("action", action, ACTIONS));
             }
             // Each change has to leave a schema the next one and the platform can read.
@@ -472,6 +541,365 @@ public final class DcsEdit {
         if (!block.find()) throw layout();
         plan.add("remove totalField " + storedPath);
         return text.substring(0, block.start()) + text.substring(block.end());
+    }
+
+    // ---- settingsVariant operations (grouping, selection, order, outputParameters) ----
+
+    private static int[] variantSettingsBlock(String text, Document document, String variantName) {
+        List<Element> variants = children(document.getDocumentElement(), "settingsVariant");
+        if (variants.isEmpty()) {
+            throw new IllegalArgumentException("the schema has no <settingsVariant>");
+        }
+        String targetName = null;
+        List<String> available = new ArrayList<>();
+        for (Element v : variants) {
+            String n = childText(v, "name");
+            available.add(n);
+            if (variantName == null || variantName.isBlank()) {
+                if (targetName == null) targetName = n;
+            } else if (variantName.trim().equalsIgnoreCase(n)) {
+                targetName = n;
+            }
+        }
+        if (targetName == null) {
+            throw new IllegalArgumentException("settingsVariant not found: " + variantName
+                    + "; available: " + String.join(", ", available));
+        }
+        Matcher vMatch = Pattern.compile("(?s)(?<=\\n)\\t<settingsVariant>\\r?\\n\\t\\t<dcsset:name>"
+                + Pattern.quote(escape(targetName)) + "</dcsset:name>.*?\\n\\t</settingsVariant>").matcher(text);
+        if (!vMatch.find()) throw layout();
+        Matcher sMatch = Pattern.compile("(?s)<dcsset:settings\\b[^>]*>.*?\\n\\t\\t</dcsset:settings>").matcher(text);
+        sMatch.region(vMatch.start(), vMatch.end());
+        if (!sMatch.find()) throw layout();
+        return new int[] {sMatch.start(), sMatch.end()};
+    }
+
+    private static String ensureSettingsNamespace(Document document, String prefix) {
+        if (document.getDocumentElement().lookupNamespaceURI(prefix) == null) {
+            throw new IllegalArgumentException("the schema root does not declare the " + prefix
+                    + " namespace prefix; update the root with edt_replace_dcs");
+        }
+        return prefix;
+    }
+
+    private static String setSelection(String text, Document document, Operation op, String nl, List<String> plan) {
+        ensureSettingsNamespace(document, "dcsset");
+        List<String> fields = resolveFieldList(op);
+        if (fields.isEmpty()) {
+            throw new IllegalArgumentException("setSelection requires non-empty fields (e.g. [\"Auto\"] or field names)");
+        }
+        int[] block = variantSettingsBlock(text, document, op.variant());
+        String settingsXml = text.substring(block[0], block[1]);
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("\t\t\t<dcsset:selection>").append(nl);
+        for (String f : fields) {
+            if ("auto".equalsIgnoreCase(f) || "авто".equalsIgnoreCase(f)) {
+                sb.append("\t\t\t\t<dcsset:item xsi:type=\"dcsset:SelectedItemAuto\"/>").append(nl);
+            } else {
+                sb.append("\t\t\t\t<dcsset:item xsi:type=\"dcsset:SelectedItemField\">").append(nl);
+                sb.append("\t\t\t\t\t<dcsset:field>").append(escape(f)).append("</dcsset:field>").append(nl);
+                sb.append("\t\t\t\t</dcsset:item>").append(nl);
+            }
+        }
+        sb.append("\t\t\t</dcsset:selection>");
+        String replacement = sb.toString();
+
+        Matcher existing = Pattern.compile("(?s)\\t\\t\\t<dcsset:selection(?:/>|>.*?\\t\\t\\t</dcsset:selection>)").matcher(settingsXml);
+        String updated;
+        if (existing.find()) {
+            updated = settingsXml.substring(0, existing.start()) + replacement + settingsXml.substring(existing.end());
+        } else {
+            int openEnd = settingsXml.indexOf('>') + 1;
+            updated = settingsXml.substring(0, openEnd) + nl + replacement + settingsXml.substring(openEnd);
+        }
+        plan.add("set selection (" + String.join(", ", fields) + ")");
+        return text.substring(0, block[0]) + updated + text.substring(block[1]);
+    }
+
+    private static String setOrder(String text, Document document, Operation op, String nl, List<String> plan) {
+        ensureSettingsNamespace(document, "dcsset");
+        List<String> items = resolveFieldList(op);
+        if (items.isEmpty()) {
+            throw new IllegalArgumentException("setOrder requires non-empty fields (e.g. [\"Amount Desc\"] or [\"Auto\"])");
+        }
+        int[] block = variantSettingsBlock(text, document, op.variant());
+        String settingsXml = text.substring(block[0], block[1]);
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("\t\t\t<dcsset:order>").append(nl);
+        for (String raw : items) {
+            String trimmed = raw.trim();
+            if ("auto".equalsIgnoreCase(trimmed) || "авто".equalsIgnoreCase(trimmed)) {
+                sb.append("\t\t\t\t<dcsset:item xsi:type=\"dcsset:OrderItemAuto\"/>").append(nl);
+                continue;
+            }
+            String[] parts = trimmed.split("\\s+", 2);
+            String fieldName = parts[0];
+            String dir = "Asc";
+            if (parts.length > 1) {
+                String d = parts[1].trim().toLowerCase(Locale.ROOT);
+                if (d.equals("desc") || d.equals("убыв") || d.equals("поубыванию")) {
+                    dir = "Desc";
+                } else if (!d.equals("asc") && !d.equals("возр") && !d.equals("повозрастанию")) {
+                    throw new IllegalArgumentException("invalid order direction in '" + trimmed + "'; use Asc/Desc or Возр/Убыв");
+                }
+            }
+            sb.append("\t\t\t\t<dcsset:item xsi:type=\"dcsset:OrderItemField\">").append(nl);
+            sb.append("\t\t\t\t\t<dcsset:field>").append(escape(fieldName)).append("</dcsset:field>").append(nl);
+            sb.append("\t\t\t\t\t<dcsset:orderType>").append(dir).append("</dcsset:orderType>").append(nl);
+            sb.append("\t\t\t\t</dcsset:item>").append(nl);
+        }
+        sb.append("\t\t\t</dcsset:order>");
+        String replacement = sb.toString();
+
+        Matcher existing = Pattern.compile("(?s)\\t\\t\\t<dcsset:order(?:/>|>.*?\\t\\t\\t</dcsset:order>)").matcher(settingsXml);
+        String updated;
+        if (existing.find()) {
+            updated = settingsXml.substring(0, existing.start()) + replacement + settingsXml.substring(existing.end());
+        } else {
+            Matcher anchor = Pattern.compile("\\r?\\n\\t\\t\\t<dcsset:(?:conditionalAppearance|outputParameters|item\\b)").matcher(settingsXml);
+            if (anchor.find()) {
+                updated = settingsXml.substring(0, anchor.start()) + nl + replacement + settingsXml.substring(anchor.start());
+            } else {
+                int closeAt = settingsXml.lastIndexOf("\t\t</dcsset:settings>");
+                updated = settingsXml.substring(0, closeAt) + replacement + nl + settingsXml.substring(closeAt);
+            }
+        }
+        plan.add("set order (" + String.join(", ", items) + ")");
+        return text.substring(0, block[0]) + updated + text.substring(block[1]);
+    }
+
+    private static String setOutputParameter(String text, Document document, Operation op, String nl, List<String> plan) {
+        ensureSettingsNamespace(document, "dcsset");
+        ensureSettingsNamespace(document, "dcscor");
+        String param = op.name() != null && !op.name().isBlank() ? op.name().trim()
+                : (op.field() != null && !op.field().isBlank() ? op.field().trim() : null);
+        if (param == null) {
+            throw new IllegalArgumentException("setOutputParameter requires name (e.g. Заголовок, ВыводитьЗаголовок, ВыводитьПараметрыДанных)");
+        }
+        String val = op.value();
+        if (val == null) {
+            throw new IllegalArgumentException("setOutputParameter requires value");
+        }
+        int[] block = variantSettingsBlock(text, document, op.variant());
+        String settingsXml = text.substring(block[0], block[1]);
+
+        String itemXml = formatOutputParamItem(param, val, op.valueType(), nl);
+        Matcher opBlock = Pattern.compile("(?s)\\t\\t\\t<dcsset:outputParameters>(.*?)</dcsset:outputParameters>").matcher(settingsXml);
+        String updated;
+        if (opBlock.find()) {
+            String inside = opBlock.group(1);
+            Matcher existingItem = Pattern.compile("(?s)\\t\\t\\t\\t<dcscor:item xsi:type=\"dcsset:SettingsParameterValue\">"
+                    + "\\s*<dcscor:parameter>" + Pattern.quote(escape(param)) + "</dcscor:parameter>.*?</dcscor:item>").matcher(inside);
+            String newInside;
+            if (existingItem.find()) {
+                newInside = inside.substring(0, existingItem.start()) + itemXml + inside.substring(existingItem.end());
+            } else {
+                int tailTabs = inside.lastIndexOf("\t\t\t");
+                if (tailTabs >= 0 && inside.substring(tailTabs).isBlank()) {
+                    newInside = inside.substring(0, tailTabs) + itemXml + nl + "\t\t\t";
+                } else {
+                    newInside = inside + nl + itemXml + nl + "\t\t\t";
+                }
+            }
+            updated = settingsXml.substring(0, opBlock.start(1)) + newInside + settingsXml.substring(opBlock.end(1));
+        } else {
+            String wrapped = "\t\t\t<dcsset:outputParameters>" + nl + itemXml + nl + "\t\t\t</dcsset:outputParameters>";
+            Matcher itemAnchor = Pattern.compile("\\r?\\n\\t\\t\\t<dcsset:item\\b").matcher(settingsXml);
+            if (itemAnchor.find()) {
+                updated = settingsXml.substring(0, itemAnchor.start()) + nl + wrapped + settingsXml.substring(itemAnchor.start());
+            } else {
+                int closeAt = settingsXml.lastIndexOf("\t\t</dcsset:settings>");
+                updated = settingsXml.substring(0, closeAt) + wrapped + nl + settingsXml.substring(closeAt);
+            }
+        }
+        plan.add("set outputParameter " + param + " = " + val);
+        return text.substring(0, block[0]) + updated + text.substring(block[1]);
+    }
+
+    private static String formatOutputParamItem(String param, String value, String explicitType, String nl) {
+        String lowerParam = param.toLowerCase(Locale.ROOT);
+        String vt = explicitType == null ? "" : explicitType.trim().toLowerCase(Locale.ROOT);
+        if (vt.isEmpty()) {
+            if (lowerParam.equals("заголовок") || lowerParam.equals("title")) {
+                vt = "localstring";
+            } else if (lowerParam.startsWith("выводить") || lowerParam.startsWith("output")) {
+                vt = "outputtype";
+            } else if ("true".equalsIgnoreCase(value) || "false".equalsIgnoreCase(value)) {
+                vt = "boolean";
+            } else {
+                vt = "string";
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append("\t\t\t\t<dcscor:item xsi:type=\"dcsset:SettingsParameterValue\">").append(nl);
+        sb.append("\t\t\t\t\t<dcscor:parameter>").append(escape(param)).append("</dcscor:parameter>").append(nl);
+        switch (vt) {
+            case "localstring", "v8:localstringtype" -> {
+                sb.append("\t\t\t\t\t<dcscor:value xsi:type=\"v8:LocalStringType\">").append(nl);
+                sb.append("\t\t\t\t\t\t<v8:item>").append(nl);
+                sb.append("\t\t\t\t\t\t\t<v8:lang>ru</v8:lang>").append(nl);
+                sb.append("\t\t\t\t\t\t\t<v8:content>").append(escape(value)).append("</v8:content>").append(nl);
+                sb.append("\t\t\t\t\t\t</v8:item>").append(nl);
+                sb.append("\t\t\t\t\t</dcscor:value>").append(nl);
+            }
+            case "outputtype", "dataoutputtype", "dcsset:datacompositiontextoutputtype" -> {
+                String norm = switch (value.trim().toLowerCase(Locale.ROOT)) {
+                    case "output", "выводить" -> "Output";
+                    case "dontoutput", "невыводить" -> "DontOutput";
+                    case "auto", "авто" -> "Auto";
+                    default -> value.trim();
+                };
+                sb.append("\t\t\t\t\t<dcscor:value xsi:type=\"dcsset:DataCompositionTextOutputType\">")
+                        .append(escape(norm)).append("</dcscor:value>").append(nl);
+            }
+            case "boolean", "xs:boolean" -> sb.append("\t\t\t\t\t<dcscor:value xsi:type=\"xs:boolean\">")
+                    .append(Boolean.parseBoolean(value)).append("</dcscor:value>").append(nl);
+            default -> sb.append("\t\t\t\t\t<dcscor:value xsi:type=\"xs:string\">")
+                    .append(escape(value)).append("</dcscor:value>").append(nl);
+        }
+        sb.append("\t\t\t\t</dcscor:item>");
+        return sb.toString();
+    }
+
+    private static String addGrouping(String text, Document document, Operation op, String nl, List<String> plan) {
+        ensureSettingsNamespace(document, "dcsset");
+        List<String> groupFields = resolveFieldList(op);
+        int[] block = variantSettingsBlock(text, document, op.variant());
+        String settingsXml = text.substring(block[0], block[1]);
+
+        if (op.parentGroup() != null && !op.parentGroup().isBlank()) {
+            String parentField = op.parentGroup().trim();
+            String marker = "<dcsset:field>" + escape(parentField) + "</dcsset:field>";
+            int fieldPos = settingsXml.indexOf(marker);
+            if (fieldPos < 0) {
+                throw new IllegalArgumentException("parentGroup not found in settingsVariant: " + parentField);
+            }
+            // Locate the closing </dcsset:item> of the enclosing StructureItemGroup
+            int openGroup = settingsXml.lastIndexOf("<dcsset:item xsi:type=\"dcsset:StructureItemGroup\">", fieldPos);
+            if (openGroup < 0) {
+                throw new IllegalArgumentException("enclosing StructureItemGroup not found for parentGroup: " + parentField);
+            }
+            int lineStart = settingsXml.lastIndexOf('\n', openGroup) + 1;
+            String parentIndent = leadingTabs(settingsXml, lineStart);
+            int closeGroup = findMatchingItemClose(settingsXml, openGroup);
+            if (closeGroup < 0) throw layout();
+            int insertPos = settingsXml.lastIndexOf('\n', closeGroup);
+            if (insertPos < 0) insertPos = closeGroup;
+            String childIndent = parentIndent + "\t";
+            String childXml = nl + buildGroupXml(groupFields, op.includeDetails(), childIndent, nl);
+            String updated = settingsXml.substring(0, insertPos) + childXml + settingsXml.substring(insertPos);
+            plan.add("add nested grouping " + (groupFields.isEmpty() ? "(detailed records)" : String.join(", ", groupFields))
+                    + " under " + parentField);
+            return text.substring(0, block[0]) + updated + text.substring(block[1]);
+        }
+
+        String updated = settingsXml;
+        if (op.replaceStructure()) {
+            // Strip top-level <dcsset:item ...> blocks directly under <dcsset:settings>
+            updated = stripTopLevelStructureItems(updated);
+        }
+        String newGroup = buildGroupXml(groupFields, op.includeDetails(), "\t\t\t", nl);
+        int closeAt = updated.lastIndexOf("\t\t</dcsset:settings>");
+        if (closeAt < 0) throw layout();
+        updated = updated.substring(0, closeAt) + newGroup + nl + updated.substring(closeAt);
+        plan.add((op.replaceStructure() ? "replace structure with grouping " : "add grouping ")
+                + (groupFields.isEmpty() ? "(detailed records)" : String.join(", ", groupFields))
+                + (op.includeDetails() ? " + detailed records" : ""));
+        return text.substring(0, block[0]) + updated + text.substring(block[1]);
+    }
+
+    private static String buildGroupXml(List<String> groupFields, boolean includeDetails, String indent, String nl) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(indent).append("<dcsset:item xsi:type=\"dcsset:StructureItemGroup\">").append(nl);
+        if (!groupFields.isEmpty()) {
+            sb.append(indent).append("\t<dcsset:groupItems>").append(nl);
+            for (String f : groupFields) {
+                sb.append(indent).append("\t\t<dcsset:item xsi:type=\"dcsset:GroupItemField\">").append(nl);
+                sb.append(indent).append("\t\t\t<dcsset:field>").append(escape(f)).append("</dcsset:field>").append(nl);
+                sb.append(indent).append("\t\t\t<dcsset:groupType>Items</dcsset:groupType>").append(nl);
+                sb.append(indent).append("\t\t\t<dcsset:periodAdditionType>None</dcsset:periodAdditionType>").append(nl);
+                sb.append(indent).append("\t\t\t<dcsset:periodAdditionBegin xsi:type=\"xs:dateTime\">0001-01-01T00:00:00</dcsset:periodAdditionBegin>").append(nl);
+                sb.append(indent).append("\t\t\t<dcsset:periodAdditionEnd xsi:type=\"xs:dateTime\">0001-01-01T00:00:00</dcsset:periodAdditionEnd>").append(nl);
+                sb.append(indent).append("\t\t</dcsset:item>").append(nl);
+            }
+            sb.append(indent).append("\t</dcsset:groupItems>").append(nl);
+        }
+        sb.append(indent).append("\t<dcsset:order>").append(nl);
+        sb.append(indent).append("\t\t<dcsset:item xsi:type=\"dcsset:OrderItemAuto\"/>").append(nl);
+        sb.append(indent).append("\t</dcsset:order>").append(nl);
+        sb.append(indent).append("\t<dcsset:selection>").append(nl);
+        sb.append(indent).append("\t\t<dcsset:item xsi:type=\"dcsset:SelectedItemAuto\"/>").append(nl);
+        sb.append(indent).append("\t</dcsset:selection>").append(nl);
+        if (includeDetails && !groupFields.isEmpty()) {
+            sb.append(buildGroupXml(List.of(), false, indent + "\t", nl)).append(nl);
+        }
+        sb.append(indent).append("</dcsset:item>");
+        return sb.toString();
+    }
+
+    private static String stripTopLevelStructureItems(String settingsXml) {
+        StringBuilder out = new StringBuilder();
+        int cursor = 0;
+        Pattern open = Pattern.compile("\\r?\\n\\t\\t\\t<dcsset:item\\b[^>]*>");
+        Matcher m = open.matcher(settingsXml);
+        while (m.find(cursor)) {
+            int tagStart = m.start();
+            int tagOpen = settingsXml.indexOf("<dcsset:item", tagStart);
+            int close = findMatchingItemClose(settingsXml, tagOpen);
+            if (close < 0) break;
+            out.append(settingsXml, cursor, tagStart);
+            cursor = close;
+        }
+        out.append(settingsXml, cursor, settingsXml.length());
+        return out.toString();
+    }
+
+    private static int findMatchingItemClose(String xml, int openTagStart) {
+        Pattern tag = Pattern.compile("<(/?)dcsset:item\\b[^>]*?(/?)>");
+        Matcher m = tag.matcher(xml);
+        int depth = 0;
+        int pos = openTagStart;
+        while (m.find(pos)) {
+            boolean closing = "/".equals(m.group(1));
+            boolean selfClosing = "/".equals(m.group(2));
+            if (closing) {
+                depth--;
+                if (depth == 0) return m.end();
+            } else if (!selfClosing) {
+                depth++;
+            } else if (depth == 0) {
+                return m.end();
+            }
+            pos = m.end();
+        }
+        return -1;
+    }
+
+    private static String leadingTabs(String text, int lineStart) {
+        int i = lineStart;
+        while (i < text.length() && text.charAt(i) == '\t') i++;
+        return text.substring(lineStart, i);
+    }
+
+    private static List<String> resolveFieldList(Operation op) {
+        List<String> out = new ArrayList<>();
+        if (op.fields() != null) {
+            for (String f : op.fields()) {
+                if (f != null && !f.isBlank()) out.add(f.trim());
+            }
+        }
+        if (out.isEmpty()) {
+            String single = op.field() != null && !op.field().isBlank() ? op.field()
+                    : (op.dataPath() != null && !op.dataPath().isBlank() ? op.dataPath() : null);
+            if (single != null) {
+                for (String part : single.split(",")) {
+                    if (!part.isBlank()) out.add(part.trim());
+                }
+            }
+        }
+        return out;
     }
 
     /** A parameter type in the grammar the bridge uses elsewhere, as the schema writes it. */

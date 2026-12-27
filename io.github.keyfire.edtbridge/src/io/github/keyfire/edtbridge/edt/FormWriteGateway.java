@@ -329,6 +329,8 @@ public final class FormWriteGateway {
         }
 
         r.ok = r.ownerFound && Boolean.TRUE.equals(r.nameAvailable);
+        r.formFqn = ownerFqn + ".Form." + name;
+        r.defaultForm = setDefault;
         r.plan = "Create form \"" + name + "\" [" + formType.name() + "] on " + ownerFqn
                 + (setDefault ? " and make it the default form" : "")
                 + (synonymRu != null && !synonymRu.isBlank() ? " (synonym: " + synonymRu + ")" : "");
@@ -435,7 +437,7 @@ public final class FormWriteGateway {
             return r;
         }
 
-        r.formFqn = createdFqn[0];
+        r.formFqn = ownerFqn + ".Form." + name;
 
         // The module lives in its own .bsl next to Form.form; EDT computes that path from the model, so
         // ask it rather than guessing the layout.
@@ -449,8 +451,8 @@ public final class FormWriteGateway {
 
         IDtProject dtProject = mm.getDtProject(model);
         boolean exportedOwner = dtProject != null && mm.forceExport(dtProject, ownerFqn);
-        boolean exportedForm = dtProject != null && r.formFqn != null
-                && mm.forceExport(dtProject, r.formFqn);
+        boolean exportedForm = dtProject != null && createdFqn[0] != null
+                && mm.forceExport(dtProject, createdFqn[0]);
         boolean exportedSettings = true;
         for (String settingsFqn : createdSettingsFqns) {
             exportedSettings &= dtProject != null && mm.forceExport(dtProject, settingsFqn);
@@ -477,9 +479,9 @@ public final class FormWriteGateway {
             String languageCode, Version version) throws Exception {
         Supplier<InputStream> content =
                 generator.generateModuleContent(type, scriptVariant, languageCode, version);
-        if (content == null) {
-            return null;
-        }
+        Supplier<InputStream> effectiveContent = content != null
+                ? content
+                : () -> new java.io.ByteArrayInputStream(new byte[0]);
         IProjectFileSystemSupportProvider provider = fileSystemSupportProvider();
         if (provider == null) {
             throw new IllegalStateException("project file-system support unavailable");
@@ -506,7 +508,7 @@ public final class FormWriteGateway {
         }
         IProgressMonitor monitor = new NullProgressMonitor();
         createParentFolders(file);
-        try (InputStream in = content.get()) {
+        try (InputStream in = effectiveContent.get()) {
             if (file.exists()) {
                 file.setContents(in, true, true, monitor);
             } else {

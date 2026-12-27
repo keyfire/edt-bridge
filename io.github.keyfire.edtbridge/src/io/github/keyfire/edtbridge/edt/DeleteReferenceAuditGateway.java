@@ -112,10 +112,20 @@ public final class DeleteReferenceAuditGateway {
     }
 
     public Result scan(String memberName) {
+        return scan(memberName, null);
+    }
+
+    public Result scan(String memberName, IProject onlyProject) {
         Result result = new Result();
         long totalBytes = 0;
         int controlCount = 0;
-        List<IProject> scope = new ArrayList<>(List.of(projects.get()));
+        List<IProject> scope = onlyProject != null
+                ? new ArrayList<>(List.of(onlyProject))
+                : new ArrayList<>(List.of(projects.get()));
+        if (onlyProject != null) {
+            result.coverage = "Scoped to owning external-object project \"" + onlyProject.getName()
+                    + "\". " + COVERAGE;
+        }
         scope.sort(Comparator.comparing(IProject::getName));
         for (IProject project : scope) {
             if (!project.isOpen()) { result.closedProjectsSkipped++; continue; }

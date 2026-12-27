@@ -59,7 +59,12 @@ public final class SpreadsheetLayout {
      * column, no wrap.
      */
     public record Cell(String text, String parameter, String template, Boolean bold, Integer fontSize,
-            String align, Boolean border, Integer colspan, Boolean wrap) { }
+            String align, Boolean border, Integer colspan, Boolean wrap, Boolean borderBottom) {
+        public Cell(String text, String parameter, String template, Boolean bold, Integer fontSize,
+                String align, Boolean border, Integer colspan, Boolean wrap) {
+            this(text, parameter, template, bold, fontSize, align, border, colspan, wrap, null);
+        }
+    }
 
     /** A named row area: what ПолучитьОбласть("Name") returns. Rows are lists of cells from column 0. */
     public record Area(String name, List<List<Cell>> rows) { }
@@ -264,6 +269,9 @@ public final class SpreadsheetLayout {
             if (Boolean.TRUE.equals(cell.border())) {
                 border = true;
                 format.add("<border>0</border>");
+            } else if (Boolean.TRUE.equals(cell.borderBottom())) {
+                border = true;
+                format.add("<bottomBorder>0</bottomBorder>");
             }
             String align = alignment(cell.align());
             if (align != null) format.add("<horizontalAlignment>" + align + "</horizontalAlignment>");
@@ -649,7 +657,7 @@ public final class SpreadsheetLayout {
             if (cell == null) cell = new Cell("", null, null, null, null, null, null, null, null);
             if (extra > 0) {
                 cell = new Cell(cell.text(), cell.parameter(), cell.template(), cell.bold(), cell.fontSize(), cell.align(),
-                        cell.border(), extra + 1, cell.wrap());
+                        cell.border(), extra + 1, cell.wrap(), cell.borderBottom());
             }
             row.add(cell);
             column += extra + 1;
@@ -671,6 +679,7 @@ public final class SpreadsheetLayout {
             Integer fontSize = null;
             String align = null;
             Boolean border = null;
+            Boolean borderBottom = null;
             Boolean wrap = null;
             String fill = "Text";
             Map<String, String> sides = new HashMap<>();
@@ -711,7 +720,11 @@ public final class SpreadsheetLayout {
                     }
                 }
             }
-            if (!sides.isEmpty()) border = border(sides);
+            if (!sides.isEmpty()) {
+                BorderParsed parsedBorder = parseBorder(sides);
+                border = parsedBorder.all();
+                borderBottom = parsedBorder.bottomOnly();
+            }
 
             String text = null;
             String parameter = null;
@@ -730,10 +743,10 @@ public final class SpreadsheetLayout {
             }
             String body = text == null ? "" : text;
             if ("Parameter".equals(fill) && parameter != null && !parameter.isEmpty()) {
-                return new Cell(null, parameter, null, bold, fontSize, align, border, null, wrap);
+                return new Cell(null, parameter, null, bold, fontSize, align, border, null, wrap, borderBottom);
             }
-            if ("Template".equals(fill)) return new Cell(null, null, body, bold, fontSize, align, border, null, wrap);
-            return new Cell(body, null, null, bold, fontSize, align, border, null, wrap);
+            if ("Template".equals(fill)) return new Cell(null, null, body, bold, fontSize, align, border, null, wrap, borderBottom);
+            return new Cell(body, null, null, bold, fontSize, align, border, null, wrap, borderBottom);
         }
 
         private void fontTraits(Element font) {
@@ -748,30 +761,34 @@ public final class SpreadsheetLayout {
             if (!scale.isEmpty() && decimal(scale, 100) != 100) unsupported.add("fontScale");
         }
 
-        /** true for a line on all four sides; a thicker or dashed one is kept as true and reported. */
-        private Boolean border(Map<String, String> sides) {
+        private record BorderParsed(Boolean all, Boolean bottomOnly) { }
+
+        /** true for a line on all four sides, or bottomOnly=true for bottomBorder alone. */
+        private BorderParsed parseBorder(Map<String, String> sides) {
             List<Element> used = new ArrayList<>();
-            int visible = 0;
+            List<String> visibleSides = new ArrayList<>();
             for (String side : SIDES) {
                 String value = sides.containsKey("border") ? sides.get("border") : sides.get(side);
                 if (value == null) continue;
                 int index = number(value, -1);
                 Element line = index >= 0 && index < lines.size() ? lines.get(index) : null;
                 if (line == null || "None".equals(childText(line, "style"))) continue;
-                visible++;
+                visibleSides.add(side);
                 used.add(line);
             }
-            if (visible == 0) return null;
-            if (visible < SIDES.size()) {
+            if (visibleSides.isEmpty()) return new BorderParsed(null, null);
+            boolean allSides = visibleSides.size() == SIDES.size();
+            boolean bottomOnly = visibleSides.size() == 1 && "bottomBorder".equals(visibleSides.get(0));
+            if (!allSides && !bottomOnly) {
                 unsupported.add("partialBorder");
-                return null;
+                return new BorderParsed(null, null);
             }
             for (Element line : used) {
                 if (!"Solid".equals(childText(line, "style")) || number(line.getAttribute("width"), 1) != 1) {
                     unsupported.add("borderStyle");
                 }
             }
-            return true;
+            return allSides ? new BorderParsed(true, null) : new BorderParsed(null, true);
         }
 
         /** The Russian text of a localized string, or the first one; several languages are reported. */

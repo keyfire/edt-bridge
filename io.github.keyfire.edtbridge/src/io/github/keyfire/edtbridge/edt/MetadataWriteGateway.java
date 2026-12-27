@@ -1136,6 +1136,7 @@ public final class MetadataWriteGateway {
         public boolean applied;       // the cascade was performed
         public String targetFqn;
         public boolean targetFound;
+        public boolean preview;
         public String targetType;     // EClass of the resolved target
         public boolean topObject;     // target is a top metadata object (the widest blast radius)
         public String currentName;
@@ -1457,6 +1458,7 @@ public final class MetadataWriteGateway {
                 + "disk export, runtime behavior and a complete reference cascade are not verified";
         public String targetFqn;
         public boolean targetFound;
+        public boolean preview;
         public String targetType;
         public boolean topObject;
         public String name;
@@ -1576,9 +1578,11 @@ public final class MetadataWriteGateway {
             }
         });
         if (!r.targetFound) return r;
-        r.referenceAudit = auditDeleteReferences(r.name);
+        IProject auditScope = isExternalChildFqn(targetFqn, r.topObject) ? p : null;
+        r.referenceAudit = auditDeleteReferences(r.name, auditScope);
         r.nativeDeleteReady = deleteReady(r);
-        r.ok = r.nativeDeleteReady && force;
+        r.preview = !apply;
+        r.ok = apply ? (r.nativeDeleteReady && force) : r.nativeDeleteReady;
         r.plan = "Native delete " + (r.topObject ? "object" : "member") + " \"" + r.name + "\" (" + targetFqn
                 + "); native items: " + r.items.size() + (r.truncated ? "+" : "")
                 + "; possible reference candidates: " + r.referenceAudit.candidateCount
@@ -1658,7 +1662,7 @@ public final class MetadataWriteGateway {
                     : "native apply failed before execution: ") + GatewaySupport.describeCause(failure);
         }
         if (r.applyStarted) {
-            r.remainingPossibleReferences = auditDeleteReferences(r.name);
+            r.remainingPossibleReferences = auditDeleteReferences(r.name, auditScope);
             // The SDK does not expose a complete affected-file list or a global export barrier here.
             r.remainingPossibleReferences.snapshotMayPrecedeNativeExport = true;
             var unbound = DeleteReferenceAuditGateway.retainedUnbound(
@@ -1727,9 +1731,16 @@ public final class MetadataWriteGateway {
         return current;
     }
 
-    private static DeleteReferenceAuditGateway.Result auditDeleteReferences(String name) {
+    static boolean isExternalChildFqn(String targetFqn, boolean topObject) {
+        if (topObject || targetFqn == null) {
+            return false;
+        }
+        return targetFqn.startsWith("ExternalDataProcessor.") || targetFqn.startsWith("ExternalReport.");
+    }
+
+    private static DeleteReferenceAuditGateway.Result auditDeleteReferences(String name, IProject onlyProject) {
         try {
-            return new DeleteReferenceAuditGateway().scan(name);
+            return new DeleteReferenceAuditGateway().scan(name, onlyProject);
         } catch (Exception failure) {
             DeleteReferenceAuditGateway.Result result = new DeleteReferenceAuditGateway.Result();
             result.errorCount = 1;
@@ -3202,7 +3213,15 @@ public final class MetadataWriteGateway {
         // The infobase the disk route builds in: the call's own, or the environment's, or none.
         PlatformGateway.BuildInfobase base = r.route.equals("edt") ? PlatformGateway.BuildInfobase.NONE
                 : platforms.buildInfobase(infobase);
-        boolean nativeAvailable = !r.route.equals("disk") && !base.fromCall() && platforms.edtResolvesThickClient();
+        String diskPlatform = r.route.equals("edt") ? null : platforms.diskPlatformFor(String.valueOf(version));
+        boolean hasAssociatedInfobase = platforms.hasAssociatedInfobase(p);
+        // On standalone external-object projects without an associated developing infobase (or when
+        // an explicit/env dump infobase is configured), EDT's own dumper refuses after 20-45 s;
+        // go straight to the on-disk platform when one is available and route is auto.
+        boolean skipNativeForDisk = r.route.equals("auto") && diskPlatform != null
+                && (base.directory() != null || !hasAssociatedInfobase);
+        boolean nativeAvailable = !r.route.equals("disk") && !base.fromCall() && !skipNativeForDisk
+                && platforms.edtResolvesThickClient();
         if (base.problem() != null && !nativeAvailable) {
             // The disk route is the one that builds, and it cannot build in that infobase.
             r.message = base.problem();
@@ -3212,11 +3231,6 @@ public final class MetadataWriteGateway {
         r.infobase = inBase ? base.directory().toString() : null;
         r.infobaseSource = inBase ? base.source() : null;
         String inCopy = inBase ? " in a copy of the infobase " + base.directory() : "";
-        // The disk platform is looked up even when EDT has a thick client: the native route can still
-        // refuse (an object bound to a base configuration wants a developed application of an
-        // infobase, which a plain project does not have), and the answer should say beforehand what
-        // will happen then.
-        String diskPlatform = r.route.equals("edt") ? null : platforms.diskPlatformFor(String.valueOf(version));
         r.method = nativeAvailable ? "edt" : (diskPlatform != null ? "disk:" + diskPlatform : null);
         r.ok = nativeAvailable || diskPlatform != null;
         // Where the infobase came from and why the disk route builds, in one parenthesis.
@@ -3226,6 +3240,8 @@ public final class MetadataWriteGateway {
         }
         notes.add(r.route.equals("disk") ? "route pinned"
                 : base.fromCall() ? "infobase takes the build to the disk route"
+                : skipNativeForDisk && !hasAssociatedInfobase ? "project has no associated developing infobase"
+                : skipNativeForDisk ? "configured dump infobase takes the build to the disk route"
                 : "EDT resolves no thick client for " + version);
         r.plan = "Dump " + fqn + " to " + targetPath
                 + (nativeAvailable

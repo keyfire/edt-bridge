@@ -46,8 +46,14 @@ public final class ModifyDcsTool {
                 + "schema text, as edt_read_dcs returns it, replaced; refused when it matches no place or several "
                 + "unless replaceAll=true. setField: dataSet, dataPath, titleRu "
                 + "and/or format (a format string such as ЧДЦ=2 or ДФ=dd.MM.yyyy) - sets the title or the format of a "
-                + "field. removeField: dataSet, dataPath. removeTotalField: dataPath. A duplicate field, parameter or "
-                + "totalField is refused.");
+                + "field. removeField: dataSet, dataPath. removeTotalField: dataPath. "
+                + "addGrouping: optional variant, fields (grouping fields; empty = detailed records), optional parentGroup, "
+                + "includeDetails (default false), replaceStructure (default false). "
+                + "setSelection: optional variant, fields (e.g. [\"Auto\"] or field names). "
+                + "setOrder: optional variant, fields (e.g. [\"Сумма Убыв\", \"Номенклатура Возр\"] or [\"Auto\"]). "
+                + "setOutputParameter: optional variant, name (e.g. Заголовок, ВыводитьЗаголовок, ВыводитьПараметрыДанных), "
+                + "value, optional valueType (LocalString, OutputType, Boolean, String). "
+                + "A duplicate field, parameter or totalField is refused.");
         JsonObject edit = new JsonObject();
         edit.addProperty("type", "object");
         JsonObject editProperties = new JsonObject();
@@ -57,9 +63,20 @@ public final class ModifyDcsTool {
         action.add("enum", actions);
         editProperties.add("action", action);
         for (String key : List.of("dataSet", "dataPath", "field", "name", "titleRu", "type", "query", "fragment",
-                "replacement", "format", "expression")) {
+                "replacement", "format", "expression", "variant", "parentGroup", "value", "valueType")) {
             editProperties.add(key, ReadHtmlTemplateTool.property("string", key));
         }
+        JsonObject fieldsProp = new JsonObject();
+        fieldsProp.addProperty("type", "array");
+        JsonObject fieldItem = new JsonObject();
+        fieldItem.addProperty("type", "string");
+        fieldsProp.add("items", fieldItem);
+        fieldsProp.addProperty("description", "Field list for addGrouping / setSelection / setOrder.");
+        editProperties.add("fields", fieldsProp);
+        editProperties.add("includeDetails", ReadHtmlTemplateTool.property("boolean",
+                "For addGrouping: nest a detailed records group inside the created grouping (default false)."));
+        editProperties.add("replaceStructure", ReadHtmlTemplateTool.property("boolean",
+                "For addGrouping: replace existing top-level groupings in the settingsVariant (default false)."));
         editProperties.add("replaceAll", ReadHtmlTemplateTool.property("boolean",
                 "For replaceFragment: replace all occurrences when the fragment matches more than once (default false)"));
         edit.add("properties", editProperties);
@@ -112,7 +129,11 @@ public final class ModifyDcsTool {
                 operations.add(new DcsEdit.Operation(text(edit, "action"), text(edit, "dataSet"), text(edit, "dataPath"),
                         text(edit, "field"), text(edit, "name"), text(edit, "titleRu"), text(edit, "type"),
                         text(edit, "query"), text(edit, "fragment"), text(edit, "replacement"), text(edit, "format"),
-                        ReadHtmlTemplateTool.flag(edit, "replaceAll"), text(edit, "expression")));
+                        ReadHtmlTemplateTool.flag(edit, "replaceAll"), text(edit, "expression"),
+                        text(edit, "variant"), stringList(edit, "fields"), text(edit, "parentGroup"),
+                        ReadHtmlTemplateTool.flag(edit, "includeDetails"),
+                        ReadHtmlTemplateTool.flag(edit, "replaceStructure"),
+                        text(edit, "value"), text(edit, "valueType")));
             }
             var result = gateway.editSchema(project, fqn, operations, ReadHtmlTemplateTool.value(arguments, "expectedHash"),
                     ReadHtmlTemplateTool.flag(arguments, "apply"));
@@ -120,6 +141,20 @@ public final class ModifyDcsTool {
         } catch (Exception exception) {
             return McpServer.toolError("edt_modify_dcs failed: " + exception.getMessage());
         }
+    }
+
+    private static List<String> stringList(JsonObject object, String key) {
+        JsonElement value = object.get(key);
+        if (value == null || value.isJsonNull()) return null;
+        List<String> out = new ArrayList<>();
+        if (value.isJsonArray()) {
+            for (JsonElement item : value.getAsJsonArray()) {
+                if (item != null && item.isJsonPrimitive()) out.add(item.getAsString());
+            }
+        } else if (value.isJsonPrimitive()) {
+            out.add(value.getAsString());
+        }
+        return out;
     }
 
     private static String text(JsonObject object, String key) {

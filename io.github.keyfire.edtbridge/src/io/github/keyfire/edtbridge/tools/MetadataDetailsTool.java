@@ -44,9 +44,20 @@ public final class MetadataDetailsTool {
         fqn.addProperty("type", "string");
         fqn.addProperty("description", "Top object FQN with English type prefix, e.g. Catalog.Контрагенты, Document.МойДокумент, CommonModule.ОбщегоНазначения");
 
+        JsonObject sections = new JsonObject();
+        sections.addProperty("type", "array");
+        JsonObject secItem = new JsonObject();
+        secItem.addProperty("type", "string");
+        sections.add("items", secItem);
+        sections.addProperty("description",
+                "Optional list of structure sections to include (e.g. [\"attributes\", \"tabularSections\"], "
+                + "forms, commands, templates, dimensions, resources, enumValues, properties, content). "
+                + "Omit to return all sections.");
+
         JsonObject props = new JsonObject();
         props.add("projectName", pn);
         props.add("fqn", fqn);
+        props.add("sections", sections);
 
         JsonArray req = new JsonArray();
         req.add("projectName");
@@ -83,30 +94,52 @@ public final class MetadataDetailsTool {
         if (project == null || fqn == null) {
             return McpServer.toolError("projectName and fqn are required");
         }
+        java.util.Set<String> sections = parseSections(args);
         try {
             MetadataReadGateway.MdDetails d = gateway.getMetadataDetails(project, fqn);
-            return McpServer.textResult(new GsonBuilder().setPrettyPrinting().create().toJson(toJson(d)));
+            return McpServer.textResult(new GsonBuilder().setPrettyPrinting().create().toJson(toJson(d, sections)));
         } catch (Exception e) {
             return McpServer.toolError("edt_metadata_details failed: " + e.getMessage());
         }
     }
 
     public static JsonObject toJson(MetadataReadGateway.MdDetails d) {
+        return toJson(d, java.util.Set.of());
+    }
+
+    public static JsonObject toJson(MetadataReadGateway.MdDetails d, java.util.Set<String> sections) {
         JsonObject o = new JsonObject();
         o.addProperty("found", d.found);
         o.addProperty("fqn", d.fqn);
+        if (!d.found && d.fqn != null) {
+            String[] parts = d.fqn.split("\\.");
+            if (parts.length > 2) {
+                String topFqn = parts[0] + "." + parts[1];
+                String memberKind = parts[2];
+                String hintSection = memberKind.equalsIgnoreCase("TabularSection")
+                        || memberKind.equalsIgnoreCase("ТабличнаяЧасть") ? "tabularSections"
+                        : memberKind.equalsIgnoreCase("Form") || memberKind.equalsIgnoreCase("Форма") ? "forms"
+                        : memberKind.equalsIgnoreCase("Template") || memberKind.equalsIgnoreCase("Макет") ? "templates"
+                        : memberKind.equalsIgnoreCase("Command") || memberKind.equalsIgnoreCase("Команда") ? "commands"
+                        : "attributes";
+                o.addProperty("hint", "edt_metadata_details inspects top-level metadata objects. "
+                        + "Pass fqn=\"" + topFqn + "\" with sections=[\"" + hintSection + "\"] instead.");
+            }
+            return o;
+        }
         if (d.found) {
+            boolean all = sections == null || sections.isEmpty();
             o.addProperty("type", d.type);
             o.addProperty("name", d.name);
             o.addProperty("uuid", d.uuid);
             o.addProperty("comment", d.comment);
             o.addProperty("synonymRu", d.synonymRu);
-            if (d.properties != null && !d.properties.isEmpty()) {
+            if ((all || sections.contains("properties")) && d.properties != null && !d.properties.isEmpty()) {
                 JsonObject props = new JsonObject();
                 d.properties.forEach(props::addProperty);
                 o.add("properties", props);
             }
-            if (d.content != null && !d.content.isEmpty()) {
+            if ((all || sections.contains("content")) && d.content != null && !d.content.isEmpty()) {
                 JsonArray content = new JsonArray();
                 for (MetadataReadGateway.ContentItem ci : d.content) {
                     JsonObject c = new JsonObject();
@@ -133,8 +166,8 @@ public final class MetadataDetailsTool {
             if (d.functionalOptions != null && !d.functionalOptions.isEmpty()) {
                 o.add("functionalOptions", functionalOptionsToJson(d.functionalOptions));
             }
-            o.add("structure", groupsToJson(d.structure));
-            if (d.emptyStructuralFeatures != null && !d.emptyStructuralFeatures.isEmpty()) {
+            o.add("structure", groupsToJson(d.structure, sections));
+            if (all && d.emptyStructuralFeatures != null && !d.emptyStructuralFeatures.isEmpty()) {
                 JsonArray ef = new JsonArray();
                 for (String f : d.emptyStructuralFeatures) {
                     ef.add(f);
@@ -143,6 +176,30 @@ public final class MetadataDetailsTool {
             }
         }
         return o;
+    }
+
+    private static java.util.Set<String> parseSections(JsonObject args) {
+        java.util.Set<String> out = new java.util.LinkedHashSet<>();
+        if (!args.has("sections") || args.get("sections").isJsonNull()) {
+            return out;
+        }
+        var el = args.get("sections");
+        if (el.isJsonArray()) {
+            for (var item : el.getAsJsonArray()) {
+                if (item != null && item.isJsonPrimitive()) {
+                    for (String part : item.getAsString().split(",")) {
+                        String trimmed = part.trim().toLowerCase(java.util.Locale.ROOT);
+                        if (!trimmed.isEmpty()) out.add(trimmed);
+                    }
+                }
+            }
+        } else if (el.isJsonPrimitive()) {
+            for (String part : el.getAsString().split(",")) {
+                String trimmed = part.trim().toLowerCase(java.util.Locale.ROOT);
+                if (!trimmed.isEmpty()) out.add(trimmed);
+            }
+        }
+        return out;
     }
 
     private static JsonArray functionalOptionsToJson(java.util.List<FunctionalOptionInfo> options) {
@@ -164,11 +221,20 @@ public final class MetadataDetailsTool {
     }
 
     private static JsonArray groupsToJson(java.util.List<MetadataReadGateway.MdGroup> groups) {
+        return groupsToJson(groups, java.util.Set.of());
+    }
+
+    private static JsonArray groupsToJson(java.util.List<MetadataReadGateway.MdGroup> groups,
+            java.util.Set<String> sections) {
         JsonArray arr = new JsonArray();
         if (groups == null) {
             return arr;
         }
+        boolean all = sections == null || sections.isEmpty();
         for (MetadataReadGateway.MdGroup g : groups) {
+            if (!all && (g.feature == null || !sections.contains(g.feature.toLowerCase(java.util.Locale.ROOT)))) {
+                continue;
+            }
             JsonObject go = new JsonObject();
             go.addProperty("feature", g.feature);
             JsonArray items = new JsonArray();

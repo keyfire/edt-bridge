@@ -38,6 +38,7 @@ public final class SupportStatusGateway {
         public String status = "UNKNOWN";
         public String projectName;
         public String objectFqn;
+        public String resolvedFromOwner;
         public String source = "EDT IModelEditingSupport / DIRECT";
         public String message;
     }
@@ -72,9 +73,24 @@ public final class SupportStatusGateway {
         return model.executeReadonlyTask(new AbstractBmTask<Result>("edt-bridge.supportStatus") {
             @Override public Result execute(IBmTransaction tx, IProgressMonitor monitor) {
                 EObject owner = tx.getTopObjectByFqn(objectFqn);
+                String resolvedOwnerFqn = null;
+                if (owner == null) {
+                    String[] parts = objectFqn.split("\\.");
+                    if (parts.length == 4 && "Form".equalsIgnoreCase(parts[2])) {
+                        owner = tx.getTopObjectByFqn(objectFqn + ".Form");
+                    }
+                    if (owner == null && parts.length > 2) {
+                        String parentFqn = parts[0] + "." + parts[1];
+                        owner = tx.getTopObjectByFqn(parentFqn);
+                        if (owner != null) {
+                            resolvedOwnerFqn = parentFqn;
+                        }
+                    }
+                }
                 IModelEditingSupport policy = FormWriteGateway.coreService(IModelEditingSupport.class);
                 Result state = inspect(owner, policy);
                 state.projectName = projectName; state.objectFqn = objectFqn;
+                state.resolvedFromOwner = resolvedOwnerFqn;
                 IResourceLookup lookup = FormWriteGateway.coreService(IResourceLookup.class);
                 if (state.found && lookup != null) {
                     var file = lookup.getPlatformResource(owner);

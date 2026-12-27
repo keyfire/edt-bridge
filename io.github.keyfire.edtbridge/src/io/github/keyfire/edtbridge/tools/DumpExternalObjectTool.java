@@ -134,7 +134,8 @@ public final class DumpExternalObjectTool {
             o.addProperty("fqn", res.fqn);
         }
         o.addProperty("targetPath", res.targetPath);
-        if (res.logPath != null) {
+        if (res.logPath != null && ((!res.applied && res.ok)
+                || java.nio.file.Files.exists(java.nio.file.Path.of(res.logPath)))) {
             o.addProperty("logPath", res.logPath);
         }
         if (res.method != null) {

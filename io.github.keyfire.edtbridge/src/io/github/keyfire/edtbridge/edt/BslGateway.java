@@ -40,6 +40,7 @@ import io.github.keyfire.edtbridge.core.ModuleLineEnding;
 import io.github.keyfire.edtbridge.core.ModuleOwnerFiles;
 import io.github.keyfire.edtbridge.core.MetadataPaths;
 import io.github.keyfire.edtbridge.core.BslPlacement;
+import io.github.keyfire.edtbridge.core.UnreadableFiles;
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IFolder;
 import org.eclipse.core.resources.IMarker;
@@ -431,6 +432,7 @@ public final class BslGateway {
         public int totalLines;
         public boolean textTruncated;
         public boolean includeMethods = true;     // echo: false = the procedure/function catalogue was skipped
+        public boolean permissionDenied;
         public String message;
     }
 
@@ -468,6 +470,16 @@ public final class BslGateway {
             }
         }
         IFile file = p.getFile(relPath);
+        java.nio.file.Path diskPath = file.getLocation() != null
+                ? file.getLocation().toFile().toPath()
+                : (p.getLocation() != null ? p.getLocation().toFile().toPath().resolve(relPath) : null);
+        UnreadableFiles.Entry unreadable = UnreadableFiles.inspectFile(diskPath, relPath);
+        if (unreadable != null) {
+            r.modulePath = relPath;
+            r.permissionDenied = true;
+            r.message = UnreadableFiles.describe(unreadable);
+            return r;
+        }
         if (!file.exists()) {
             r.message = "module file not found: " + relPath;
             return r;
@@ -542,8 +554,14 @@ public final class BslGateway {
                 r.textTruncated = methodSource.truncated();
             }
         } catch (Exception ex) {
-            r.message = "module text failed: " + ex.getClass().getSimpleName()
-                    + (ex.getMessage() != null ? ": " + ex.getMessage() : "");
+            UnreadableFiles.Entry after = UnreadableFiles.inspectAfterFailure(diskPath, relPath, ex);
+            if (after != null) {
+                r.permissionDenied = true;
+                r.message = UnreadableFiles.describe(after);
+            } else {
+                r.message = "module text failed: " + ex.getClass().getSimpleName()
+                        + (ex.getMessage() != null ? ": " + ex.getMessage() : "");
+            }
         }
         return r;
     }
@@ -577,6 +595,7 @@ public final class BslGateway {
         public boolean valid;            // methodText is exactly one method AND the spliced module parses clean
         public String region;            // requested region (echo)
         public Boolean regionFound;
+        public boolean regionCreated;
         public boolean serverBlock;      // requested
         public Boolean serverBlockFound;
         public String previousMethod;
@@ -585,6 +604,7 @@ public final class BslGateway {
         public int insertLine = -1;      // 1-based line of the inserted method in the spliced text
         public String preview;           // text snippet around the insertion (dry-run)
         public String plan;
+        public String hint;
         public String message;
     }
 
@@ -604,6 +624,13 @@ public final class BslGateway {
 
     public AddMethodResult addMethod(String projectName, String fqn, String moduleType, String modulePath,
             String methodText, String region, Boolean serverBlockArg, String beforeMethod,
+            String afterMethod, boolean apply) {
+        return addMethod(projectName, fqn, moduleType, modulePath, methodText, region, false,
+                serverBlockArg, beforeMethod, afterMethod, apply);
+    }
+
+    public AddMethodResult addMethod(String projectName, String fqn, String moduleType, String modulePath,
+            String methodText, String region, boolean createRegion, Boolean serverBlockArg, String beforeMethod,
             String afterMethod, boolean apply) {
         AddMethodResult r = new AddMethodResult();
         if (beforeMethod != null && afterMethod != null) {
@@ -671,15 +698,34 @@ public final class BslGateway {
                 baselineCount++;
             }
 
-            Insertion insertion = insertion(module0, fullText, r.region, serverBlock, beforeMethod, afterMethod);
-            r.regionFound = r.region == null ? null : Boolean.TRUE;
+            String normalized = normalizeEol(methodText.strip(), eol);
+            Insertion insertion;
+            String textToInsert = normalized;
+            try {
+                insertion = insertion(module0, fullText, r.region, serverBlock, beforeMethod, afterMethod);
+                r.regionFound = r.region == null ? null : Boolean.TRUE;
+            } catch (IllegalArgumentException missingRegion) {
+                if (createRegion && r.region != null
+                        && missingRegion.getMessage() != null
+                        && missingRegion.getMessage().startsWith("region not found:")
+                        && !r.region.contains("/")) {
+                    insertion = insertion(module0, fullText, null, serverBlock, beforeMethod, afterMethod);
+                    boolean russian = usesRussianRegionSyntax(fullText, normalized);
+                    String openKw = russian ? "#Область " : "#Region ";
+                    String closeKw = russian ? "#КонецОбласти" : "#EndRegion";
+                    textToInsert = openKw + r.region + eol + eol + normalized + eol + eol + closeKw;
+                    r.regionFound = Boolean.FALSE;
+                    r.regionCreated = true;
+                } else {
+                    throw missingRegion;
+                }
+            }
             r.serverBlockFound = serverBlock ? Boolean.TRUE : null;
             r.previousMethod = insertion.point.previousMethod();
             r.nextMethod = insertion.point.nextMethod();
             r.insertAfter = r.previousMethod == null ? "<scope start>" : r.previousMethod;
-            String normalized = normalizeEol(methodText.strip(), eol);
             int insertPos = insertion.point.offset();
-            String block = insertionBlock(fullText, insertPos, normalized, eol);
+            String block = insertionBlock(fullText, insertPos, textToInsert, eol);
             String spliced = fullText.substring(0, insertPos) + block + fullText.substring(insertPos);
 
             // 3) safety invariant: the spliced module must re-parse cleanly and add exactly one method.
@@ -730,9 +776,13 @@ public final class BslGateway {
             r.preview = previewAround(spliced, blockStart, blockEnd);
             r.plan = "Insert " + r.methodKind + " " + r.methodName + (Boolean.TRUE.equals(r.export) ? " (Export)" : "")
                     + " after " + r.insertAfter + " in " + relPath
-                    + (r.region != null ? " [region " + r.region + "]" : "")
+                    + (r.region != null ? (r.regionCreated ? " [create region " + r.region + "]" : " [region " + r.region + "]") : "")
                     + (serverBlock ? " [server block]" : "")
                     + (missingModule ? " [create the empty owner's module file]" : "");
+            if (isFormModulePath(relPath, fqn) && isStandardFormEventName(r.methodName)) {
+                r.hint = "Method name '" + r.methodName + "' matches a standard form event; adding the BSL procedure "
+                        + "alone does not bind it in Form.form. Call edt_add_form_handler to wire the event handler.";
+            }
 
             if (!apply) {
                 r.ok = true;
@@ -761,6 +811,55 @@ public final class BslGateway {
                     + (e.getMessage() != null ? ": " + e.getMessage() : "");
             return r;
         }
+    }
+
+    private static final java.util.Set<String> STANDARD_FORM_EVENT_NAMES = java.util.Set.of(
+            "присозданиинасервере", "oncreateatserver",
+            "приоткрытии", "onopen",
+            "передзакрытием", "beforeclose",
+            "призакрытии", "onclose",
+            "причтениинасервере", "onreadatserver",
+            "передзаписью", "beforewrite",
+            "передзаписьюнасервере", "beforewriteatserver",
+            "призаписинасервере", "onwriteatserver",
+            "послезаписи", "afterwrite",
+            "послезаписинасервере", "afterwriteatserver",
+            "обработкаоповещения", "notificationprocessing",
+            "обработкавыбора", "choiceprocessing",
+            "приповторномоткрытии", "onreopen",
+            "обновлениеотображения", "refreshdisplay",
+            "обработкапроверкизаполнениянасервере", "fillcheckprocessingatserver");
+
+    private static boolean isFormModulePath(String relPath, String fqn) {
+        if (fqn != null && (fqn.contains(".Form.") || fqn.startsWith("CommonForm."))) {
+            return true;
+        }
+        if (relPath == null) {
+            return false;
+        }
+        String norm = relPath.replace('\\', '/');
+        return (norm.contains("/Forms/") || norm.contains("/CommonForms/")) && norm.endsWith("/Module.bsl");
+    }
+
+    private static boolean isStandardFormEventName(String methodName) {
+        return methodName != null
+                && STANDARD_FORM_EVENT_NAMES.contains(methodName.toLowerCase(java.util.Locale.ROOT));
+    }
+
+    private static boolean usesRussianRegionSyntax(String fullText, String methodText) {
+        if (fullText != null) {
+            if (fullText.contains("#Область") || fullText.contains("#область")) return true;
+            if (fullText.contains("#Region") || fullText.contains("#region")) return false;
+        }
+        if (methodText != null) {
+            for (int i = 0; i < methodText.length(); i++) {
+                char ch = methodText.charAt(i);
+                if ((ch >= 'А' && ch <= 'я') || ch == 'Ё' || ch == 'ё') {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** Result of {@link #replaceFragment}. */

@@ -313,6 +313,9 @@ public final class DcsView {
                 if (!f.isEmpty()) gf.add(f);
             }
             if (!gf.isEmpty()) o.put("groupFields", gf);
+            else if ("StructureItemGroup".equals(xsiType)) o.put("detailedRecords", true);
+        } else if ("StructureItemGroup".equals(xsiType)) {
+            o.put("detailedRecords", true);
         }
         Element sel = firstChild(item, "selection");
         if (sel != null) {

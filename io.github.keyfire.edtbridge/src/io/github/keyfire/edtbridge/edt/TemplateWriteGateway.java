@@ -61,6 +61,7 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.TemplateType;
 import com._1c.g5.v8.dt.platform.version.Version;
 import com._1c.g5.wiring.ServiceAccess;
+import io.github.keyfire.edtbridge.core.DcsEdit;
 
 /**
  * Templates of a metadata object. The first kind the bridge creates is the data composition
@@ -273,8 +274,19 @@ public final class TemplateWriteGateway {
         HtmlTemplateGateway.Result content = new HtmlTemplateGateway.Result();
         content.message = "EDT did not accept the export of the content";
         if (exportedContent) {
-            content = new HtmlTemplateGateway().read(projectName, r.templateFqn,
+            HtmlTemplateGateway htmlGw = new HtmlTemplateGateway();
+            content = htmlGw.read(projectName, r.templateFqn,
                     type == TemplateType.SPREADSHEET_DOCUMENT ? HtmlTemplateGateway.SPREADSHEET : HtmlTemplateGateway.SCHEMA);
+            // Seed a newly created empty DATA_COMPOSITION_SCHEMA with a valid minimal starter skeleton
+            // (Local dataSource + DataSetQuery + default settingsVariant) so edt_modify_dcs works right away.
+            if (type == TemplateType.DATA_COMPOSITION_SCHEMA && content.ok && content.sourceHash != null
+                    && isBlankDcs(content.text)) {
+                var seeded = htmlGw.replaceSchema(projectName, r.templateFqn, DcsEdit.STARTER_SCHEMA,
+                        content.sourceHash, true, true);
+                if (seeded.applied) {
+                    content = htmlGw.read(projectName, r.templateFqn, HtmlTemplateGateway.SCHEMA);
+                }
+            }
         }
         r.contentReadable = content.ok;
         r.contentPath = content.path;
@@ -291,6 +303,11 @@ public final class TemplateWriteGateway {
                         ? " describe its areas and cells with edt_write_spreadsheet"
                         : " write its text with edt_replace_dcs or edt_modify_dcs");
         return r;
+    }
+
+    private static boolean isBlankDcs(String text) {
+        if (text == null || text.isBlank()) return true;
+        return !text.contains("<dataSource") && !text.contains("<dataSet") && !text.contains("<settingsVariant");
     }
 
     /** The pages of a new HTML template: one, in the given language, its file named after the language. */

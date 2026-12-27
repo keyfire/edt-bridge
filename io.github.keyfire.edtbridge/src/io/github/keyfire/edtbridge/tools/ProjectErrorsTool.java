@@ -71,9 +71,10 @@ public final class ProjectErrorsTool {
                 + "refreshed.diagnostics) are left out unless something else made the counts partial: "
                 + "the model is not ready, EDT markers are untraced, files are unsynchronized or the "
                 + "refresh did not settle. Default false."));
-        props.add("details", boolProp("countOnly only: true = keep the readiness diagnostics "
-                + "(diagnostics, modelStatus, refreshed.diagnostics) in the report even when nothing "
-                + "made the counts partial. Default false."));
+        props.add("details", boolProp("true = include the verbose readiness diagnostics "
+                + "(diagnostics, modelStatus, refreshed.diagnostics) even when the model is ready and "
+                + "nothing degraded the snapshot. Default false (omitted on clean snapshots to keep "
+                + "answers compact; still included automatically when degraded)."));
         props.add("limit", intProp("Max problems in the returned list (default 1000); ignored when countOnly. "
                 + "Excess sets truncated=true."));
         props.add("brief", boolProp("true = plain text, one line per problem - severity, resource:line, "
@@ -257,17 +258,6 @@ public final class ProjectErrorsTool {
             if (project != null) {
                 payload.addProperty("project", project);
             }
-            // The disk folder behind each validated project, named up front: the model
-            // validates the REGISTERED folder, and a caller editing a parallel checkout
-            // of the same sources would otherwise get a plausible report about the wrong
-            // tree - the file names match, so nothing else gives the divergence away.
-            JsonObject locations = new JsonObject();
-            rep.locations.forEach(locations::addProperty);
-            payload.add("locations", locations);
-            payload.addProperty("modelReady", rep.modelReady);
-            payload.addProperty("complete", complete(rep));
-            payload.addProperty("markerFreshnessComplete", rep.markerFreshnessComplete);
-            if (baseline != null) payload.add("baseline", baseline);
             payload.addProperty("total", rep.total);
             payload.addProperty("totalBeforeFilter", rep.totalBeforeFilter);
             JsonObject bySeverity = new JsonObject();
@@ -279,44 +269,12 @@ public final class ProjectErrorsTool {
             bySource.addProperty("eclipse", rep.eclipse);
             bySource.addProperty("edtCheck", rep.edtCheck);
             payload.add("bySource", bySource);
+            payload.addProperty("modelReady", rep.modelReady);
+            payload.addProperty("complete", complete(rep));
+            payload.addProperty("markerFreshnessComplete", rep.markerFreshnessComplete);
+            if (baseline != null) payload.add("baseline", baseline);
             if (hint != null) {
                 payload.addProperty("hint", hint);
-            }
-            if (rep.readinessWait != null) {
-                JsonObject waited = new JsonObject();
-                waited.addProperty("requestedSeconds", rep.readinessWait.requestedSeconds());
-                waited.addProperty("waitedMs", rep.readinessWait.waitedMs());
-                waited.addProperty("polls", rep.readinessWait.polls());
-                waited.addProperty("ready", rep.readinessWait.ready());
-                waited.addProperty("timedOut", rep.readinessWait.timedOut());
-                if (rep.readinessWait.interrupted()) {
-                    waited.addProperty("interrupted", true);
-                }
-                payload.add("waited", waited);
-            }
-            // Freshness: how many listed markers outlived a change of their file, which files the
-            // workspace has not read, and the one line saying what to do about it.
-            if (rep.staleCount >= 0) {
-                payload.addProperty("staleCount", rep.staleCount);
-            }
-            if (rep.leftoverCount > 0) {
-                payload.addProperty("leftoverCount", rep.leftoverCount);
-            }
-            JsonArray unsynchronized = new JsonArray();
-            rep.unsynchronized.forEach(unsynchronized::add);
-            payload.add("unsynchronized", unsynchronized);
-            payload.addProperty("unsynchronizedCount", rep.unsynchronizedCount);
-            payload.addProperty("unresolvedEdtMarkers", rep.unresolvedEdtMarkers);
-            // A count is asked for to keep the answer short. The readiness diagnostics explain
-            // a partial snapshot, so a count-only report carries them only when something
-            // besides the skipped freshness check made it partial, or when asked to.
-            boolean diagnostics = !countOnly || details || degraded(rep);
-            if (diagnostics) {
-                payload.add("diagnostics", new GsonBuilder().create().toJsonTree(rep.diagnostics));
-                payload.add("modelStatus", new GsonBuilder().create().toJsonTree(rep.modelStatus));
-            }
-            if (rep.refreshed != null) {
-                payload.add("refreshed", refreshedJson(rep.refreshed, diagnostics));
             }
             JsonObject filter = new JsonObject();
             if (fqn != null) {
@@ -395,6 +353,46 @@ public final class ProjectErrorsTool {
                     payload.addProperty("truncated", true);
                     payload.addProperty("limit", rep.limit);
                 }
+            }
+            // The disk folder behind each validated project: the model validates the REGISTERED
+            // folder, so keep locations available after the primary problem list.
+            JsonObject locations = new JsonObject();
+            rep.locations.forEach(locations::addProperty);
+            payload.add("locations", locations);
+            if (rep.readinessWait != null) {
+                JsonObject waited = new JsonObject();
+                waited.addProperty("requestedSeconds", rep.readinessWait.requestedSeconds());
+                waited.addProperty("waitedMs", rep.readinessWait.waitedMs());
+                waited.addProperty("polls", rep.readinessWait.polls());
+                waited.addProperty("ready", rep.readinessWait.ready());
+                waited.addProperty("timedOut", rep.readinessWait.timedOut());
+                if (rep.readinessWait.interrupted()) {
+                    waited.addProperty("interrupted", true);
+                }
+                payload.add("waited", waited);
+            }
+            // Freshness: how many listed markers outlived a change of their file, which files the
+            // workspace has not read, and the one line saying what to do about it.
+            if (rep.staleCount >= 0) {
+                payload.addProperty("staleCount", rep.staleCount);
+            }
+            if (rep.leftoverCount > 0) {
+                payload.addProperty("leftoverCount", rep.leftoverCount);
+            }
+            JsonArray unsynchronized = new JsonArray();
+            rep.unsynchronized.forEach(unsynchronized::add);
+            payload.add("unsynchronized", unsynchronized);
+            payload.addProperty("unsynchronizedCount", rep.unsynchronizedCount);
+            payload.addProperty("unresolvedEdtMarkers", rep.unresolvedEdtMarkers);
+            // Keep readiness diagnostics compact unless the caller explicitly asked for details
+            // or the snapshot is degraded (model not ready, unsynchronized files, unsettled refresh).
+            boolean diagnostics = details || degraded(rep);
+            if (rep.refreshed != null) {
+                payload.add("refreshed", refreshedJson(rep.refreshed, diagnostics));
+            }
+            if (diagnostics) {
+                payload.add("diagnostics", new GsonBuilder().create().toJsonTree(rep.diagnostics));
+                payload.add("modelStatus", new GsonBuilder().create().toJsonTree(rep.modelStatus));
             }
             return McpServer.textResult(new GsonBuilder().setPrettyPrinting().create().toJson(payload));
         } catch (Exception e) {

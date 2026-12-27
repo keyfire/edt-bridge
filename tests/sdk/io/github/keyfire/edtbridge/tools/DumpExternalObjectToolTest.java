@@ -60,6 +60,14 @@ class DumpExternalObjectToolTest {
     }
 
     @Test
+    void aBuildThatFailedOmitsNonExistentLogPath() {
+        var result = disk(false);
+        result.logPath = "C:/nonexistent-edt-bridge-dir/missing.erf.log";
+        var answer = DumpExternalObjectTool.answer(result);
+        assertFalse(answer.has("logPath"));
+    }
+
+    @Test
     void theInfobaseOfTheBuildIsNamedWithWhereItCameFrom() {
         assertFalse(DumpExternalObjectTool.answer(disk(true)).has("infobase"));
         var result = disk(true);

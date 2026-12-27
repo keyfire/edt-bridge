@@ -178,6 +178,10 @@ public final class SpreadsheetRender {
                     g.setColor(Color.BLACK);
                     g.setStroke(new BasicStroke(1f));
                     g.drawRect(x, y, w, h);
+                } else if (Boolean.TRUE.equals(block.cell().borderBottom())) {
+                    g.setColor(Color.BLACK);
+                    g.setStroke(new BasicStroke(1f));
+                    g.drawLine(x, y + h, x + w, y + h);
                 }
             }
         }
