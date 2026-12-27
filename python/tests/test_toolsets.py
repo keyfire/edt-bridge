@@ -633,7 +633,8 @@ def test_help_for_any_other_tool_is_forwarded_to_the_bridge(serve, monkeypatch):
     answer = call(srv, sent, "edt_tool_help", {"tool": "edt_add_form"})
     assert forwarded == [{"jsonrpc": "2.0", "id": 2, "method": "tools/call",
                           "params": {"name": "edt_tool_help", "arguments": {"tool": "edt_add_form"}}}]
-    assert answer == described
+    assert answer["content"] == described["content"]
+    assert answer["structuredContent"] == {"name": "edt_add_form"}
 
 
 def test_a_misspelled_wrapper_tool_is_named_next_to_the_refusal_of_the_bridge(serve, monkeypatch):
@@ -689,7 +690,9 @@ def test_help_of_the_bridge_is_left_alone_when_the_tool_is_served(serve, monkeyp
     monkeypatch.setattr(srv.backend, "ensure", lambda wait: (True, "up"))
     monkeypatch.setattr(srv.backend, "forward", lambda _payload: {
         "jsonrpc": "2.0", "id": 2, "result": json.loads(json.dumps(answer))})
-    assert call(srv, sent, "edt_tool_help", {"tool": "edt_add_form"}) == answer
+    got = call(srv, sent, "edt_tool_help", {"tool": "edt_add_form"})
+    assert got["content"] == answer["content"]
+    assert got["structuredContent"] == json.loads(answer["content"][0]["text"])
 
 
 def test_near_names_find_a_typo_and_a_fragment():

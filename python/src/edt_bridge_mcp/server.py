@@ -2166,6 +2166,41 @@ _BRIDGE_UNKNOWN_ARG_RE = re.compile(
 )
 
 
+def _attach_structured_content(result: object) -> None:
+    """Mirror a JSON-object text block into MCP result.structuredContent.
+
+    Code-execution MCP clients unwrap structuredContent directly into an object instead of
+    passing a raw {content: [{type: "text", text: "..."}]} envelope. Keeping it in sync with
+    content[0].text guarantees both Java-side and wrapper-side tool results (and replies edited
+    by wrapper post-processing) expose the same parsed payload.
+    """
+    if not isinstance(result, dict):
+        return
+    content = result.get("content")
+    if not isinstance(content, list):
+        return
+    text: str | None = None
+    for item in content:
+        if not isinstance(item, dict):
+            continue
+        item_type = item.get("type")
+        body = item.get("text")
+        if isinstance(body, str) and (item_type is None or item_type == "text"):
+            text = body
+            break
+    if text is not None:
+        stripped = text.lstrip()
+        if stripped.startswith("{"):
+            try:
+                parsed = json.loads(stripped)
+            except ValueError:
+                parsed = None
+            if isinstance(parsed, dict):
+                result["structuredContent"] = parsed
+                return
+    result.pop("structuredContent", None)
+
+
 def _enhance_bridge_reply(name: str | None, arguments: dict, reply: dict) -> None:
     """Upgrade unknown-argument / unknown-objectType diagnostics from an older bridge jar."""
     if not isinstance(name, str) or not isinstance(arguments, dict) or not isinstance(reply, dict):
@@ -2616,7 +2651,9 @@ class StdioServer:
             if not images and isinstance(top_shot, str):
                 images.append(top_shot)
             answer = clean if body is answer else dict(answer, result=clean)
-        result = {"content": [{"type": "text", "text": json.dumps(answer, ensure_ascii=False, indent=2)}]}
+        result: dict = {"content": [{"type": "text", "text": json.dumps(answer, ensure_ascii=False, indent=2)}]}
+        if isinstance(answer, dict):
+            result["structuredContent"] = answer
         for image in images:
             result["content"].append({"type": "image", "mimeType": "image/png", "data": image})
         if is_error:
@@ -2709,7 +2746,12 @@ class StdioServer:
             return
         text = answer if isinstance(answer, str) else json.dumps(
             answer, ensure_ascii=False, indent=2)
-        self._result(req_id, {"content": [{"type": "text", "text": text}]})
+        payload: dict = {"content": [{"type": "text", "text": text}]}
+        if isinstance(answer, dict):
+            payload["structuredContent"] = answer
+        else:
+            _attach_structured_content(payload)
+        self._result(req_id, payload)
 
     def _forward_tools_list(self, message: dict, req_id) -> None:
         """Forward tools/list and add the tools the wrapper serves itself.
@@ -2766,6 +2808,7 @@ class StdioServer:
                                        self._unavailable_references())
         if message.get("method") == "tools/call":
             _enhance_bridge_reply(params.get("name"), params.get("arguments") or {}, reply)
+            _attach_structured_content(reply.get("result"))
         if req_id is not None:
             arguments = params.get("arguments")
             if (self._job_events.enabled and message.get("method") == "tools/call"

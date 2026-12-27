@@ -121,7 +121,7 @@ public final class PersonalDataFilter {
                 item.addProperty("text", filter.text(text));
             }
         }
-        return copy;
+        return McpServer.attachStructuredContent(copy);
     }
 
     private static JsonElement parse(String text) {

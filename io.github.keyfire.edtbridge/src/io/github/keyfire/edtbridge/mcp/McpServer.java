@@ -890,7 +890,7 @@ applyI18n();loadStatus();loadTools();
                 String tool = params.has("name") ? params.get("name").getAsString() : "";
                 // The tools that return infobase data leave only through the personal data filter.
                 JsonObject answer = PersonalDataFilter.apply(tool, toolsCall(params));
-                return result(id, answer);
+                return result(id, attachStructuredContent(answer));
             }
             case "ping":
                 return result(id, new JsonObject());
@@ -1139,6 +1139,7 @@ applyI18n();loadStatus();loadTools();
                     if (!advice.equals(marked)) {
                         body.addProperty(field, marked);
                         content.addProperty("text", body.toString());
+                        attachStructuredContent(answer);
                     }
                 }
             }
@@ -1812,7 +1813,49 @@ applyI18n();loadStatus();loadTools();
         arr.add(content);
         JsonObject r = new JsonObject();
         r.add("content", arr);
-        return r;
+        return attachStructuredContent(r);
+    }
+
+    /**
+     * Populate MCP {@code structuredContent} from the first text content block whenever it carries
+     * a JSON object. Clients that consume {@code structuredContent} (such as PTC code runners)
+     * then receive a parsed object directly instead of having to unpack {@code content[0].text}.
+     * Non-object text results (plain text, brief reports, error strings) leave the field absent.
+     */
+    public static JsonObject attachStructuredContent(JsonObject result) {
+        if (result == null || !result.has("content") || !result.get("content").isJsonArray()) {
+            return result;
+        }
+        String text = null;
+        for (JsonElement element : result.getAsJsonArray("content")) {
+            if (!element.isJsonObject()) {
+                continue;
+            }
+            JsonObject item = element.getAsJsonObject();
+            JsonElement type = item.get("type");
+            JsonElement body = item.get("text");
+            if (body != null && body.isJsonPrimitive() && body.getAsJsonPrimitive().isString()
+                    && (type == null || (type.isJsonPrimitive() && "text".equals(type.getAsString())))) {
+                text = body.getAsString();
+                break;
+            }
+        }
+        if (text != null) {
+            String trimmed = text.stripLeading();
+            if (trimmed.startsWith("{")) {
+                try {
+                    JsonElement parsed = JsonParser.parseString(trimmed);
+                    if (parsed != null && parsed.isJsonObject()) {
+                        result.add("structuredContent", parsed.getAsJsonObject());
+                        return result;
+                    }
+                } catch (RuntimeException ignored) {
+                    // Not a JSON object; fall through and omit structuredContent.
+                }
+            }
+        }
+        result.remove("structuredContent");
+        return result;
     }
 
     public static JsonObject toolError(String message) {

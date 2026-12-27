@@ -11,6 +11,7 @@ import json
 import os
 import re
 import sqlite3
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -41,6 +42,476 @@ _RRF_W_VEC = 3.0
 _RRF_W_FTS_AND = 1.0
 _RRF_W_FTS_OR = 0.25
 _CANDIDATE_POOL = 80
+_DENSE_CACHE_VERSION = 1
+_DENSE_DOT_CHUNK = 16384
+
+
+def _dense_tag(model_id: str, dims: int) -> str:
+    return hashlib.sha256(f"{model_id}:{dims}".encode("utf-8")).hexdigest()[:12]
+
+
+def _dense_paths(db_path: Path, model_id: str, dims: int) -> tuple[Path, Path, Path]:
+    tag = _dense_tag(model_id, dims)
+    stem = f"{db_path.stem}.vec.{tag}"
+    return (
+        db_path.parent / f"{stem}.meta.json",
+        db_path.parent / f"{stem}.uniq.npy",
+        db_path.parent / f"{stem}.items.npz",
+    )
+
+
+def _file_sig(path: Path) -> list[list[int]]:
+    sig: list[list[int]] = []
+    for suffix in ("", "-wal"):
+        p = Path(str(path) + suffix)
+        try:
+            st = p.stat()
+            sig.append([st.st_mtime_ns, st.st_size])
+        except OSError:
+            sig.append([0, 0])
+    return sig
+
+
+def _db_state_signature(conn: sqlite3.Connection) -> tuple[str, int, int]:
+    row = conn.execute("SELECT value FROM meta WHERE key = 'updated_at'").fetchone()
+    updated_at = str(row[0]) if row and row[0] is not None else ""
+    cnt_row = conn.execute("SELECT COUNT(*), COALESCE(MAX(id), 0) FROM items").fetchone()
+    return updated_at, int(cnt_row[0]), int(cnt_row[1])
+
+
+class _DenseVectorIndex:
+    """Memory-mapped unique float16 vector matrix aligned with integer-coded item filter arrays."""
+
+    def __init__(
+        self,
+        *,
+        meta_path: Path,
+        meta_sig: tuple[int, int],
+        meta: dict,
+        uniq_mat,
+        item_ids,
+        vec_idx,
+        source_idx,
+        vis_idx,
+        proj_idx,
+        kind_idx,
+        deprecated,
+    ):
+        self.meta_path = meta_path
+        self.meta_sig = meta_sig
+        self.meta = meta
+        self.uniq_mat = uniq_mat
+        self.item_ids = item_ids
+        self.vec_idx = vec_idx
+        self.source_idx = source_idx
+        self.vis_idx = vis_idx
+        self.proj_idx = proj_idx
+        self.kind_idx = kind_idx
+        self.deprecated = deprecated
+        self.source_map = {v: i for i, v in enumerate(meta.get("sources") or ())}
+        self.vis_map = {v: i for i, v in enumerate(meta.get("visibilities") or ())}
+        self.proj_map = {v: i for i, v in enumerate(meta.get("projects") or ())}
+        self.kind_map = {v: i for i, v in enumerate(meta.get("moduleKinds") or ())}
+
+    def close(self) -> None:
+        mmap_obj = getattr(self.uniq_mat, "_mmap", None)
+        if mmap_obj is not None:
+            try:
+                mmap_obj.close()
+            except Exception:
+                pass
+        self.uniq_mat = None
+
+    def matches_state(self, db_updated_at: str, total_items: int, max_item_id: int, vcache_sig: list[list[int]]) -> bool:
+        m = self.meta
+        if (
+            m.get("version") != _DENSE_CACHE_VERSION
+            or m.get("dbUpdatedAt") != db_updated_at
+            or int(m.get("totalItems", -1)) != total_items
+            or int(m.get("maxItemId", -1)) != max_item_id
+        ):
+            return False
+        if int(m.get("embeddedItems", 0)) < total_items:
+            return m.get("vcacheSig") == vcache_sig
+        return True
+
+    def search(
+        self,
+        query_vec: Sequence[float],
+        *,
+        source: str,
+        visibility: str,
+        projects: Sequence[str] | None,
+        module_kinds: Sequence[str] | None,
+        include_deprecated: bool,
+        top_k: int = _CANDIDATE_POOL,
+    ) -> tuple[list[tuple[int, float]], int]:
+        import numpy as np
+
+        n = len(self.item_ids)
+        if n == 0 or self.uniq_mat is None:
+            return [], 0
+
+        mask: object = None
+
+        def _and(cond):
+            nonlocal mask
+            mask = cond if mask is None else (mask & cond)
+
+        if source != "all":
+            code = self.source_map.get(source)
+            if code is None:
+                return [], 0
+            _and(self.source_idx == code)
+
+        if visibility == "publicApi":
+            code = self.vis_map.get("publicApi")
+            if code is None:
+                return [], 0
+            _and(self.vis_idx == code)
+        elif visibility == "internalApi":
+            codes = [self.vis_map[v] for v in ("publicApi", "internalApi") if v in self.vis_map]
+            if not codes:
+                return [], 0
+            _and(np.isin(self.vis_idx, codes))
+        elif visibility == "exported":
+            priv = self.vis_map.get("private")
+            if priv is not None:
+                _and(self.vis_idx != priv)
+
+        if projects:
+            codes = [self.proj_map[p] for p in projects if p in self.proj_map]
+            if not codes:
+                return [], 0
+            _and(np.isin(self.proj_idx, codes))
+
+        if module_kinds:
+            codes = [self.kind_map[k] for k in module_kinds if k in self.kind_map]
+            if not codes:
+                return [], 0
+            _and(np.isin(self.kind_idx, codes))
+
+        if not include_deprecated:
+            _and(self.deprecated == 0)
+
+        if mask is None:
+            sel_item_ids = self.item_ids
+            sel_vec_idx = self.vec_idx
+            cand_embedded = n
+        else:
+            sel_item_ids = self.item_ids[mask]
+            sel_vec_idx = self.vec_idx[mask]
+            cand_embedded = len(sel_item_ids)
+
+        if cand_embedded == 0:
+            return [], 0
+
+        q = np.asarray(query_vec, dtype=np.float32)
+        u_count = self.uniq_mat.shape[0]
+        if cand_embedded < u_count // 4:
+            active_u, inv = np.unique(sel_vec_idx, return_inverse=True)
+            active_scores = _dot_chunked_rows(self.uniq_mat, active_u, q)
+            item_scores = active_scores[inv]
+        else:
+            uniq_scores = _dot_chunked(self.uniq_mat, q)
+            item_scores = uniq_scores[sel_vec_idx]
+
+        k = min(top_k, cand_embedded)
+        if cand_embedded <= k:
+            order = np.argsort(-item_scores, kind="mergesort")
+        else:
+            part = np.argpartition(-item_scores, k - 1)[:k]
+            order = part[np.argsort(-item_scores[part], kind="mergesort")]
+
+        ranked = [(int(sel_item_ids[idx]), float(item_scores[idx])) for idx in order]
+        return ranked, cand_embedded
+
+
+def _dot_chunked(mat, q):
+    import numpy as np
+
+    rows = mat.shape[0]
+    out = np.empty(rows, dtype=np.float32)
+    for start in range(0, rows, _DENSE_DOT_CHUNK):
+        end = min(start + _DENSE_DOT_CHUNK, rows)
+        out[start:end] = mat[start:end].astype(np.float32) @ q
+    return out
+
+
+def _dot_chunked_rows(mat, row_indices, q):
+    import numpy as np
+
+    count = len(row_indices)
+    out = np.empty(count, dtype=np.float32)
+    for start in range(0, count, _DENSE_DOT_CHUNK):
+        end = min(start + _DENSE_DOT_CHUNK, count)
+        out[start:end] = mat[row_indices[start:end]].astype(np.float32) @ q
+    return out
+
+
+_DENSE_CACHE_LOCK = threading.Lock()
+_DENSE_CACHE: dict[tuple[str, str, int], _DenseVectorIndex] = {}
+
+
+def _evict_dense_cache(db_path: Path) -> None:
+    prefix = str(db_path.resolve())
+    with _DENSE_CACHE_LOCK:
+        for key in list(_DENSE_CACHE.keys()):
+            if key[0] == prefix:
+                entry = _DENSE_CACHE.pop(key)
+                entry.close()
+
+
+def _clear_dense_files(db_path: Path) -> None:
+    _evict_dense_cache(db_path)
+    if not db_path.parent.is_dir():
+        return
+    for p in db_path.parent.glob(f"{db_path.stem}.vec.*"):
+        try:
+            p.unlink()
+        except OSError:
+            pass
+
+
+def _load_dense_index(
+    db_path: Path,
+    model_id: str,
+    dims: int,
+    db_updated_at: str,
+    total_items: int,
+    max_item_id: int,
+    vcache_sig: list[list[int]],
+) -> _DenseVectorIndex | None:
+    try:
+        import numpy as np
+    except ImportError:
+        return None
+
+    meta_path, uniq_path, items_path = _dense_paths(db_path, model_id, dims)
+    if not (meta_path.is_file() and uniq_path.is_file() and items_path.is_file()):
+        return None
+    try:
+        st = meta_path.stat()
+    except OSError:
+        return None
+    meta_sig = (st.st_mtime_ns, st.st_size)
+    cache_key = (str(db_path.resolve()), model_id, dims)
+
+    with _DENSE_CACHE_LOCK:
+        cached = _DENSE_CACHE.get(cache_key)
+        if cached is not None and cached.meta_sig == meta_sig:
+            if cached.matches_state(db_updated_at, total_items, max_item_id, vcache_sig):
+                return cached
+            cached.close()
+            _DENSE_CACHE.pop(cache_key, None)
+
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(meta, dict):
+        return None
+    if (
+        meta.get("version") != _DENSE_CACHE_VERSION
+        or meta.get("modelId") != model_id
+        or int(meta.get("dims", -1)) != dims
+        or meta.get("dbUpdatedAt") != db_updated_at
+        or int(meta.get("totalItems", -1)) != total_items
+        or int(meta.get("maxItemId", -1)) != max_item_id
+    ):
+        return None
+    if int(meta.get("embeddedItems", 0)) < total_items and meta.get("vcacheSig") != vcache_sig:
+        return None
+
+    try:
+        uniq_mat = np.load(str(uniq_path), mmap_mode="r")
+        if uniq_mat.ndim != 2 or uniq_mat.shape[1] != dims:
+            return None
+        with np.load(str(items_path)) as npz:
+            item_ids = npz["item_ids"]
+            vec_idx = npz["vec_idx"]
+            source_idx = npz["source_idx"]
+            vis_idx = npz["vis_idx"]
+            proj_idx = npz["proj_idx"]
+            kind_idx = npz["kind_idx"]
+            deprecated = npz["deprecated"]
+    except (OSError, ValueError, KeyError):
+        return None
+
+    loaded = _DenseVectorIndex(
+        meta_path=meta_path,
+        meta_sig=meta_sig,
+        meta=meta,
+        uniq_mat=uniq_mat,
+        item_ids=item_ids,
+        vec_idx=vec_idx,
+        source_idx=source_idx,
+        vis_idx=vis_idx,
+        proj_idx=proj_idx,
+        kind_idx=kind_idx,
+        deprecated=deprecated,
+    )
+    with _DENSE_CACHE_LOCK:
+        old = _DENSE_CACHE.get(cache_key)
+        if old is not None:
+            old.close()
+        _DENSE_CACHE[cache_key] = loaded
+    return loaded
+
+
+def _materialize_dense_vectors(
+    conn: sqlite3.Connection,
+    db_path: Path,
+    model_id: str,
+    dims: int,
+    *,
+    environ=os.environ,
+    force: bool = False,
+    on_stage: Callable[[str], None] | None = None,
+) -> _DenseVectorIndex | None:
+    """Build or load the memory-mapped dense float16 vector matrix next to index.sqlite."""
+    try:
+        import numpy as np
+    except ImportError:
+        return None
+
+    vcache_path = _vector_cache_path(environ)
+    if not vcache_path.is_file():
+        return None
+
+    db_updated_at, total_items, max_item_id = _db_state_signature(conn)
+    if total_items == 0:
+        return None
+    vcache_sig = _file_sig(vcache_path)
+
+    if not force:
+        existing = _load_dense_index(
+            db_path, model_id, dims, db_updated_at, total_items, max_item_id, vcache_sig
+        )
+        if existing is not None:
+            return existing
+
+    if on_stage:
+        on_stage("materializing_dense_vectors")
+
+    rows = conn.execute(
+        "SELECT id, content_hash, source, visibility, project, module_kind, deprecated "
+        "FROM items ORDER BY id"
+    ).fetchall()
+    if not rows:
+        return None
+
+    unique_hashes = list(dict.fromkeys(r[1] for r in rows))
+    with semantic_embed.VectorCache(vcache_path) as vcache:
+        cached = vcache.get_many(model_id, dims, unique_hashes)
+    if not cached:
+        return None
+
+    expected_bytes = dims * 2
+    hash_to_u: dict[str, int] = {}
+    uniq_blobs: list[bytes] = []
+    for h, blob in cached.items():
+        if len(blob) == expected_bytes:
+            hash_to_u[h] = len(uniq_blobs)
+            uniq_blobs.append(blob)
+    if not uniq_blobs:
+        return None
+
+    sources: list[str] = []
+    source_map: dict[str, int] = {}
+    visibilities: list[str] = []
+    vis_map: dict[str, int] = {}
+    projects: list[str] = []
+    proj_map: dict[str, int] = {}
+    kinds: list[str] = []
+    kind_map: dict[str, int] = {}
+
+    def _code(val: str, items_list: list[str], mapping: dict[str, int]) -> int:
+        idx = mapping.get(val)
+        if idx is None:
+            idx = len(items_list)
+            items_list.append(val)
+            mapping[val] = idx
+        return idx
+
+    item_ids_list: list[int] = []
+    vec_idx_list: list[int] = []
+    source_idx_list: list[int] = []
+    vis_idx_list: list[int] = []
+    proj_idx_list: list[int] = []
+    kind_idx_list: list[int] = []
+    deprecated_list: list[int] = []
+
+    for item_id, chash, src, vis, proj, mkind, dep in rows:
+        u = hash_to_u.get(chash)
+        if u is None:
+            continue
+        item_ids_list.append(int(item_id))
+        vec_idx_list.append(u)
+        source_idx_list.append(_code(str(src), sources, source_map))
+        vis_idx_list.append(_code(str(vis), visibilities, vis_map))
+        proj_idx_list.append(_code(str(proj), projects, proj_map))
+        kind_idx_list.append(_code(str(mkind), kinds, kind_map))
+        deprecated_list.append(1 if dep else 0)
+
+    if not item_ids_list:
+        return None
+
+    uniq_mat = np.frombuffer(b"".join(uniq_blobs), dtype=np.float16).reshape(len(uniq_blobs), dims)
+    meta = {
+        "version": _DENSE_CACHE_VERSION,
+        "modelId": model_id,
+        "dims": dims,
+        "dbUpdatedAt": db_updated_at,
+        "totalItems": total_items,
+        "maxItemId": max_item_id,
+        "embeddedItems": len(item_ids_list),
+        "uniqueVectors": len(uniq_blobs),
+        "vcacheSig": vcache_sig,
+        "sources": sources,
+        "visibilities": visibilities,
+        "projects": projects,
+        "moduleKinds": kinds,
+    }
+
+    meta_path, uniq_path, items_path = _dense_paths(db_path, model_id, dims)
+    cache_key = (str(db_path.resolve()), model_id, dims)
+    with _DENSE_CACHE_LOCK:
+        old = _DENSE_CACHE.pop(cache_key, None)
+        if old is not None:
+            old.close()
+
+    pid = os.getpid()
+    tid = threading.get_ident()
+    uniq_tmp = uniq_path.with_name(f"{uniq_path.name}.{pid}.{tid}.tmp")
+    items_tmp = items_path.with_name(f"{items_path.name}.{pid}.{tid}.tmp")
+    meta_tmp = meta_path.with_name(f"{meta_path.name}.{pid}.{tid}.tmp")
+    try:
+        with open(uniq_tmp, "wb") as fh:
+            np.save(fh, uniq_mat)
+        with open(items_tmp, "wb") as fh:
+            np.savez(
+                fh,
+                item_ids=np.asarray(item_ids_list, dtype=np.int64),
+                vec_idx=np.asarray(vec_idx_list, dtype=np.int32),
+                source_idx=np.asarray(source_idx_list, dtype=np.uint8),
+                vis_idx=np.asarray(vis_idx_list, dtype=np.uint8),
+                proj_idx=np.asarray(proj_idx_list, dtype=np.uint16),
+                kind_idx=np.asarray(kind_idx_list, dtype=np.uint16),
+                deprecated=np.asarray(deprecated_list, dtype=np.uint8),
+            )
+        meta_tmp.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        os.replace(uniq_tmp, uniq_path)
+        os.replace(items_tmp, items_path)
+        os.replace(meta_tmp, meta_path)
+    except OSError:
+        for tmp in (uniq_tmp, items_tmp, meta_tmp):
+            tmp.unlink(missing_ok=True)
+        return None
+
+    return _load_dense_index(
+        db_path, model_id, dims, db_updated_at, total_items, max_item_id, vcache_sig
+    )
 
 
 @dataclass(frozen=True)
@@ -262,6 +733,7 @@ def build_index(
     db_path = target.db_path(environ)
     db_path.parent.mkdir(parents=True, exist_ok=True)
     if reindex and db_path.exists():
+        _clear_dense_files(db_path)
         db_path.unlink()
 
     if on_stage:
@@ -481,6 +953,17 @@ def build_index(
             all_hashes = [r[0] for r in conn.execute("SELECT DISTINCT content_hash FROM items").fetchall()]
             with semantic_embed.VectorCache(_vector_cache_path(environ)) as vcache:
                 embedded_total = len(vcache.get_many(provider.model_id, provider.dims, all_hashes))
+
+        if provider is not None and total_items > 0 and embedded_total > 0 and not cancelled:
+            _materialize_dense_vectors(
+                conn,
+                db_path,
+                provider.model_id,
+                provider.dims,
+                environ=environ,
+                force=bool(dirty or newly_embedded > 0),
+                on_stage=on_stage,
+            )
     finally:
         conn.close()
 
@@ -654,6 +1137,7 @@ def list_cached_indexes(environ=os.environ) -> list[dict]:
 def clear_index(target: IndexTarget, *, clear_vectors: bool = False, environ=os.environ) -> dict:
     """Remove the index SQLite file and optionally the shared vector cache."""
     db_path = target.db_path(environ)
+    _clear_dense_files(db_path)
     removed_index = False
     for suffix in ("", "-wal", "-shm"):
         p = Path(str(db_path) + suffix)
@@ -825,41 +1309,75 @@ def search_index(
 
         want_vectors = mode in ("auto", "hybrid", "vector")
         if want_vectors and provider is not None:
-            cand_rows = conn.execute(
-                f"SELECT i.id, i.content_hash FROM items i WHERE {where_sql}",
-                where_params,
-            ).fetchall()
-            cand_total = len(cand_rows)
             vcache_path = _vector_cache_path(environ)
-            if cand_rows and vcache_path.is_file():
-                with semantic_embed.VectorCache(vcache_path) as vcache:
-                    cached = vcache.get_many(
-                        provider.model_id,
-                        provider.dims,
-                        [r["content_hash"] for r in cand_rows],
-                    )
-                matched_ids: list[int] = []
-                matched_blobs: list[bytes] = []
-                for r in cand_rows:
-                    blob = cached.get(r["content_hash"])
-                    if blob is not None:
-                        matched_ids.append(int(r["id"]))
-                        matched_blobs.append(blob)
-                cand_embedded = len(matched_ids)
-                if matched_ids:
-                    qvec = provider.encode_query(query_clean)
-                    sims = semantic_embed.dot_score_matrix(qvec, matched_blobs)
-                    paired = sorted(zip(matched_ids, sims), key=lambda x: x[1], reverse=True)
-                    vec_ranked = paired[:_CANDIDATE_POOL]
+            dense = (
+                _materialize_dense_vectors(
+                    conn,
+                    db_path,
+                    provider.model_id,
+                    provider.dims,
+                    environ=environ,
+                )
+                if vcache_path.is_file()
+                else None
+            )
+            if dense is not None:
+                qvec = provider.encode_query(query_clean)
+                vec_ranked, cand_embedded = dense.search(
+                    qvec,
+                    source=source,
+                    visibility=visibility,
+                    projects=projects,
+                    module_kinds=module_kinds,
+                    include_deprecated=include_deprecated,
+                    top_k=_CANDIDATE_POOL,
+                )
+                if int(dense.meta.get("embeddedItems", 0)) == int(dense.meta.get("totalItems", -1)):
+                    cand_total = cand_embedded
                 else:
+                    cand_total = int(
+                        conn.execute(f"SELECT COUNT(*) FROM items i WHERE {where_sql}", where_params).fetchone()[0]
+                    )
+                if not vec_ranked and cand_total > 0 and cand_embedded == 0:
                     vector_reason = (
                         "no cached embeddings for indexed items yet; run edt_semantic_index "
                         "with action='build' to compute vectors"
                     )
-            elif cand_rows:
-                vector_reason = (
-                    "vector cache is empty; run edt_semantic_index with action='build' to compute vectors"
-                )
+            else:
+                cand_rows = conn.execute(
+                    f"SELECT i.id, i.content_hash FROM items i WHERE {where_sql}",
+                    where_params,
+                ).fetchall()
+                cand_total = len(cand_rows)
+                if cand_rows and vcache_path.is_file():
+                    with semantic_embed.VectorCache(vcache_path) as vcache:
+                        cached = vcache.get_many(
+                            provider.model_id,
+                            provider.dims,
+                            [r["content_hash"] for r in cand_rows],
+                        )
+                    matched_ids: list[int] = []
+                    matched_blobs: list[bytes] = []
+                    for r in cand_rows:
+                        blob = cached.get(r["content_hash"])
+                        if blob is not None:
+                            matched_ids.append(int(r["id"]))
+                            matched_blobs.append(blob)
+                    cand_embedded = len(matched_ids)
+                    if matched_ids:
+                        qvec = provider.encode_query(query_clean)
+                        sims = semantic_embed.dot_score_matrix(qvec, matched_blobs)
+                        paired = sorted(zip(matched_ids, sims), key=lambda x: x[1], reverse=True)
+                        vec_ranked = paired[:_CANDIDATE_POOL]
+                    else:
+                        vector_reason = (
+                            "no cached embeddings for indexed items yet; run edt_semantic_index "
+                            "with action='build' to compute vectors"
+                        )
+                elif cand_rows:
+                    vector_reason = (
+                        "vector cache is empty; run edt_semantic_index with action='build' to compute vectors"
+                    )
 
         if mode == "vector" and not vec_ranked:
             return {
