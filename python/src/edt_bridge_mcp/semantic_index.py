@@ -500,7 +500,7 @@ def _materialize_dense_vectors(
                 kind_idx=np.asarray(kind_idx_list, dtype=np.uint16),
                 deprecated=np.asarray(deprecated_list, dtype=np.uint8),
             )
-        meta_tmp.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        meta_tmp.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8", newline="")
         os.replace(uniq_tmp, uniq_path)
         os.replace(items_tmp, items_path)
         os.replace(meta_tmp, meta_path)
