@@ -84,7 +84,64 @@ def test_call_unknown_flags_hint_json_and_json_file(capsys):
     assert "unrecognized arguments: --query account/info --limit 2" in err
     assert """--json '{"key": "value"}'""" in err
     assert "--json-file <path>" in err
+    assert "--args-file <path>" in err
+    assert "--stdin" in err
     assert "edt-bridge-mcp call edt_fresh_search" in err
+
+
+@pytest.mark.parametrize("lang, snippet", [
+    ("en", "Tool arguments are passed as a JSON object"),
+    ("ru", "Аргументы инструмента передаются объектом JSON"),
+])
+def test_call_args_flag_is_not_abbreviated_to_args_file(monkeypatch, capsys, lang, snippet):
+    """--args must not silently expand to --args-file and fail trying to open inline JSON."""
+    from edt_bridge_mcp import i18n
+
+    monkeypatch.setenv(i18n.ENV_LANG, lang)
+    with pytest.raises(SystemExit) as exited:
+        _call(["edt_projects", "--args", '{"a": 1}'])
+    assert exited.value.code == 2
+    err = capsys.readouterr().err
+    assert "unrecognized arguments: --args" in err
+    assert snippet in err
+    assert "--json" in err
+    assert "--json-file <path>" in err
+    assert "--args-file <path>" in err
+    assert "--stdin" in err
+
+
+@pytest.mark.parametrize("flag", ["--args-file", "--json-file"])
+@pytest.mark.parametrize("lang, snippet", [
+    ("en", "looks like inline JSON"),
+    ("ru", "похоже на встроенный JSON"),
+])
+def test_json_file_with_inline_json_hints_json_flag(monkeypatch, flag, lang, snippet):
+    from edt_bridge_mcp import i18n
+
+    monkeypatch.setenv(i18n.ENV_LANG, lang)
+    args = _call(["edt_projects", flag, ' {"a": 1}'])
+    with pytest.raises(ValueError) as exc_info:
+        cli._tool_arguments(args)
+    message = str(exc_info.value)
+    assert snippet in message
+    assert "--json" in message
+
+
+def test_json_file_missing_regular_path_raises_os_error(tmp_path):
+    missing = tmp_path / "missing.json"
+    with pytest.raises(FileNotFoundError):
+        cli._tool_arguments(_call(["edt_projects", "--json-file", str(missing)]))
+
+
+def test_cli_run_call_args_file_inline_json_prints_hint_to_stderr(monkeypatch, capsys):
+    from edt_bridge_mcp import i18n
+
+    monkeypatch.setenv(i18n.ENV_LANG, "en")
+    rc = cli.run("call", ["edt_tool_help", "--args-file", '{"tool": "edt_projects"}'])
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert "looks like inline JSON" in err
+    assert "--json" in err
 
 
 def test_bridge_commands_parse_the_connection_flags():

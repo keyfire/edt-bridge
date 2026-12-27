@@ -13,7 +13,7 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
-## 2026-12-27 – 0.80.0
+## 2026-12-27 – 0.80.1
 
 ### Added
 
@@ -28,6 +28,7 @@ to the code and the reasoning behind it.
 
 ### Fixed
 
+- `edt-bridge-mcp call` now disables `argparse` prefix matching, so `--args '{...}'` no longer expands silently into `--args-file` and crashes with a missing-file error. Instead, it is rejected with a localized hint pointing to `--json`, `--json-file` / `--args-file`, and `--stdin`. If a caller passes inline JSON (`{...}`) directly to `--json-file` or `--args-file`, the read error now also suggests switching to `--json`.
 - `edt_rename` on form command handlers now preserves the native `FormCommandHandlerNameChange` when EDT already targets `CommandHandler` (EDT 2026.2.2 and 2027.1+), instead of rejecting it as a broken legacy `FormCommand` change.
 - `edt_designer_agent` (`list`) safely stringifies `DesignerSessionKey.installationVersionWithBuild`, avoiding a runtime `ClassCastException` on EDT 2027.1 where the field changed from `String` to `VersionWithBuild`.
 - `edt_evaluate` no longer calls the removed `EvaluationRequestBuilder.setMultiLine(boolean)` setter (defaulting to `false` on both 2026.2 and 2027.1), and `edt_platform_installations` avoids removal warnings for `getVersionMask()` with a fallback to `getMask()`.

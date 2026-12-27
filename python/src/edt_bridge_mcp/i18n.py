@@ -760,6 +760,20 @@ MESSAGES = {
         "ru": "напечатать сырой JSON-результат вместо текста, который вернул инструмент",
         "en": "print the raw JSON result instead of the text the tool returned",
     },
+    "call.unknown-flags-hint": {
+        "ru": "Аргументы инструмента передаются объектом JSON, а не флагами командной строки: "
+              "используйте --json '{\"key\": \"value\"}', --json-file <path> (или --args-file <path>) "
+              "либо --stdin (например: edt-bridge-mcp call {tool} --json '{\"key\": \"value\"}').",
+        "en": "Tool arguments are passed as a JSON object, not as CLI flags: "
+              "use --json '{\"key\": \"value\"}', --json-file <path> (or --args-file <path>), "
+              "or --stdin (for example: edt-bridge-mcp call {tool} --json '{\"key\": \"value\"}').",
+    },
+    "call.json-file-inline-hint": {
+        "ru": "Значение --json-file / --args-file похоже на встроенный JSON, а не на путь к файлу: "
+              "передайте его через --json '{...}' или сохраните в файл и укажите путь к нему.",
+        "en": "The value passed to --json-file / --args-file looks like inline JSON rather than a file path: "
+              "use --json '{...}' instead, or save the JSON to a file and pass its path.",
+    },
     # -- self-update (update.py) --
     "update.description": {
         "ru": "Обновить jar плагина в dropins EDT, обвязку в ее окружении и плагины обвязки.",

@@ -71,15 +71,17 @@ def add_connection_flags(parser: argparse.ArgumentParser) -> None:
 class _CallArgumentParser(i18n.ArgumentParser):
     """Remind callers that tool parameters go through --json or --json-file, not CLI flags."""
 
+    def __init__(self, *args, **kwargs) -> None:
+        kwargs.setdefault("allow_abbrev", False)
+        super().__init__(*args, **kwargs)
+
     def parse_args(self, args=None, namespace=None):
         parsed, extra = self.parse_known_args(args, namespace)
         if extra:
             tool = getattr(parsed, "tool", "<tool>") or "<tool>"
             self.error(
                 f"unrecognized arguments: {' '.join(extra)}\n"
-                "Tool arguments are passed as a JSON object, not as CLI flags: "
-                "use --json '{\"key\": \"value\"}' or --json-file <path> "
-                f"(for example: edt-bridge-mcp call {tool} --json '{{\"key\": \"value\"}}')."
+                + i18n.t("call.unknown-flags-hint").replace("{tool}", tool)
             )
         return parsed
 
@@ -275,8 +277,16 @@ def _tool_arguments(args: argparse.Namespace) -> dict:
         # utf-8-sig, not utf-8: the Windows shells write a byte order mark by default
         # (Out-File -Encoding utf8), and a strict reader answers "unexpected UTF-8 BOM" to a file
         # the person just wrote with the tool at hand.
-        with open(args.json_file, encoding="utf-8-sig") as handle:
-            text = handle.read()
+        try:
+            with open(args.json_file, encoding="utf-8-sig") as handle:
+                text = handle.read()
+        except OSError as bad:
+            if args.json_file.lstrip().startswith("{"):
+                raise ValueError(
+                    f"could not read the arguments: {bad}\n"
+                    + i18n.t("call.json-file-inline-hint")
+                ) from bad
+            raise
     elif args.json_text:
         text = args.json_text
     elif args.stdin:
