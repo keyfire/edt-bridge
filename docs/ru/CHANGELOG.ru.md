@@ -11,21 +11,35 @@
 Записи о выпущенных версиях заканчиваются ссылкой на пул-реквест, в котором внесли изменение –
 `([#12](https://github.com/keyfire/edt-bridge/pull/12))`. В пул-реквесте можно найти код и причину изменения.
 
-## 27.12.2026 – 0.80.1
+## 27.12.2026 – 0.81.0
 
 ### Добавлено
 
+- Ответы MCP в Java-сервере и Python-обвязке теперь дублируют JSON-объект из `content[0].text` в поле `result.structuredContent` с учетом маскирования `PersonalDataFilter`. Клиенты получают готовый объект напрямую, без повторного разбора текста.
+- `edt_semantic_search` строит рядом с `index.sqlite` плотную матрицу векторов `float16` с отображением в память и держит ее в кеше процесса. Поиск больше не вычитывает сотни тысяч строк SQLite при каждом вызове, поэтому время ответа сократилось с десятков секунд до долей секунды.
+- `edt_project_errors` и `edt_module_text` теперь выявляют нечитаемые файлы проекта (`Permission denied`) вместо молчаливого пропуска. `edt_project_errors` выводит явную ошибку `ERROR` с путем к файлу, а `edt_module_text` возвращает `permissionDenied: true` со сведениями о владельце и правах доступа.
+- `edt_modify_dcs` получил команды настройки вариантов отчета: `addGrouping` (`includeDetails`, `parentGroup`, `replaceStructure`), `setSelection`, `setOrder` и `setOutputParameter`. `edt_read_dcs` показывает `detailedRecords: true` в структуре варианта, а `edt_add_template` создает рабочий стартовый макет `<DataCompositionSchema>` с локальным источником данных.
+- `edt_test_form` теперь принимает `formParameters` (строки `e1cib/data/...` автоматически преобразуются в ссылки), `assignedCommand` для запуска назначаемых команд дополнительных отчетов и обработок и флаг `choose: true` в шаге `input` для выбора ссылочного значения из списка. Для файлов `.epf` и `.erf` параметр `form` стал необязательным: подставляется основная форма или стандартная форма отчета СКД.
+- `edt_spreadsheet_render` теперь вкладывает готовый PNG сразу в блок `ImageContent` ответа MCP (`includeImage: true` по умолчанию), а `edt_write_spreadsheet` поддерживает нижнюю границу ячейки через `borderBottom`.
 - Добавлены неинтерактивные CLI-команды для возможностей 1C:EDT 2027.1+: `edt-bridge-mcp change-platform-version` (`changePlatformVersion` с поддержкой `--target-version`, `--use-fast-ibcmd`, `--change-compatibility-mode`, `--strict-conversion`, `--with-extensions` / `--extension`, `--resume` / `--discard`), `edt-bridge-mcp clean-refs` (`experimental:clean-refs`, по умолчанию в режиме dry-run до передачи `--apply`) и `edt-bridge-mcp fix-form-ids` (`fix-form-element-ids` с автоматическим временным workspace для `--project-path`). Все три команды заранее проверяют версию EDT и не запускают `1cedtcli` на более старых установках.
 - Инструмент `edt_enable_configuration_editing` теперь принимает необязательные параметры `changesAllowedMode` и `changesNotRecommendedMode` (`CHANGES_NOT_ALLOWED`, `CHANGES_ALLOWED`, `CANCELLED`). По умолчанию оба равны `CHANGES_NOT_ALLOWED`, а значение `changesAllowedMode="CHANGES_ALLOWED"` повторяет новый стандартный режим диалога EDT 2027.1.
 - Поддержка 1C:EDT 2027.1 наравне с 1C:EDT 2026.2 в одном универсальном jar плагина. Сборка компилируется и проходит тесты на обоих пулах EDT, а `edt_compare_configurations` поддерживает новую стратегию сопоставления `NAME_THEN_UUID` на EDT 2027.1+ (при вызове на EDT 2026.2 возвращается понятное сообщение о требуемой версии EDT).
 
 ### Изменено
 
+- `edt_project_errors` выводит `total`, `bySeverity` и `problems` в начале ответа, убирает подробные `diagnostics` и `modelStatus` под флаг `details: true` (при сбое они включаются сами) и не ждет три секунды впустую, если проект не менялся и ошибок нет.
+- `edt_form_structure` (`section`, `kindFilter`, `compact`), `edt_metadata_details` (`sections`) и `edt_projects` (`details`, а также `rootFqns` для внешних объектов) получили фильтры и компактный вывод, чтобы не перегружать ответ на крупных формах и рабочих областях.
+- `edt_dump_external_object` в режиме `route="auto"` сразу направляет автономные внешние объекты без привязанной базы разработки в быстрый платформенный выгрузчик, минуя холостой отказ EDT, и не возвращает `logPath`, если файл журнала не создавался.
+- `edt_support_status` теперь определяет статус дочерних объектов вроде `*.Form.*` через их владельца (с полем `resolvedFromOwner`), а `edt_add_method` поддерживает флаг `createRegion` и подсказывает `edt_add_form_handler` при добавлении стандартного обработчика события формы.
 - В `edt-bridge-mcp` для каждого запуска `1cedtcli` на Windows изолируются переменные `TEMP` и `TMP`. Одновременно запущенные версии EDT (например, 2026.2 и 2027.1) больше не перетирают друг другу общие `%TEMP%\1cedt.ini` и `%TEMP%\1cedtcli-startup.txt`.
 - `edt_form_render` в режиме `engine="edt"` проверяет наличие буферизованного offscreen-отрисовщика через рефлексию: на EDT 2026.2 и старше он продолжает работать по-прежнему, а на EDT 2027.1+ (где этот отрисовщик удален) возвращает понятное сообщение с рекомендацией использовать `engine="client"` или `edt_test_form`.
 
 ### Исправлено
 
+- `edt_add_form` больше не дописывает лишний суффикс `.Form` к возвращаемому `formFqn`, создает пустой `Module.bsl` средствами EDT при его отсутствии и показывает `formFqn` и `defaultForm` в режиме предпросмотра.
+- `edt_delete_object` ограничивает проверку ссылок `referenceAudit` своим проектом для дочерних элементов внешних обработок и отчетов и возвращает `ok: true` с `preview: true` при готовности к удалению в dry-run.
+- `edt_replace_dcs` теперь отклоняет схемы с пустым `<connectionString/>`, если не задан `<dataSourceType>Local</dataSourceType>`, чтобы во внешние отчеты не попадали нерабочие макеты.
+- `edt_test_form` теперь перехватывает всплывающие оповещения (`ПоказатьОповещениеПользователя`) в веб-клиенте и возвращает их в списке `notifications`.
 - В `edt-bridge-mcp call` отключено сокращение длинных флагов по префиксу: передача `--args '{...}'` больше не подставляется молча в `--args-file` с ошибкой чтения файла, а сразу выдает подсказку с `--json`, `--json-file` / `--args-file` и `--stdin`. Если передать JSON-объект (`{...}`) напрямую в `--json-file` или `--args-file`, сообщение об ошибке чтения файла теперь тоже советует заменить флаг на `--json`.
 - Переименование обработчиков команд форм в `edt_rename` теперь пропускает без вмешательства исправленный штатный `FormCommandHandlerNameChange`, который в EDT 2026.2.2 и 2027.1+ уже нацелен на `CommandHandler`, а не отклоняет его как сломанное изменение от 2026.2.0.
 - `edt_designer_agent` (`list`) безопасно приводит `DesignerSessionKey.installationVersionWithBuild` к строке, устраняя `ClassCastException` в EDT 2027.1, где тип поля изменился со `String` на `VersionWithBuild`.

@@ -13,21 +13,35 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
-## 2026-12-27 – 0.80.1
+## 2026-12-27 – 0.81.0
 
 ### Added
 
+- MCP responses in the Java server and Python wrapper now duplicate any JSON object from `content[0].text` into `result.structuredContent`, staying in sync with `PersonalDataFilter` redaction. Clients read structured objects directly without re-parsing text payloads.
+- `edt_semantic_search` now builds a memory-mapped dense `float16` vector matrix next to `index.sqlite` during indexing (or lazily on first search) and keeps it cached in-process. Search no longer scans hundreds of thousands of SQLite rows per call, cutting query latency from tens of seconds to fractions of a second.
+- `edt_project_errors` and `edt_module_text` now detect unreadable project files (`Permission denied`) instead of silently skipping them. `edt_project_errors` reports an explicit `ERROR` with the file path, while `edt_module_text` returns `permissionDenied: true` with owner and permission details.
+- `edt_modify_dcs` now supports report-variant editing actions: `addGrouping` (`includeDetails`, `parentGroup`, `replaceStructure`), `setSelection`, `setOrder`, and `setOutputParameter`. `edt_read_dcs` reports `detailedRecords: true` in variant structures, and `edt_add_template` seeds a valid starter `<DataCompositionSchema>` with a `Local` data source.
+- `edt_test_form` now accepts `formParameters` (resolving `e1cib/data/...` strings to live references), `assignedCommand` for testing commands of additional reports and data processors, and `choose: true` on `input` steps to pick reference values from lists. For `.epf` and `.erf` files, `form` is now optional and defaults to `DefaultForm` or the standard DCS report form.
+- `edt_spreadsheet_render` now embeds the rendered PNG directly as an MCP `ImageContent` block (`includeImage: true` by default), and `edt_write_spreadsheet` supports bottom cell borders via `borderBottom`.
 - Added non-interactive CLI wrappers for 1C:EDT 2027.1+ commands: `edt-bridge-mcp change-platform-version` (`changePlatformVersion` with `--target-version`, `--use-fast-ibcmd`, `--change-compatibility-mode`, `--strict-conversion`, `--with-extensions` / `--extension`, `--resume` / `--discard`), `edt-bridge-mcp clean-refs` (`experimental:clean-refs`, dry-run by default until `--apply`), and `edt-bridge-mcp fix-form-ids` (`fix-form-element-ids`, with automatic temporary workspace for `--project-path`). All three reject older EDT installs before starting `1cedtcli`.
 - `edt_enable_configuration_editing` now accepts optional `changesAllowedMode` and `changesNotRecommendedMode` (`CHANGES_NOT_ALLOWED`, `CHANGES_ALLOWED`, `CANCELLED`). Both default to `CHANGES_NOT_ALLOWED` for safety, while `changesAllowedMode="CHANGES_ALLOWED"` matches the new EDT 2027.1 dialog default.
 - Full compatibility with 1C:EDT 2027.1 alongside 1C:EDT 2026.2 in a single plugin jar. The bundle compiles and runs on both EDT pools, and `edt_compare_configurations` exposes the new `NAME_THEN_UUID` matching strategy on EDT 2027.1+ (returning a clear version requirement error when requested on EDT 2026.2).
 
 ### Changed
 
+- `edt_project_errors` now places `total`, `bySeverity`, and `problems` first in its response, hides verbose `diagnostics` and `modelStatus` behind `details: true` (still included automatically when degraded), and skips the three-second quiet wait when the project is clean and unchanged.
+- `edt_form_structure` (`section`, `kindFilter`, `compact`), `edt_metadata_details` (`sections`), and `edt_projects` (`details`, plus `rootFqns` for external objects) now support filtered and compact views to trim noise on large forms and workspaces.
+- `edt_dump_external_object` with `route="auto"` now routes standalone external objects without an associated developing infobase straight to the fast platform dumper, skipping the failing EDT attempt, and omits `logPath` when no log file was created.
+- `edt_support_status` now resolves child FQNs such as `*.Form.*` through their owning metadata object (reporting `resolvedFromOwner`), and `edt_add_method` accepts `createRegion` and suggests `edt_add_form_handler` when adding a standard form event name.
 - Isolated `TEMP` and `TMP` per `1cedtcli` launch on Windows in `edt-bridge-mcp`. Concurrent launches of different EDT versions (such as 2026.2 and 2027.1) no longer overwrite each other's shared `%TEMP%\1cedt.ini` and `%TEMP%\1cedtcli-startup.txt`.
 - `edt_form_render` with `engine="edt"` now probes EDT's buffered offscreen renderer reflectively: it continues to work on EDT 2026.2 and earlier, and returns a clear diagnostic message on EDT 2027.1+ (where EDT removed buffered offscreen rendering), recommending `engine="client"` or `edt_test_form`.
 
 ### Fixed
 
+- `edt_add_form` no longer appends a duplicate `.Form` suffix to the returned `formFqn`, creates an empty `Module.bsl` from EDT when the generator omits it, and reports `formFqn` and `defaultForm` in dry-run previews.
+- `edt_delete_object` now scopes `referenceAudit` to the owning project for child members of external data processors and reports, and returns `ok: true` with `preview: true` on ready dry-run previews.
+- `edt_replace_dcs` now rejects schemas with an empty `<connectionString/>` unless `<dataSourceType>Local</dataSourceType>` is set, preventing broken templates in external reports.
+- `edt_test_form` now captures user notification toasts (`ПоказатьОповещениеПользователя`) in the web client and includes them in `notifications`.
 - `edt-bridge-mcp call` now disables `argparse` prefix matching, so `--args '{...}'` no longer expands silently into `--args-file` and crashes with a missing-file error. Instead, it is rejected with a localized hint pointing to `--json`, `--json-file` / `--args-file`, and `--stdin`. If a caller passes inline JSON (`{...}`) directly to `--json-file` or `--args-file`, the read error now also suggests switching to `--json`.
 - `edt_rename` on form command handlers now preserves the native `FormCommandHandlerNameChange` when EDT already targets `CommandHandler` (EDT 2026.2.2 and 2027.1+), instead of rejecting it as a broken legacy `FormCommand` change.
 - `edt_designer_agent` (`list`) safely stringifies `DesignerSessionKey.installationVersionWithBuild`, avoiding a runtime `ClassCastException` on EDT 2027.1 where the field changed from `String` to `VersionWithBuild`.
