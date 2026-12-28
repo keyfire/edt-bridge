@@ -107,24 +107,24 @@ Function PrepareFormParametersAtServer()
 EndFunction
 
 &AtServerNoContext
-Function ResolveFormParamValue(Val)
-    If TypeOf(Val) = Type("Structure") Then
-        If Val.Property("__edtBridgeRef") And TypeOf(Val.__edtBridgeRef) = Type("Structure") Then
-            Return ResolveObjectRef(Val.__edtBridgeRef);
+Function ResolveFormParamValue(ParamValue)
+    If TypeOf(ParamValue) = Type("Structure") Then
+        If ParamValue.Property("__edtBridgeRef") And TypeOf(ParamValue.__edtBridgeRef) = Type("Structure") Then
+            Return ResolveObjectRef(ParamValue.__edtBridgeRef);
         EndIf;
         OutStruct = New Structure;
-        For Each Pair In Val Do
+        For Each Pair In ParamValue Do
             OutStruct.Insert(Pair.Key, ResolveFormParamValue(Pair.Value));
         EndDo;
         Return OutStruct;
-    ElsIf TypeOf(Val) = Type("Array") Then
+    ElsIf TypeOf(ParamValue) = Type("Array") Then
         OutArr = New Array;
-        For Each Item In Val Do
+        For Each Item In ParamValue Do
             OutArr.Add(ResolveFormParamValue(Item));
         EndDo;
         Return OutArr;
     EndIf;
-    Return Val;
+    Return ParamValue;
 EndFunction
 
 &AtClient

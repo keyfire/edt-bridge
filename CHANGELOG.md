@@ -13,6 +13,12 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
+## 2026-12-28 – 0.81.1
+
+### Fixed
+
+- `edt_test_form` no longer fails to compile the embedded launcher (`EdtBridgeReportLoader` / `EdtBridgeFormLauncher`) on external reports and print forms. In `0.81.0`, the `ResolveFormParamValue` helper named its parameter `Val`, which is a reserved BSL keyword and broke module compilation on line 110.
+
 ## 2026-12-27 – 0.81.0
 
 ### Added

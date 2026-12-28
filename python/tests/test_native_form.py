@@ -2059,4 +2059,40 @@ def test_web_session_fail_fast_on_blocking_error_window(monkeypatch, tmp_path):
     assert ok_report["ok"] is True
 
 
+def test_bsl_templates_avoid_reserved_keywords_in_parameter_names():
+    """Formal parameter names in embedded BSL templates must never use BSL keywords like Val."""
+    reserved = {
+        "val", "знач", "export", "экспорт", "var", "перем",
+        "if", "если", "then", "тогда", "else", "иначе", "elsif", "иначеесли",
+        "return", "возврат", "function", "функция", "procedure", "процедура",
+        "new", "новый", "true", "false", "истина", "ложь",
+        "undefined", "неопределено", "null", "and", "or", "not", "и", "или", "не",
+        "for", "для", "while", "пока", "try", "попытка", "except", "исключение",
+    }
+    sig_re = re.compile(r"^\s*(?:Function|Procedure|Функция|Процедура)\s+\w+\s*\(([^)]*)\)", re.IGNORECASE | re.MULTILINE)
+    bsl_files = sorted(native_form._DRIVER.parent.glob("*.bsl"))
+    assert len(bsl_files) >= 2
+    for bsl_file in bsl_files:
+        text = bsl_file.read_text(encoding="utf-8-sig")
+        for m in sig_re.finditer(text):
+            raw_params = m.group(1).strip()
+            if not raw_params:
+                continue
+            for param in raw_params.split(","):
+                head = param.split("=", 1)[0].strip()
+                tokens = head.split()
+                assert tokens, f"Empty parameter in {bsl_file.name}: {m.group(0)}"
+                # Allow `Val ParamName` / `Знач ИмяПараметра`, reject bare `Val` or keyword as name.
+                if tokens[0].lower() in ("val", "знач"):
+                    assert len(tokens) == 2, f"Missing parameter name after Val in {bsl_file.name}: {m.group(0)}"
+                    param_name = tokens[1]
+                else:
+                    assert len(tokens) == 1, f"Unexpected parameter syntax in {bsl_file.name}: {m.group(0)}"
+                    param_name = tokens[0]
+                assert param_name.lower() not in reserved, (
+                    f"BSL reserved keyword used as parameter name '{param_name}' in {bsl_file.name}: {m.group(0)}"
+                )
+
+
+
 
