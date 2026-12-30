@@ -28,6 +28,7 @@ import org.eclipse.emf.ecore.EEnumLiteral;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EStructuralFeature;
 import com._1c.g5.v8.dt.form.model.Form;
+import com._1c.g5.v8.dt.mcore.Color;
 import com._1c.g5.v8.dt.mcore.Picture;
 import com._1c.g5.v8.dt.mcore.TypeDescription;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicForm;
@@ -46,6 +47,11 @@ final class FormSettings {
     @FunctionalInterface
     interface Types {
         TypeDescription resolve(String raw);
+    }
+
+    @FunctionalInterface
+    interface Colors {
+        Color resolve(String raw);
     }
 
     private static final Set<String> BOOLS = Set.of("autoTitle", "showTitle", "showCloseButton",
@@ -85,8 +91,13 @@ final class FormSettings {
 
     static Map<String, Change> describe(Form form, Map<String, Object> properties, boolean use851Title,
             Pictures pictures, Types types) {
+        return describe(form, properties, use851Title, pictures, types, null);
+    }
+
+    static Map<String, Change> describe(Form form, Map<String, Object> properties, boolean use851Title,
+            Pictures pictures, Types types, Colors colors) {
         Map<String, Change> changes = new LinkedHashMap<>();
-        for (Assignment assignment : prepare(form, properties, pictures, types)) {
+        for (Assignment assignment : prepare(form, properties, pictures, types, colors)) {
             Object before = readValue(form, assignment.name);
             Object after = assignment.display;
             if (!Objects.equals(before, after)) {
@@ -97,15 +108,20 @@ final class FormSettings {
     }
 
     static void apply(Form form, Map<String, Object> properties, boolean use851Title) {
-        apply(form, properties, use851Title, null, null);
+        apply(form, properties, use851Title, null, null, null);
     }
 
     static void apply(Form form, Map<String, Object> properties, boolean use851Title, Pictures pictures) {
-        apply(form, properties, use851Title, pictures, null);
+        apply(form, properties, use851Title, pictures, null, null);
     }
 
     static void apply(Form form, Map<String, Object> properties, boolean use851Title, Pictures pictures, Types types) {
-        for (Assignment assignment : prepare(form, properties, pictures, types)) {
+        apply(form, properties, use851Title, pictures, types, null);
+    }
+
+    static void apply(Form form, Map<String, Object> properties, boolean use851Title, Pictures pictures, Types types,
+            Colors colors) {
+        for (Assignment assignment : prepare(form, properties, pictures, types, colors)) {
             if ("titleRu".equals(assignment.name)) {
                 String text = (String) assignment.value;
                 if (text.isBlank()) form.getTitle().removeKey("ru");
@@ -128,7 +144,7 @@ final class FormSettings {
                 @SuppressWarnings("unchecked")
                 List<FormConditionalAppearanceEdits.RuleSpec> rules =
                         (List<FormConditionalAppearanceEdits.RuleSpec>) assignment.value;
-                FormConditionalAppearanceEdits.apply(form, rules);
+                FormConditionalAppearanceEdits.apply(form, rules, colors);
                 continue;
             }
             if (PARAMETERS.equals(assignment.name)) {
@@ -187,7 +203,12 @@ final class FormSettings {
                 entry.put("note", "boolean or \"Auto\"");
             } else if (CONDITIONAL_APPEARANCE.equals(name)) {
                 entry.put("type", "array");
-                entry.put("note", "Declarative form conditional appearance rules [{use, fields, filter, appearance}]; [] clears all rules");
+                entry.put("note", "Declarative form conditional appearance rules "
+                        + "[{use?, fields, filter?: [{field, comparison, value?, use?}], "
+                        + "appearance: {BackColor?: \"#RRGGBB\" | \"StyleItem.<Name>\" | \"StyleColor.<Name>\" | "
+                        + "\"StyleColors.<Name>\" | \"Auto\" | \"style:<compositeId>\", "
+                        + "TextColor?, Visible?, Enabled?, ReadOnly?, Show?, MarkIncomplete?, Text?, Format?, Title?}}]; "
+                        + "[] clears all rules");
             } else if (PARAMETERS.equals(name)) {
                 entry.put("type", "array");
                 entry.put("note", "Managed form parameters [{name, type, keyParameter?, comment?}]; [] clears all parameters");
@@ -221,7 +242,8 @@ final class FormSettings {
         return result;
     }
 
-    private static List<Assignment> prepare(Form form, Map<String, Object> properties, Pictures pictures, Types types) {
+    private static List<Assignment> prepare(Form form, Map<String, Object> properties, Pictures pictures, Types types,
+            Colors colors) {
         if (form == null) throw new IllegalArgumentException("Form is required");
         Map<String, Object> values = properties == null ? Map.of() : properties;
         List<Assignment> patch = new ArrayList<>();
@@ -281,7 +303,7 @@ final class FormSettings {
                 continue;
             }
             if (CONDITIONAL_APPEARANCE.equals(name)) {
-                List<FormConditionalAppearanceEdits.RuleSpec> rules = FormConditionalAppearanceEdits.parse(raw);
+                List<FormConditionalAppearanceEdits.RuleSpec> rules = FormConditionalAppearanceEdits.parse(raw, colors);
                 patch.add(new Assignment(name, form, null, rules, FormConditionalAppearanceEdits.display(rules)));
                 continue;
             }
@@ -366,8 +388,7 @@ final class FormSettings {
             return FormPropertyValues.formatShowCommandBar((Boolean) form.eGet(feature));
         }
         if (CONDITIONAL_APPEARANCE.equals(name)) {
-            List<Map<String, Object>> current = FormConditionalAppearanceEdits.summarize(form);
-            return current.isEmpty() ? null : current;
+            return FormConditionalAppearanceEdits.summarize(form);
         }
         if (PARAMETERS.equals(name)) {
             return FormParameterEdits.summarize(form);

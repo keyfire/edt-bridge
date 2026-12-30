@@ -369,3 +369,87 @@ def test_build_matched_report_preserves_in_crop_and_clipped_flags():
     assert report[1]["inCrop"] is False
     assert report[1]["clipped"] == ["right", "bottom"]
 
+
+def test_v85_docked_form_top_command_bar_area_collected_in_layout_and_highlights(tmp_path):
+    """In 1C 8.5, docked-form top command bar buttons live in sibling [id$=topCommandBarArea] outside formN_mainGroup."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    with sync_api.sync_playwright() as playwright:
+        browser = _chromium_page(playwright)
+        if browser is None:
+            pytest.skip("no Chromium for Playwright")
+        try:
+            page = browser.new_page(viewport={"width": 1280, "height": 800})
+            page.set_content("""
+                <style>
+                    body { margin: 0; font: 14px sans-serif; }
+                    #sidebar { position: fixed; left: 0; top: 0; width: 200px; height: 800px; background: #eee; }
+                    #mainWorkArea { position: fixed; left: 200px; top: 0; width: 1080px; height: 800px; }
+                    #workAreaItem_0 { width: 1080px; height: 800px; background: #fff; }
+                    #workAreaItem_0headerTopLine { height: 32px; padding: 4px 12px; }
+                    #workAreaItem_0topCommandBarArea { height: 40px; padding: 4px 12px; display: flex; gap: 8px; }
+                    #workAreaItem_0formContent { height: 700px; padding: 12px; }
+                    .press { display: inline-block; padding: 4px 12px; border: 1px solid #888; background: #f5f5f5; }
+                </style>
+                <div id="sidebar">Navigation</div>
+                <div id="mainWorkArea">
+                    <div id="workAreaItem_0">
+                        <div id="workAreaItem_0headerTopLine">
+                            <span id="workAreaItem_0headerTopLine_title">Sales Order 42</span>
+                        </div>
+                        <div id="workAreaItem_0topCommandBarArea">
+                            <a id="form1_FormPostAndClose" class="press pressDefault" href="#">Post and close</a>
+                            <a id="form1_OrderHistory" class="press" href="#">Order history</a>
+                            <a id="form2_ForeignButton" class="press" href="#">Other form button</a>
+                        </div>
+                        <div id="workAreaItem_0formContent">
+                            <div id="form1_mainGroup" style="height: 400px;">
+                                <div id="form1_Number" class="field" style="width: 160px; height: 26px;">
+                                    <span id="form1_Number#title_text">Number</span>
+                                    <input id="form1_Number_i0" value="SO-42">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            """)
+
+            raw_layout = page.evaluate(
+                native_web._LAYOUT,
+                dict(native_web.LAYOUT_LIMITS, title="Sales Order 42", sheetNames=[]),
+            )
+            assert raw_layout is not None
+            items_by_name = {row[0]: row for row in raw_layout["items"]}
+            assert "Number" in items_by_name
+            assert "FormPostAndClose" in items_by_name
+            assert "OrderHistory" in items_by_name
+            # Strict prefix filter: form2_ button must never leak into form1.
+            assert "ForeignButton" not in items_by_name
+            # Command bar buttons sit in visible topCommandBarArea and must not be marked offscreen.
+            assert "offscreen" not in items_by_name["FormPostAndClose"][5]
+            assert "offscreen" not in items_by_name["OrderHistory"][5]
+
+            # Highlighting by item name and by visible text both resolve buttons in topCommandBarArea.
+            specs = highlights.normalize(
+                [
+                    "OrderHistory",
+                    {"text": "Post and close", "color": "#1976D2"},
+                    "Number",
+                ],
+                allow_web_selectors=True,
+            )
+            result = native_web.capture(
+                page, tmp_path, pii.Filter(), time.monotonic() + 30,
+                highlights=specs, title="Sales Order 42",
+            )
+        finally:
+            browser.close()
+
+    matched = [entry["item"] for entry in result["highlights"]["matched"]]
+    assert matched == ["OrderHistory", "text:Post and close", "Number"]
+    assert result["highlights"].get("missing", []) == []
+    assert result.get("warnings", []) == []
+    png_bytes = (tmp_path / "screenshot.png").read_bytes()
+    assert _count_near_color(png_bytes, (229, 57, 53)) > 80
+    assert _count_near_color(png_bytes, (25, 118, 210)) > 80
+
+

@@ -612,6 +612,61 @@ Function TargetWindow(Application, Target, Request)
     Raise NStr("en = 'The active window does not contain the selected form.'; ru = 'Активное окно не содержит выбранную форму.'");
 EndFunction
 
+Function FindStepButtons(FormTarget, Step, WaitSeconds = 0)
+    Try
+        If WaitSeconds > 0 Then
+            If Step.Property("button_name") Then
+                Return FormTarget.FindObjects(Type("TestedFormButton"), , Step.button_name, WaitSeconds);
+            EndIf;
+            Return FormTarget.FindObjects(Type("TestedFormButton"), Step.button, , WaitSeconds);
+        EndIf;
+        If Step.Property("button_name") Then
+            Return FormTarget.FindObjects(Type("TestedFormButton"), , Step.button_name);
+        EndIf;
+        Return FormTarget.FindObjects(Type("TestedFormButton"), Step.button);
+    Except
+        Return New Array;
+    EndTry;
+EndFunction
+
+Function ActiveWindowForms(Application)
+    Forms = New Array;
+    ActiveWin = Undefined;
+    Try
+        ActiveWin = Application.GetActiveWindow();
+    Except
+        Return Forms;
+    EndTry;
+    If ActiveWin = Undefined Then
+        Return Forms;
+    EndIf;
+    If TypeOf(ActiveWin) = Type("TestedForm") Then
+        Forms.Add(ActiveWin);
+        Return Forms;
+    EndIf;
+    Try
+        For Each Candidate In ActiveWin.FindObjects(Type("TestedForm")) Do
+            If TypeOf(Candidate) = Type("TestedForm") Then
+                Forms.Add(Candidate);
+            EndIf;
+        EndDo;
+    Except
+    EndTry;
+    Return Forms;
+EndFunction
+
+Function FindButtonsInActiveChildForm(Application, Target, Step, WaitSeconds = 0)
+    For Each Candidate In ActiveWindowForms(Application) Do
+        If Candidate <> Target And TypeOf(Candidate) = Type("TestedForm") Then
+            AltButtons = FindStepButtons(Candidate, Step, WaitSeconds);
+            If AltButtons.Count() > 0 Then
+                Return New Structure("target,buttons", Candidate, AltButtons);
+            EndIf;
+        EndIf;
+    EndDo;
+    Return Undefined;
+EndFunction
+
 // Plays Steps on the form. Report gets the status and the observations of the scenario; Root is the report
 // of the whole run, which carries the timing marks and is saved as the progress before each step. A single
 // scenario passes its report as both; a named scenario passes its number for the marks.
@@ -628,10 +683,37 @@ Procedure RunScenario(Application, Target, MessageWindow, Request, Steps, Report
         SaveReport(Root, Request.progress);
         Observation = New Structure("action", Step.action);
         If Step.action = "click" Then
-            If Step.Property("button_name") Then
-                Buttons = Target.FindObjects(Type("TestedFormButton"), , Step.button_name, Request.waitSeconds);
-            Else
-                Buttons = Target.FindObjects(Type("TestedFormButton"), Step.button, , Request.waitSeconds);
+            Buttons = FindStepButtons(Target, Step, 0);
+            If Buttons.Count() = 0 Then
+                ChildHit = FindButtonsInActiveChildForm(Application, Target, Step, 0);
+                If ChildHit <> Undefined Then
+                    Target = ChildHit.target;
+                    Buttons = ChildHit.buttons;
+                EndIf;
+            EndIf;
+            If Buttons.Count() = 0 Then
+                ChildForm = Undefined;
+                Try
+                    ChildForm = RaisedDialog(Application, Target);
+                Except
+                    ChildForm = Undefined;
+                EndTry;
+                If ChildForm <> Undefined And TypeOf(ChildForm) = Type("TestedForm") And DescribeDialog(ChildForm).kind = "form" Then
+                    AltButtons = FindStepButtons(ChildForm, Step, Request.waitSeconds);
+                    If AltButtons.Count() > 0 Then
+                        Target = ChildForm;
+                        Buttons = AltButtons;
+                    EndIf;
+                Else
+                    Buttons = FindStepButtons(Target, Step, Request.waitSeconds);
+                    If Buttons.Count() = 0 Then
+                        ChildHit = FindButtonsInActiveChildForm(Application, Target, Step, 0);
+                        If ChildHit <> Undefined Then
+                            Target = ChildHit.target;
+                            Buttons = ChildHit.buttons;
+                        EndIf;
+                    EndIf;
+                EndIf;
             EndIf;
             If Buttons.Count() > 1 Then
                 Report.Insert("matchedButtons", DescribeButtons(Buttons, Request));
@@ -691,12 +773,38 @@ Procedure RunScenario(Application, Target, MessageWindow, Request, Steps, Report
             Observation.Insert("actual", ReadForm(Target, Request));
         Else
             Tables = New Array;
-            If Step.action = "assert_table" Or Step.action = "read_table" Or Step.action = "assert_table_size" Then
-                // A form table is an object of its own type, not a field: both are looked for in turn, the
-                // same way for every step that takes a table.
-                Fields = FindFieldOrTable(Target, Step.field, Tables, Request);
-            Else
-                Fields = Target.FindObjects(Type("TestedFormField"), , Step.field, Request.waitSeconds);
+            Try
+                If Step.action = "assert_table" Or Step.action = "read_table" Or Step.action = "assert_table_size" Then
+                    // A form table is an object of its own type, not a field: both are looked for in turn, the
+                    // same way for every step that takes a table.
+                    Fields = FindFieldOrTable(Target, Step.field, Tables, Request);
+                Else
+                    Fields = Target.FindObjects(Type("TestedFormField"), , Step.field, Request.waitSeconds);
+                EndIf;
+            Except
+                Fields = New Array;
+            EndTry;
+            If Tables.Count() = 0 And Fields.Count() = 0 Then
+                For Each Candidate In ActiveWindowForms(Application) Do
+                    If Candidate <> Target And TypeOf(Candidate) = Type("TestedForm") Then
+                        AltTables = New Array;
+                        Try
+                            If Step.action = "assert_table" Or Step.action = "read_table" Or Step.action = "assert_table_size" Then
+                                AltFields = FindFieldOrTable(Candidate, Step.field, AltTables, Request);
+                            Else
+                                AltFields = Candidate.FindObjects(Type("TestedFormField"), , Step.field);
+                            EndIf;
+                        Except
+                            AltFields = New Array;
+                        EndTry;
+                        If AltTables.Count() > 0 Or AltFields.Count() > 0 Then
+                            Target = Candidate;
+                            Tables = AltTables;
+                            Fields = AltFields;
+                            Break;
+                        EndIf;
+                    EndIf;
+                EndDo;
             EndIf;
             If Tables.Count() = 1 Then
                 // An assertion compares a complete table; a read returns what fits and says so.

@@ -47,9 +47,25 @@ class ColorNamesTest {
         assertEquals(ColorNames.Kind.STYLE, style.kind());
         assertEquals("AccentColor", style.name());
 
+        var stylePlural = ColorNames.parse("StyleColors.AccentColor");
+        assertEquals(ColorNames.Kind.STYLE, stylePlural.kind());
+        assertEquals("AccentColor", stylePlural.name());
+
+        var styleItem = ColorNames.parse("StyleItem.HighlightBackColor");
+        assertEquals(ColorNames.Kind.STYLE, styleItem.kind());
+        assertEquals("HighlightBackColor", styleItem.name());
+
         var styleRu = ColorNames.parse("ЦветСтиля.ОсновнойЦвет");
         assertEquals(ColorNames.Kind.STYLE, styleRu.kind());
         assertEquals("ОсновнойЦвет", styleRu.name());
+
+        var styleRuPlural = ColorNames.parse("ЦветаСтиля.ОсновнойЦвет");
+        assertEquals(ColorNames.Kind.STYLE, styleRuPlural.kind());
+        assertEquals("ОсновнойЦвет", styleRuPlural.name());
+
+        var styleItemRu = ColorNames.parse("ЭлементСтиля.ЦветФонаВыделения");
+        assertEquals(ColorNames.Kind.STYLE, styleItemRu.kind());
+        assertEquals("ЦветФонаВыделения", styleItemRu.name());
 
         var web = ColorNames.parse("WebColor.ForestGreen");
         assertEquals(ColorNames.Kind.WEB, web.kind());

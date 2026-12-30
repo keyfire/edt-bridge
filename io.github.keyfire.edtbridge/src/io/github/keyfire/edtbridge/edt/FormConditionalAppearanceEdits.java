@@ -23,7 +23,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import com._1c.g5.v8.dt.dcs.model.core.DataCompositionAppearance;
@@ -38,31 +37,40 @@ import com._1c.g5.v8.dt.dcs.model.settings.DataCompositionConditionalAppearanceI
 import com._1c.g5.v8.dt.dcs.model.settings.DataCompositionFilter;
 import com._1c.g5.v8.dt.dcs.model.settings.DataCompositionFilterItem;
 import com._1c.g5.v8.dt.dcs.model.settings.DcsFactory;
+import com._1c.g5.v8.dt.dcs.model.settings.FilterItem;
 import com._1c.g5.v8.dt.form.model.Form;
 import com._1c.g5.v8.dt.mcore.BooleanValue;
+import com._1c.g5.v8.dt.mcore.Color;
 import com._1c.g5.v8.dt.mcore.ColorDef;
 import com._1c.g5.v8.dt.mcore.ColorValue;
 import com._1c.g5.v8.dt.mcore.McoreFactory;
+import com._1c.g5.v8.dt.mcore.NullValue;
 import com._1c.g5.v8.dt.mcore.NumberValue;
 import com._1c.g5.v8.dt.mcore.StringValue;
 import com._1c.g5.v8.dt.mcore.StyleColor;
 import com._1c.g5.v8.dt.mcore.Value;
 import com._1c.g5.v8.dt.mcore.util.CompositeId;
 import io.github.keyfire.edtbridge.core.AllowedValues;
+import io.github.keyfire.edtbridge.core.ColorNames;
 
 /** Validated declarative {@code conditionalAppearance} edits for managed forms. */
 final class FormConditionalAppearanceEdits {
-    private static final Pattern HEX_RGB = Pattern.compile("^#?([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})$");
+    private static final Pattern BARE_HEX_RGB = Pattern.compile("^[0-9a-fA-F]{6}$");
     private static final Set<String> COLOR_PARAMS = Set.of("TextColor", "BackColor", "ЦветТекста", "ЦветФона");
     private static final Set<String> VALUELESS_COMPARISONS = Set.of("Filled", "NotFilled");
 
-    record FilterSpec(String field, DataCompositionComparisonType comparison, Object value, boolean hasValue, boolean use) { }
-    record ParamSpec(String parameter, Object value) { }
+    record FilterSpec(String field, DataCompositionComparisonType comparison, Object value,
+            Object displayValue, boolean hasValue, boolean use) { }
+    record ParamSpec(String parameter, Object value, Object displayValue) { }
     record RuleSpec(boolean use, List<String> fields, List<FilterSpec> filter, List<ParamSpec> appearance) { }
 
     private FormConditionalAppearanceEdits() { }
 
     static List<RuleSpec> parse(Object raw) {
+        return parse(raw, null);
+    }
+
+    static List<RuleSpec> parse(Object raw, FormSettings.Colors colors) {
         if (!(raw instanceof List<?> list)) {
             throw new IllegalArgumentException("conditionalAppearance must be an array of rule objects");
         }
@@ -81,13 +89,17 @@ final class FormConditionalAppearanceEdits {
             }
             List<String> fields = parseFields(map.get("fields"), i);
             List<FilterSpec> filter = parseFilter(map.get("filter"), i);
-            List<ParamSpec> appearance = parseAppearance(map.get("appearance"), i);
+            List<ParamSpec> appearance = parseAppearance(map.get("appearance"), i, colors);
             rules.add(new RuleSpec(use, fields, filter, appearance));
         }
         return rules;
     }
 
     static void apply(Form form, List<RuleSpec> rules) {
+        apply(form, rules, null);
+    }
+
+    static void apply(Form form, List<RuleSpec> rules, FormSettings.Colors colors) {
         DataCompositionConditionalAppearance ca = form.getConditionalAppearance();
         if (rules.isEmpty()) {
             if (ca != null) {
@@ -134,7 +146,7 @@ final class FormConditionalAppearanceEdits {
                 DataCompositionParameter param = com._1c.g5.v8.dt.dcs.model.core.DcsFactory.eINSTANCE.createDataCompositionParameter();
                 param.setValue(ps.parameter());
                 pv.setParameter(param);
-                pv.getValues().add(toAppearanceValue(ps.parameter(), ps.value()));
+                pv.getValues().add(toAppearanceValue(ps.parameter(), ps.value(), colors));
                 app.getItems().add(pv);
             }
             item.setAppearance(app);
@@ -158,6 +170,35 @@ final class FormConditionalAppearanceEdits {
                 }
             }
             m.put("fields", fields);
+            List<Map<String, Object>> filter = new ArrayList<>();
+            if (it.getFilter() != null) {
+                for (FilterItem rawItem : it.getFilter().getItems()) {
+                    if (rawItem instanceof DataCompositionFilterItem fi) {
+                        Map<String, Object> fm = new LinkedHashMap<>();
+                        if (!fi.isUse()) fm.put("use", false);
+                        if (fi.getLeft() instanceof DataCompositionField lf && lf.getValue() != null) {
+                            fm.put("field", lf.getValue());
+                        } else if (fi.getLeft() != null) {
+                            fm.put("field", describeValue(fi.getLeft()));
+                        }
+                        if (fi.getComparisonType() != null) {
+                            fm.put("comparison", fi.getComparisonType().getLiteral());
+                        }
+                        if (fi.getRight() != null && !fi.getRight().isEmpty()) {
+                            Object rv = fi.getRight().size() == 1
+                                    ? describeValue(fi.getRight().get(0))
+                                    : fi.getRight().stream().map(FormConditionalAppearanceEdits::describeValue).toList();
+                            fm.put("value", rv);
+                        }
+                        filter.add(fm);
+                    } else if (rawItem != null) {
+                        Map<String, Object> fm = new LinkedHashMap<>();
+                        fm.put("kind", rawItem.eClass().getName());
+                        filter.add(fm);
+                    }
+                }
+            }
+            m.put("filter", filter);
             Map<String, Object> app = new LinkedHashMap<>();
             if (it.getAppearance() != null) {
                 for (DataCompositionParameterValue pv : it.getAppearance().getItems()) {
@@ -178,9 +219,21 @@ final class FormConditionalAppearanceEdits {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("use", r.use());
             m.put("fields", r.fields());
+            List<Map<String, Object>> filter = new ArrayList<>();
+            for (FilterSpec fs : r.filter()) {
+                Map<String, Object> fm = new LinkedHashMap<>();
+                if (!fs.use()) fm.put("use", false);
+                fm.put("field", fs.field());
+                fm.put("comparison", fs.comparison().getLiteral());
+                if (fs.hasValue()) {
+                    fm.put("value", fs.displayValue());
+                }
+                filter.add(fm);
+            }
+            m.put("filter", filter);
             Map<String, Object> app = new LinkedHashMap<>();
             for (ParamSpec ps : r.appearance()) {
-                app.put(ps.parameter(), ps.value());
+                app.put(ps.parameter(), ps.displayValue());
             }
             m.put("appearance", app);
             out.add(m);
@@ -233,12 +286,13 @@ final class FormConditionalAppearanceEdits {
             if (hasValue && val != null && !(val instanceof String) && !(val instanceof Boolean) && !(val instanceof Number)) {
                 throw new IllegalArgumentException("conditionalAppearance[" + idx + "].filter[" + j + "].value must be scalar or null");
             }
-            out.add(new FilterSpec(field.trim(), cmp, val, hasValue, use));
+            Object displayVal = hasValue ? describeValue(toScalarValue(val)) : null;
+            out.add(new FilterSpec(field.trim(), cmp, val, displayVal, hasValue, use));
         }
         return out;
     }
 
-    private static List<ParamSpec> parseAppearance(Object raw, int idx) {
+    private static List<ParamSpec> parseAppearance(Object raw, int idx, FormSettings.Colors colors) {
         if (!(raw instanceof Map<?, ?> map) || map.isEmpty()) {
             throw new IllegalArgumentException("conditionalAppearance[" + idx + "].appearance must be a non-empty object");
         }
@@ -249,9 +303,9 @@ final class FormConditionalAppearanceEdits {
             }
             String param = normalizeParamName(key.trim());
             Object val = entry.getValue();
-            // Validate early before any model write.
-            toAppearanceValue(param, val);
-            out.add(new ParamSpec(param, val));
+            // Validate early before any model write and derive the canonical display value.
+            Value resolved = toAppearanceValue(param, val, colors);
+            out.add(new ParamSpec(param, val, describeValue(resolved)));
         }
         return out;
     }
@@ -272,39 +326,62 @@ final class FormConditionalAppearanceEdits {
         };
     }
 
-    private static Value toAppearanceValue(String param, Object raw) {
+    private static Value toAppearanceValue(String param, Object raw, FormSettings.Colors colors) {
         if (COLOR_PARAMS.contains(param)) {
             if (!(raw instanceof String text) || text.isBlank()) {
-                throw new IllegalArgumentException(param + " must be a #RRGGBB hex color, \"Auto\", or \"style:<compositeId>\"");
+                throw new IllegalArgumentException(colorFormatError(param, raw));
             }
             String trimmed = text.trim();
             ColorValue cv = McoreFactory.eINSTANCE.createColorValue();
-            if ("auto".equalsIgnoreCase(trimmed) || "авто".equalsIgnoreCase(trimmed)) {
-                cv.setValue(McoreFactory.eINSTANCE.createAutoColor());
-                return cv;
-            }
             if (trimmed.regionMatches(true, 0, "style:", 0, 6)) {
                 String idText = trimmed.substring(6).trim();
                 if (!CompositeId.isCompositeId(idText)) {
-                    throw new IllegalArgumentException(param + " style: reference must be a valid CompositeId (e.g. style:-10)");
+                    throw new IllegalArgumentException(param + " style: reference must be a valid CompositeId (e.g. style:10)");
                 }
                 StyleColor sc = McoreFactory.eINSTANCE.createStyleColor();
                 sc.setCompositeId(CompositeId.fromString(idText));
                 cv.setValue(sc);
                 return cv;
             }
-            Matcher m = HEX_RGB.matcher(trimmed);
-            if (!m.matches()) {
-                throw new IllegalArgumentException(param + " must be a #RRGGBB hex color, \"Auto\", or \"style:<compositeId>\"");
+            String normalized = BARE_HEX_RGB.matcher(trimmed).matches() ? "#" + trimmed : trimmed;
+            ColorNames.Spec spec;
+            try {
+                spec = ColorNames.parse(normalized);
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException(colorFormatError(param, raw), e);
             }
-            ColorDef def = McoreFactory.eINSTANCE.createColorDef();
-            def.setRed(Integer.parseInt(m.group(1), 16));
-            def.setGreen(Integer.parseInt(m.group(2), 16));
-            def.setBlue(Integer.parseInt(m.group(3), 16));
-            cv.setValue(def);
+            if (spec == null) {
+                throw new IllegalArgumentException(colorFormatError(param, raw));
+            }
+            Color color = switch (spec.kind()) {
+                case AUTO -> McoreFactory.eINSTANCE.createAutoColor();
+                case RGB -> {
+                    ColorDef def = McoreFactory.eINSTANCE.createColorDef();
+                    def.setRed(spec.red());
+                    def.setGreen(spec.green());
+                    def.setBlue(spec.blue());
+                    yield def;
+                }
+                case STYLE, WEB, WINDOWS -> {
+                    if (colors == null) {
+                        throw new IllegalStateException("a named color reference (" + trimmed + ") is looked up in the project model");
+                    }
+                    Color resolved = colors.resolve(normalized);
+                    if (resolved == null) {
+                        throw new IllegalArgumentException(colorFormatError(param, raw));
+                    }
+                    yield resolved;
+                }
+            };
+            cv.setValue(color);
             return cv;
         }
         return toScalarValue(raw);
+    }
+
+    private static String colorFormatError(String param, Object raw) {
+        return param + " must be #RRGGBB, rgb(r, g, b), Auto, StyleItem.<Name>, StyleColor.<Name>, "
+                + "StyleColors.<Name>, WebColor.<Name>, WindowsColor.<Name>, or style:<compositeId>; got: " + raw;
     }
 
     private static Value toScalarValue(Object raw) {
@@ -321,7 +398,7 @@ final class FormConditionalAppearanceEdits {
         }
         if (raw instanceof Number n) {
             NumberValue v = McoreFactory.eINSTANCE.createNumberValue();
-            v.setValue(new BigDecimal(n.toString()));
+            v.setValue(normalizeDecimal(new BigDecimal(n.toString())));
             return v;
         }
         throw new IllegalArgumentException("appearance/filter value must be string, number, boolean or null");
@@ -349,15 +426,21 @@ final class FormConditionalAppearanceEdits {
     }
 
     private static Object describeValue(Value value) {
-        if (value instanceof ColorValue cv && cv.getValue() instanceof ColorDef cd) {
-            return String.format("#%02X%02X%02X", cd.getRed(), cd.getGreen(), cd.getBlue());
-        }
-        if (value instanceof ColorValue cv && cv.getValue() instanceof StyleColor sc && sc.getCompositeId() != null) {
-            return "style:" + sc.getCompositeId();
+        if (value == null || value instanceof NullValue) return null;
+        if (value instanceof ColorValue cv) {
+            String named = FormColors.name(cv.getValue());
+            if (named != null) return named;
+            return cv.getValue() == null ? null : cv.getValue().eClass().getName();
         }
         if (value instanceof StringValue s) return s.getValue();
         if (value instanceof BooleanValue b) return b.isValue();
-        if (value instanceof NumberValue n) return n.getValue();
-        return value == null ? null : value.eClass().getName();
+        if (value instanceof NumberValue n) return normalizeDecimal(n.getValue());
+        return value.eClass().getName();
+    }
+
+    private static BigDecimal normalizeDecimal(BigDecimal bd) {
+        if (bd == null) return null;
+        BigDecimal stripped = bd.stripTrailingZeros();
+        return stripped.scale() < 0 ? stripped.setScale(0) : stripped;
     }
 }

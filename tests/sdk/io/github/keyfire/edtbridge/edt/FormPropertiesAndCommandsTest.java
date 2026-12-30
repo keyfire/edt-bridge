@@ -33,13 +33,18 @@ import com._1c.g5.v8.dt.form.model.FormPackage;
 import com._1c.g5.v8.dt.form.model.ManagedFormFieldType;
 import com._1c.g5.v8.dt.form.model.SelectedRowsUse;
 import com._1c.g5.v8.dt.form.model.Table;
+import com._1c.g5.v8.dt.mcore.ColorDef;
+import com._1c.g5.v8.dt.mcore.ColorRef;
+import com._1c.g5.v8.dt.mcore.ColorValue;
 import com._1c.g5.v8.dt.mcore.McoreFactory;
 import com._1c.g5.v8.dt.mcore.PictureRef;
 import com._1c.g5.v8.dt.mcore.StringQualifiers;
+import com._1c.g5.v8.dt.mcore.StyleColor;
 import com._1c.g5.v8.dt.mcore.Type;
 import com._1c.g5.v8.dt.mcore.TypeDescription;
 import com._1c.g5.v8.dt.metadata.mdclass.CommonPicture;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
+import com._1c.g5.v8.dt.metadata.mdclass.StyleItem;
 import com._1c.g5.v8.dt.platform.version.Version;
 
 class FormPropertiesAndCommandsTest {
@@ -275,5 +280,135 @@ class FormPropertiesAndCommandsTest {
                 field, Map.of("defaultButton", true), type -> { }));
         assertThrows(IllegalArgumentException.class, () -> FormItemEdits.applySettings(
                 table, Map.of("buttonImportance", "Main"), type -> { }));
+    }
+
+    @Test
+    void conditionalAppearanceFilterRoundTripDiffAndStyleItemColors() {
+        Form form = FormFactory.eINSTANCE.createForm();
+        StyleItem accentStyle = MdClassFactory.eINSTANCE.createStyleItem();
+        accentStyle.setName("HighlightRow");
+        ColorDef accentDef = McoreFactory.eINSTANCE.createColorDef();
+        accentDef.setRed(255);
+        accentDef.setGreen(243);
+        accentDef.setBlue(205);
+        StyleColor accentStyleColor = McoreFactory.eINSTANCE.createStyleColor();
+        accentStyleColor.setColor(accentDef);
+        accentStyle.setAppearanceItem(accentStyleColor);
+
+        FormSettings.Colors colors = raw -> FormColors.resolve(
+                null, raw, null, fqn -> "StyleItem.HighlightRow".equals(fqn) ? accentStyle : null);
+
+        // Empty conditionalAppearance is idempotent on a blank form.
+        assertTrue(FormSettings.describe(form, Map.of("conditionalAppearance", List.of()), true, null, null, colors).isEmpty());
+
+        Map<String, Object> rule1 = Map.of(
+                "use", true,
+                "fields", List.of("Amount", "Status"),
+                "filter", List.of(
+                        Map.of("field", "Object.Amount", "comparison", "Less", "value", 0),
+                        Map.of("field", "Object.Comment", "comparison", "NotFilled", "use", false)
+                ),
+                "appearance", Map.of("BackColor", "StyleItem.HighlightRow", "TextColor", "#cc0011")
+        );
+        Map<String, Object> patch = Map.of("conditionalAppearance", List.of(rule1));
+
+        var changes = FormSettings.describe(form, patch, true, null, null, colors);
+        assertTrue(changes.containsKey("conditionalAppearance"));
+        assertEquals(List.of(), changes.get("conditionalAppearance").before());
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> afterRules = (List<Map<String, Object>>) changes.get("conditionalAppearance").after();
+        assertEquals(1, afterRules.size());
+        assertEquals(List.of("Amount", "Status"), afterRules.get(0).get("fields"));
+        assertEquals(
+                List.of(
+                        Map.of("field", "Object.Amount", "comparison", "Less", "value", BigDecimal.ZERO),
+                        Map.of("use", false, "field", "Object.Comment", "comparison", "NotFilled")
+                ),
+                afterRules.get(0).get("filter"));
+        assertEquals(
+                Map.of("BackColor", "StyleItem.HighlightRow", "TextColor", "#CC0011"),
+                afterRules.get(0).get("appearance"));
+
+        // Apply and verify EMF structure + zero diff on re-describe.
+        FormSettings.apply(form, patch, true, null, null, colors);
+        assertEquals(1, form.getConditionalAppearance().getItems().size());
+        var emfItem = form.getConditionalAppearance().getItems().get(0);
+        assertNotNull(emfItem.getFilter());
+        assertEquals(2, emfItem.getFilter().getItems().size());
+        var firstParam = emfItem.getAppearance().getItems().stream()
+                .filter(pv -> "BackColor".equals(pv.getParameter().getValue()))
+                .findFirst().orElseThrow();
+        assertInstanceOf(ColorValue.class, firstParam.getValues().get(0));
+        ColorValue cv = (ColorValue) firstParam.getValues().get(0);
+        assertInstanceOf(ColorRef.class, cv.getValue());
+        assertSame(accentStyleColor, ((ColorRef) cv.getValue()).getColor());
+
+        assertTrue(FormSettings.describe(form, patch, true, null, null, colors).isEmpty());
+
+        // Russian and plural aliases resolve to the exact same StyleItem reference (idempotent).
+        Map<String, Object> ruAliasPatch = Map.of("conditionalAppearance", List.of(Map.of(
+                "use", true,
+                "fields", List.of("Amount", "Status"),
+                "filter", List.of(
+                        Map.of("field", "Object.Amount", "comparison", "Less", "value", 0),
+                        Map.of("field", "Object.Comment", "comparison", "NotFilled", "use", false)
+                ),
+                "appearance", Map.of("BackColor", "ЦветаСтиля.HighlightRow", "TextColor", "#CC0011")
+        )));
+        assertTrue(FormSettings.describe(form, ruAliasPatch, true, null, null, colors).isEmpty());
+
+        Map<String, Object> pluralAliasPatch = Map.of("conditionalAppearance", List.of(Map.of(
+                "use", true,
+                "fields", List.of("Amount", "Status"),
+                "filter", List.of(
+                        Map.of("field", "Object.Amount", "comparison", "Less", "value", 0),
+                        Map.of("field", "Object.Comment", "comparison", "NotFilled", "use", false)
+                ),
+                "appearance", Map.of("BackColor", "StyleColors.HighlightRow", "TextColor", "#CC0011")
+        )));
+        assertTrue(FormSettings.describe(form, pluralAliasPatch, true, null, null, colors).isEmpty());
+
+        // Changing ONLY the filter must be detected by describe().
+        Map<String, Object> changedFilterPatch = Map.of("conditionalAppearance", List.of(Map.of(
+                "use", true,
+                "fields", List.of("Amount", "Status"),
+                "filter", List.of(
+                        Map.of("field", "Object.Amount", "comparison", "LessOrEqual", "value", 100)
+                ),
+                "appearance", Map.of("BackColor", "StyleItem.HighlightRow", "TextColor", "#CC0011")
+        )));
+        var filterDiff = FormSettings.describe(form, changedFilterPatch, true, null, null, colors);
+        assertTrue(filterDiff.containsKey("conditionalAppearance"));
+        FormSettings.apply(form, changedFilterPatch, true, null, null, colors);
+        assertTrue(FormSettings.describe(form, changedFilterPatch, true, null, null, colors).isEmpty());
+
+        // Auto and style:<compositeId> also round-trip cleanly.
+        Map<String, Object> autoAndCompositePatch = Map.of("conditionalAppearance", List.of(Map.of(
+                "fields", List.of("Amount"),
+                "appearance", Map.of("BackColor", "Auto", "TextColor", "style:10")
+        )));
+        FormSettings.apply(form, autoAndCompositePatch, true, null, null, colors);
+        assertTrue(FormSettings.describe(form, autoAndCompositePatch, true, null, null, colors).isEmpty());
+
+        // Invalid color value reports accepted formats clearly.
+        IllegalArgumentException badColor = assertThrows(IllegalArgumentException.class, () -> FormSettings.describe(
+                form,
+                Map.of("conditionalAppearance", List.of(Map.of(
+                        "fields", List.of("Amount"),
+                        "appearance", Map.of("BackColor", "NotAColor")
+                ))),
+                true, null, null, colors));
+        assertTrue(badColor.getMessage().contains("StyleItem.<Name>"));
+        assertTrue(badColor.getMessage().contains("#RRGGBB"));
+        assertTrue(badColor.getMessage().contains("style:<compositeId>"));
+
+        // Reference documents the filter and StyleItem schema explicitly.
+        Map<String, Object> caRef = FormSettings.reference(form).stream()
+                .filter(e -> "conditionalAppearance".equals(e.get("name")))
+                .findFirst().orElseThrow();
+        String note = String.valueOf(caRef.get("note"));
+        assertTrue(note.contains("filter?: [{field, comparison, value?, use?}]"));
+        assertTrue(note.contains("StyleItem.<Name>"));
     }
 }

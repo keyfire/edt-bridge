@@ -212,6 +212,35 @@ _TARGET_HELPERS_JS = r"""
         const target = named.length === 1 ? named[0] : sorted[0];
         return {target, forms, matchedTitle: named.length === 1};
     };
+    const isShellContainer = node => {
+        if (!node || node === document.body || node === document.documentElement) return true;
+        if (node.classList.contains("surfaceBlack")) return true;
+        return Boolean(node.querySelector(
+            "#themesCell, #captionbar, #openedCell, #sidebar, #sidebarCell, #openbar, #openbarCell, #toolbar, #toolbarCell"
+        ));
+    };
+    // In 1C Version 8.5, a docked form's top command bar sits in a sibling [id$=topCommandBarArea]
+    // inside the form's workAreaItem / formContent parent, outside formN_mainGroup.
+    const formCommandBarAreas = target => {
+        const formContent = target.group.closest("[id$=formContent]");
+        const workItem = target.group.closest(
+            "[id^=workAreaItem_]:not([id$=formContent]), "
+            + "[id^=workAreaDialog_]:not([id$=_div]):not([id$=formContent])"
+        );
+        let scope = null;
+        for (const cand of [workItem, formContent && formContent.parentElement, target.floating, target.group.parentElement]) {
+            if (cand && !isShellContainer(cand)) {
+                scope = cand;
+                break;
+            }
+        }
+        if (!scope) return [];
+        const bars = [];
+        for (const bar of scope.querySelectorAll("[id$=topCommandBarArea], [id$=bottomCommandBarArea]")) {
+            if (!target.area.contains(bar) && !bars.includes(bar)) bars.push(bar);
+        }
+        return bars;
+    };
     // The parts of one item: form3_Number is the item, form3_Number_div its frame, form3_Number_i0 its input,
     // form3_Number#title_text its title, form3_Number_CB a button of the input.
     const part = /^(.*?)(#.*|_div|_i[0-9]+|_DLB|_CB|_OB|_CLR|_container|_right|_search|_col_[0-9]+|_cmd_[0-9_]+)$/;
@@ -220,20 +249,28 @@ _TARGET_HELPERS_JS = r"""
     const collectElements = target => {
         const items = new Map();
         const pages = new Map();
-        for (const node of target.area.querySelectorAll("[id]")) {
-            if (node.id.startsWith("thpage_" + target.prefix)) {
-                pages.set(node.id.slice(("thpage_" + target.prefix).length), node);
-                continue;
+        const seen = new Set();
+        const scan = root => {
+            if (!root) return;
+            for (const node of root.querySelectorAll("[id]")) {
+                if (seen.has(node)) continue;
+                seen.add(node);
+                if (node.id.startsWith("thpage_" + target.prefix)) {
+                    pages.set(node.id.slice(("thpage_" + target.prefix).length), node);
+                    continue;
+                }
+                if (!node.id.startsWith(target.prefix)) continue;
+                const id = node.id.slice(target.prefix.length);
+                const match = part.exec(id);
+                const name = match ? match[1] : id;
+                if (!name || name.startsWith("$") || name === "mainGroup" || service.test(name)) continue;
+                if (node.parentElement && node.parentElement.closest(".grid, [id$=_submenu], .submenu")) continue;
+                if (!items.has(name)) items.set(name, {});
+                items.get(name)[match ? match[2] : ""] = node;
             }
-            if (!node.id.startsWith(target.prefix)) continue;
-            const id = node.id.slice(target.prefix.length);
-            const match = part.exec(id);
-            const name = match ? match[1] : id;
-            if (!name || name.startsWith("$") || name === "mainGroup" || service.test(name)) continue;
-            if (node.parentElement.closest(".grid, [id$=_submenu], .submenu")) continue;
-            if (!items.has(name)) items.set(name, {});
-            items.get(name)[match ? match[2] : ""] = node;
-        }
+        };
+        scan(target.area);
+        for (const bar of formCommandBarAreas(target)) scan(bar);
         return {items, pages};
     };
 """
@@ -269,6 +306,7 @@ _LAYOUT = r"""
     const {target, forms, matchedTitle} = found;
     const origin = rect(target.group);
     const view = rect(target.area);
+    const barAreas = formCommandBarAreas(target);
     // The share of a box inside the window and its scrolled containers: an item can lie in the form and still
     // be out of sight, past the window edge or below a scrolled panel.
     const visibleShare = node => {
@@ -280,9 +318,11 @@ _LAYOUT = r"""
             left = Math.max(left, x); top = Math.max(top, y);
             right = Math.min(right, x + w); bottom = Math.min(bottom, y + h);
         };
-        clip(...view);
+        const bar = barAreas.find(b => b.contains(node));
+        const root = bar || target.area;
+        clip(...(bar ? rect(bar) : view));
         clip(0, 0, innerWidth, innerHeight);
-        for (let scope = node.parentElement; scope && scope !== target.area; scope = scope.parentElement) {
+        for (let scope = node.parentElement; scope && scope !== root; scope = scope.parentElement) {
             if (getComputedStyle(scope).overflow !== "visible") clip(...rect(scope));
         }
         return Math.max(0, right - left) * Math.max(0, bottom - top) / area;
@@ -2005,13 +2045,6 @@ _FORM_CROP_BOX = r"""
         if (r <= l || b <= t) return null;
         return {x: l, y: t, width: r - l, height: b - t};
     };
-    const isShellContainer = node => {
-        if (!node || node === document.body || node === document.documentElement) return true;
-        if (node.classList.contains("surfaceBlack")) return true;
-        return Boolean(node.querySelector(
-            "#themesCell, #captionbar, #openedCell, #sidebar, #sidebarCell, #openbar, #openbarCell, #toolbar, #toolbarCell"
-        ));
-    };
     const groupRect = target.group.getBoundingClientRect();
     const formContent = target.group.closest("[id$=formContent]");
     const candidates = [];
@@ -2212,29 +2245,34 @@ _WEB_RESOLVE_HELPERS_JS = r"""
         // 2. Visible text selector (tabs, buttons, section switches, radio/tumbler items).
         if (s.text) {
             const needle = normText(s.text);
-            let scope = target.area;
+            let scopes = [target.area, ...formCommandBarAreas(target)];
             if (s.item) {
                 const scoped = resolveByName(s.item);
                 if (!scoped.box) return scoped;
-                scope = scoped.box;
+                scopes = [scoped.box];
             }
             const searchLists = [];
             // Tier 1: page tabs inside scope.
             const tabNodes = [];
             for (const header of pages.values()) {
-                if (shown(header) && scope.contains(header) && inClip(header)) tabNodes.push(header);
+                if (shown(header) && scopes.some(sc => sc.contains(header)) && inClip(header)) tabNodes.push(header);
             }
-            for (const tab of scope.querySelectorAll("[role='tab'], .tab, .stab")) {
-                if (shown(tab) && inClip(tab) && !tabNodes.includes(tab)) tabNodes.push(tab);
+            for (const sc of scopes) {
+                for (const tab of sc.querySelectorAll("[role='tab'], .tab, .stab")) {
+                    if (shown(tab) && inClip(tab) && !tabNodes.includes(tab)) tabNodes.push(tab);
+                }
             }
             searchLists.push(tabNodes);
             // Tier 2: interactive controls inside scope.
-            const controlNodes = [
-                ...scope.querySelectorAll(
+            const controlNodes = [];
+            for (const sc of scopes) {
+                for (const el of sc.querySelectorAll(
                     "a.press, .press, button, [role='button'], .tumblerItem, .radioItem, "
                     + ".checkbox, .switch, .staticTextHyper, [role='menuitem'], [role='option']"
-                ),
-            ].filter(el => shown(el) && inClip(el));
+                )) {
+                    if (shown(el) && inClip(el) && !controlNodes.includes(el)) controlNodes.push(el);
+                }
+            }
             searchLists.push(controlNodes);
             // Tier 3: client shell section switches and open-bar tabs (when not scoped to a single item).
             if (!s.item) {

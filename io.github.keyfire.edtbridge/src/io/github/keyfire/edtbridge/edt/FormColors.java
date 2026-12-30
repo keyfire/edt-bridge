@@ -21,6 +21,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Function;
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EStructuralFeature;
@@ -34,6 +35,7 @@ import com._1c.g5.v8.dt.mcore.ColorDef;
 import com._1c.g5.v8.dt.mcore.ColorRef;
 import com._1c.g5.v8.dt.mcore.McoreFactory;
 import com._1c.g5.v8.dt.mcore.McorePackage;
+import com._1c.g5.v8.dt.mcore.StyleColor;
 import com._1c.g5.v8.dt.metadata.mdclass.StyleItem;
 import com._1c.g5.v8.dt.platform.IEObjectProvider;
 import com._1c.g5.v8.dt.platform.version.Version;
@@ -48,6 +50,14 @@ final class FormColors {
 
     /** Resolve a color string to an EMF {@link Color}; empty string returns {@code null} (clear). */
     static Color resolve(IBmTransaction tx, String raw, Version version) {
+        return resolve(tx, raw, version, null);
+    }
+
+    /**
+     * Resolve a color string to an EMF {@link Color}, checking both the active project and an optional
+     * base-configuration resolver (for extensions); empty string returns {@code null} (clear).
+     */
+    static Color resolve(IBmTransaction tx, String raw, Version version, Function<String, EObject> baseReference) {
         ColorNames.Spec spec = ColorNames.parse(raw);
         if (spec == null) return null;
         return switch (spec.kind()) {
@@ -60,7 +70,7 @@ final class FormColors {
                 yield color;
             }
             case STYLE -> {
-                Color target = styleItemColor(tx, spec.name());
+                Color target = styleItemColor(tx, spec.name(), baseReference);
                 if (target == null) target = platformColor(spec.name(), "StyleColor", version);
                 if (target == null) {
                     throw new IllegalArgumentException(missing(spec, version));
@@ -107,6 +117,12 @@ final class FormColors {
         if (stored instanceof ColorDef def) {
             return ColorNames.formatHex(def.getRed(), def.getGreen(), def.getBlue());
         }
+        if (stored instanceof StyleColor sc && sc.getColor() == null && sc.getCompositeId() != null) {
+            return "style:" + sc.getCompositeId();
+        }
+        if (stored.eContainer() instanceof StyleItem style && style.getName() != null) {
+            return "StyleItem." + style.getName();
+        }
         Color target = stored instanceof ColorRef ref ? ref.getColor() : stored;
         if (target == null) return null;
         if (target.eContainer() instanceof StyleItem style && style.getName() != null) {
@@ -142,9 +158,11 @@ final class FormColors {
         return clean;
     }
 
-    private static Color styleItemColor(IBmTransaction tx, String name) {
-        if (tx == null) return null;
-        EObject object = tx.getTopObjectByFqn("StyleItem." + name);
+    private static Color styleItemColor(IBmTransaction tx, String name, Function<String, EObject> baseReference) {
+        EObject object = tx == null ? null : tx.getTopObjectByFqn("StyleItem." + name);
+        if (object == null && baseReference != null) {
+            object = baseReference.apply("StyleItem." + name);
+        }
         if (object instanceof StyleItem style && style.getAppearanceItem() instanceof Color color) {
             return color;
         }

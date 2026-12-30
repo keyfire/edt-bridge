@@ -135,7 +135,8 @@ public final class MetadataSettingsGateway {
                         if (!formProps.isEmpty()) {
                             Map<String, Change> formChanges = FormSettings.describe(form, formProps, use851Title,
                                     raw -> FormPictures.reference(tx, raw, version),
-                                    spec -> typeGateway.typeDescriptionFor(tx, spec, version, true, baseReference));
+                                    spec -> typeGateway.typeDescriptionFor(tx, spec, version, true, baseReference),
+                                    raw -> FormColors.resolve(tx, raw, version, baseReference));
                             touchesFormContent[0] = !formChanges.isEmpty();
                             if (form.bmGetFqn() != null) extraExportFqn[0] = form.bmGetFqn();
                             if (FormSettings.touchesMdForm(formProps)) touchesMd[0] = true;
@@ -183,7 +184,8 @@ public final class MetadataSettingsGateway {
                         }
                         result.changes = FormSettings.describe(form, properties, use851Title,
                                 raw -> FormPictures.reference(tx, raw, version),
-                                spec -> typeGateway.typeDescriptionFor(tx, spec, version, true, baseReference));
+                                spec -> typeGateway.typeDescriptionFor(tx, spec, version, true, baseReference),
+                                raw -> FormColors.resolve(tx, raw, version, baseReference));
                         return null;
                     }
                     throw new IllegalArgumentException("No supported metadata object or form was found: " + fqn);
@@ -211,7 +213,8 @@ public final class MetadataSettingsGateway {
                         if (form == null) throw new IllegalArgumentException("The form disappeared");
                         FormSettings.apply(form, properties, use851Title,
                                 raw -> FormPictures.reference(tx, raw, version),
-                                spec -> typeGateway.typeDescriptionFor(tx, spec, version, true, baseReference));
+                                spec -> typeGateway.typeDescriptionFor(tx, spec, version, true, baseReference),
+                                raw -> FormColors.resolve(tx, raw, version, baseReference));
                         return null;
                     }
                     EObject object = tx.getTopObjectByFqn(fqn);
@@ -234,10 +237,11 @@ public final class MetadataSettingsGateway {
                         }
                         if (!formProps.isEmpty()) {
                             FormSettings.Types formTypes = spec -> typeGateway.typeDescriptionFor(tx, spec, version, true, baseReference);
+                            FormSettings.Colors formColors = raw -> FormColors.resolve(tx, raw, version, baseReference);
                             Map<String, Change> formChanges = FormSettings.describe(form, formProps, use851Title,
-                                    raw -> FormPictures.reference(tx, raw, version), formTypes);
+                                    raw -> FormPictures.reference(tx, raw, version), formTypes, formColors);
                             FormSettings.apply(form, formProps, use851Title,
-                                    raw -> FormPictures.reference(tx, raw, version), formTypes);
+                                    raw -> FormPictures.reference(tx, raw, version), formTypes, formColors);
                             applied.putAll(formChanges);
                         }
                         result.changes = applied;

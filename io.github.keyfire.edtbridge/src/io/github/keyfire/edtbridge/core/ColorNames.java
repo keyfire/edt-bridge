@@ -76,9 +76,10 @@ public final class ColorNames {
             String prefix = text.substring(0, dot).toLowerCase(Locale.ROOT);
             String name = text.substring(dot + 1).strip();
             Kind kind = switch (prefix) {
-                case "stylecolor", "styleitem", "цветстиля", "элементстиля" -> Kind.STYLE;
-                case "webcolor", "webцвет" -> Kind.WEB;
-                case "windowscolor", "windowsцвет" -> Kind.WINDOWS;
+                case "stylecolor", "stylecolors", "styleitem", "styleitems",
+                        "цветстиля", "цветастиля", "элементстиля", "элементыстиля" -> Kind.STYLE;
+                case "webcolor", "webcolors", "webцвет", "webцвета" -> Kind.WEB;
+                case "windowscolor", "windowscolors", "windowsцвет", "windowsцвета" -> Kind.WINDOWS;
                 default -> null;
             };
             if (kind != null && !name.isEmpty() && IDENT.matcher(name).matches()) {
@@ -86,7 +87,7 @@ public final class ColorNames {
             }
         }
         throw new IllegalArgumentException(
-                "color must be #RRGGBB, rgb(r, g, b), Auto, StyleColor.<Name>, StyleItem.<Name>, "
+                "color must be #RRGGBB, rgb(r, g, b), Auto, StyleColor.<Name>, StyleColors.<Name>, StyleItem.<Name>, "
                         + "WebColor.<Name> or WindowsColor.<Name>; an empty string clears it; got: " + raw);
     }
 }

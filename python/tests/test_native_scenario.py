@@ -974,5 +974,22 @@ def test_assert_field_rejects_invalid_compare_modes_and_malformed_expectations(b
         native_scenario.validate(_scenario(bad_step))
 
 
+def test_native_form_manager_bsl_falls_back_to_active_child_form_on_click_and_fields():
+    """RunScenario switches Target to an opened child/modal form when a button or field is not on the parent."""
+    from pathlib import Path
+
+    bsl = (Path(native_form.__file__).parent / "native_form_manager.bsl").read_text(encoding="utf-8")
+    assert "Function ActiveWindowForms(Application)" in bsl
+    assert "Application.GetActiveWindow()" in bsl
+    assert 'TypeOf(Candidate) = Type("TestedForm")' in bsl
+    assert "Function FindButtonsInActiveChildForm(Application, Target, Step, WaitSeconds = 0)" in bsl
+    assert "Target = ChildHit.target;" in bsl
+    assert "Buttons = ChildHit.buttons;" in bsl
+    # Field/table steps also follow an active child form when not found on the original Target.
+    assert "If Tables.Count() = 0 And Fields.Count() = 0 Then" in bsl
+    assert "For Each Candidate In ActiveWindowForms(Application) Do" in bsl
+
+
+
 
 
