@@ -990,6 +990,62 @@ def test_native_form_manager_bsl_falls_back_to_active_child_form_on_click_and_fi
     assert "For Each Candidate In ActiveWindowForms(Application) Do" in bsl
 
 
+def test_native_form_manager_bsl_rebinds_closed_target_after_child_form_closes():
+    """Closed child-form Target is detected via GetChildObjects probe and rebound before steps, after click, and before webLayout."""
+    from pathlib import Path
+
+    bsl = (Path(native_form.__file__).parent / "native_form_manager.bsl").read_text(encoding="utf-8")
+
+    # Helper definitions: probe GetChildObjects safely, skip system dialogs, and fall back to active / original / open forms.
+    assert "Function IsLiveTarget(FormTarget)" in bsl
+    assert "FormTarget.GetChildObjects();" in bsl
+    assert "Function IsSystemDialogForm(FormTarget)" in bsl
+    assert "Function EnsureLiveTarget(Application, Target, OriginalTarget = Undefined)" in bsl
+    assert "For Each Candidate In ActiveWindowForms(Application) Do" in bsl
+    assert "If OriginalTarget <> Undefined And IsLiveTarget(OriginalTarget) Then" in bsl
+    assert 'For Each Candidate In Application.FindObjects(Type("TestedForm")) Do' in bsl
+
+    # RunScenario preserves OriginalTarget (Target passed by ref) and refreshes before every step and after click.
+    run_scenario_start = bsl.index("Procedure RunScenario(")
+    run_scenario_end = bsl.index("EndProcedure", run_scenario_start)
+    run_scenario = bsl[run_scenario_start:run_scenario_end]
+    assert "Val Target" not in run_scenario.splitlines()[0]
+    assert "OriginalTarget = Target;" in run_scenario
+    assert run_scenario.count("Target = EnsureLiveTarget(Application, Target, OriginalTarget);") >= 5
+
+    # Refresh happens BEFORE step dispatch (including read_form -> ReadForm -> GetChildObjects)
+    # and AFTER click handling completes.
+    loop_pos = run_scenario.index("For Each Step In Steps Do")
+    ensure_before_step = run_scenario.index("Target = EnsureLiveTarget(Application, Target, OriginalTarget);", loop_pos)
+    click_pos = run_scenario.index('If Step.action = "click" Then', loop_pos)
+    read_form_pos = run_scenario.index('ElsIf Step.action = "read_form" Then', loop_pos)
+    assert loop_pos < ensure_before_step < click_pos < read_form_pos
+
+    unexpected_pos = run_scenario.index("ElsIf UnexpectedDialog(Application, Target, Report) Then", click_pos)
+    ensure_after_click = run_scenario.index("Target = EnsureLiveTarget(Application, Target, OriginalTarget);", unexpected_pos)
+    assert unexpected_pos < ensure_after_click < read_form_pos
+
+    # RunCheck and RunNavigationScenarios also rebind before reading webLayout via GetChildObjects.
+    run_check = bsl[bsl.index("Procedure RunCheck("):bsl.index("EndProcedure", bsl.index("Procedure RunCheck("))]
+    assert "OriginalTarget = Target;" in run_check
+    assert run_check.index("Target = EnsureLiveTarget(Application, Target, OriginalTarget);") < run_check.index(
+        "CollectItems(Target.GetChildObjects()"
+    )
+
+    run_nav = bsl[
+        bsl.index("Procedure RunNavigationScenarios("):bsl.index("EndProcedure", bsl.index("Procedure RunNavigationScenarios("))
+    ]
+    assert "OriginalTarget = Target;" in run_nav
+    assert run_nav.index("Target = EnsureLiveTarget(Application, Target, OriginalTarget);") < run_nav.index(
+        "CollectItems(Target.GetChildObjects()"
+    )
+
+    # RaisedDialog tolerates an already-closed Target handle without throwing on Target.FormName.
+    raised = bsl[bsl.index("Function RaisedDialog("):bsl.index("EndFunction", bsl.index("Function RaisedDialog("))]
+    assert "Try" in raised and "Target.FormName" in raised
+
+
+
 
 
 

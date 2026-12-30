@@ -52,6 +52,7 @@ Procedure RunCheck(Request, Report)
     If Target = Undefined Then
         Return;
     EndIf;
+    OriginalTarget = Target;
     MessageWindow = TargetWindow(Application, Target, Request);
     If Request.Property("scenarios") Then
         RunScenarios(Application, Target, MessageWindow, Request, Report);
@@ -59,6 +60,9 @@ Procedure RunCheck(Request, Report)
         RunScenario(Application, Target, MessageWindow, Request, Request.steps, Report, Report);
     Else
         CheckButton(Application, Target, MessageWindow, Request, Report);
+    EndIf;
+    If Request.Property("webLayout") Then
+        Target = EnsureLiveTarget(Application, Target, OriginalTarget);
     EndIf;
     If Request.Property("webLayout") And Target <> Undefined
         And (Report.status = "scenario_observed" Or Report.status = "scenarios_observed"
@@ -412,6 +416,7 @@ Procedure RunNavigationScenarios(Application, Request, Report)
             Part.Insert("error", ОбработкаОшибок.ПодробноеПредставлениеОшибки(ИнформацияОбОшибке()));
             Target = Undefined;
         EndTry;
+        OriginalTarget = Target;
         If Target <> Undefined Then
             Try
                 RunScenario(Application, Target, MessageWindow, ScenarioReq, Scenario.steps, Part, Report, Index + 1);
@@ -429,6 +434,9 @@ Procedure RunNavigationScenarios(Application, Request, Report)
                 EndIf;
             Except
             EndTry;
+        EndIf;
+        If Request.Property("webLayout") Then
+            Target = EnsureLiveTarget(Application, Target, OriginalTarget);
         EndIf;
         If Request.Property("webLayout") And Target <> Undefined Then
             Try
@@ -667,15 +675,61 @@ Function FindButtonsInActiveChildForm(Application, Target, Step, WaitSeconds = 0
     Return Undefined;
 EndFunction
 
+Function IsLiveTarget(FormTarget)
+    If FormTarget = Undefined Then
+        Return False;
+    EndIf;
+    Try
+        FormTarget.GetChildObjects();
+        Return True;
+    Except
+        Return False;
+    EndTry;
+EndFunction
+
+Function IsSystemDialogForm(FormTarget)
+    Try
+        Name = FormTarget.FormName;
+        Return Name = "ErrorWindow" Or IsMessageBox(Name);
+    Except
+        Return False;
+    EndTry;
+EndFunction
+
+Function EnsureLiveTarget(Application, Target, OriginalTarget = Undefined)
+    If IsLiveTarget(Target) Then
+        Return Target;
+    EndIf;
+    For Each Candidate In ActiveWindowForms(Application) Do
+        If Not IsSystemDialogForm(Candidate) And IsLiveTarget(Candidate) Then
+            Return Candidate;
+        EndIf;
+    EndDo;
+    If OriginalTarget <> Undefined And IsLiveTarget(OriginalTarget) Then
+        Return OriginalTarget;
+    EndIf;
+    Try
+        For Each Candidate In Application.FindObjects(Type("TestedForm")) Do
+            If Not IsSystemDialogForm(Candidate) And IsLiveTarget(Candidate) Then
+                Return Candidate;
+            EndIf;
+        EndDo;
+    Except
+    EndTry;
+    Return Target;
+EndFunction
+
 // Plays Steps on the form. Report gets the status and the observations of the scenario; Root is the report
 // of the whole run, which carries the timing marks and is saved as the progress before each step. A single
 // scenario passes its report as both; a named scenario passes its number for the marks.
 Procedure RunScenario(Application, Target, MessageWindow, Request, Steps, Report, Root, ScenarioNumber = Undefined)
+    OriginalTarget = Target;
     Observations = New Array;
     Report.Insert("observations", Observations);
     BeforeMessages = New Array;
     AfterMessages = New Array;
     For Each Step In Steps Do
+        Target = EnsureLiveTarget(Application, Target, OriginalTarget);
         Report.status = "scenario_error";
         Report.stage = Step.action;
         Report.Insert("step", Observations.Count() + 1);
@@ -738,14 +792,22 @@ Procedure RunScenario(Application, Target, MessageWindow, Request, Steps, Report
                 If Not CloseExpectedErrorDialog(Application, Step.expect_error_dialog, Observation, Request, Report) Then
                     Return;
                 EndIf;
-                Target.Activate();
+                Target = EnsureLiveTarget(Application, Target, OriginalTarget);
+                Try
+                    Target.Activate();
+                Except
+                EndTry;
             ElsIf Step.Property("expect_warning") Then
                 If Not ObserveExpectedWarning(Application, Target, MessageWindow, BeforeMessages,
                     Step.expect_warning, Observation, Request, Report) Then
                     Return;
                 EndIf;
                 If Observation.Property("warningDialog") Then
-                    Target.Activate();
+                    Target = EnsureLiveTarget(Application, Target, OriginalTarget);
+                    Try
+                        Target.Activate();
+                    Except
+                    EndTry;
                 EndIf;
             ElsIf Step.Property("expect_question") Then
                 If Not AnswerExpectedQuestion(Application, Target, Step.expect_question, Observation, Request, Report) Then
@@ -757,11 +819,16 @@ Procedure RunScenario(Application, Target, MessageWindow, Request, Steps, Report
                 If UnexpectedDialog(Application, Target, Report) Then
                     Return;
                 EndIf;
-                Target.Activate();
+                Target = EnsureLiveTarget(Application, Target, OriginalTarget);
+                Try
+                    Target.Activate();
+                Except
+                EndTry;
             ElsIf UnexpectedDialog(Application, Target, Report) Then
                 // A window over the form stops the next step anyway; its text tells what the solution did.
                 Return;
             EndIf;
+            Target = EnsureLiveTarget(Application, Target, OriginalTarget);
             If ObserveMessages Then
                 AfterMessages = VisibleMessages(MessageWindow, Report, "afterMessagePanel");
             EndIf;
@@ -1257,9 +1324,17 @@ Function RaisedDialog(Application, Target)
     If Window = Undefined Then
         Return Undefined;
     EndIf;
+    TargetName = "";
+    If Target <> Undefined Then
+        Try
+            TargetName = NormalizeFormName(Target.FormName);
+        Except
+            TargetName = "";
+        EndTry;
+    EndIf;
     Dialog = Undefined;
     For Each Candidate In Window.FindObjects(Type("TestedForm")) Do
-        If NormalizeFormName(Candidate.FormName) = NormalizeFormName(Target.FormName) Then
+        If Not IsBlankString(TargetName) And NormalizeFormName(Candidate.FormName) = TargetName Then
             Return Undefined;
         EndIf;
         If Dialog = Undefined Then
