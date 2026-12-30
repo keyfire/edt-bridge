@@ -1114,7 +1114,7 @@ def test_native_form_manager_bsl_switches_target_to_opened_child_form_after_clic
     ]
     assert "ActiveWindowForms(Application)" in active_fn
     assert "Not IsSystemDialogForm(Candidate) And IsLiveTarget(Candidate)" in active_fn
-    assert "BeforeKeys.Find(Key) = Undefined" in active_fn
+    assert "BeforeKeys.Find(FormKey) = Undefined" in active_fn
     assert "Not FormListContainsTarget(ActiveForms, Target)" in active_fn
 
     run_scenario = bsl[
@@ -1156,6 +1156,76 @@ def test_native_form_manager_bsl_caps_read_form_table_cells_under_web_layout():
         bsl.index("Procedure RunScenario("):bsl.index("EndProcedure", bsl.index("Procedure RunScenario("))
     ]
     assert 'FormTable = ReadFormTable(Tables[0], Request, Step.action = "read_table");' in run_scenario
+
+
+def test_embedded_bsl_modules_do_not_shadow_platform_global_properties():
+    """Local variables, loop targets, and parameters in embedded BSL must not collide with 1C read-only globals."""
+    import re
+    from pathlib import Path
+
+    # Read-only 1C:Enterprise global-context properties, system enums/value sets, and BSL keywords.
+    # Assigning to e.g. `Key = ...` fails at runtime with "Поле объекта недоступно для записи (Клавиша)".
+    forbidden = {name.lower() for name in (
+        # System enums and system value sets
+        "Key", "Keys", "Chars", "Colors", "WebColors", "WindowsColors", "StyleColors",
+        "PaletteColors", "Fonts", "WindowsFonts", "StyleFonts", "Styles", "StyleBorders",
+        "Pictures", "PictureLib", "StyleLib", "FormType", "FormFieldType", "DialogReturnCode",
+        "QuestionDialogMode", "TextEncoding", "StandardBeginningDateVariant",
+        "StandardPeriodVariant", "AllowedLength", "AllowedSign", "DateFractions",
+        "SortDirection", "ComparisonType", "FillCheckErrorStatus", "DataLockMode",
+        "TransactionIsolationLevel", "MessageStatus", "EventLogLevel", "SearchDirection",
+        "UseMode", "ViewStatusLocation", "ChildFormItemsGroup", "CommandBarLocation",
+        "FormWindowOpeningMode", "WindowOpeningMode", "AutoSaveFormDataInSettings",
+        "ApplicationRunMode", "PlatformType",
+        # Global context read-only properties
+        "Metadata", "Constants", "Catalogs", "Documents", "DocumentJournals", "Enums",
+        "Reports", "DataProcessors", "ChartsOfCharacteristicTypes", "ChartsOfAccounts",
+        "ChartsOfCalculationTypes", "ExchangePlans", "BusinessProcesses", "Tasks",
+        "InformationRegisters", "AccumulationRegisters", "AccountingRegisters",
+        "CalculationRegisters", "FilterCriteria", "Sequences", "ExternalDataSources",
+        "ExternalDataProcessors", "ExternalReports", "SessionParameters",
+        "CommonSettingsStorage", "SystemSettingsStorage", "FormDataSettingsStorage",
+        "ReportsVariantsStorage", "ReportsUserSettingsStorage",
+        "DynamicListsUserSettingsStorage", "SettingsStorages", "WorkingDate",
+        "WorkingDateUse", "StandardBeginningDate", "Files", "FileStreams", "Users",
+        "InfoBaseUsers", "BackgroundJobs", "ScheduledJobs", "FullTextSearch",
+        "GlobalSearch", "ErrorProcessing", "ClientApplication", "MainInterface",
+        "MainStyle", "LaunchParameter", "LaunchURL", "XDTOFactory", "XDTOSerializer",
+        "WSReferences", "ConfigurationExtensions", "BinaryDataStorage", "DataHistory",
+        "CollaborationSystem", "CryptoTools", "ClipboardTools", "MailTools",
+        "MultimediaTools", "DeviceTools", "LocationTools", "TelephonyTools",
+        "ClientNotifications", "OSTaskbar",
+        # BSL reserved keywords
+        "If", "Then", "ElsIf", "Else", "EndIf", "For", "Each", "In", "To", "Do",
+        "While", "EndDo", "Procedure", "EndProcedure", "Function", "EndFunction",
+        "Var", "Val", "Export", "Return", "Continue", "Break", "Goto", "Try",
+        "Except", "EndTry", "Raise", "New", "Execute", "AddHandler", "RemoveHandler",
+        "And", "Or", "Not", "True", "False", "Undefined", "Null", "Async", "Await",
+    )}
+
+    pkg_dir = Path(native_form.__file__).parent
+    clashes: list[str] = []
+    for filename in ("native_form_manager.bsl", "native_report_loader.bsl"):
+        text = (pkg_dir / filename).read_text(encoding="utf-8")
+        for lineno, raw in enumerate(text.splitlines(), 1):
+            line = re.sub(r"//.*$", "", raw).strip()
+            if not line:
+                continue
+            m = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)", line)
+            if m and m.group(1).lower() in forbidden:
+                clashes.append(f"{filename}:{lineno}: assignment to {m.group(1)}")
+            m = re.match(r"^For\s+(?:Each\s+)?([A-Za-z_][A-Za-z0-9_]*)\s+(?:In|=)", line, re.IGNORECASE)
+            if m and m.group(1).lower() in forbidden:
+                clashes.append(f"{filename}:{lineno}: loop variable {m.group(1)}")
+            m = re.match(r"^(?:Procedure|Function)\s+\w+\s*\(([^)]*)\)", line, re.IGNORECASE)
+            if m:
+                for param in m.group(1).split(","):
+                    name = re.sub(r"^Val\s+", "", param.strip(), flags=re.IGNORECASE).split("=")[0].strip()
+                    if name and name.lower() in forbidden:
+                        clashes.append(f"{filename}:{lineno}: parameter {name}")
+
+    assert not clashes, "BSL identifiers shadow 1C global properties/keywords:\n" + "\n".join(clashes)
+
 
 
 

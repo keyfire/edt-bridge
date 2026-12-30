@@ -158,11 +158,11 @@ EndProcedure
 // the status that says so in Report.
 Function OpenedTarget(Application, Request, Report)
     Report.stage = "form_lookup";
-    FormType = Type("TestedForm");
+    TestedFormType = Type("TestedForm");
     If IsBlankString(Request.formTitle) Then
         WaitForNamedForm(Application, Request);
     Else
-        Application.WaitForObjectDisplayed(FormType, Request.formTitle, , Request.waitSeconds);
+        Application.WaitForObjectDisplayed(TestedFormType, Request.formTitle, , Request.waitSeconds);
     EndIf;
     If ReadClientError(Application, Report, "form_open_error") Then
         Return Undefined;
@@ -184,7 +184,7 @@ Function OpenedTarget(Application, Request, Report)
         Names = New Array;
         Titles = New Array;
         ErrorDialog = Undefined;
-        For Each OpenForm In Application.FindObjects(FormType) Do
+        For Each OpenForm In Application.FindObjects(TestedFormType) Do
             Names.Add(OpenForm.FormName);
             Titles.Add(OpenForm.TitleText);
             If ErrorDialog = Undefined And (OpenForm.FormName = "ErrorWindow" Or IsMessageBox(OpenForm.FormName)) Then
@@ -908,17 +908,17 @@ Function FormIdentityKey(FormTarget)
 EndFunction
 
 Function OpenFormKeys(Application)
-    Keys = New Array;
+    FormKeys = New Array;
     Try
         For Each Candidate In Application.FindObjects(Type("TestedForm")) Do
-            Key = FormIdentityKey(Candidate);
-            If Not IsBlankString(Key) And Keys.Find(Key) = Undefined Then
-                Keys.Add(Key);
+            FormKey = FormIdentityKey(Candidate);
+            If Not IsBlankString(FormKey) And FormKeys.Find(FormKey) = Undefined Then
+                FormKeys.Add(FormKey);
             EndIf;
         EndDo;
     Except
     EndTry;
-    Return Keys;
+    Return FormKeys;
 EndFunction
 
 Function FormListContainsTarget(Forms, Target)
@@ -941,8 +941,8 @@ Function ActiveOpenedForm(Application, Target, BeforeKeys)
     ActiveForms = ActiveWindowForms(Application);
     For Each Candidate In ActiveForms Do
         If Candidate <> Target And Not IsSystemDialogForm(Candidate) And IsLiveTarget(Candidate) Then
-            Key = FormIdentityKey(Candidate);
-            If Not IsBlankString(Key) And BeforeKeys.Find(Key) = Undefined Then
+            FormKey = FormIdentityKey(Candidate);
+            If Not IsBlankString(FormKey) And BeforeKeys.Find(FormKey) = Undefined Then
                 Return Candidate;
             EndIf;
         EndIf;
@@ -950,8 +950,8 @@ Function ActiveOpenedForm(Application, Target, BeforeKeys)
     Try
         For Each Candidate In Application.FindObjects(Type("TestedForm")) Do
             If Candidate <> Target And Not IsSystemDialogForm(Candidate) And IsLiveTarget(Candidate) Then
-                Key = FormIdentityKey(Candidate);
-                If Not IsBlankString(Key) And BeforeKeys.Find(Key) = Undefined Then
+                FormKey = FormIdentityKey(Candidate);
+                If Not IsBlankString(FormKey) And BeforeKeys.Find(FormKey) = Undefined Then
                     Return Candidate;
                 EndIf;
             EndIf;

@@ -13,6 +13,12 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
+## 2026-12-31 – 0.83.2
+
+### Fixed
+
+- `edt_test_form` scenarios no longer fail on every `click` step with a read-only object field error on `Key` (`Клавиша`). In `0.83.1`, the `OpenFormKeys` and `ActiveOpenedForm` helpers assigned a local variable named `Key`, which collides with the read-only `Key` system enum in the 1C:Enterprise global context. The helpers now use `FormKey` and `FormKeys`, and a regression test checks embedded BSL modules against reserved platform globals.
+
 ## 2026-12-30 – 0.83.1
 
 ### Added
