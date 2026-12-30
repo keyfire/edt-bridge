@@ -381,7 +381,7 @@ def _call_plugin_tool(tool, args: argparse.Namespace, backend) -> int:
     2 the tool was judged or ran and refused - the same distinction bridge calls get.
     """
     from . import plugins
-    from .server import unknown_arguments
+    from .server import strip_client_metadata_arguments, unknown_arguments
 
     try:
         arguments = _tool_arguments(args)
@@ -391,7 +391,9 @@ def _call_plugin_tool(tool, args: argparse.Namespace, backend) -> int:
     except OSError as bad:
         print(f"could not read the arguments: {bad}", file=sys.stderr)
         return 1
-    misnamed = unknown_arguments(tool.name, arguments, tools=[tool.descriptor()])
+    descriptor = tool.descriptor()
+    arguments = strip_client_metadata_arguments(tool.name, arguments, tools=[descriptor])
+    misnamed = unknown_arguments(tool.name, arguments, tools=[descriptor])
     if misnamed:
         print(misnamed, file=sys.stderr)
         return 2
@@ -1284,7 +1286,8 @@ def _run(command: str, argv: list[str]) -> int:
         except (ValueError, OSError) as bad:
             print(str(bad), file=sys.stderr)
             return 1
-        from .server import unknown_arguments
+        from .server import strip_client_metadata_arguments, unknown_arguments
+        arguments = strip_client_metadata_arguments(args.tool, arguments)
         misnamed = unknown_arguments(args.tool, arguments)
         if misnamed:
             print(misnamed, file=sys.stderr)
@@ -1475,6 +1478,9 @@ def _run(command: str, argv: list[str]) -> int:
             try:
                 if arguments is None:
                     arguments = _tool_arguments(args)
+                from .server import strip_client_metadata_arguments
+
+                arguments = strip_client_metadata_arguments(args.tool, arguments)
                 report = form_render.run(arguments, lambda name, a: _forward(backend, {
                     "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": a}}))
             except (form_render.RenderError, ValueError) as bad:

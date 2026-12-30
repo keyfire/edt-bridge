@@ -21,6 +21,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Judging the argument names of a call against the names the tool declares.
@@ -40,6 +41,9 @@ public final class ArgumentNames {
     /** Minimum normalized length for a single word token to match a compound argument name. */
     private static final int MIN_TOKEN_LENGTH = 3;
 
+    /** Client-injected UI annotation keys dropped unless explicitly declared in the tool schema. */
+    public static final Set<String> CLIENT_METADATA_KEYS = Set.of("toolSummary");
+
     /** Narrow semantic fallbacks when an unknown parameter name is a common shorthand. */
     private static final Map<String, List<String>> SEMANTIC_HINTS = Map.ofEntries(
             Map.entry("object", List.of("fqn", "objectFqn", "targetFqn", "ownerFqn")),
@@ -58,6 +62,11 @@ public final class ArgumentNames {
     private ArgumentNames() {
     }
 
+    /** True when the passed key is an undeclared client UI annotation that should be stripped. */
+    public static boolean isClientMetadata(String name, Collection<String> declared) {
+        return name != null && CLIENT_METADATA_KEYS.contains(name) && !contains(declared, name);
+    }
+
     /** The passed names no declared name answers to, in the order they were passed. */
     public static List<String> unknown(Collection<String> passed, Collection<String> declared) {
         List<String> rest = new ArrayList<>();
@@ -65,7 +74,7 @@ public final class ArgumentNames {
             return rest;
         }
         for (String name : passed) {
-            if (name != null && !contains(declared, name)) {
+            if (name != null && !contains(declared, name) && !isClientMetadata(name, declared)) {
                 rest.add(name);
             }
         }

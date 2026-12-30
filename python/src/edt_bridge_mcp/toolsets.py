@@ -154,6 +154,11 @@ def help_options(arguments: dict) -> tuple[str | None, bool]:
     """Read the help arguments used by both MCP and the CLI."""
     if not isinstance(arguments, dict):
         raise ValueError("arguments must be an object")
+    from .server import strip_client_metadata_arguments
+
+    arguments = strip_client_metadata_arguments(
+        HELP_TOOL, arguments, declared=frozenset({"tool", "brief"}),
+    )
     extra = sorted(arguments.keys() - {"tool", "brief"})
     if extra:
         from .server import nearest_argument

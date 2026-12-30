@@ -1190,6 +1190,7 @@ applyI18n();loadStatus();loadTools();
         if (!toolset.allows(name) && declaredArguments().containsKey(name)) {
             return toolError(toolset.refusal(name));
         }
+        args = stripClientMetadataArguments(name, args);
         JsonObject misnamed = unknownArgumentGate(name, args);
         if (misnamed != null) {
             return misnamed;
@@ -1603,6 +1604,37 @@ applyI18n();loadStatus();loadTools();
             return denied != null ? denied : debugEvaluate.call(args);
         }
         return toolError("unknown tool: " + name);
+    }
+
+    /**
+     * Drop client-injected UI annotation keys (such as {@code toolSummary}) before schema validation
+     * and tool dispatch unless the tool explicitly declares the key in its inputSchema.
+     */
+    private JsonObject stripClientMetadataArguments(String name, JsonObject args) {
+        if (args == null || args.size() == 0) {
+            return args;
+        }
+        Set<String> declared = declaredArguments().get(name);
+        boolean hasUndeclaredMetadata = false;
+        for (String key : ArgumentNames.CLIENT_METADATA_KEYS) {
+            if (args.has(key) && (declared == null || !declared.contains(key))) {
+                hasUndeclaredMetadata = true;
+                break;
+            }
+        }
+        if (!hasUndeclaredMetadata) {
+            return args;
+        }
+        JsonObject cleaned = new JsonObject();
+        for (Map.Entry<String, JsonElement> entry : args.entrySet()) {
+            String key = entry.getKey();
+            if (ArgumentNames.CLIENT_METADATA_KEYS.contains(key)
+                    && (declared == null || !declared.contains(key))) {
+                continue;
+            }
+            cleaned.add(key, entry.getValue());
+        }
+        return cleaned;
     }
 
     /**

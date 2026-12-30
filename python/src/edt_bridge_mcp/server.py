@@ -1005,6 +1005,7 @@ class Backend:
                 why = f"no EDT bridge is running. {detail}. {self._diagnostic_commands(port)}. " + self.start_hint()
             raise RuntimeError(why)
         try:
+            arguments = strip_client_metadata_arguments(name, arguments)
             answer = self.forward({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                                    "params": {"name": name, "arguments": arguments}})
         except (OSError, ValueError) as exc:
@@ -2101,6 +2102,62 @@ def format_unknown_arguments(name: str, unknown: list[str], declared) -> str:
             + (", ".join(ordered) or "(none)"))
 
 
+# Client-injected UI annotation keys (such as `toolSummary`) that some MCP hosts attach to
+# every `tools/call` payload for progress labels. Dropped before schema validation and
+# dispatch unless the target tool explicitly declares the key in its schema.
+CLIENT_METADATA_ARGUMENTS: frozenset[str] = frozenset({"toolSummary"})
+
+
+def _declared_arguments(name: str, tools: list[dict] | None = None) -> set[str] | None:
+    """Return declared inputSchema property names for `name`, or None when not found."""
+    for tool in (LOCAL_TOOLS if tools is None else tools):
+        if tool.get("name") == name:
+            props = tool.get("inputSchema", {}).get("properties", {})
+            return set(props) if isinstance(props, dict) else set()
+    return None
+
+
+def _bridge_declared_arguments(name: str) -> set[str] | None:
+    """Look up declared inputSchema property names for a packaged bridge tool, if known."""
+    from .catalog import bridge_tools
+
+    try:
+        return _declared_arguments(name, bridge_tools(allow_dev_mismatch=True))
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def strip_client_metadata_arguments(
+    name: str | None,
+    arguments: dict,
+    tools: list[dict] | None = None,
+    *,
+    declared: set[str] | frozenset[str] | None = None,
+) -> dict:
+    """Return arguments without undeclared client UI metadata keys (e.g. `toolSummary`).
+
+    Keys that the target tool explicitly declares in its `inputSchema` are preserved.
+    Never mutates `arguments`; returns it unchanged when nothing needs to be stripped.
+    """
+    if not isinstance(arguments, dict) or not arguments:
+        return arguments
+    present = [key for key in CLIENT_METADATA_ARGUMENTS if key in arguments]
+    if not present:
+        return arguments
+    if declared is None and isinstance(name, str):
+        if tools is not None:
+            declared = _declared_arguments(name, tools)
+        else:
+            declared = _declared_arguments(name, LOCAL_TOOLS)
+            if declared is None:
+                declared = _bridge_declared_arguments(name)
+    allowed = set(declared) if declared is not None else set()
+    to_drop = {key for key in present if key not in allowed}
+    if not to_drop:
+        return arguments
+    return {key: value for key, value in arguments.items() if key not in to_drop}
+
+
 def unknown_arguments(name: str, arguments: dict, tools: list[dict] | None = None) -> str | None:
     """The refusal for a local call carrying names the tool does not declare, or None.
 
@@ -2109,20 +2166,22 @@ def unknown_arguments(name: str, arguments: dict, tools: list[dict] | None = Non
     name in silence is worse than refusing: the answer then reads as a done deed for a
     call that did something else.
     """
-    declared: set[str] = set()
-    for tool in (LOCAL_TOOLS if tools is None else tools):
-        if tool["name"] == name:
-            declared = set(tool.get("inputSchema", {}).get("properties", {}))
-            break
-    else:
+    declared = _declared_arguments(name, tools)
+    if declared is None:
         return None
-    unknown = [key for key in arguments if key not in declared]
+    cleaned = strip_client_metadata_arguments(name, arguments, declared=declared)
+    unknown = [key for key in cleaned if key not in declared]
     if not unknown:
         return None
     return format_unknown_arguments(name, unknown, declared)
 
 
-def normalize_bridge_arguments(name: str | None, arguments: dict) -> tuple[dict, str | None]:
+def normalize_bridge_arguments(
+    name: str | None,
+    arguments: dict,
+    *,
+    declared: set[str] | frozenset[str] | None = None,
+) -> tuple[dict, str | None]:
     """Normalize compatibility aliases and bilingual values before forwarding to the bridge.
 
     Returns (normalized_arguments, error_message). Keeps the wrapper forward-compatible with
@@ -2130,6 +2189,7 @@ def normalize_bridge_arguments(name: str | None, arguments: dict) -> tuple[dict,
     """
     if not isinstance(name, str) or not isinstance(arguments, dict):
         return arguments, None
+    arguments = strip_client_metadata_arguments(name, arguments, declared=declared)
     if name == "edt_support_status" and "fqn" in arguments:
         if "objectFqn" in arguments:
             return arguments, "edt_support_status: pass only one of 'objectFqn' and 'fqn'"
@@ -2221,7 +2281,8 @@ def _enhance_bridge_reply(name: str | None, arguments: dict, reply: dict) -> Non
             declared = [] if raw_declared == "(none)" else [
                 item.strip() for item in raw_declared.split(",") if item.strip()
             ]
-            unknown = [key for key in arguments if key not in declared]
+            cleaned_args = strip_client_metadata_arguments(name, arguments, declared=set(declared))
+            unknown = [key for key in cleaned_args if key not in declared]
             if unknown:
                 content[0]["text"] = format_unknown_arguments(name, unknown, declared)
                 return
@@ -2261,6 +2322,8 @@ class StdioServer:
         self._scope_checked: tuple[float, str | None] | None = None
         #: The sets each bridge tool belongs to, as the descriptors listed so far declare.
         self._bridge_sets: dict[str, list | None] = {}
+        #: Declared inputSchema property names seen from live bridge tools/list responses.
+        self._bridge_declared: dict[str, set[str]] = {}
         self._unlabelled_noted = False
         if self._toolset.problem:
             log(self._toolset.problem)
@@ -2500,7 +2563,11 @@ class StdioServer:
             if outside:
                 self._tool_error(req_id, outside)
                 return
-            normalized_args, arg_error = normalize_bridge_arguments(name, arguments)
+            normalized_args, arg_error = normalize_bridge_arguments(
+                name,
+                arguments,
+                declared=self._bridge_declared.get(name) if isinstance(name, str) else None,
+            )
             if arg_error is not None:
                 self._tool_error(req_id, arg_error)
                 return
@@ -2541,6 +2608,7 @@ class StdioServer:
         if name not in LOCAL_TOOL_NAMES:
             self._tool_error(req_id, f"unknown local tool: {name}")
             return
+        arguments = strip_client_metadata_arguments(name, arguments)
         misnamed = unknown_arguments(name, arguments)
         if misnamed:
             self._tool_error(req_id, misnamed)
@@ -2731,7 +2799,9 @@ class StdioServer:
 
     def _call_plugin(self, req_id, tool: plugins.Tool, arguments: dict) -> None:
         """Run a plugin tool and report as a normal tool result."""
-        misnamed = unknown_arguments(tool.name, arguments, tools=[tool.descriptor()])
+        descriptor = tool.descriptor()
+        arguments = strip_client_metadata_arguments(tool.name, arguments, tools=[descriptor])
+        misnamed = unknown_arguments(tool.name, arguments, tools=[descriptor])
         if misnamed:
             self._tool_error(req_id, misnamed)
             return
@@ -2767,6 +2837,11 @@ class StdioServer:
             return
         result = reply.get("result")
         if isinstance(result, dict) and isinstance(result.get("tools"), list):
+            for tool in result["tools"]:
+                if isinstance(tool, dict) and isinstance(tool.get("name"), str):
+                    props = tool.get("inputSchema", {}).get("properties", {})
+                    if isinstance(props, dict):
+                        self._bridge_declared[tool["name"]] = set(props)
             local = self._local_descriptors()
             local_names = {tool["name"] for tool in local}
             shadowed = sorted(tool.get("name") for tool in result["tools"]

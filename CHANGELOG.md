@@ -13,6 +13,12 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
+## 2026-12-30 – 0.81.2
+
+### Fixed
+
+- MCP calls that carry the client-injected `toolSummary` field no longer fail strict argument validation on core bridge tools, local wrapper tools, `edt_tool_help`, or plugin tools. Both the Python wrapper and the Java server strip undeclared `toolSummary` before checking arguments, while any tool that explicitly declares `toolSummary` in its schema still receives it. All other unknown parameters continue to fail with closest-match suggestions.
+
 ## 2026-12-28 – 0.81.1
 
 ### Fixed

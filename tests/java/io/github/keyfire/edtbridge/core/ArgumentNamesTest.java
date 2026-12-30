@@ -120,4 +120,21 @@ class ArgumentNamesTest {
         assertEquals("type", ArgumentNames.nearest("kind", meta));
         assertEquals("type", ArgumentNames.nearest("metadataType", meta));
     }
+
+    @Test
+    @DisplayName("undeclared client UI metadata like toolSummary is ignored while other unknown args fail")
+    void clientMetadataKeyIsIgnoredUnlessDeclared() {
+        assertTrue(ArgumentNames.isClientMetadata("toolSummary", DELETE_PROJECT));
+        assertTrue(!ArgumentNames.isClientMetadata("toolSummary", List.of("projectName", "toolSummary")));
+
+        assertTrue(ArgumentNames.unknown(List.of("projectName", "toolSummary"), DELETE_PROJECT).isEmpty());
+        assertNull(ArgumentNames.refusal("edt_delete_project",
+                List.of("projectName", "toolSummary"), DELETE_PROJECT));
+
+        String refusal = ArgumentNames.refusal("edt_delete_project",
+                List.of("projectName", "toolSummary", "deleteContents"), DELETE_PROJECT);
+        assertTrue(refusal.contains("'deleteContents'"), refusal);
+        assertTrue(refusal.contains("did you mean 'deleteContent'"), refusal);
+        assertTrue(!refusal.contains("toolSummary"), refusal);
+    }
 }
