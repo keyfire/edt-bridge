@@ -413,7 +413,7 @@ usage: edt-bridge-mcp export [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR] [-
 | `-h, --help` | показать эту справку и выйти |
 | `--workspace WORKSPACE` | рабочая область EDT; обязательна для `--project`. При `--project-path` без флага и EDT_BRIDGE_WORKSPACE создается и удаляется временная рабочая область |
 | `--edt-dir EDT_DIR` | каталог установки EDT (папка с 1cedtcli и dropins); без флага определяется сам |
-| `--out, --configuration-files PATH` | целевой каталог для выгрузки XML-файлов конфигурации (`--configuration-files`); создается при необходимости |
+| `--out, --output, --configuration-files PATH` | целевой каталог для выгрузки XML-файлов конфигурации (синонимы `--output`, `--configuration-files`); создается при необходимости |
 | `--project NAME` | имя проекта в рабочей области для выгрузки (`--project-name`) |
 | `--project-path PATH` | путь к каталогу проекта для выгрузки (`--project`) |
 | `--timeout TIMEOUT` | предел времени выполнения 1cedtcli в секундах (по умолчанию 600) |

@@ -247,6 +247,8 @@ public final class FormGateway {
     public static final class FormParam {
         public String name;
         public String valueType;  // rendered TypeDescription
+        public boolean keyParameter;
+        public String comment;
     }
 
     /** A standard auto-generated form command available on the form's command bar. */
@@ -377,6 +379,11 @@ public final class FormGateway {
                     FormParam fp = new FormParam();
                     fp.name = pm.getName();
                     fp.valueType = GatewaySupport.renderType(pm.getValueType());
+                    fp.keyParameter = pm.isKeyParameter();
+                    String comment = pm.getComment();
+                    if (comment != null && !comment.isBlank()) {
+                        fp.comment = comment;
+                    }
                     r.parameters.add(fp);
                 }
                 for (EventHandler h : FormHandlerEdits.allHandlers(form)) {

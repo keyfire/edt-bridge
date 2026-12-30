@@ -7,8 +7,43 @@ import stat
 import subprocess
 from pathlib import Path
 
-#: Extension name line in `ibcmd extension list` output.
-_LISTED_NAME = re.compile(r'^name\s*:\s*"(.*)"\s*$', re.M)
+#: Key/value line in `ibcmd extension list` output.
+_LISTED_FIELD = re.compile(r"^\s*([a-z][a-z0-9-]*)\s*:\s*(.*?)\s*$")
+
+
+def _unquote(value: str) -> str:
+    value = value.strip()
+    if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
+        return value[1:-1]
+    return value
+
+
+def _parse_extension_list(text: str) -> list[dict[str, str]]:
+    """Parse `ibcmd extension list` stanzas into dicts keyed by lower-case field name."""
+    entries: list[dict[str, str]] = []
+    current: dict[str, str] | None = None
+    for line in (text or "").splitlines():
+        match = _LISTED_FIELD.match(line)
+        if not match:
+            continue
+        key, value = match.group(1), _unquote(match.group(2))
+        if key == "name":
+            current = {"name": value}
+            entries.append(current)
+        elif current is not None:
+            current[key] = value
+    return entries
+
+
+def _is_unrestricted(state: dict[str, str] | None) -> bool:
+    """True only when a listing explicitly confirms safe-mode=no, unsafe-action-protection=no and no profile."""
+    if not state:
+        return False
+    return (
+        state.get("safe-mode", "").casefold() == "no"
+        and state.get("unsafe-action-protection", "").casefold() == "no"
+        and not state.get("security-profile-name", "").strip()
+    )
 
 
 def _is_regular_file(path: Path) -> bool:
@@ -113,6 +148,7 @@ class Infobase:
         self._error_cls = error_cls
         self._timeout_message = timeout_message
         self.step = 0
+        self._last_listing: dict[str, dict[str, str]] = {}
 
     def run(self, mode, command, *options, message, status="extension_load_failed"):
         self.step += 1
@@ -134,7 +170,24 @@ class Infobase:
     def extensions(self):
         text = self.run("extension", "list", status="setup_failed",
                         message="Could not list the extensions of the test infobase")
-        return _LISTED_NAME.findall(text)
+        entries = _parse_extension_list(text)
+        self._last_listing = {entry["name"].casefold(): entry for entry in entries}
+        return [entry["name"] for entry in entries]
+
+    def listed_state(self, name: str) -> dict[str, str] | None:
+        return self._last_listing.get(name.casefold())
+
+
+def _raise_name_mismatch(error_cls, file: Path, name: str, after: list[str], before: list[str] | None,
+                         extensions, by_lower: dict[str, str]) -> None:
+    matched_lower = {ext_name.casefold() for ext_name, _ in extensions if ext_name.casefold() in by_lower}
+    known_lower = ({other.casefold() for other in before} if before is not None else set()) | matched_lower
+    held = [other for other in after if other.casefold() not in known_lower]
+    raise error_cls(
+        "extension_name_mismatch",
+        f"{file.name} holds the extension {', '.join(held) or 'of another name'}, not {name}. "
+        "Pass the name the extension has in its project.",
+    )
 
 
 def load_extensions(infobase: Infobase, extensions, *, error_cls, extra_unrestricted=(), present=None):
@@ -148,25 +201,66 @@ def load_extensions(infobase: Infobase, extensions, *, error_cls, extra_unrestri
                      message=f"Could not load {file.name} as the extension {name}")
         infobase.run("config", "apply", "--extension=" + name, "--force",
                      message=f"Could not apply the extension {name} to the test infobase")
-    loaded = []
-    if extensions:
-        # One post-apply listing resolves canonical platform casing and catches name mismatches for
-        # all loaded extensions without paying a pre-load or per-extension ibcmd startup.
-        after = infobase.extensions()
-        by_lower = {other.casefold(): other for other in after}
-        matched_lower = {name.casefold() for name, _ in extensions if name.casefold() in by_lower}
-        known_lower = ({other.casefold() for other in before} if before is not None else set()) | matched_lower
-        for name, file in extensions:
-            found = by_lower.get(name.casefold())
-            if found is None:
-                held = [other for other in after if other.casefold() not in known_lower]
-                raise error_cls(
-                    "extension_name_mismatch",
-                    f"{file.name} holds the extension {', '.join(held) or 'of another name'}, not {name}. "
-                    "Pass the name the extension has in its project.",
-                )
-            loaded.append(found)
-    for name in (*extra_unrestricted, *loaded):
+
+    listed_state = getattr(infobase, "listed_state", lambda _name: None)
+    for name in extra_unrestricted:
+        if _is_unrestricted(listed_state(name)):
+            continue
         infobase.run("extension", "update", "--name=" + name, "--safe-mode=no", "--unsafe-action-protection=no",
                      message=f"Could not turn off the safe mode of the extension {name}", status="setup_failed")
+
+    after: list[str] | None = None
+    by_lower: dict[str, str] = {}
+    loaded: list[str] = []
+
+    def ensure_listed() -> None:
+        nonlocal after, by_lower
+        if after is None:
+            after = infobase.extensions()
+            by_lower = {other.casefold(): other for other in after}
+
+    for name, file in extensions:
+        # On 1C 8.5+, `ibcmd extension update --name=<name>` matches the post-apply extension name
+        # case-sensitively, so a successful update both clears safe mode and confirms the canonical
+        # name without paying an extra `extension list` startup. Fall back to a single cached
+        # listing only when update fails (case difference, name mismatch or another platform error).
+        if after is None:
+            try:
+                infobase.run(
+                    "extension", "update", "--name=" + name,
+                    "--safe-mode=no", "--unsafe-action-protection=no",
+                    message=f"Could not turn off the safe mode of the extension {name}",
+                    status="setup_failed",
+                )
+                loaded.append(name)
+                continue
+            except error_cls as update_error:
+                if getattr(update_error, "status", None) != "setup_failed":
+                    raise
+                ensure_listed()
+                found = by_lower.get(name.casefold())
+                if found is None:
+                    _raise_name_mismatch(error_cls, file, name, after, before, extensions, by_lower)
+                if found == name:
+                    raise
+                if not _is_unrestricted(listed_state(found)):
+                    infobase.run(
+                        "extension", "update", "--name=" + found,
+                        "--safe-mode=no", "--unsafe-action-protection=no",
+                        message=f"Could not turn off the safe mode of the extension {found}",
+                        status="setup_failed",
+                    )
+                loaded.append(found)
+        else:
+            found = by_lower.get(name.casefold())
+            if found is None:
+                _raise_name_mismatch(error_cls, file, name, after, before, extensions, by_lower)
+            if not _is_unrestricted(listed_state(found)):
+                infobase.run(
+                    "extension", "update", "--name=" + found,
+                    "--safe-mode=no", "--unsafe-action-protection=no",
+                    message=f"Could not turn off the safe mode of the extension {found}",
+                    status="setup_failed",
+                )
+            loaded.append(found)
     return loaded

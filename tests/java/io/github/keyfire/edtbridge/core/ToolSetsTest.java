@@ -120,6 +120,7 @@ class ToolSetsTest {
     void theSetsDifferWhereTheJobsDo() {
         assertEquals(List.of("processor", "report", "extension"), ToolSets.names());
         assertEquals(List.of("processor", "report", "extension"), ToolSets.containing("edt_add_form"));
+        assertEquals(List.of("processor", "report", "extension"), ToolSets.containing("edt_add_form_parameter"));
         assertEquals(List.of("processor", "report"), ToolSets.containing("edt_dump_external_object"));
         assertEquals(List.of("report"), ToolSets.containing("edt_replace_dcs"));
         assertEquals(List.of("extension"), ToolSets.containing("edt_adopt_object"));

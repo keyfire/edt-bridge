@@ -20,6 +20,7 @@ class ToolArgumentsTest {
         "edt_search_modules, query, pattern", "edt_search_modules, limit, maxResults",
         "edt_search_queries, query, pattern", "edt_search_queries, limit, maxResults",
         "edt_check_info, checkId, check", "edt_form_structure, fqn, formFqn",
+        "edt_add_form_parameter, fqn, formFqn",
         "edt_remove_form_handler, fqn, formFqn",
         "edt_property_reference, formFqn, fqn", "edt_support_status, fqn, objectFqn",
         "edt_metadata_objects, project, projectName", "edt_metadata_objects, nameContains, nameFilter",

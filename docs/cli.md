@@ -413,7 +413,7 @@ usage: edt-bridge-mcp export [-h] [--workspace WORKSPACE] [--edt-dir EDT_DIR] [-
 | `-h, --help` | show this help message and exit |
 | `--workspace WORKSPACE` | EDT workspace path; required for `--project`. With `--project-path` and no EDT_BRIDGE_WORKSPACE, a temporary workspace is created and removed automatically |
 | `--edt-dir EDT_DIR` | EDT install dir (the folder with 1cedtcli and dropins); auto-detected when omitted |
-| `--out, --configuration-files PATH` | target directory for exported configuration XML files (`--configuration-files`); created if missing |
+| `--out, --output, --configuration-files PATH` | target directory for exported configuration XML files (aliases `--output`, `--configuration-files`); created if missing |
 | `--project NAME` | project name in the workspace to export (`--project-name`) |
 | `--project-path PATH` | project directory path to export (`--project`) |
 | `--timeout TIMEOUT` | hard time limit for 1cedtcli in seconds (default 600) |

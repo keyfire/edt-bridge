@@ -104,6 +104,31 @@ final class FormParameterEdits {
         return specs;
     }
 
+    static FormParameter addParameter(Form form, String name, TypeDescription valueType,
+            boolean keyParameter, String comment) {
+        if (name == null || name.isBlank() || !FormCopyPaths.isIdentifier(name.trim())) {
+            throw new IllegalArgumentException("parameter name must be a valid 1C identifier: " + name);
+        }
+        String trimmed = name.trim();
+        for (FormParameter existing : form.getParameters()) {
+            if (existing.getName() != null && existing.getName().equalsIgnoreCase(trimmed)) {
+                throw new IllegalArgumentException("the form already has a parameter named \"" + trimmed + "\"");
+            }
+        }
+        if (valueType == null) {
+            throw new IllegalArgumentException("valueType is required");
+        }
+        FormParameter param = FormFactory.eINSTANCE.createFormParameter();
+        param.setName(trimmed);
+        param.setValueType(EcoreUtil.copy(valueType));
+        param.setKeyParameter(keyParameter);
+        if (comment != null && !comment.isBlank()) {
+            param.setComment(comment);
+        }
+        form.getParameters().add(param);
+        return param;
+    }
+
     static void apply(Form form, List<ParamSpec> specs) {
         form.getParameters().clear();
         for (ParamSpec spec : specs) {

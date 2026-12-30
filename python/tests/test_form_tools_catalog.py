@@ -70,6 +70,19 @@ def test_add_form_attribute_documents_dynamic_list_parameters():
     assert props["useAlways"]["type"] == "array"
 
 
+def test_add_form_parameter_is_in_catalog_with_expected_schema_and_toolsets():
+    tool = _tools()["edt_add_form_parameter"]
+    assert tool["toolsets"] == ["processor", "report", "extension"]
+    props = tool["inputSchema"]["properties"]
+    assert props["name"]["type"] == "string"
+    assert props["type"]["type"] == "string"
+    assert props["types"]["type"] == "array"
+    assert props["keyParameter"]["type"] == "boolean"
+    assert props["comment"]["type"] == "string"
+    assert props["apply"]["type"] == "boolean"
+    assert props["fqn"]["type"] == "string"
+
+
 def test_v85_master_detail_and_form_item_properties_are_in_catalog():
     tools = _tools()
     assert tools["edt_modify_form_attribute"]["inputSchema"]["properties"]["useAlways"]["type"] == "array"

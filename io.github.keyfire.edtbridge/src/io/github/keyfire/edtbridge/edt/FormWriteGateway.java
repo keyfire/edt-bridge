@@ -91,6 +91,7 @@ import com._1c.g5.v8.dt.form.model.FormField;
 import com._1c.g5.v8.dt.form.model.FormGroup;
 import com._1c.g5.v8.dt.form.model.FormItemContainer;
 import com._1c.g5.v8.dt.form.model.FormPackage;
+import com._1c.g5.v8.dt.form.model.FormParameter;
 import com._1c.g5.v8.dt.form.model.FormVisualEntity;
 import com._1c.g5.v8.dt.form.model.ManagedFormGroupType;
 import com._1c.g5.v8.dt.form.model.PropertyInfo;
@@ -900,7 +901,7 @@ public final class FormWriteGateway {
         public boolean applied;
         public String projectName;
         public String formFqn;
-        public String member;          // attribute | command
+        public String member;          // attribute | command | parameter
         public String name;
         public String columnOf;        // set when the attribute is a column of a value-table attribute
         public String type;            // attributes: the resolved value type
@@ -1218,6 +1219,107 @@ public final class FormWriteGateway {
             return r;
         }
         finish(r, p, mm, model, formFqn, "added attribute \"" + name + "\" to ", createdSettingsFqn[0]);
+        return r;
+    }
+
+    /**
+     * Add a parameter ({@link FormParameter}) to a managed form.
+     *
+     * @param formFqn      form FQN, e.g. {@code Catalog.Контрагенты.Form.ФормаЭлемента}
+     * @param name         new parameter name (a valid 1C identifier)
+     * @param typeSpec     value type, same grammar as {@link #addFormAttribute}
+     * @param keyParameter mark as a key parameter ({@code ПараметрКлюч})
+     * @param comment      optional parameter comment
+     * @param apply        {@code false} validates and returns the plan; {@code true} writes and serializes
+     */
+    public FormMemberResult addFormParameter(String projectName, String formFqn, String name,
+            String typeSpec, boolean keyParameter, String comment, boolean apply) {
+        FormMemberResult r = newResult(projectName, formFqn, name, "parameter");
+        IProject p = validateBasics(r, projectName, name);
+        if (p == null) {
+            return r;
+        }
+        if (typeSpec == null || typeSpec.isBlank()) {
+            r.message = "type is required, e.g. Строка(150) or СправочникСсылка.Контрагенты";
+            return r;
+        }
+        IBmModelManager mm = ServiceAccess.get(IBmModelManager.class);
+        IBmModel model = (mm == null) ? null : mm.getModel(p);
+        if (model == null) {
+            r.message = "no BM model for project: " + projectName;
+            return r;
+        }
+        String diskProblem = FormFileSync.settle(p, model, formFqn);
+        if (diskProblem != null) {
+            r.message = diskProblem;
+            return r;
+        }
+        inspectFormParameters(model, r, formFqn, name);
+        if (!r.formFound) {
+            r.message = "form not found: " + formFqn;
+            return r;
+        }
+        final Function<String, EObject> baseReference = baseTypeResolver(p, mm);
+        String typeIssue = typeProblem(model, typeSpec, GatewaySupport.projectVersion(p), baseReference);
+        r.ok = Boolean.TRUE.equals(r.nameAvailable) && typeIssue == null;
+        r.type = typeSpec;
+        if (keyParameter) {
+            r.properties.put("keyParameter", Boolean.TRUE);
+        }
+        String cleanComment = (comment != null && !comment.isBlank()) ? comment : null;
+        if (cleanComment != null) {
+            r.properties.put("comment", cleanComment);
+        }
+        r.plan = "Add parameter \"" + name + "\" : " + typeSpec + " to " + formFqn
+                + (keyParameter ? " (keyParameter=true)" : "");
+        if (!Boolean.TRUE.equals(r.nameAvailable)) {
+            r.message = "the form already has a parameter named \"" + name + "\"";
+        } else if (typeIssue != null) {
+            r.message = typeIssue;
+        }
+        if (!apply) {
+            return r;
+        }
+        if (!r.ok) {
+            r.message = r.message + " - apply refused (nothing written).";
+            return r;
+        }
+        String editorProblem = FormIdentifiersGateway.editorProblem(model, formFqn);
+        if (editorProblem != null) {
+            r.ok = false;
+            r.message = editorProblem;
+            return r;
+        }
+        final Version version = GatewaySupport.projectVersion(p);
+        final MetadataWriteGateway types = new MetadataWriteGateway();
+        final String[] failure = {null};
+        try {
+            model.execute(new AbstractBmTask<Object>("edt-bridge.addFormParameter.apply") {
+                @Override
+                public Object execute(IBmTransaction tx, IProgressMonitor monitor) {
+                    Form form = resolveForm(tx, formFqn);
+                    if (form == null) {
+                        failure[0] = "the form disappeared between validation and apply";
+                        return null;
+                    }
+                    TypeDescription td = types.typeDescriptionFor(tx, typeSpec, version, true, baseReference);
+                    if (td == null) {
+                        failure[0] = "type does not parse: \"" + typeSpec + "\"";
+                        return null;
+                    }
+                    FormParameterEdits.addParameter(form, name, td, keyParameter, cleanComment);
+                    return null;
+                }
+            });
+        } catch (RuntimeException ex) {
+            r.message = "apply failed (nothing committed): " + GatewaySupport.describeCause(ex);
+            return r;
+        }
+        if (failure[0] != null) {
+            r.message = "apply failed (nothing committed): " + failure[0];
+            return r;
+        }
+        finish(r, p, mm, model, formFqn, "added parameter \"" + name + "\" to ");
         return r;
     }
 
@@ -2768,6 +2870,30 @@ public final class FormWriteGateway {
                     }
                     collectButtonsUsingCommand(FormItemEdits.children(form), name, r.boundItems);
                     // fall through to the shared availability assignment below
+                }
+                r.nameAvailable = Boolean.valueOf(free);
+                return null;
+            }
+        });
+    }
+
+    private void inspectFormParameters(IBmModel model, FormMemberResult r, String formFqn, String name) {
+        model.executeReadonlyTask(new AbstractBmTask<Object>("edt-bridge.formParameter.inspect") {
+            @Override
+            public Object execute(IBmTransaction tx, IProgressMonitor monitor) {
+                Form form = resolveForm(tx, formFqn);
+                if (form == null) {
+                    return null;
+                }
+                r.formFound = true;
+                boolean free = true;
+                for (FormParameter param : form.getParameters()) {
+                    if (param.getName() != null) {
+                        r.members.add(param.getName());
+                        if (param.getName().equalsIgnoreCase(name)) {
+                            free = false;
+                        }
+                    }
                 }
                 r.nameAvailable = Boolean.valueOf(free);
                 return null;

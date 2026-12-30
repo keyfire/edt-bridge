@@ -1212,6 +1212,31 @@ def test_cli_export_validation_modes_and_exit_codes(monkeypatch, tmp_path, capsy
     assert json.loads(captured.out)["temporaryWorkspace"] is True
     assert "still locked" in captured.err
 
+    # --output works as a synonym for --out
+    seen.clear()
+    monkeypatch.setattr(headless, "run_export", fake_export)
+    assert cli.run("export", ["--project-path", str(proj), "--output", str(out_dir)]) == 0
+    assert seen["configuration_files"] == out_dir
+    capsys.readouterr()
+
+    # Identical --out and --output values are accepted
+    seen.clear()
+    assert cli.run("export", [
+        "--project-path", str(proj), "--out", str(out_dir), "--output", str(out_dir),
+    ]) == 0
+    assert seen["configuration_files"] == out_dir
+    capsys.readouterr()
+
+    # Conflicting --out / --output / --configuration-files values are refused before launch
+    other_dir = tmp_path / "xml-other"
+    for bad_pair in (
+        ["--out", str(out_dir), "--output", str(other_dir)],
+        ["--output", str(out_dir), "--configuration-files", str(other_dir)],
+        ["--out", str(out_dir), "--configuration-files", str(other_dir)],
+    ):
+        assert cli.run("export", ["--project-path", str(proj), *bad_pair]) == 1
+        assert "conflicting output paths" in capsys.readouterr().err
+
 
 # -- Explicit start vs EDT_BRIDGE_AUTOSTART=0 and call --args-file alias -----------------------
 

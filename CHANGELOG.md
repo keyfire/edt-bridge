@@ -13,14 +13,17 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
-## 2026-12-30 – 0.82.3
+## 2026-12-30 – 0.83.0
 
 ### Added
 
+- Added `edt_add_form_parameter` to add parameters (`FormParameter`) to managed forms with dry-run preview, duplicate-name checking, `type` or composite `types` parsing, `keyParameter`, and `comment`. `edt_form_structure` now also returns `keyParameter` and `comment` on form parameters.
+- `edt-bridge-mcp export` now accepts `--output` as a synonym for `--out` and `--configuration-files`, rejecting conflicting values if more than one output flag is passed.
 - `edt_modify_object` now supports declarative `parameters` on managed forms. Pass an array of `{name, type, keyParameter?, comment?}` objects to define or replace form parameters, or an empty array to clear them. Types resolve through the same parser as `edt_add_form_attribute`, and `edt_property_reference` now lists `parameters` alongside other form settings.
 
 ### Changed
 
+- `edt_test_form` and `edt_unit_tests` now skip the post-apply `ibcmd extension list` call when extension names match as expected, confirming the exact name and clearing safe mode in one `ibcmd extension update` call (3 `ibcmd` calls per extension instead of 4–5). In `edt_unit_tests`, `extension update` is also skipped for already-unrestricted preinstalled extensions such as `YAXUNIT`, while case differences and name mismatches fall back lazily to a single cached listing.
 - `edt_test_form` and `edt_unit_tests` now skip the pre-load `ibcmd extension list` call and batch post-apply verification into a single listing. This avoids extra `ibcmd` startups when loading configuration extensions while still resolving canonical extension names and catching name mismatches.
 - Raised the web observation item limit in `edt_test_form` from 64 to 128 so wide enterprise forms do not truncate tables and spreadsheets during web checks.
 

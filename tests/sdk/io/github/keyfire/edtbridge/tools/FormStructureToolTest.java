@@ -129,6 +129,37 @@ class FormStructureToolTest {
         assertFalse(attributes.get(2).getAsJsonObject().has("additionalColumns"));
     }
 
+    @Test
+    void parametersJsonIncludesKeyParameterAndCommentWhenPresent() {
+        FormGateway.FormDetails details = new FormGateway.FormDetails();
+        FormGateway.FormParam key = new FormGateway.FormParam();
+        key.name = "FilterCode";
+        key.valueType = "Строка(50)";
+        key.keyParameter = true;
+        key.comment = "Lookup key";
+
+        FormGateway.FormParam plain = new FormGateway.FormParam();
+        plain.name = "ReadOnlyMode";
+        plain.valueType = "Булево";
+
+        details.parameters.addAll(List.of(key, plain));
+
+        JsonArray params = FormStructureTool.parametersJson(details);
+        assertEquals(2, params.size());
+
+        JsonObject first = params.get(0).getAsJsonObject();
+        assertEquals("FilterCode", first.get("name").getAsString());
+        assertEquals("Строка(50)", first.get("valueType").getAsString());
+        assertTrue(first.get("keyParameter").getAsBoolean());
+        assertEquals("Lookup key", first.get("comment").getAsString());
+
+        JsonObject second = params.get(1).getAsJsonObject();
+        assertEquals("ReadOnlyMode", second.get("name").getAsString());
+        assertEquals("Булево", second.get("valueType").getAsString());
+        assertFalse(second.has("keyParameter"));
+        assertFalse(second.has("comment"));
+    }
+
     private static FormGateway.FormAttrColumn column(String name, String valueType) {
         FormGateway.FormAttrColumn column = new FormGateway.FormAttrColumn();
         column.name = name;

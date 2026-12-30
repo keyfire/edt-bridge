@@ -86,6 +86,18 @@ class _CallArgumentParser(i18n.ArgumentParser):
         return parsed
 
 
+class _ExportOutAction(argparse.Action):
+    """Record every export output option so conflicting aliases are refused."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        seen = getattr(namespace, "_export_out_values", None)
+        if seen is None:
+            seen = []
+            setattr(namespace, "_export_out_values", seen)
+        seen.append((option_string or self.dest, values))
+        setattr(namespace, self.dest, values)
+
+
 def build_parser(command: str) -> argparse.ArgumentParser:
     """The parser of one shell command; separate from parsing so tests can walk it."""
     parser_cls = _CallArgumentParser if command == "call" else i18n.ArgumentParser
@@ -176,8 +188,8 @@ def build_parser(command: str) -> argparse.ArgumentParser:
     elif command == "export":
         parser.add_argument("--workspace", help=i18n.t("export.workspace"))
         parser.add_argument("--edt-dir", help=i18n.t("conn.edt-dir"))
-        parser.add_argument("--out", "--configuration-files", dest="configuration_files", metavar="PATH",
-                            help=i18n.t("export.out"))
+        parser.add_argument("--out", "--output", "--configuration-files", dest="configuration_files",
+                            metavar="PATH", action=_ExportOutAction, help=i18n.t("export.out"))
         parser.add_argument("--project", metavar="NAME", help=i18n.t("export.project"))
         parser.add_argument("--project-path", metavar="PATH", help=i18n.t("export.project-path"))
         parser.add_argument("--timeout", type=_positive, default=600, help=i18n.t("export.timeout"))
@@ -797,6 +809,16 @@ def _export(backend, args: argparse.Namespace) -> int:
 
     project = (args.project or "").strip()
     project_path = (args.project_path or "").strip()
+    raw_outputs = getattr(args, "_export_out_values", None) or []
+    if len(raw_outputs) > 1:
+        normalized = set()
+        for _flag, raw in raw_outputs:
+            trimmed = (raw or "").strip()
+            normalized.add(str(Path(trimmed)) if trimmed else "")
+        if len(normalized) > 1:
+            print("export received conflicting output paths (--out / --output / --configuration-files); "
+                  "pass only one", file=sys.stderr)
+            return 1
     configuration_files = (args.configuration_files or "").strip()
 
     if not project and not project_path:
@@ -806,7 +828,7 @@ def _export(backend, args: argparse.Namespace) -> int:
         print("export accepts either --project or --project-path, not both", file=sys.stderr)
         return 1
     if not configuration_files:
-        print("export needs --out (or --configuration-files)", file=sys.stderr)
+        print("export needs --out (or --output / --configuration-files)", file=sys.stderr)
         return 1
     if project and not backend.workspace:
         print("export with --project needs --workspace or EDT_BRIDGE_WORKSPACE", file=sys.stderr)

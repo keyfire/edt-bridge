@@ -287,13 +287,19 @@ public final class FormStructureTool {
         return arr;
     }
 
-    private JsonArray parametersJson(FormGateway.FormDetails d) {
+    static JsonArray parametersJson(FormGateway.FormDetails d) {
         JsonArray arr = new JsonArray();
         for (FormGateway.FormParam pm : d.parameters) {
             JsonObject o = new JsonObject();
             o.addProperty("name", pm.name);
             if (pm.valueType != null) {
                 o.addProperty("valueType", pm.valueType);
+            }
+            if (pm.keyParameter) {
+                o.addProperty("keyParameter", true);
+            }
+            if (pm.comment != null && !pm.comment.isBlank()) {
+                o.addProperty("comment", pm.comment);
             }
             arr.add(o);
         }

@@ -132,6 +132,11 @@ class Platform:
             name, file = self._loading
             held = self.inside.get(file, name)
             self.extensions = [held if existing == name else existing for existing in self.extensions]
+        elif action == "extension update":
+            target = option.get("--name", "")
+            if target not in self.extensions:
+                text = f"[ERROR] Extension '{target}' not found."
+                code = 1
         log.write_text(text, encoding="utf-8")
         return SimpleNamespace(wait=lambda timeout=None: code, poll=lambda: code, pid=0)
 
@@ -214,7 +219,6 @@ def test_the_extensions_are_loaded_into_a_copy_and_yaxunit_runs_only_them(platfo
         "extension list",
         "config load", "config apply",
         "config load", "config apply",
-        "extension list",
         "extension update", "extension update", "extension update"]
     copies = {word for call in platform.calls for word in call if word.startswith("--db-path=")}
     assert len(copies) == 1 and copies != {f"--db-path={args.test_infobase}"}

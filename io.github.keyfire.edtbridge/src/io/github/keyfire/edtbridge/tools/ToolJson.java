@@ -313,7 +313,12 @@ final class ToolJson {
         if (!res.members.isEmpty()) {
             JsonArray arr = new JsonArray();
             res.members.forEach(arr::add);
-            o.add(res.member.equals("attribute") ? "attributes" : "commands", arr);
+            String key = switch (res.member) {
+                case "attribute" -> "attributes";
+                case "parameter" -> "parameters";
+                default -> "commands";
+            };
+            o.add(key, arr);
         }
         if (!res.boundItems.isEmpty()) {
             JsonArray arr = new JsonArray();

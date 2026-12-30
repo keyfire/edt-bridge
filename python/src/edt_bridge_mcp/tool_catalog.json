@@ -2544,6 +2544,80 @@
       ]
     },
     {
+      "name": "edt_add_form_parameter",
+      "description": "WRITE (Phase 2): add a parameter to a managed form. The value type is parsed by the same grammar edt_add_form_attribute uses (pass either type or types). Supports optional keyParameter (default false) and comment, and refuses duplicate parameter names. Dry-run by default: validates and returns the plan WITHOUT writing. apply=true adds the parameter and serializes Form.form. Additive - no force needed - but requires a configured token.",
+      "descriptionRu": "ЗАПИСЬ (Phase 2): добавить параметр управляемой формы. Тип значения разбирается той же грамматикой, что в edt_add_form_attribute (передайте type или types). Поддерживает необязательные keyParameter (по умолчанию false) и comment, отклоняет дубликаты имен параметров. По умолчанию dry-run: проверяет и возвращает план БЕЗ записи. apply=true добавляет параметр и сериализует Form.form. Аддитивно - force не нужен - но требует токен.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "projectName": {
+            "type": "string",
+            "description": "EDT project name"
+          },
+          "formFqn": {
+            "type": "string",
+            "description": "Form FQN with English type prefixes, e.g. Catalog.Контрагенты.Form.ФормаЭлемента, DataProcessor.X.Form.Форма, CommonForm.Y"
+          },
+          "name": {
+            "type": "string",
+            "description": "New form parameter name (a valid 1C identifier)"
+          },
+          "type": {
+            "type": "string",
+            "description": "Value type, same grammar as edt_add_form_attribute: Строка(150), Число(15, 2), Булево, Дата, a reference such as СправочникСсылка.Контрагенты, or a comma-separated composite type. Pass either type or types."
+          },
+          "types": {
+            "type": "array",
+            "description": "Array of value types for a composite parameter type (alternative to comma-separated type, e.g. [\"Строка(100)\", \"СправочникСсылка.Контрагенты\"]). Pass either type or types.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "keyParameter": {
+            "type": "boolean",
+            "description": "Mark as a key parameter of the form (ПараметрКлюч). Optional, default false."
+          },
+          "comment": {
+            "type": "string",
+            "description": "Optional comment on the form parameter."
+          },
+          "apply": {
+            "type": "boolean",
+            "description": "false (default) = dry-run: validate (form resolves, name free, type parses) and return the plan, write nothing. true = add the parameter and serialize Form.form."
+          },
+          "fqn": {
+            "type": "string",
+            "description": "Alias for formFqn. Pass only one name."
+          }
+        },
+        "required": [
+          "projectName",
+          "name"
+        ],
+        "allOf": [
+          {
+            "anyOf": [
+              {
+                "required": [
+                  "formFqn"
+                ]
+              },
+              {
+                "required": [
+                  "fqn"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "toolsets": [
+        "processor",
+        "report",
+        "extension"
+      ]
+    },
+    {
       "name": "edt_modify_form_attribute",
       "description": "WRITE (Phase 2): change an existing form attribute - value type, title, main flag, DynamicList settings (mainTable, customQuery, queryText, autoSaveUserSettings, useAlways and structured listSettings order/filter in ListSettings.dcss), fill checking or the paths kept in the form's saved settings. Renaming is deliberately not offered: form items address an attribute by name, so a rename is a refactoring, not a property edit. Dry-run by default; pass at least one property to change. Requires a configured token.",
       "descriptionRu": "ЗАПИСЬ (Phase 2): изменить существующий реквизит формы – тип значения, заголовок, признак основного, настройки DynamicList (mainTable, customQuery, queryText, autoSaveUserSettings, useAlways и listSettings order/filter в ListSettings.dcss), проверку заполнения или пути, которые форма сохраняет в настройках. Переименование намеренно не предлагается: элементы формы адресуют реквизит по имени, поэтому переименование – это рефакторинг, а не правка свойства. По умолчанию пробный запуск; нужно передать хотя бы одно изменяемое свойство. Требует токен.",
@@ -6319,5 +6393,5 @@
       ]
     }
   ],
-  "version": "0.82.3"
+  "version": "0.83.0"
 }

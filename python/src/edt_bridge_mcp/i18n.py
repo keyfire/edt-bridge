@@ -443,10 +443,10 @@ MESSAGES = {
               "EDT_BRIDGE_WORKSPACE, a temporary workspace is created and removed automatically",
     },
     "export.out": {
-        "ru": "целевой каталог для выгрузки XML-файлов конфигурации (--configuration-files); "
-              "создается при необходимости",
-        "en": "target directory for exported configuration XML files (--configuration-files); "
-              "created if missing",
+        "ru": "целевой каталог для выгрузки XML-файлов конфигурации (синонимы --output, "
+              "--configuration-files); создается при необходимости",
+        "en": "target directory for exported configuration XML files (aliases --output, "
+              "--configuration-files); created if missing",
     },
     "export.project": {
         "ru": "имя проекта в рабочей области для выгрузки (--project-name)",

@@ -40,7 +40,8 @@ public final class ToolArguments {
                  "edt_add_form_attribute", "edt_modify_form_attribute", "edt_remove_form_attribute",
                  "edt_add_form_command", "edt_modify_form_command", "edt_remove_form_command",
                  "edt_add_form_handler", "edt_remove_form_handler", "edt_add_form_item", "edt_modify_form_item",
-                 "edt_move_form_item", "edt_remove_form_item" -> List.of(new Alias("fqn", "formFqn"));
+                 "edt_move_form_item", "edt_remove_form_item", "edt_add_form_parameter" ->
+                List.of(new Alias("fqn", "formFqn"));
             default -> List.of();
         };
     }

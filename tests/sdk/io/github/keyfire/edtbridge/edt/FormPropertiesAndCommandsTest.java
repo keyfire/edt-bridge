@@ -199,6 +199,24 @@ class FormPropertiesAndCommandsTest {
                 true, null, types));
         assertThrows(IllegalStateException.class, () -> FormSettings.apply(
                 form, Map.of("parameters", List.of(Map.of("name", "Flag", "type", "Boolean"))), true, null, null));
+
+        // Additive single-parameter helper used by edt_add_form_parameter.
+        FormParameterEdits.addParameter(form, "FilterCode", types.resolve("String(50)"), true, "Lookup key");
+        FormParameterEdits.addParameter(form, "ReadOnlyMode", types.resolve("Boolean"), false, "");
+        assertEquals(2, form.getParameters().size());
+        assertEquals("FilterCode", form.getParameters().get(0).getName());
+        assertTrue(form.getParameters().get(0).isKeyParameter());
+        assertEquals("Lookup key", form.getParameters().get(0).getComment());
+        assertEquals("ReadOnlyMode", form.getParameters().get(1).getName());
+        assertFalse(form.getParameters().get(1).isKeyParameter());
+        assertNull(form.getParameters().get(1).getComment());
+
+        assertThrows(IllegalArgumentException.class, () -> FormParameterEdits.addParameter(
+                form, "filtercode", types.resolve("Boolean"), false, null));
+        assertThrows(IllegalArgumentException.class, () -> FormParameterEdits.addParameter(
+                form, "1Invalid", types.resolve("Boolean"), false, null));
+        assertThrows(IllegalArgumentException.class, () -> FormParameterEdits.addParameter(
+                form, "MissingType", null, false, null));
     }
 
     @Test
