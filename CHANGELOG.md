@@ -13,7 +13,7 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
-## 2026-12-30 – 0.83.0
+## 2026-12-30 – 0.83.1
 
 ### Added
 
@@ -23,12 +23,14 @@ to the code and the reasoning behind it.
 
 ### Changed
 
+- `read_form` steps in `edt_test_form` web-client runs now cap form-table cell reads per table (80 cells, at least 2 rows) and skip unused tail-row reads, avoiding minute-long stalls on wide document tables already captured by `webForm`. Explicit `read_table`, `assert_table`, and `assert_table_size` steps remain uncapped.
 - `edt_test_form` and `edt_unit_tests` now skip the post-apply `ibcmd extension list` call when extension names match as expected, confirming the exact name and clearing safe mode in one `ibcmd extension update` call (3 `ibcmd` calls per extension instead of 4–5). In `edt_unit_tests`, `extension update` is also skipped for already-unrestricted preinstalled extensions such as `YAXUNIT`, while case differences and name mismatches fall back lazily to a single cached listing.
 - `edt_test_form` and `edt_unit_tests` now skip the pre-load `ibcmd extension list` call and batch post-apply verification into a single listing. This avoids extra `ibcmd` startups when loading configuration extensions while still resolving canonical extension names and catching name mismatches.
 - Raised the web observation item limit in `edt_test_form` from 64 to 128 so wide enterprise forms do not truncate tables and spreadsheets during web checks.
 
 ### Fixed
 
+- `edt_test_form` scenarios now switch the active form target immediately after a `click` opens a new non-system child form while the parent form stays open. Follow-up `read_form` steps and web captures now read the opened child form instead of scanning the background parent form and reporting a title mismatch. In Version 8.5 web clients, closing leftover docked forms also matches `Ctrl+F4` tab close tooltips and falls back to `Control+F4` when no close button selector is present.
 - Multi-scenario `edt_test_form` runs in the Version 8.5 web client no longer hang when a scenario leaves a docked child form or work-area dialog open inside the main window. Between scenarios, the driver now closes leftover main-window forms, discards unsaved-changes prompts, bounds client window activation and close timeouts, and falls back to the top-level `navigationLink` before opening the next scenario.
 - `edt_test_form` scenarios now re-bind to a live form when a `click` closes the active child or modal form. Previously, follow-up steps such as `read_form` or `click` called `GetChildObjects` on the closed form handle and failed with a context method error; the driver now falls back to the active window form, the original parent form, or another open form.
 - `edt_test_form` in web-client mode now collects buttons placed in the Version 8.5 docked-form top command bar (`topCommandBarArea`) outside `formN_mainGroup`. They appear in `webForm` without false `offscreen` flags and resolve cleanly in `highlights` by item name or caption while staying isolated to the active form prefix.

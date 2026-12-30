@@ -885,6 +885,89 @@ Function EnsureLiveTarget(Application, Target, OriginalTarget = Undefined)
     Return Target;
 EndFunction
 
+Function FormIdentityKey(FormTarget)
+    FormName = "";
+    Title = "";
+    Try
+        FormName = NormalizeFormName(FormTarget.FormName);
+    Except
+        FormName = "";
+    EndTry;
+    Try
+        Title = TrimAll(FormTarget.TitleText);
+        If StrEndsWith(Title, "*") Then
+            Title = TrimAll(Left(Title, StrLen(Title) - 1));
+        EndIf;
+    Except
+        Title = "";
+    EndTry;
+    If IsBlankString(FormName) And IsBlankString(Title) Then
+        Return "";
+    EndIf;
+    Return FormName + "|" + Title;
+EndFunction
+
+Function OpenFormKeys(Application)
+    Keys = New Array;
+    Try
+        For Each Candidate In Application.FindObjects(Type("TestedForm")) Do
+            Key = FormIdentityKey(Candidate);
+            If Not IsBlankString(Key) And Keys.Find(Key) = Undefined Then
+                Keys.Add(Key);
+            EndIf;
+        EndDo;
+    Except
+    EndTry;
+    Return Keys;
+EndFunction
+
+Function FormListContainsTarget(Forms, Target)
+    If Target = Undefined Then
+        Return False;
+    EndIf;
+    TargetKey = FormIdentityKey(Target);
+    For Each Candidate In Forms Do
+        If Candidate = Target Then
+            Return True;
+        EndIf;
+        If Not IsBlankString(TargetKey) And FormIdentityKey(Candidate) = TargetKey Then
+            Return True;
+        EndIf;
+    EndDo;
+    Return False;
+EndFunction
+
+Function ActiveOpenedForm(Application, Target, BeforeKeys)
+    ActiveForms = ActiveWindowForms(Application);
+    For Each Candidate In ActiveForms Do
+        If Candidate <> Target And Not IsSystemDialogForm(Candidate) And IsLiveTarget(Candidate) Then
+            Key = FormIdentityKey(Candidate);
+            If Not IsBlankString(Key) And BeforeKeys.Find(Key) = Undefined Then
+                Return Candidate;
+            EndIf;
+        EndIf;
+    EndDo;
+    Try
+        For Each Candidate In Application.FindObjects(Type("TestedForm")) Do
+            If Candidate <> Target And Not IsSystemDialogForm(Candidate) And IsLiveTarget(Candidate) Then
+                Key = FormIdentityKey(Candidate);
+                If Not IsBlankString(Key) And BeforeKeys.Find(Key) = Undefined Then
+                    Return Candidate;
+                EndIf;
+            EndIf;
+        EndDo;
+    Except
+    EndTry;
+    If ActiveForms.Count() > 0 And Not FormListContainsTarget(ActiveForms, Target) Then
+        For Each Candidate In ActiveForms Do
+            If Candidate <> Target And Not IsSystemDialogForm(Candidate) And IsLiveTarget(Candidate) Then
+                Return Candidate;
+            EndIf;
+        EndDo;
+    EndIf;
+    Return Undefined;
+EndFunction
+
 // Plays Steps on the form. Report gets the status and the observations of the scenario; Root is the report
 // of the whole run, which carries the timing marks and is saved as the progress before each step. A single
 // scenario passes its report as both; a named scenario passes its number for the marks.
@@ -950,6 +1033,7 @@ Procedure RunScenario(Application, Target, MessageWindow, Request, Steps, Report
             If ObserveMessages Or Step.Property("expect_warning") Then
                 BeforeMessages = VisibleMessages(MessageWindow, Report, "beforeMessagePanel");
             EndIf;
+            BeforeForms = OpenFormKeys(Application);
             Button.Click();
             If ReadClientError(Application, Report, "command_error") Then
                 Return;
@@ -995,6 +1079,10 @@ Procedure RunScenario(Application, Target, MessageWindow, Request, Steps, Report
                 Return;
             EndIf;
             Target = EnsureLiveTarget(Application, Target, OriginalTarget);
+            ActiveChild = ActiveOpenedForm(Application, Target, BeforeForms);
+            If ActiveChild <> Undefined Then
+                Target = ActiveChild;
+            EndIf;
             If ObserveMessages Then
                 AfterMessages = VisibleMessages(MessageWindow, Report, "afterMessagePanel");
             EndIf;
@@ -1778,7 +1866,8 @@ Procedure CollectItems(Items, Result, Request, WebLayout = False)
                     CollectColumns(Item.GetChildObjects(), Columns, Request, True, State);
                     FormTable = New Structure("columns", Columns);
                 Else
-                    FormTable = ReadFormTable(Item, Request, True, 50);
+                    MaxCells = ?(Request.Property("webLayout"), 80, Undefined);
+                    FormTable = ReadFormTable(Item, Request, True, 50, MaxCells);
                     FormTable.Delete("tailRows");
                 EndIf;
                 FormTable.Insert("name", Item.Name);
@@ -1874,11 +1963,20 @@ EndFunction
 // row to read, and its last row cannot be read either. Any other failure is raised, so a broken read never
 // looks like a short table. Truncate cuts a table that exceeds the observation limits instead of failing;
 // an assertion compares complete tables only.
-Function ReadFormTable(FormTable, Request, Truncate, RowLimit = Undefined)
+Function ReadFormTable(FormTable, Request, Truncate, RowLimit = Undefined, MaxCells = Undefined)
     EffectiveMaxRows = ?(RowLimit = Undefined Or RowLimit > Request.maxRows, Request.maxRows, RowLimit);
     State = New Structure("truncated", False);
     Columns = New Array;
     CollectColumns(FormTable.GetChildObjects(), Columns, Request, Truncate, State);
+    If MaxCells <> Undefined And Columns.Count() > 0 Then
+        CellRowLimit = Int(MaxCells / Columns.Count());
+        If CellRowLimit < 2 Then
+            CellRowLimit = 2;
+        EndIf;
+        If CellRowLimit < EffectiveMaxRows Then
+            EffectiveMaxRows = CellRowLimit;
+        EndIf;
+    EndIf;
     Rows = New Array;
     Try
         FormTable.GotoFirstRow();
@@ -1913,7 +2011,7 @@ Function ReadFormTable(FormTable, Request, Truncate, RowLimit = Undefined)
         Cells = RowCells(FormTable, Columns, False);
     EndDo;
     TailRows = New Array;
-    If State.truncated Then
+    If State.truncated And MaxCells = Undefined Then
         Try
             FormTable.GotoLastRow();
             LastCells = RowCells(FormTable, Columns, False);

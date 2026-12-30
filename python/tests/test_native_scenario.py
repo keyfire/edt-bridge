@@ -1099,6 +1099,66 @@ def test_native_form_manager_bsl_closes_main_window_forms_and_guards_navigation_
     assert "RestoreActionTimeout(Application, PreviousLimit);" in opened
 
 
+def test_native_form_manager_bsl_switches_target_to_opened_child_form_after_click():
+    """After click opens a new non-system child form, RunScenario switches Target to it before read_form and webLayout."""
+    from pathlib import Path
+
+    bsl = (Path(native_form.__file__).parent / "native_form_manager.bsl").read_text(encoding="utf-8")
+
+    assert "Function FormIdentityKey(FormTarget)" in bsl
+    assert "Function OpenFormKeys(Application)" in bsl
+    assert "Function ActiveOpenedForm(Application, Target, BeforeKeys)" in bsl
+
+    active_fn = bsl[
+        bsl.index("Function ActiveOpenedForm("):bsl.index("EndFunction", bsl.index("Function ActiveOpenedForm("))
+    ]
+    assert "ActiveWindowForms(Application)" in active_fn
+    assert "Not IsSystemDialogForm(Candidate) And IsLiveTarget(Candidate)" in active_fn
+    assert "BeforeKeys.Find(Key) = Undefined" in active_fn
+    assert "Not FormListContainsTarget(ActiveForms, Target)" in active_fn
+
+    run_scenario = bsl[
+        bsl.index("Procedure RunScenario("):bsl.index("EndProcedure", bsl.index("Procedure RunScenario("))
+    ]
+    before_pos = run_scenario.index("BeforeForms = OpenFormKeys(Application);")
+    click_pos = run_scenario.index("Button.Click();")
+    unexpected_pos = run_scenario.index("ElsIf UnexpectedDialog(Application, Target, Report) Then")
+    ensure_pos = run_scenario.index("Target = EnsureLiveTarget(Application, Target, OriginalTarget);", unexpected_pos)
+    switch_pos = run_scenario.index("ActiveChild = ActiveOpenedForm(Application, Target, BeforeForms);", ensure_pos)
+    read_form_pos = run_scenario.index('ElsIf Step.action = "read_form" Then')
+    assert before_pos < click_pos < unexpected_pos < ensure_pos < switch_pos < read_form_pos
+    assert "If ActiveChild <> Undefined Then" in run_scenario[switch_pos:read_form_pos]
+    assert "Target = ActiveChild;" in run_scenario[switch_pos:read_form_pos]
+
+
+def test_native_form_manager_bsl_caps_read_form_table_cells_under_web_layout():
+    """CollectItems passes a cell budget to ReadFormTable under webLayout while explicit read_table remains uncapped."""
+    from pathlib import Path
+
+    bsl = (Path(native_form.__file__).parent / "native_form_manager.bsl").read_text(encoding="utf-8")
+
+    collect = bsl[
+        bsl.index("Procedure CollectItems("):bsl.index("EndProcedure", bsl.index("Procedure CollectItems("))
+    ]
+    assert 'MaxCells = ?(Request.Property("webLayout"), 80, Undefined);' in collect
+    assert "FormTable = ReadFormTable(Item, Request, True, 50, MaxCells);" in collect
+
+    read_table = bsl[
+        bsl.index("Function ReadFormTable("):bsl.index("EndFunction", bsl.index("Function ReadFormTable("))
+    ]
+    assert "MaxCells = Undefined" in read_table.splitlines()[0]
+    assert "If MaxCells <> Undefined And Columns.Count() > 0 Then" in read_table
+    assert "CellRowLimit = Int(MaxCells / Columns.Count());" in read_table
+    assert "If State.truncated And MaxCells = Undefined Then" in read_table
+
+    # Explicit read_table / assert_table / assert_table_size stays uncapped (no MaxCells argument).
+    run_scenario = bsl[
+        bsl.index("Procedure RunScenario("):bsl.index("EndProcedure", bsl.index("Procedure RunScenario("))
+    ]
+    assert 'FormTable = ReadFormTable(Tables[0], Request, Step.action = "read_table");' in run_scenario
+
+
+
 
 
 

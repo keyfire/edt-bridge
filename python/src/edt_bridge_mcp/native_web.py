@@ -1884,6 +1884,9 @@ opts => {
     for (const el of document.querySelectorAll("[data-edt-bridge-fclose]")) {
         el.removeAttribute("data-edt-bridge-fclose");
     }
+    for (const el of document.querySelectorAll("[data-edt-bridge-factive]")) {
+        el.removeAttribute("data-edt-bridge-factive");
+    }
     const clean = text => String(text || "").replace(/\s+/g, " ").trim();
     const norm = text => clean(text).replace(/\s*\*$/, "").toLowerCase();
     const shown = node => {
@@ -1912,13 +1915,14 @@ opts => {
     const HEADER_SEL = "[id$=headerTopLine], .dialogHeader, .boxHeader, .winHeader, .modalHeader";
     const TITLE_SEL = "[id$=headerTopLine_title], [id$=captionText], .dialogTitle, .boxTitle, [role=heading]";
     const CLOSE_SEL = [
-        "[id$=headerTopLine_close]", "[id$=captionClose]", "[id$=CloseButton]",
+        "[id$=headerTopLine_close]", "[id$=captionClose]", "[id$=CloseButton]", "[id$=cmd_close]",
         ".closeBtn", ".dialogClose", ".winClose", ".modalClose",
         "[data-action=close]", "button[aria-label=Close]", "button[aria-label='Закрыть']",
+        "a[title='Закрыть']", "a[title='Close']", "button[title='Закрыть']", "button[title='Close']",
     ].join(", ");
     const TAB_CLOSE_SEL = [
-        "[id$=close]", ".close", ".closeBtn", ".tabClose",
-        "[title='Закрыть']", "[title='Close']", "[aria-label='Закрыть']", "[aria-label='Close']",
+        "[id$=_close]", "[id$=close]", ".close", ".openedClose", ".closeBtn", ".tabClose",
+        "[title^='Закрыть']", "[title^='Close']", "[aria-label^='Закрыть']", "[aria-label^='Close']",
     ].join(", ");
 
     const readTitle = scope => {
@@ -1947,7 +1951,8 @@ opts => {
                 const txt = clean(btn.innerText);
                 const ttl = clean(btn.getAttribute("title") || btn.getAttribute("aria-label") || "").toLowerCase();
                 if (txt === "×" || txt === "✕" || txt === "✖" || txt.toLowerCase() === "x"
-                        || ttl === "close" || ttl === "закрыть") {
+                        || ttl === "close" || ttl.startsWith("close (")
+                        || ttl === "закрыть" || ttl.startsWith("закрыть (")) {
                     return btn;
                 }
             }
@@ -2017,10 +2022,14 @@ opts => {
         }
         if (closeBtn) {
             closeBtn.setAttribute("data-edt-bridge-fclose", "1");
-            return {action: "click", key: entry.key, title: entry.title, kind: entry.kind};
+            return {action: "click", key: entry.key, title: entry.title, kind: entry.kind, count: entries.length};
         }
         if (entry.kind === "floating" || entry.kind === "dialog") {
-            return {action: "escape", key: entry.key, title: entry.title, kind: entry.kind};
+            return {action: "escape", key: entry.key, title: entry.title, kind: entry.kind, count: entries.length};
+        }
+        if (entry.kind === "docked") {
+            entry.node.setAttribute("data-edt-bridge-factive", "1");
+            return {action: "ctrl_f4", key: entry.key, title: entry.title, kind: entry.kind, count: entries.length};
         }
     }
     return null;
@@ -2094,16 +2103,41 @@ def close_open_forms(page, deadline, *, kept_titles=(), discard_changes=True):
                 )
             elif action == "escape":
                 page.keyboard.press("Escape")
+            elif action == "ctrl_f4":
+                with contextlib.suppress(Error):
+                    page.evaluate(
+                        """() => {
+                            const el = document.querySelector("[data-edt-bridge-factive='1']");
+                            if (el && typeof el.focus === "function") el.focus();
+                        }"""
+                    )
+                page.keyboard.press("Control+F4")
             else:
                 skip_ids.add(key)
                 continue
         except Error:
             skip_ids.add(key)
             continue
-        closed.append(str(target.get("title") or key))
         wait_for_browser(page, min(0.25, max(0.05, deadline - time.monotonic())), Error)
         if discard_changes:
             _dismiss_discard_dialog(page, deadline, Error)
+        if action == "ctrl_f4":
+            still_open = True
+            try:
+                still_open = bool(page.evaluate(
+                    """() => {
+                        const el = document.querySelector("[data-edt-bridge-factive='1']");
+                        if (!el || !el.isConnected) return false;
+                        const style = getComputedStyle(el);
+                        return style.display !== "none" && style.visibility === "visible" && el.getClientRects().length > 0;
+                    }"""
+                ))
+            except Error:
+                still_open = True
+            if still_open:
+                skip_ids.add(key)
+                continue
+        closed.append(str(target.get("title") or key))
     return closed
 
 

@@ -1781,5 +1781,64 @@ def test_close_open_forms_skips_unclosable_container_without_looping():
             browser.close()
 
 
+def test_close_open_forms_uses_ctrl_f4_fallback_and_tab_tooltip_for_v85_docked_forms():
+    """close_open_forms falls back to Control+F4 for docked v85 forms without a close button and matches Ctrl+F4 tab tooltips."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    with sync_api.sync_playwright() as playwright:
+        try:
+            browser = playwright.chromium.launch()
+        except sync_api.Error:
+            pytest.skip("no Chromium for Playwright")
+        try:
+            page = browser.new_page(viewport={"width": 1200, "height": 800})
+            page.set_content(
+                "<html><body>"
+                "<div id='openbar' style='height:32px;'>"
+                "  <div class='openItem select' title='History List'>"
+                "    <span>History List</span>"
+                "    <a id='tab_hist_close' class='openedClose' title='Закрыть (Ctrl+F4)'>×</a>"
+                "  </div>"
+                "</div>"
+                "<div id='mainWorkArea' style='position:relative;width:1100px;height:700px;'>"
+                "  <div id='workAreaItem_home' style='position:absolute;top:0;left:0;width:900px;height:500px;'>"
+                "    <div id='home_headerTopLine'><span id='home_headerTopLine_title'>Start Page</span></div>"
+                "  </div>"
+                "  <div id='workAreaItem_doc' tabindex='-1' style='position:absolute;top:0;left:0;width:900px;height:500px;'>"
+                "    <div id='doc_headerTopLine'><span id='doc_headerTopLine_title'>Sales Order 19</span></div>"
+                "  </div>"
+                "  <div id='workAreaItem_hist' style='position:absolute;top:0;left:0;width:900px;height:500px;'>"
+                "    <div id='hist_headerTopLine'><span id='hist_headerTopLine_title'>History List</span></div>"
+                "  </div>"
+                "  <div id='workAreaItem_stuck' tabindex='-1' style='position:absolute;top:0;left:0;width:900px;height:500px;'>"
+                "    <div id='stuck_headerTopLine'><span id='stuck_headerTopLine_title'>Unclosable Tab</span></div>"
+                "  </div>"
+                "</div>"
+                "<script>"
+                "document.getElementById('tab_hist_close').addEventListener('click', () => {"
+                "  const h = document.getElementById('workAreaItem_hist');"
+                "  if (h) h.remove();"
+                "});"
+                "document.addEventListener('keydown', e => {"
+                "  if (e.ctrlKey && e.key === 'F4') {"
+                "    e.preventDefault();"
+                "    const active = document.querySelector(\"[data-edt-bridge-factive='1']\");"
+                "    if (active && active.id === 'workAreaItem_doc') active.remove();"
+                "  }"
+                "});"
+                "</script></body></html>"
+            )
+            closed = native_web.close_open_forms(page, time.monotonic() + 15)
+            # History List closes via tab close button ('Закрыть (Ctrl+F4)'), Sales Order 19 closes via Control+F4,
+            # Unclosable Tab ignores Control+F4 and is skipped without recording a bogus close, Start Page stays.
+            assert closed == ["History List", "Sales Order 19"]
+            assert page.locator("#workAreaItem_hist").count() == 0
+            assert page.locator("#workAreaItem_doc").count() == 0
+            assert page.locator("#workAreaItem_stuck").count() == 1
+            assert page.locator("#workAreaItem_home").count() == 1
+        finally:
+            browser.close()
+
+
+
 
 
