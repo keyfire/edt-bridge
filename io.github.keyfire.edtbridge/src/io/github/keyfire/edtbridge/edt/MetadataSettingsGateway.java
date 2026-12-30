@@ -78,7 +78,9 @@ public final class MetadataSettingsGateway {
                 throw new IllegalArgumentException("moduleType requires extendModule=true");
             }
             IProject project = project(projectName);
-            IBmModel model = model(project);
+            IBmModelManager manager = ServiceAccess.get(IBmModelManager.class);
+            IBmModel model = manager == null ? null : manager.getModel(project);
+            if (model == null) throw new IllegalArgumentException("No BM model for project: " + project.getName());
             String diskProblem = FormFileSync.settle(project, model, fqn);
             if (diskProblem != null) {
                 result.ok = false;
@@ -88,6 +90,8 @@ public final class MetadataSettingsGateway {
             Version version = GatewaySupport.projectVersion(project);
             boolean use851Title = version.isGreaterThanOrEquals(new Version(8, 5, 1));
             boolean extension = isExtensionProject(project);
+            var baseReference = FormWriteGateway.baseTypeResolver(project, manager);
+            var typeGateway = new MetadataWriteGateway();
             final boolean[] isForm = {false};
             final boolean[] isCommonForm = {false};
             final boolean[] touchesMd = {false};
@@ -130,7 +134,8 @@ public final class MetadataSettingsGateway {
                         }
                         if (!formProps.isEmpty()) {
                             Map<String, Change> formChanges = FormSettings.describe(form, formProps, use851Title,
-                                    raw -> FormPictures.reference(tx, raw, version));
+                                    raw -> FormPictures.reference(tx, raw, version),
+                                    spec -> typeGateway.typeDescriptionFor(tx, spec, version, true, baseReference));
                             touchesFormContent[0] = !formChanges.isEmpty();
                             if (form.bmGetFqn() != null) extraExportFqn[0] = form.bmGetFqn();
                             if (FormSettings.touchesMdForm(formProps)) touchesMd[0] = true;
@@ -177,7 +182,8 @@ public final class MetadataSettingsGateway {
                             mdOwnerExportFqn[0] = mdObj.bmGetTopObject().bmGetFqn();
                         }
                         result.changes = FormSettings.describe(form, properties, use851Title,
-                                raw -> FormPictures.reference(tx, raw, version));
+                                raw -> FormPictures.reference(tx, raw, version),
+                                spec -> typeGateway.typeDescriptionFor(tx, spec, version, true, baseReference));
                         return null;
                     }
                     throw new IllegalArgumentException("No supported metadata object or form was found: " + fqn);
@@ -204,7 +210,8 @@ public final class MetadataSettingsGateway {
                         Form form = FormWriteGateway.resolveForm(tx, fqn);
                         if (form == null) throw new IllegalArgumentException("The form disappeared");
                         FormSettings.apply(form, properties, use851Title,
-                                raw -> FormPictures.reference(tx, raw, version));
+                                raw -> FormPictures.reference(tx, raw, version),
+                                spec -> typeGateway.typeDescriptionFor(tx, spec, version, true, baseReference));
                         return null;
                     }
                     EObject object = tx.getTopObjectByFqn(fqn);
@@ -226,10 +233,11 @@ public final class MetadataSettingsGateway {
                             applied.putAll(updateMetadata(tx, commonForm, mdProps, version, true));
                         }
                         if (!formProps.isEmpty()) {
+                            FormSettings.Types formTypes = spec -> typeGateway.typeDescriptionFor(tx, spec, version, true, baseReference);
                             Map<String, Change> formChanges = FormSettings.describe(form, formProps, use851Title,
-                                    raw -> FormPictures.reference(tx, raw, version));
+                                    raw -> FormPictures.reference(tx, raw, version), formTypes);
                             FormSettings.apply(form, formProps, use851Title,
-                                    raw -> FormPictures.reference(tx, raw, version));
+                                    raw -> FormPictures.reference(tx, raw, version), formTypes);
                             applied.putAll(formChanges);
                         }
                         result.changes = applied;

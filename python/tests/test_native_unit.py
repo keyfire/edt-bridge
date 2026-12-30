@@ -212,8 +212,9 @@ def test_the_extensions_are_loaded_into_a_copy_and_yaxunit_runs_only_them(platfo
 
     assert platform.ibcmd_actions() == [
         "extension list",
-        "config load", "config apply", "extension list",
-        "config load", "config apply", "extension list",
+        "config load", "config apply",
+        "config load", "config apply",
+        "extension list",
         "extension update", "extension update", "extension update"]
     copies = {word for call in platform.calls for word in call if word.startswith("--db-path=")}
     assert len(copies) == 1 and copies != {f"--db-path={args.test_infobase}"}

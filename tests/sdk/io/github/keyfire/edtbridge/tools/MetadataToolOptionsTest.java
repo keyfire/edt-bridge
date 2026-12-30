@@ -80,6 +80,18 @@ class MetadataToolOptionsTest {
                     ],
                     "choiceParameters": [
                       {"name": "Отбор.ПометкаУдаления", "value": false}
+                    ],
+                    "conditionalAppearance": [
+                      {
+                        "use": true,
+                        "fields": ["Status"],
+                        "filter": [{"field": "Posted", "comparison": "Equal", "value": true}],
+                        "appearance": {"TextColor": "#008000"}
+                      }
+                    ],
+                    "parameters": [
+                      {"name": "OpeningMode", "type": "String", "keyParameter": true},
+                      {"name": "ReadOnly", "type": "Boolean"}
                     ]
                   }
                 }
@@ -91,5 +103,15 @@ class MetadataToolOptionsTest {
         assertEquals(List.of("CatalogObject.Products", "DocumentObject.Order"), parsed.get("source"));
         assertEquals(List.of(Map.of("object", "Catalog.Products", "autoRecord", "Allow")), parsed.get("addContent"));
         assertEquals(List.of(Map.of("name", "Отбор.ПометкаУдаления", "value", false)), parsed.get("choiceParameters"));
+        assertEquals(List.of(Map.of(
+                "use", true,
+                "fields", List.of("Status"),
+                "filter", List.of(Map.of("field", "Posted", "comparison", "Equal", "value", true)),
+                "appearance", Map.of("TextColor", "#008000"))),
+                parsed.get("conditionalAppearance"));
+        assertEquals(List.of(
+                Map.of("name", "OpeningMode", "type", "String", "keyParameter", true),
+                Map.of("name", "ReadOnly", "type", "Boolean")),
+                parsed.get("parameters"));
     }
 }

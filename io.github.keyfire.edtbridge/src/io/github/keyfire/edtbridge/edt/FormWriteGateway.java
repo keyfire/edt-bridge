@@ -2799,7 +2799,7 @@ public final class FormWriteGateway {
     }
 
     /** Only the external object's declared parent supplies configuration reference types. */
-    private static Function<String, EObject> baseTypeResolver(IProject project, IBmModelManager models) {
+    static Function<String, EObject> baseTypeResolver(IProject project, IBmModelManager models) {
         IV8ProjectManager projects = ServiceAccess.get(IV8ProjectManager.class);
         IV8Project owner = projects == null ? null : projects.getProject(project);
         if (!(owner instanceof IExternalObjectProject)) {

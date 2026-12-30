@@ -13,10 +13,20 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
-## 2026-12-30 – 0.81.2
+## 2026-12-30 – 0.82.0
+
+### Added
+
+- `edt_modify_object` now supports declarative `parameters` on managed forms. Pass an array of `{name, type, keyParameter?, comment?}` objects to define or replace form parameters, or an empty array to clear them. Types resolve through the same parser as `edt_add_form_attribute`, and `edt_property_reference` now lists `parameters` alongside other form settings.
+
+### Changed
+
+- `edt_test_form` and `edt_unit_tests` now skip the pre-load `ibcmd extension list` call and batch post-apply verification into a single listing. This avoids extra `ibcmd` startups when loading configuration extensions while still resolving canonical extension names and catching name mismatches.
+- Raised the web observation item limit in `edt_test_form` from 64 to 128 so wide enterprise forms do not truncate tables and spreadsheets during web checks.
 
 ### Fixed
 
+- `edt_modify_object` now accepts array values for `conditionalAppearance` on managed forms instead of rejecting them as non-primitive property values.
 - MCP calls that carry the client-injected `toolSummary` field no longer fail strict argument validation on core bridge tools, local wrapper tools, `edt_tool_help`, or plugin tools. Both the Python wrapper and the Java server strip undeclared `toolSummary` before checking arguments, while any tool that explicitly declares `toolSummary` in its schema still receives it. All other unknown parameters continue to fail with closest-match suggestions.
 
 ## 2026-12-28 – 0.81.1

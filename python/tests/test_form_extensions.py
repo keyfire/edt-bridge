@@ -282,9 +282,9 @@ def test_thin_client_mcp_loads_extensions_into_isolated_copy_once(env_setup, mon
     assert answer["loadedExtensions"] == ["ExtA", "ExtB"]
     assert len(copies) == 1
     assert ibcmd.actions() == [
+        "config load", "config apply",
+        "config load", "config apply",
         "extension list",
-        "config load", "config apply", "extension list",
-        "config load", "config apply", "extension list",
         "extension update", "extension update",
     ]
     assert all("--user=Tester" in call for call in ibcmd.calls)
@@ -329,7 +329,7 @@ def test_cli_thin_client_with_extension_copies_infobase_and_leaves_source_untouc
     assert report["loadedExtensions"] == ["ExtA"]
     assert "extensions" in report["timings"]["stages"]
     assert "infobaseCopy" in report["timings"]["stages"]
-    assert ibcmd.actions() == ["extension list", "config load", "config apply", "extension list", "extension update"]
+    assert ibcmd.actions() == ["config load", "config apply", "extension list", "extension update"]
     db_paths = {w.split("=", 1)[1] for call in ibcmd.calls for w in call if w.startswith("--db-path=")}
     assert len(db_paths) == 1 and next(iter(db_paths)) != str(env_setup.infobase)
     assert events[1][1] == Path(next(iter(db_paths)))
@@ -364,7 +364,7 @@ def test_web_client_loads_extensions_into_web_copy_before_apache_and_fixes_worke
 
     assert answer["ok"] is True
     assert answer["loadedExtensions"] == ["MyCatalogExt"]
-    assert ibcmd.actions() == ["extension list", "config load", "config apply", "extension list", "extension update"]
+    assert ibcmd.actions() == ["config load", "config apply", "extension list", "extension update"]
     db_paths = {Path(w.split("=", 1)[1]) for call in ibcmd.calls for w in call if w.startswith("--db-path=")}
     assert len(db_paths) == 1
     web_copy = next(iter(db_paths))

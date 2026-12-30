@@ -29,7 +29,8 @@ import io.github.keyfire.edtbridge.mcp.McpServer;
 public final class ModifyObjectTool {
     private static final List<String> ARRAY_PROPERTIES = List.of(
             "dataLockFields", "choiceParameters", "choiceParameterLinks",
-            "usePurposes", "source", "content", "addContent", "removeContent");
+            "usePurposes", "source", "content", "addContent", "removeContent",
+            "conditionalAppearance", "parameters");
 
     public String name() { return "edt_modify_object"; }
     public boolean isWrite() { return true; }
@@ -50,7 +51,8 @@ public final class ModifyObjectTool {
                 + "usePurposes and synonymRu for a CommonForm; namespace for an XDTOPackage; codeType, codeLength "
                 + "and descriptionLength for a catalog; numberType, numberLength and posting for a document; "
                 + "dataLockControlMode and dataLockFields; Russian presentations; or form root settings such as "
-                + "showCommandBar, createButtonsGroupTitleRu, createButtonsGroupPicture and useInInterfaceCompatibilityMode.");
+                + "showCommandBar, createButtonsGroupTitleRu, createButtonsGroupPicture, "
+                + "useInInterfaceCompatibilityMode, conditionalAppearance and parameters.");
         props.add("properties", settings);
         props.add("extendModule", ToolJson.boolProp("true sets the adopted object's module extension control "
                 + "to Extended and creates an empty extension module file when absent; preserves existing module "

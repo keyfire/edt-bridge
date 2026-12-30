@@ -142,27 +142,30 @@ def load_extensions(infobase: Infobase, extensions, *, error_cls, extra_unrestri
 
     Returns the resolved extension names as registered in the infobase, in the order given.
     """
-    if present is None:
-        present = infobase.extensions()
-    loaded = []
+    before = list(present) if present is not None else None
     for name, file in extensions:
-        before = present
         infobase.run("config", "load", "--extension=" + name, str(file),
                      message=f"Could not load {file.name} as the extension {name}")
         infobase.run("config", "apply", "--extension=" + name, "--force",
                      message=f"Could not apply the extension {name} to the test infobase")
-        present = infobase.extensions()
-        # ibcmd loads a file under any name and gives the extension the name inside the file when it
-        # is applied. Names of the platform do not depend on case.
-        found = next((other for other in present if other.casefold() == name.casefold()), None)
-        if found is None:
-            held = [other for other in present if other not in before]
-            raise error_cls(
-                "extension_name_mismatch",
-                f"{file.name} holds the extension {', '.join(held) or 'of another name'}, not {name}. "
-                "Pass the name the extension has in its project.",
-            )
-        loaded.append(found)
+    loaded = []
+    if extensions:
+        # One post-apply listing resolves canonical platform casing and catches name mismatches for
+        # all loaded extensions without paying a pre-load or per-extension ibcmd startup.
+        after = infobase.extensions()
+        by_lower = {other.casefold(): other for other in after}
+        matched_lower = {name.casefold() for name, _ in extensions if name.casefold() in by_lower}
+        known_lower = ({other.casefold() for other in before} if before is not None else set()) | matched_lower
+        for name, file in extensions:
+            found = by_lower.get(name.casefold())
+            if found is None:
+                held = [other for other in after if other.casefold() not in known_lower]
+                raise error_cls(
+                    "extension_name_mismatch",
+                    f"{file.name} holds the extension {', '.join(held) or 'of another name'}, not {name}. "
+                    "Pass the name the extension has in its project.",
+                )
+            loaded.append(found)
     for name in (*extra_unrestricted, *loaded):
         infobase.run("extension", "update", "--name=" + name, "--safe-mode=no", "--unsafe-action-protection=no",
                      message=f"Could not turn off the safe mode of the extension {name}", status="setup_failed")

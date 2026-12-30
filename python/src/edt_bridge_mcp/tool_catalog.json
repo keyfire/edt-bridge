@@ -4697,7 +4697,7 @@
           },
           "properties": {
             "type": "object",
-            "description": "Typed settings listed by edt_property_reference for the target. Examples: version, interfaceCompatibilityMode, compatibilityMode and briefInformationRu on Configuration; default*Form and auxiliary*Form on objects with forms; type, fillChecking, choiceParameters and choiceParameterLinks for a constant; methodName, predefined, use and description for a ScheduledJob; source, event and handler for an EventSubscription; location, privilegedGetMode and content/addContent/removeContent for a FunctionalOption; content/addContent/removeContent for an ExchangePlan; usePurposes and synonymRu for a CommonForm; namespace for an XDTOPackage; codeType, codeLength and descriptionLength for a catalog; numberType, numberLength and posting for a document; dataLockControlMode and dataLockFields; Russian presentations; or form root settings such as showCommandBar, createButtonsGroupTitleRu, createButtonsGroupPicture and useInInterfaceCompatibilityMode."
+            "description": "Typed settings listed by edt_property_reference for the target. Examples: version, interfaceCompatibilityMode, compatibilityMode and briefInformationRu on Configuration; default*Form and auxiliary*Form on objects with forms; type, fillChecking, choiceParameters and choiceParameterLinks for a constant; methodName, predefined, use and description for a ScheduledJob; source, event and handler for an EventSubscription; location, privilegedGetMode and content/addContent/removeContent for a FunctionalOption; content/addContent/removeContent for an ExchangePlan; usePurposes and synonymRu for a CommonForm; namespace for an XDTOPackage; codeType, codeLength and descriptionLength for a catalog; numberType, numberLength and posting for a document; dataLockControlMode and dataLockFields; Russian presentations; or form root settings such as showCommandBar, createButtonsGroupTitleRu, createButtonsGroupPicture, useInInterfaceCompatibilityMode, conditionalAppearance and parameters."
           },
           "extendModule": {
             "type": "boolean",
@@ -6319,5 +6319,5 @@
       ]
     }
   ],
-  "version": "0.81.2"
+  "version": "0.82.0"
 }

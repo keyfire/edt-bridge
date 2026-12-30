@@ -32,7 +32,7 @@ LAYOUT_LIMITS = {"maxItems": 300, "maxRows": 30, "maxColumns": 30, "maxValueLeng
 MAX_TEXT = 200
 MAX_FORM_TEXT = 48_000
 WEB_OBSERVATION_LIMITS = {
-    "maxItems": 64, "maxColumns": 30,
+    "maxItems": 128, "maxColumns": 30,
     "maxMessages": 30, "maxMessageLength": 2048,
     "sheets": {"maxFields": 4, "maxRows": 30, "maxColumns": 15, "maxCellLength": 512},
 }
