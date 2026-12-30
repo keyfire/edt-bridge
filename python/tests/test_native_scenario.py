@@ -1045,6 +1045,61 @@ def test_native_form_manager_bsl_rebinds_closed_target_after_child_form_closes()
     assert "Try" in raised and "Target.FormName" in raised
 
 
+def test_native_form_manager_bsl_closes_main_window_forms_and_guards_navigation_scenarios():
+    """CloseLeftWindows closes floating windows then main-window forms, bounds action timeout, and forwards host cleanup."""
+    from pathlib import Path
+
+    bsl = (Path(native_form.__file__).parent / "native_form_manager.bsl").read_text(encoding="utf-8")
+
+    # TestedForm does not expose Close() in 1C:Enterprise; closing goes through Window.Close() or FormClose button.
+    assert "OpenForm.Close()" not in bsl
+
+    # Action timeout helpers guard Window.Close() and Target.Activate() against infinite client stalls.
+    assert "Function SetActionTimeout(Application, Seconds)" in bsl
+    assert "Application.GetMaxActionExecutionTime()" in bsl
+    assert "Application.SetMaxActionExecutionTime(Seconds)" in bsl
+    assert "Procedure RestoreActionTimeout(Application, Previous)" in bsl
+
+    close_left = bsl[bsl.index("Procedure CloseLeftWindows("):bsl.index("EndProcedure", bsl.index("Procedure CloseLeftWindows("))]
+    assert "LeftWindow(Application, Kept)" in close_left
+    assert "SetActionTimeout(Application, ActionLimit)" in close_left
+    assert "RestoreActionTimeout(Application, PreviousLimit)" in close_left
+    assert "CloseMainWindowForms(Application, Request, Kept, DiscardChanges, ActionLimit);" in close_left
+    assert close_left.index("LeftWindow(Application, Kept)") < close_left.index("CloseMainWindowForms(")
+
+    close_main = bsl[bsl.index("Procedure CloseMainWindowForms("):bsl.index("EndProcedure", bsl.index("Procedure CloseMainWindowForms("))]
+    assert "If Not Window.IsMain Or Window.HomePage Then" in close_main
+    assert "Kept.Find(NormalizeFormName(OpenForm.FormName)) <> Undefined" in close_main
+    assert "TryCloseFormByButton(Application, OpenForm, Request, DiscardChanges, ActionLimit)" in close_main
+
+    try_close = bsl[bsl.index("Function TryCloseFormByButton("):bsl.index("EndFunction", bsl.index("Function TryCloseFormByButton("))]
+    assert '"ФормаЗакрыть"' in try_close and '"FormClose"' in try_close
+    assert "OpenForm.WaitForClosing(CloseWait)" in try_close
+    assert "DismissDiscardDialog(Application, OpenForm, Request.waitSeconds)" in try_close
+
+    # ScenarioTargetRequest falls back from Scenario.navigationLink to top-level Request.navigationLink.
+    target_req = bsl[bsl.index("Function ScenarioTargetRequest("):bsl.index("EndFunction", bsl.index("Function ScenarioTargetRequest("))]
+    assert 'If Request.Property("navigationLink") And Not IsBlankString(Request.navigationLink) Then' in target_req
+    assert 'If Scenario.Property("navigationLink") And Not IsBlankString(Scenario.navigationLink) Then' in target_req
+    assert 'Copy.Insert("navigationLink", TargetLink);' in target_req
+
+    # RunNavigationScenarios passes closeOpenForms + keptTitles to host navigate checkpoint and activates Target.
+    run_nav = bsl[
+        bsl.index("Procedure RunNavigationScenarios("):bsl.index("EndProcedure", bsl.index("Procedure RunNavigationScenarios("))
+    ]
+    assert "KeptTitles = KeptFormTitles(Application, Kept);" in run_nav
+    assert '"index,navigationLink,form,closeOpenForms,keptTitles"' in run_nav
+    assert "ScenarioReq.navigationLink" in run_nav
+    assert "Target.Activate();" in run_nav
+    assert run_nav.index("Target.Activate();") < run_nav.index("MessageWindow = TargetWindow(Application, Target, ScenarioReq);")
+
+    # OpenedTarget also bounds Target.Activate() with SetActionTimeout/RestoreActionTimeout.
+    opened = bsl[bsl.index("Function OpenedTarget("):bsl.index("EndFunction", bsl.index("Function OpenedTarget("))]
+    assert "PreviousLimit = SetActionTimeout(Application, ActionLimit);" in opened
+    assert "RestoreActionTimeout(Application, PreviousLimit);" in opened
+
+
+
 
 
 

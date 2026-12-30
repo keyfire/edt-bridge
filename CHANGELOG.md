@@ -13,7 +13,7 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
-## 2026-12-30 – 0.82.2
+## 2026-12-30 – 0.82.3
 
 ### Added
 
@@ -26,6 +26,7 @@ to the code and the reasoning behind it.
 
 ### Fixed
 
+- Multi-scenario `edt_test_form` runs in the Version 8.5 web client no longer hang when a scenario leaves a docked child form or work-area dialog open inside the main window. Between scenarios, the driver now closes leftover main-window forms, discards unsaved-changes prompts, bounds client window activation and close timeouts, and falls back to the top-level `navigationLink` before opening the next scenario.
 - `edt_test_form` scenarios now re-bind to a live form when a `click` closes the active child or modal form. Previously, follow-up steps such as `read_form` or `click` called `GetChildObjects` on the closed form handle and failed with a context method error; the driver now falls back to the active window form, the original parent form, or another open form.
 - `edt_test_form` in web-client mode now collects buttons placed in the Version 8.5 docked-form top command bar (`topCommandBarArea`) outside `formN_mainGroup`. They appear in `webForm` without false `offscreen` flags and resolve cleanly in `highlights` by item name or caption while staying isolated to the active form prefix.
 - `edt_modify_object` now includes `filter` rules in `conditionalAppearance` previews and diff checks, resolves `StyleItem.<Name>`, `StyleColors.<Name>`, and `ЦветаСтиля.<Name>` color references alongside `#RRGGBB` and `style:<compositeId>`, and documents the full rule schema in `edt_property_reference`.

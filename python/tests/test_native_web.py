@@ -1687,4 +1687,99 @@ def test_find_error_dialog_inspects_error_window_and_hidden_details():
             browser.close()
 
 
+def test_close_open_forms_closes_v85_dialog_and_docked_form_and_discards_changes():
+    """close_open_forms closes v85 workAreaDialog and docked workAreaItem forms, answers discard prompts, and preserves kept/home forms."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    with sync_api.sync_playwright() as playwright:
+        try:
+            browser = playwright.chromium.launch()
+        except sync_api.Error:
+            pytest.skip("no Chromium for Playwright")
+        try:
+            page = browser.new_page(viewport={"width": 1200, "height": 800})
+            page.set_content(
+                "<html><body>"
+                "<div id='captionbar' style='height:32px;'><button id='appClose' title='Close'>×</button></div>"
+                "<div id='mainWorkArea' style='position:relative;width:1100px;height:700px;'>"
+                "  <div id='workAreaItem_home' style='position:absolute;top:0;left:0;width:900px;height:500px;'>"
+                "    <div id='home_headerTopLine'><span id='home_headerTopLine_title'>Start Page</span>"
+                "      <button id='home_headerTopLine_close'>×</button></div>"
+                "  </div>"
+                "  <div id='workAreaItem_kept' style='position:absolute;top:0;left:0;width:900px;height:500px;'>"
+                "    <div id='kept_headerTopLine'><span id='kept_headerTopLine_title'>Pinned Dashboard</span>"
+                "      <button id='kept_headerTopLine_close'>×</button></div>"
+                "  </div>"
+                "  <div id='workAreaItem_doc' style='position:absolute;top:0;left:0;width:900px;height:500px;'>"
+                "    <div id='doc_headerTopLine'><span id='doc_headerTopLine_title'>Order #1 *</span>"
+                "      <button id='doc_headerTopLine_close'>×</button></div>"
+                "  </div>"
+                "  <div id='workAreaDialog_hist' style='position:fixed;top:40px;left:40px;z-index:20;width:600px;height:400px;'>"
+                "    <div id='hist_headerTopLine'><span id='hist_headerTopLine_title'>Order History</span>"
+                "      <button id='hist_headerTopLine_close'>×</button></div>"
+                "  </div>"
+                "</div>"
+                "<script>"
+                "document.getElementById('hist_headerTopLine_close').addEventListener('click', () => {"
+                "  document.getElementById('workAreaDialog_hist').remove();"
+                "});"
+                "document.getElementById('doc_headerTopLine_close').addEventListener('click', () => {"
+                "  const box = document.createElement('div');"
+                "  box.id = 'ps9_win'; box.className = 'surfaceBlack';"
+                "  box.style.cssText = 'position:fixed;z-index:90;width:360px;height:140px;left:100px;top:100px;';"
+                "  box.innerHTML = '<div>Save changes?</div>"
+                "    <button id=\"bYes\" class=\"press\">Yes</button>"
+                "    <button id=\"bNo\" class=\"press\">No</button>"
+                "    <button id=\"bCancel\" class=\"press\">Cancel</button>';"
+                "  document.body.appendChild(box);"
+                "  document.getElementById('bNo').addEventListener('click', () => {"
+                "    box.remove();"
+                "    const doc = document.getElementById('workAreaItem_doc');"
+                "    if (doc) doc.remove();"
+                "  });"
+                "});"
+                "</script></body></html>"
+            )
+            closed = native_web.close_open_forms(
+                page,
+                time.monotonic() + 15,
+                kept_titles=["Pinned Dashboard"],
+                discard_changes=True,
+            )
+            assert closed == ["Order History", "Order #1 *"]
+            assert page.locator("#workAreaDialog_hist").count() == 0
+            assert page.locator("#workAreaItem_doc").count() == 0
+            assert page.locator("#ps9_win").count() == 0
+            assert page.locator("#workAreaItem_home").count() == 1
+            assert page.locator("#workAreaItem_kept").count() == 1
+            assert page.locator("#appClose").count() == 1
+        finally:
+            browser.close()
+
+
+def test_close_open_forms_skips_unclosable_container_without_looping():
+    """A dialog that stays open after its close attempt is skipped instead of hanging."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    with sync_api.sync_playwright() as playwright:
+        try:
+            browser = playwright.chromium.launch()
+        except sync_api.Error:
+            pytest.skip("no Chromium for Playwright")
+        try:
+            page = browser.new_page(viewport={"width": 1000, "height": 700})
+            page.set_content(
+                "<html><body>"
+                "<div id='workAreaDialog_stuck' style='position:fixed;z-index:20;width:500px;height:300px;'>"
+                "  <div id='stuck_headerTopLine'><span id='stuck_headerTopLine_title'>Sticky Dialog</span>"
+                "    <button id='stuck_headerTopLine_close'>×</button></div>"
+                "</div>"
+                "</body></html>"
+            )
+            closed = native_web.close_open_forms(page, time.monotonic() + 10)
+            assert closed == ["Sticky Dialog"]
+            assert page.locator("#workAreaDialog_stuck").count() == 1
+        finally:
+            browser.close()
+
+
+
 

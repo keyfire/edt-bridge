@@ -1280,7 +1280,14 @@ def _service_web_checkpoints(checkpoint_dir, page, args, output, scenarios, per_
                 raise native_web.WebError("session_exited", "The browser closed during the form check.") from error
             _write_done_marker(done_path, {"ok": True})
         elif stem.startswith("navigate-"):
-            link = payload["navigationLink"]
+            link = payload.get("navigationLink") or args.navigation_link
+            if payload.get("closeOpenForms"):
+                native_web.close_open_forms(
+                    page,
+                    deadline,
+                    kept_titles=payload.get("keptTitles") or (),
+                    discard_changes=True,
+                )
             native_web.navigate(page, link, deadline)
             _write_done_marker(done_path, {"ok": True})
 
@@ -1422,6 +1429,8 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
                        "button": args.button or "", "expectedMessage": args.expect_message or "",
                        "waitSeconds": min(10, max(1, int(_seconds_left(deadline) / 2))),
                        "result": str(result), "progress": str(progress)}
+            if args.navigation_link:
+                payload["navigationLink"] = args.navigation_link
             # The limits of what the driver reads and lists; a button check lists candidate buttons as well.
             payload.update(maxRows=native_scenario.MAX_ROWS,
                            maxColumns=native_scenario.MAX_COLUMNS, maxItems=native_scenario.MAX_ITEMS,
@@ -2325,7 +2334,8 @@ def _external_web_check(args, output, report):
                 for index, item in enumerate(scenarios):
                     if index > 0:
                         native_web.unfreeze(page)
-                        next_link = item.get("navigationLink")
+                        native_web.close_open_forms(page, deadline, discard_changes=True)
+                        next_link = item.get("navigationLink") or args.navigation_link
                         if next_link:
                             native_web.navigate(page, next_link, deadline)
                     eff_title = item.get("formTitle") or args.form_title or ""

@@ -1439,8 +1439,55 @@ def test_web_navigation_scenarios_run_in_one_client_without_launcher(monkeypatch
     assert s1["webForm"]["title"] == "Product (create)" and s1["screenshot"].endswith("scenario-1\\screenshot.png") or s1["screenshot"].endswith("scenario-1/screenshot.png")
     assert (s2["ok"], s2["status"], s2["messages"]) == (False, "assertion_failed", ["Wrong value"])
     assert s2["assertions"][0]["actual"] == "ACTUAL"
-    assert (s3["ok"], s3["status"]) == (True, "scenario_completed")
+    assert s3["ok"] is True and s3["status"] == "scenario_completed"
     assert s3["webForm"]["title"] == "Settings" and "screenshot" not in s3
+
+
+def test_service_web_checkpoints_closes_open_forms_and_falls_back_to_top_navigation_link(monkeypatch, tmp_path):
+    """navigate-* checkpoints close open forms when requested and fall back to top-level args.navigation_link."""
+    from edt_bridge_mcp import native_web
+
+    cdir = tmp_path / "checkpoints"
+    cdir.mkdir()
+    (cdir / "navigate-1.ready").write_text(
+        json.dumps({
+            "index": 1,
+            "navigationLink": "",
+            "form": "Document.Order.Form.DocumentForm",
+            "closeOpenForms": True,
+            "keptTitles": ["Start Page"],
+        }),
+        encoding="utf-8",
+    )
+
+    events = []
+    monkeypatch.setattr(
+        native_web,
+        "close_open_forms",
+        lambda page, deadline, *, kept_titles=(), discard_changes=True: events.append(
+            ("close", list(kept_titles), discard_changes)
+        ),
+    )
+    monkeypatch.setattr(
+        native_web,
+        "navigate",
+        lambda page, link, deadline: events.append(("navigate", link)),
+    )
+
+    args = SimpleNamespace(
+        navigation_link="e1cib/data/Document.Order?ref=" + "0" * 32,
+        form="Document.Order.Form.DocumentForm",
+    )
+    native_form._service_web_checkpoints(
+        cdir, object(), args, tmp_path, [{"name": "s1"}, {"name": "s2"}], {}, False, time.monotonic() + 30
+    )
+
+    assert events == [
+        ("close", ["Start Page"], True),
+        ("navigate", "e1cib/data/Document.Order?ref=" + "0" * 32),
+    ]
+    assert json.loads((cdir / "navigate-1.done").read_text(encoding="utf-8")) == {"ok": True}
+
 
 
 @pytest.mark.parametrize(("manager_answer", "dom_form", "expect_unmatched", "warning_fragment"), [

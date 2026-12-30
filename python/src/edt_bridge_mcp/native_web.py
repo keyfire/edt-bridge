@@ -1806,6 +1806,307 @@ def _open_goto_url_dialog(page, deadline, failure):
     return None
 
 
+_FIND_DISCARD_DIALOG_JS = r"""
+() => {
+    for (const el of document.querySelectorAll("[data-edt-bridge-fdiscard]")) {
+        el.removeAttribute("data-edt-bridge-fdiscard");
+    }
+    const clean = text => String(text || "").replace(/\s+/g, " ").trim();
+    const shown = node => {
+        if (!node || !node.isConnected) return false;
+        const style = getComputedStyle(node);
+        return style.display !== "none" && style.visibility === "visible" && node.getClientRects().length > 0;
+    };
+    const isShell = node => {
+        if (!node || node === document.body || node === document.documentElement) return true;
+        return Boolean(node.querySelector(
+            "#themesCell, #captionbar, #openedCell, #sidebar, #sidebarCell, #openbar, #openbarCell, #mainWorkArea"
+        ));
+    };
+    const effectiveZ = node => {
+        let best = 0;
+        for (let cur = node; cur && cur !== document.body && cur !== document.documentElement; cur = cur.parentElement) {
+            const z = Number(getComputedStyle(cur).zIndex);
+            if (Number.isFinite(z) && z > best) best = z;
+        }
+        return best;
+    };
+    const DISCARD_CAPTIONS = new Set(["нет", "no", "не сохранять", "don't save"]);
+    const CONFIRM_CAPTIONS = new Set(["да", "yes", "сохранить", "save", "отмена", "cancel"]);
+    const HEADER_SEL = "[id$=headerTopLine], .dialogHeader, .boxHeader, .winHeader, .modalHeader";
+    const BUTTON_SEL = "a.press, .press, button, [role=button], input[type=button], input[type=submit]";
+    const modalSurface = document.getElementById("modalSurface");
+    const modalVisible = shown(modalSurface);
+    const modalZ = modalVisible ? effectiveZ(modalSurface) : 0;
+
+    const containers = [];
+    for (const sel of [
+        "[id^=ps][id$=win].surfaceBlack",
+        "[id^=ps][id$=win]",
+        "[role=dialog], [role=alertdialog], .messageBox, .msgBox",
+    ]) {
+        for (const node of document.querySelectorAll(sel)) {
+            if (!shown(node) || isShell(node)) continue;
+            if (sel === "[id^=ps][id$=win]" && modalVisible && effectiveZ(node) < modalZ) continue;
+            if (!containers.some(item => item.node === node)) {
+                containers.push({node, z: effectiveZ(node)});
+            }
+        }
+    }
+    containers.sort((a, b) => b.z - a.z);
+    for (const {node} of containers) {
+        const raw = [...node.querySelectorAll(BUTTON_SEL)].filter(el => shown(el) && !el.closest(HEADER_SEL));
+        const buttons = [];
+        for (const el of raw) {
+            if (raw.some(other => other !== el && other.contains(el))) continue;
+            const enabled = !el.disabled
+                && !el.classList.contains("pressDisabled")
+                && el.getAttribute("aria-disabled") !== "true";
+            if (!enabled) continue;
+            const caption = el.matches("input[type=button], input[type=submit]")
+                ? clean(el.value)
+                : (clean(el.innerText) || clean(el.getAttribute("title") || "") || clean(el.getAttribute("aria-label") || ""));
+            if (caption) buttons.push({el, caption, low: caption.toLowerCase()});
+        }
+        const discardBtn = buttons.find(btn => DISCARD_CAPTIONS.has(btn.low));
+        const hasCompanion = buttons.some(btn => CONFIRM_CAPTIONS.has(btn.low));
+        if (discardBtn && hasCompanion) {
+            discardBtn.el.setAttribute("data-edt-bridge-fdiscard", "1");
+            return {caption: discardBtn.caption};
+        }
+    }
+    return null;
+}
+"""
+
+_FIND_CLOSABLE_FORM_JS = r"""
+opts => {
+    for (const el of document.querySelectorAll("[data-edt-bridge-fclose]")) {
+        el.removeAttribute("data-edt-bridge-fclose");
+    }
+    const clean = text => String(text || "").replace(/\s+/g, " ").trim();
+    const norm = text => clean(text).replace(/\s*\*$/, "").toLowerCase();
+    const shown = node => {
+        if (!node || !node.isConnected) return false;
+        const style = getComputedStyle(node);
+        return style.display !== "none" && style.visibility === "visible" && node.getClientRects().length > 0;
+    };
+    const isShell = node => {
+        if (!node || node === document.body || node === document.documentElement) return true;
+        return Boolean(node.querySelector(
+            "#themesCell, #captionbar, #openedCell, #sidebar, #sidebarCell, #openbar, #openbarCell, #mainWorkArea"
+        ));
+    };
+    const effectiveZ = node => {
+        let best = 0;
+        for (let cur = node; cur && cur !== document.body && cur !== document.documentElement; cur = cur.parentElement) {
+            const z = Number(getComputedStyle(cur).zIndex);
+            if (Number.isFinite(z) && z > best) best = z;
+        }
+        return best;
+    };
+    const keptSet = new Set((opts && opts.keptTitles ? opts.keptTitles : []).map(norm).filter(Boolean));
+    const skipSet = new Set(opts && opts.skipIds ? opts.skipIds : []);
+    const HOME_TITLES = new Set(["начальная страница", "start page", "home page", "рабочий стол", "desktop"]);
+    const SHELL_BAR_SEL = "#captionbar, #toolbar, #toolbarCell, #sidebar, #sidebarCell, #themesCell";
+    const HEADER_SEL = "[id$=headerTopLine], .dialogHeader, .boxHeader, .winHeader, .modalHeader";
+    const TITLE_SEL = "[id$=headerTopLine_title], [id$=captionText], .dialogTitle, .boxTitle, [role=heading]";
+    const CLOSE_SEL = [
+        "[id$=headerTopLine_close]", "[id$=captionClose]", "[id$=CloseButton]",
+        ".closeBtn", ".dialogClose", ".winClose", ".modalClose",
+        "[data-action=close]", "button[aria-label=Close]", "button[aria-label='Закрыть']",
+    ].join(", ");
+    const TAB_CLOSE_SEL = [
+        "[id$=close]", ".close", ".closeBtn", ".tabClose",
+        "[title='Закрыть']", "[title='Close']", "[aria-label='Закрыть']", "[aria-label='Close']",
+    ].join(", ");
+
+    const readTitle = scope => {
+        const el = scope.querySelector(TITLE_SEL);
+        if (!el || !shown(el)) return "";
+        return clean(
+            el.getAttribute("title")
+            || (el.dataset ? el.dataset.title : "")
+            || (el.parentElement && el.parentElement.dataset ? el.parentElement.dataset.title : "")
+            || el.innerText
+        );
+    };
+    const isEnabled = el => !el.disabled
+        && !el.classList.contains("pressDisabled")
+        && el.getAttribute("aria-disabled") !== "true";
+    const findCloseInScope = scope => {
+        for (const candidate of scope.querySelectorAll(CLOSE_SEL)) {
+            if (!shown(candidate) || !isEnabled(candidate)) continue;
+            if (candidate.closest(SHELL_BAR_SEL)) continue;
+            return candidate;
+        }
+        for (const header of scope.querySelectorAll(HEADER_SEL)) {
+            if (header.closest(SHELL_BAR_SEL)) continue;
+            for (const btn of header.querySelectorAll("button, a, [role=button]")) {
+                if (!shown(btn) || !isEnabled(btn)) continue;
+                const txt = clean(btn.innerText);
+                const ttl = clean(btn.getAttribute("title") || btn.getAttribute("aria-label") || "").toLowerCase();
+                if (txt === "×" || txt === "✕" || txt === "✖" || txt.toLowerCase() === "x"
+                        || ttl === "close" || ttl === "закрыть") {
+                    return btn;
+                }
+            }
+        }
+        return null;
+    };
+    const findTabClose = (normTitle, preferActive) => {
+        const barSels = ["#openbar", "#openedCell", ".openbar", "#dialogsPanel"];
+        for (const barSel of barSels) {
+            const bar = document.querySelector(barSel);
+            if (!bar || !shown(bar)) continue;
+            const tabSels = preferActive
+                ? [".select", "[aria-selected='true']", "[role=tab]", ".openItem", "li", "div"]
+                : ["[role=tab]", ".openItem", ".select", "[aria-selected='true']"];
+            for (const tabSel of tabSels) {
+                for (const tab of bar.querySelectorAll(tabSel)) {
+                    if (!shown(tab)) continue;
+                    const tabText = norm(
+                        tab.getAttribute("title")
+                        || (tab.dataset ? tab.dataset.title : "")
+                        || tab.innerText
+                    );
+                    if (HOME_TITLES.has(tabText) || keptSet.has(tabText)) continue;
+                    if (normTitle && tabText && tabText !== normTitle
+                            && !tabText.includes(normTitle) && !normTitle.includes(tabText)) {
+                        continue;
+                    }
+                    for (const btn of tab.querySelectorAll(TAB_CLOSE_SEL)) {
+                        if (shown(btn) && isEnabled(btn)) return btn;
+                    }
+                }
+            }
+        }
+        return null;
+    };
+
+    const entries = [];
+    const seen = new Set();
+    const addNodes = (selector, kind, priority) => {
+        let domIndex = 0;
+        for (const node of document.querySelectorAll(selector)) {
+            domIndex += 1;
+            if (!shown(node) || isShell(node) || seen.has(node)) continue;
+            const rect = node.getBoundingClientRect();
+            const inViewport = rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.bottom > 0
+                && rect.left < innerWidth && rect.top < innerHeight;
+            if (!inViewport && kind === "docked") continue;
+            seen.add(node);
+            const title = readTitle(node);
+            const key = node.id || `${kind}:${norm(title)}:${domIndex}`;
+            entries.push({node, kind, priority, z: effectiveZ(node), domIndex, title, key, inViewport});
+        }
+    };
+    addNodes("[id^=ps][id$=win]", "floating", 3);
+    addNodes("[id^=workAreaDialog_]:not([id$=_div]):not([id$=formContent])", "dialog", 2);
+    addNodes("[id^=workAreaItem_]:not([id$=formContent])", "docked", 1);
+
+    entries.sort((a, b) => (b.priority - a.priority) || (b.z - a.z) || (b.domIndex - a.domIndex));
+
+    for (const entry of entries) {
+        if (skipSet.has(entry.key)) continue;
+        const nTitle = norm(entry.title);
+        if (HOME_TITLES.has(nTitle) || (nTitle && keptSet.has(nTitle))) continue;
+        let closeBtn = findCloseInScope(entry.node);
+        if (!closeBtn && entry.kind === "docked") {
+            closeBtn = findTabClose(nTitle, entry.inViewport);
+        }
+        if (closeBtn) {
+            closeBtn.setAttribute("data-edt-bridge-fclose", "1");
+            return {action: "click", key: entry.key, title: entry.title, kind: entry.kind};
+        }
+        if (entry.kind === "floating" || entry.kind === "dialog") {
+            return {action: "escape", key: entry.key, title: entry.title, kind: entry.kind};
+        }
+    }
+    return null;
+}
+"""
+
+
+def _dismiss_discard_dialog(page, deadline, failure):
+    """Click the 'No / Don't save' button if a 1C save-changes confirmation dialog is visible."""
+    try:
+        found = page.evaluate(_FIND_DISCARD_DIALOG_JS)
+    except failure:
+        return False
+    if not isinstance(found, dict):
+        return False
+    try:
+        page.locator("[data-edt-bridge-fdiscard='1']").first.click(
+            timeout=min(2_000, _milliseconds(deadline)),
+        )
+        wait_for_browser(page, min(0.25, max(0.05, deadline - time.monotonic())), failure)
+        return True
+    except failure:
+        return False
+
+
+def close_open_forms(page, deadline, *, kept_titles=(), discard_changes=True):
+    """Close leftover non-kept dialogs and docked forms in the 1C web client before navigating.
+
+    In 1C Version 8.5 and Taxi web clients, non-modal docked forms and work-area dialogs live inside
+    the main client window (`Window.IsMain = True`), so TestManager's `Window.Close()` cannot close
+    them without terminating the client session. Clicking each form's header/tab close button (and
+    answering save-changes prompts when `discard_changes=True`) clears them before `Shift+F11`
+    navigation so the next scenario opens its target form cleanly.
+    """
+    from playwright.sync_api import Error
+
+    closed = []
+    if not hasattr(page, "evaluate") or not hasattr(page, "locator"):
+        return closed
+    try:
+        unfreeze(page)
+    except Error:
+        return closed
+    skip_ids: set[str] = set()
+    attempts: dict[str, int] = {}
+    for _ in range(12):
+        if deadline - time.monotonic() <= 0.2:
+            break
+        if discard_changes and _dismiss_discard_dialog(page, deadline, Error):
+            continue
+        try:
+            target = page.evaluate(
+                _FIND_CLOSABLE_FORM_JS,
+                {"keptTitles": list(kept_titles or ()), "skipIds": list(skip_ids)},
+            )
+        except Error:
+            break
+        if not isinstance(target, dict) or not target.get("key"):
+            break
+        key = str(target["key"])
+        attempts[key] = attempts.get(key, 0) + 1
+        if attempts[key] > 1:
+            # The previous close attempt left this container open; skip it to avoid looping.
+            skip_ids.add(key)
+            continue
+        action = target.get("action")
+        try:
+            if action == "click":
+                page.locator("[data-edt-bridge-fclose='1']").first.click(
+                    timeout=min(2_000, _milliseconds(deadline)),
+                )
+            elif action == "escape":
+                page.keyboard.press("Escape")
+            else:
+                skip_ids.add(key)
+                continue
+        except Error:
+            skip_ids.add(key)
+            continue
+        closed.append(str(target.get("title") or key))
+        wait_for_browser(page, min(0.25, max(0.05, deadline - time.monotonic())), Error)
+        if discard_changes:
+            _dismiss_discard_dialog(page, deadline, Error)
+    return closed
+
+
 def navigate(page, navigation_link, deadline):
     """Navigate to an internal e1cib/... link in the running web client session.
 

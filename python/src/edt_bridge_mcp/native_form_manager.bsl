@@ -203,14 +203,27 @@ Function OpenedTarget(Application, Request, Report)
     EndIf;
     Report.Insert("observedForm", Target.FormName);
     Report.Insert("observedTitle", Target.TitleText);
+    ActionLimit = Request.waitSeconds * 2;
+    If ActionLimit < 15 Then
+        ActionLimit = 15;
+    EndIf;
+    PreviousLimit = SetActionTimeout(Application, ActionLimit);
     Try
         Target.Activate();
     Except
+        RestoreActionTimeout(Application, PreviousLimit);
         If Not DismissExtensionInstallPrompt(Application, Target, Request.waitSeconds) Then
             Raise;
         EndIf;
-        Target.Activate();
+        PreviousLimit = SetActionTimeout(Application, ActionLimit);
+        Try
+            Target.Activate();
+        Except
+            RestoreActionTimeout(Application, PreviousLimit);
+            Raise;
+        EndTry;
     EndTry;
+    RestoreActionTimeout(Application, PreviousLimit);
     Return Target;
 EndFunction
 
@@ -375,6 +388,20 @@ Function ReopenedTarget(Application, Request, Kept, Part)
     Return OpenedTarget(Application, Request, Part);
 EndFunction
 
+Function KeptFormTitles(Application, Kept)
+    Titles = New Array;
+    For Each OpenForm In Application.FindObjects(Type("TestedForm")) Do
+        Name = NormalizeFormName(OpenForm.FormName);
+        If Kept.Find(Name) <> Undefined Then
+            Title = TrimAll(OpenForm.TitleText);
+            If Not IsBlankString(Title) And Titles.Find(Title) = Undefined Then
+                Titles.Add(Title);
+            EndIf;
+        EndIf;
+    EndDo;
+    Return Titles;
+EndFunction
+
 // Named scenarios navigated by URL in a single web client session, without a launcher data processor.
 // Each scenario may override form, formTitle and navigationLink; between scenarios the driver closes
 // windows left by the previous one, asks the host to capture webForm/screenshot and navigate to the
@@ -384,6 +411,7 @@ Procedure RunNavigationScenarios(Application, Request, Report)
     Report.Insert("scenarios", Parts);
     FirstReq = ScenarioTargetRequest(Request, Request.scenarios[0]);
     Kept = KeptForms(Application, FirstReq);
+    KeptTitles = KeptFormTitles(Application, Kept);
     For Index = 0 To Request.scenarios.Count() - 1 Do
         Scenario = Request.scenarios[Index];
         ScenarioReq = ScenarioTargetRequest(Request, Scenario);
@@ -398,7 +426,12 @@ Procedure RunNavigationScenarios(Application, Request, Report)
             SaveReport(Report, Request.progress);
             Try
                 CloseLeftWindows(Application, Request, Kept, True);
-                NavPayload = New Structure("index,navigationLink,form", Index, Scenario.navigationLink, ScenarioReq.form);
+                NavLink = "";
+                If ScenarioReq.Property("navigationLink") Then
+                    NavLink = ScenarioReq.navigationLink;
+                EndIf;
+                NavPayload = New Structure("index,navigationLink,form,closeOpenForms,keptTitles",
+                    Index, NavLink, ScenarioReq.form, True, KeptTitles);
                 RequestHostAction(Request.checkpointDir, "navigate-" + String(Index), NavPayload, Request.waitSeconds);
             Except
                 Part.Insert("error", ОбработкаОшибок.ПодробноеПредставлениеОшибки(ИнформацияОбОшибке()));
@@ -410,6 +443,16 @@ Procedure RunNavigationScenarios(Application, Request, Report)
             MarkTime(Report, "formLookup", , , Index + 1);
             Target = OpenedTarget(Application, ScenarioReq, Part);
             If Target <> Undefined Then
+                ActionLimit = ScenarioReq.waitSeconds * 2;
+                If ActionLimit < 15 Then
+                    ActionLimit = 15;
+                EndIf;
+                PreviousLimit = SetActionTimeout(Application, ActionLimit);
+                Try
+                    Target.Activate();
+                Except
+                EndTry;
+                RestoreActionTimeout(Application, PreviousLimit);
                 MessageWindow = TargetWindow(Application, Target, ScenarioReq);
             EndIf;
         Except
@@ -470,12 +513,22 @@ Function ScenarioTargetRequest(Request, Scenario)
     If Scenario.Property("formTitle") Then
         TargetTitle = Scenario.formTitle;
     EndIf;
+    TargetLink = "";
+    If Request.Property("navigationLink") And Not IsBlankString(Request.navigationLink) Then
+        TargetLink = Request.navigationLink;
+    EndIf;
+    If Scenario.Property("navigationLink") And Not IsBlankString(Scenario.navigationLink) Then
+        TargetLink = Scenario.navigationLink;
+    EndIf;
     Copy = New Structure;
     For Each Item In Request Do
         Copy.Insert(Item.Key, Item.Value);
     EndDo;
     Copy.Insert("form", TargetForm);
     Copy.Insert("formTitle", TargetTitle);
+    If Not IsBlankString(TargetLink) Then
+        Copy.Insert("navigationLink", TargetLink);
+    EndIf;
     Return Copy;
 EndFunction
 
@@ -505,17 +558,52 @@ Procedure RequestHostAction(CheckpointDir, ActionName, Payload, WaitSeconds)
     RequestHostActionResult(CheckpointDir, ActionName, Payload, WaitSeconds);
 EndProcedure
 
+Function SetActionTimeout(Application, Seconds)
+    Previous = Undefined;
+    Try
+        Previous = Application.GetMaxActionExecutionTime();
+        Application.SetMaxActionExecutionTime(Seconds);
+    Except
+        Previous = Undefined;
+    EndTry;
+    Return Previous;
+EndFunction
+
+Procedure RestoreActionTimeout(Application, Previous)
+    If Previous = Undefined Then
+        Return;
+    EndIf;
+    Try
+        Application.SetMaxActionExecutionTime(Previous);
+    Except
+    EndTry;
+EndProcedure
+
 // Closes every window the previous scenario left: the form, a window over it and a form it opened. The
 // main window, the start page and a window with a kept form stay. The active window goes first: a
-// modal window has to close before the form under it can.
+// modal window has to close before the form under it can. Docked non-kept forms inside the main window
+// (which has no Window.Close without terminating the client, and TestedForm has no Close method) are
+// then closed via their standard FormClose button when present; remaining web-client docked forms are
+// closed by the host browser before the next navigation.
 Procedure CloseLeftWindows(Application, Request, Kept, DiscardChanges = False)
+    ActionLimit = Request.waitSeconds * 2;
+    If ActionLimit < 15 Then
+        ActionLimit = 15;
+    EndIf;
+    AllAuxiliaryClosed = False;
     For Round = 1 To 20 Do
         Window = LeftWindow(Application, Kept);
         If Window = Undefined Then
-            Return;
+            AllAuxiliaryClosed = True;
+            Break;
         EndIf;
         Forms = Window.FindObjects(Type("TestedForm"));
-        Window.Close();
+        PreviousLimit = SetActionTimeout(Application, ActionLimit);
+        Try
+            Window.Close();
+        Except
+        EndTry;
+        RestoreActionTimeout(Application, PreviousLimit);
         For Each OpenForm In Forms Do
             CloseWait = Request.waitSeconds;
             If DiscardChanges And CloseWait > 3 Then
@@ -535,8 +623,86 @@ Procedure CloseLeftWindows(Application, Request, Kept, DiscardChanges = False)
             EndIf;
         EndDo;
     EndDo;
-    Raise NStr("en = 'The windows the previous scenario left did not close.'; ru = 'Окна, оставшиеся от предыдущего сценария, не закрылись.'");
+    If Not AllAuxiliaryClosed Then
+        Raise NStr("en = 'The windows the previous scenario left did not close.'; ru = 'Окна, оставшиеся от предыдущего сценария, не закрылись.'");
+    EndIf;
+    CloseMainWindowForms(Application, Request, Kept, DiscardChanges, ActionLimit);
 EndProcedure
+
+Procedure CloseMainWindowForms(Application, Request, Kept, DiscardChanges = False, ActionLimit = 15)
+    For Round = 1 To 20 Do
+        ClosedAny = False;
+        For Each Window In Application.FindObjects(Type("TestedClientApplicationWindow")) Do
+            If Not Window.IsMain Or Window.HomePage Then
+                Continue;
+            EndIf;
+            For Each OpenForm In Window.FindObjects(Type("TestedForm")) Do
+                If Kept.Find(NormalizeFormName(OpenForm.FormName)) <> Undefined Then
+                    Continue;
+                EndIf;
+                If TryCloseFormByButton(Application, OpenForm, Request, DiscardChanges, ActionLimit) Then
+                    ClosedAny = True;
+                    Break;
+                EndIf;
+            EndDo;
+            If ClosedAny Then
+                Break;
+            EndIf;
+        EndDo;
+        If Not ClosedAny Then
+            Return;
+        EndIf;
+    EndDo;
+EndProcedure
+
+Function TryCloseFormByButton(Application, OpenForm, Request, DiscardChanges, ActionLimit)
+    CloseNames = New Array;
+    CloseNames.Add("ФормаЗакрыть");
+    CloseNames.Add("FormClose");
+    CloseButton = Undefined;
+    For Each ButtonName In CloseNames Do
+        Try
+            Found = OpenForm.FindObjects(Type("TestedFormButton"), , ButtonName);
+        Except
+            Found = New Array;
+        EndTry;
+        For Each Candidate In Found Do
+            Try
+                If Candidate.CurrentVisible() And Candidate.CurrentEnable() Then
+                    CloseButton = Candidate;
+                    Break;
+                EndIf;
+            Except
+            EndTry;
+        EndDo;
+        If CloseButton <> Undefined Then
+            Break;
+        EndIf;
+    EndDo;
+    If CloseButton = Undefined Then
+        Return False;
+    EndIf;
+    PreviousLimit = SetActionTimeout(Application, ActionLimit);
+    Try
+        OpenForm.Activate();
+        CloseButton.Click();
+    Except
+        RestoreActionTimeout(Application, PreviousLimit);
+        Return False;
+    EndTry;
+    RestoreActionTimeout(Application, PreviousLimit);
+    CloseWait = Request.waitSeconds;
+    If DiscardChanges And CloseWait > 3 Then
+        CloseWait = 3;
+    EndIf;
+    If OpenForm.WaitForClosing(CloseWait) Then
+        Return True;
+    EndIf;
+    If DiscardChanges And DismissDiscardDialog(Application, OpenForm, Request.waitSeconds) Then
+        Return True;
+    EndIf;
+    Return False;
+EndFunction
 
 Function DismissDiscardDialog(Application, OpenForm, WaitSeconds)
     Dialog = RaisedDialog(Application, OpenForm);
