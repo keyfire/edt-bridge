@@ -1253,6 +1253,14 @@ def test_navigate_uses_shift_f11_goto_url_dialog_and_fills_raw_link(monkeypatch)
             events.append(("key", key))
             if key == "Shift+F11":
                 dialog_open["value"] = True
+            elif key == "Backspace":
+                input_val["value"] = ""
+            elif key == "Enter":
+                dialog_open["value"] = False
+
+        def type(self, text, delay=0):
+            events.append(("type", text))
+            input_val["value"] = text
 
     class FakePage:
         keyboard = FakeKeyboard()
@@ -1275,12 +1283,125 @@ def test_navigate_uses_shift_f11_goto_url_dialog_and_fills_raw_link(monkeypatch)
     assert ("click", "#captionbar") in events
     assert ("key", "Shift+F11") in events
     assert ("click", native_web._GOTO_URL_INPUT_SEL) in events
-    assert ("fill", link) in events
+    assert ("key", "Control+A") in events
+    assert ("key", "Backspace") in events
+    assert ("type", link) in events
     assert ("input_value", link) in events
-    assert ("input_press", "Tab") in events
-    assert ("click", native_web._GOTO_URL_BUTTON_SEL) in events
-    assert events.index(("fill", link)) < events.index(("input_press", "Tab")) < events.index(("click", native_web._GOTO_URL_BUTTON_SEL))
+    assert ("key", "Enter") in events
+    assert events.index(("type", link)) < events.index(("key", "Enter"))
+    assert ("input_press", "Tab") not in events
+    assert ("click", native_web._GOTO_URL_BUTTON_SEL) not in events
     assert not any(ev[0] == "evaluate" for ev in events)
+
+
+def test_navigate_falls_back_to_goto_url_button_when_enter_keeps_dialog_open(monkeypatch):
+    sync_api = pytest.importorskip("playwright.sync_api")
+    events = []
+    dialog_open = {"value": False}
+    input_val = {"value": ""}
+
+    class FakeLocator:
+        def __init__(self, selector):
+            self.selector = selector
+
+        @property
+        def last(self):
+            return self
+
+        @property
+        def first(self):
+            return self
+
+        def count(self):
+            if self.selector in (native_web._GOTO_URL_BUTTON_SEL, native_web._GOTO_URL_READY_BUTTON_SEL):
+                return 1 if dialog_open["value"] else 0
+            return 1
+
+        def is_visible(self):
+            return dialog_open["value"]
+
+        def wait_for(self, *, state="visible", timeout=0):
+            if state == "visible" and not dialog_open["value"]:
+                raise sync_api.Error("not visible")
+            if state == "hidden" and dialog_open["value"]:
+                raise sync_api.Error("still open")
+
+        def fill(self, value, timeout=0):
+            events.append(("fill", value))
+            input_val["value"] = value
+
+        def input_value(self, timeout=0):
+            return input_val["value"]
+
+        def click(self, **kwargs):
+            events.append(("click", self.selector))
+            if self.selector == native_web._GOTO_URL_BUTTON_SEL:
+                dialog_open["value"] = False
+
+    class FakeKeyboard:
+        def press(self, key):
+            events.append(("key", key))
+            if key == "Shift+F11":
+                dialog_open["value"] = True
+
+        def type(self, text, delay=0):
+            events.append(("type", text))
+            input_val["value"] = text
+
+    class FakePage:
+        keyboard = FakeKeyboard()
+
+        def locator(self, selector):
+            return FakeLocator(selector)
+
+        def evaluate(self, script, arg=None):
+            events.append(("evaluate", arg))
+
+        def wait_for_timeout(self, ms):
+            pass
+
+    monkeypatch.setattr(native_web, "unfreeze", lambda page: None)
+    monkeypatch.setattr(native_web, "_dismiss_known_start_dialogs", lambda page, dl, err: [])
+
+    link = "e1cib/list/Document.SalesOrder"
+    native_web.navigate(FakePage(), link, time.monotonic() + 10)
+
+    assert ("type", link) in events
+    assert ("key", "Enter") in events
+    assert ("click", native_web._GOTO_URL_BUTTON_SEL) in events
+    assert events.index(("key", "Enter")) < events.index(("click", native_web._GOTO_URL_BUTTON_SEL))
+
+
+def test_freeze_flag_and_unfreeze_noop_avoid_suspending_live_test_client(monkeypatch):
+    cdp_calls = []
+
+    class FakePage:
+        def evaluate(self, script, arg=None):
+            return {
+                "title": "Orders", "matchedTitle": True, "prefix": "form1_",
+                "size": "800x600", "items": [], "tables": [], "hidden": [],
+                "messages": [], "over": [], "others": [], "truncated": False,
+            }
+
+    monkeypatch.setattr(native_web, "_set_script_execution", lambda page, disabled: cdp_calls.append(disabled))
+
+    page = FakePage()
+    # Live checkpoint read with freeze=False must not toggle CDP script execution.
+    result = native_web.read_form(page, pii.Filter(), "Orders", freeze=False)
+    assert result["title"] == "Orders"
+    assert cdp_calls == []
+
+    # Unfreezing a page that was never frozen is a no-op.
+    native_web.unfreeze(page)
+    assert cdp_calls == []
+
+    # Final read with default freeze=True suspends scripts; unfreeze resumes once.
+    native_web.read_form(page, pii.Filter(), "Orders")
+    assert cdp_calls == [True]
+    native_web.unfreeze(page)
+    assert cdp_calls == [True, False]
+    native_web.unfreeze(page)
+    assert cdp_calls == [True, False]
 
 
 def test_navigate_falls_back_to_hash_when_shift_f11_dialog_absent(monkeypatch):

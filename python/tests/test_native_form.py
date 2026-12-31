@@ -1307,6 +1307,8 @@ def test_web_navigation_scenarios_run_in_one_client_without_launcher(monkeypatch
     start_calls = []
     navigate_calls = []
     unfreeze_calls = []
+    read_freeze_flags = []
+    capture_freeze_flags = []
     captured_dirs = []
     fake_page = object()
 
@@ -1314,10 +1316,12 @@ def test_web_navigation_scenarios_run_in_one_client_without_launcher(monkeypatch
         start_calls.append((nav_link, external))
         return SimpleNamespace(poll=lambda: None), fake_page, "EdtClientNav", []
 
-    def fake_read_form(_page, _flt, title, **_kw):
+    def fake_read_form(_page, _flt, title, **kw):
+        read_freeze_flags.append(kw.get("freeze"))
         return {"title": title or "Window", "items": [f"Title | text |  | {title} | 0,0 10x10"]}
 
-    def fake_capture(_page, output_dir, _flt, _deadline, **_kw):
+    def fake_capture(_page, output_dir, _flt, _deadline, **kw):
+        capture_freeze_flags.append(kw.get("freeze"))
         shot = Path(output_dir) / "screenshot.png"
         shot.write_bytes(b"\x89PNG\r\n\x1a\n" + Path(output_dir).name.encode("ascii"))
         captured_dirs.append(Path(output_dir).name)
@@ -1427,7 +1431,9 @@ def test_web_navigation_scenarios_run_in_one_client_without_launcher(monkeypatch
     assert "launcherForm" not in manager_requests[0]
     assert "checkpointDir" in manager_requests[0]
     assert navigate_calls == ["e1cib/data/Catalog.Products?ref=" + "0" * 32, "e1cib/app/CommonForm.Settings"]
-    assert len(unfreeze_calls) == 3
+    assert read_freeze_flags == [False, False, False]
+    assert capture_freeze_flags == [False, False]
+    assert unfreeze_calls == []
     assert captured_dirs == ["scenario-1", "scenario-2"]  # scenario-3 had screenshot=False
 
     # Failing scenario 2 does not hide scenario 1 or scenario 3.

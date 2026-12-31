@@ -13,10 +13,11 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
-## 2026-12-31 – 0.83.2
+## 2026-12-31 – 0.83.3
 
 ### Fixed
 
+- Multi-scenario `edt_test_form` web runs no longer hang on `reopen` between scenarios or crash the Version 8.5 Go to URL dialog. Intermediate scenario captures now read the form and take screenshots without suspending page JavaScript via CDP, keeping the 1C test client session responsive, and `Shift+F11` navigation types links through keyboard events and submits with `Enter` instead of `fill()` plus `Tab` and button click.
 - `edt_test_form` scenarios no longer fail on every `click` step with a read-only object field error on `Key` (`Клавиша`). In `0.83.1`, the `OpenFormKeys` and `ActiveOpenedForm` helpers assigned a local variable named `Key`, which collides with the read-only `Key` system enum in the 1C:Enterprise global context. The helpers now use `FormKey` and `FormKeys`, and a regression test checks embedded BSL modules against reserved platform globals.
 
 ## 2026-12-30 – 0.83.1

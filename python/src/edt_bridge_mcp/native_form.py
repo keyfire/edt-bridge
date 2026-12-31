@@ -1150,7 +1150,8 @@ def _apply_event_log_diagnostics(report):
 
 
 def _capture_web_state(page, args, output, target_title, web_observations, layout_error, target_form,
-                       ok, screenshot_required, deadline, timeline=None, *, preserve_dialog=False):
+                       ok, screenshot_required, deadline, timeline=None, *, preserve_dialog=False,
+                       freeze=True):
     """Read webForm and optionally capture screenshot for the current browser page state."""
     state = {}
     if not preserve_dialog:
@@ -1169,7 +1170,8 @@ def _capture_web_state(page, args, output, target_title, web_observations, layou
             page, args._web_filter, target_title,
             sheets=web_observations.get("spreadsheets", ()), table_columns=columns,
             panel_messages=web_observations.get("panelMessages", ()),
-            panel_truncated=web_observations.get("panelTruncated", False))
+            panel_truncated=web_observations.get("panelTruncated", False),
+            freeze=freeze)
         if web_observations.get("spreadsheetsTruncated"):
             web_form["spreadsheetsTruncated"] = True
         if layout_error:
@@ -1229,7 +1231,11 @@ def _capture_web_state(page, args, output, target_title, web_observations, layou
                     capture_kwargs["callout_palette"] = web_callout_palette
                 if collapse_cfg is not None:
                     capture_kwargs["collapse_empty"] = collapse_cfg
+                if not freeze:
+                    capture_kwargs["freeze"] = False
                 capture = native_web.capture(page, output, args._web_filter, deadline, **capture_kwargs)
+            elif not freeze:
+                capture = native_web.capture(page, output, args._web_filter, deadline, freeze=False)
             else:
                 capture = native_web.capture(page, output, args._web_filter, deadline)
             args._web_screenshots.add(capture["screenshot"])
@@ -1267,17 +1273,16 @@ def _service_web_checkpoints(checkpoint_dir, page, args, output, scenarios, per_
             target_title = payload.get("webFormTitle") or ""
             target_form = payload.get("form") or scenario.get("form") or args.form
             ok = payload.get("status") == "scenario_observed"
+            # Never suspend page script execution via CDP Emulation.setScriptExecutionDisabled
+            # while TestManager is still connected: suspending JS drops 1C /TestClient long-poll
+            # callbacks in Chromium and deadlocks the next TestManager RPC (e.g. reopen LeftWindow).
             state = _capture_web_state(
                 page, args, scenario_out, target_title, web_obs,
                 bool(payload.get("webLayoutError")), target_form, ok, want_shot, deadline,
                 preserve_dialog=bool(not ok and (payload.get("dialog") or payload.get("expectedQuestion"))),
+                freeze=False,
             )
             per_scenario_web[index] = state
-            try:
-                native_web.unfreeze(page)
-            except Exception as error:  # noqa: BLE001
-                _write_done_marker(done_path, {"ok": False, "error": str(error)})
-                raise native_web.WebError("session_exited", "The browser closed during the form check.") from error
             _write_done_marker(done_path, {"ok": True})
         elif stem.startswith("navigate-"):
             link = payload.get("navigationLink") or args.navigation_link
@@ -2352,6 +2357,7 @@ def _external_web_check(args, output, report):
                         page, args, scen_out, target_title, {}, False, eff_form, ok_part, want_shot, deadline,
                         timeline=timeline,
                         preserve_dialog=bool(not ok_part and (data.get("dialog") or data.get("expectedQuestion"))),
+                        freeze=(index == len(scenarios) - 1),
                     )
                     if data.get("notifications"):
                         _merge_notifications(per_scenario_web[index], data["notifications"], args._web_filter)
@@ -2394,6 +2400,7 @@ def _external_web_check(args, output, report):
                         page, args, phase_out, target_title, {}, False, args.form,
                         phase_report["ok"], screenshot_required, deadline, timeline=timeline,
                         preserve_dialog=bool(not phase_report["ok"] and (data.get("dialog") or data.get("expectedQuestion"))),
+                        freeze=(phase_idx == len(phases) - 1),
                     )
                     warnings = state.pop("warnings", None)
                     if warnings:

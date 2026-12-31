@@ -1727,6 +1727,7 @@ def start(stack, paths, platform, navigation_link, external, user, language, dea
 
 
 _CDP_SESSIONS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+_FROZEN_PAGES: weakref.WeakSet = weakref.WeakSet()
 
 
 def _set_script_execution(page, disabled):
@@ -1744,11 +1745,21 @@ def _freeze(page):
     # Chromium leaves DevTools evaluation enabled while application scripts are suspended.
     # An application callback cannot change the form between reading it and the capture.
     _set_script_execution(page, True)
+    with contextlib.suppress(TypeError):
+        _FROZEN_PAGES.add(page)
 
 
 def unfreeze(page):
     """Resume application scripts in the browser page after reading or capturing a form."""
+    try:
+        was_frozen = page in _FROZEN_PAGES
+    except TypeError:
+        was_frozen = True
+    if not was_frozen:
+        return
     _set_script_execution(page, False)
+    with contextlib.suppress(TypeError):
+        _FROZEN_PAGES.discard(page)
 
 
 _NAVIGATE_HASH_JS = r"""
@@ -2160,44 +2171,64 @@ def navigate(page, navigation_link, deadline):
                 url_input.click(timeout=timeout_ms)
             except Error:
                 pass
-            url_input.fill(navigation_link, timeout=timeout_ms)
-            # Verify 1C dialog initialization did not clear the input, then commit via Tab before clicking GotoUrl.
+            # Type via keyboard events so 1C 8.5.1 GotoURLForm updates its internal edit buffer
+            # cleanly; Playwright fill() + Tab + GotoUrl click triggers a client-side error dialog.
+            kb_type = getattr(page.keyboard, "type", None)
+
+            def _enter_link():
+                if callable(kb_type):
+                    try:
+                        page.keyboard.press("Control+A")
+                        page.keyboard.press("Backspace")
+                        kb_type(navigation_link, delay=10)
+                        return
+                    except Error:
+                        pass
+                url_input.fill(navigation_link, timeout=timeout_ms)
+
+            _enter_link()
             input_value_fn = getattr(url_input, "input_value", None)
             if callable(input_value_fn):
                 try:
                     if input_value_fn(timeout=min(1_000, _milliseconds(deadline))) != navigation_link:
-                        url_input.fill(navigation_link, timeout=timeout_ms)
+                        _enter_link()
                 except Error:
                     pass
-            try:
-                url_input.press("Tab", timeout=min(1_000, _milliseconds(deadline)))
-            except Error:
-                pass
             wait_for_browser(page, min(0.2, max(0.05, deadline - time.monotonic())), Error)
-            goto_btn = page.locator(_GOTO_URL_BUTTON_SEL).last
-            clicked = False
-            try:
-                if goto_btn.count() and goto_btn.is_visible():
-                    ready_btn = page.locator(_GOTO_URL_READY_BUTTON_SEL).last
-                    wait_ready = getattr(ready_btn, "wait_for", None)
-                    if callable(wait_ready):
-                        try:
-                            wait_ready(state="visible", timeout=min(2_000, _milliseconds(deadline)))
-                        except Error:
-                            pass
-                    goto_btn.click(timeout=timeout_ms)
-                    clicked = True
-            except Error:
-                clicked = False
-            if not clicked:
-                url_input.press("Enter", timeout=min(3_000, _milliseconds(deadline)))
+            # GotoURLForm uses enterKeyBehavior=DefaultButton; submitting via Enter avoids the
+            # client-side error seen with Tab + GotoUrl click on 1C 8.5.1, falling back to click
+            # only if the dialog remains open.
+            submitted = False
             wait_hide = getattr(url_input, "wait_for", None)
-            if callable(wait_hide):
-                try:
+            try:
+                page.keyboard.press("Enter")
+                if callable(wait_hide):
                     wait_hide(state="hidden", timeout=min(3_000, _milliseconds(deadline)))
+                    submitted = True
+                elif not url_input.is_visible():
+                    submitted = True
+            except Error:
+                submitted = False
+            if not submitted:
+                goto_btn = page.locator(_GOTO_URL_BUTTON_SEL).last
+                try:
+                    if goto_btn.count() and goto_btn.is_visible():
+                        ready_btn = page.locator(_GOTO_URL_READY_BUTTON_SEL).last
+                        wait_ready = getattr(ready_btn, "wait_for", None)
+                        if callable(wait_ready):
+                            try:
+                                wait_ready(state="visible", timeout=min(2_000, _milliseconds(deadline)))
+                            except Error:
+                                pass
+                        goto_btn.click(timeout=timeout_ms)
                 except Error:
-                    # Leave any raised 1C error/warning dialog open for the test manager's ReadClientError.
                     pass
+                if callable(wait_hide):
+                    try:
+                        wait_hide(state="hidden", timeout=min(3_000, _milliseconds(deadline)))
+                    except Error:
+                        # Leave any raised 1C error/warning dialog open for the test manager's ReadClientError.
+                        pass
             wait_for_browser(page, min(0.3, max(0.05, deadline - time.monotonic())), Error)
             _dismiss_known_start_dialogs(page, deadline, Error)
             return
@@ -2335,12 +2366,14 @@ def form_text(raw, flt, *, sheets=(), table_columns=None, clips=None):
     return text
 
 
-def read_form(page, flt, title, *, sheets=(), table_columns=None, panel_messages=(), panel_truncated=False):
+def read_form(page, flt, title, *, sheets=(), table_columns=None, panel_messages=(), panel_truncated=False,
+              freeze=True):
     """The form in front, or the one titled `title`, as text; see form_text."""
     from playwright.sync_api import Error
 
     try:
-        _freeze(page)
+        if freeze:
+            _freeze(page)
         raw = page.evaluate(_LAYOUT, dict(LAYOUT_LIMITS, title=title or "",
                                           sheetNames=[sheet["name"] for sheet in sheets]))
     except Error as error:
@@ -2908,7 +2941,7 @@ def _normalize_clip(raw):
 
 def capture(page, output, flt, deadline, *, highlights=None, title="", crop_to_form=False,
             crop_to_items=None, auto_number=False, callout_style="compact",
-            callout_arrow="auto", callout_palette="single", collapse_empty=None):
+            callout_arrow="auto", callout_palette="single", collapse_empty=None, freeze=True):
     """Save the Chromium capture: with the field masks applied when the personal data filter is on.
 
     When ``crop_to_form`` is true, clips the capture to the active form container in the DOM while
@@ -2926,7 +2959,8 @@ def capture(page, output, flt, deadline, *, highlights=None, title="", crop_to_f
     items_crop_box = None
     warnings = []
     try:
-        _freeze(page)
+        if freeze:
+            _freeze(page)
         options = {"animations": "disabled", "caret": "hide", "timeout": _milliseconds(deadline)}
         if crop_to_form:
             # Reset horizontal scroll shifted by earlier input/focus steps so left-edge fields are
