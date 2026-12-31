@@ -1372,7 +1372,28 @@ def test_navigate_falls_back_to_goto_url_button_when_enter_keeps_dialog_open(mon
     assert events.index(("key", "Enter")) < events.index(("click", native_web._GOTO_URL_BUTTON_SEL))
 
 
-def test_freeze_flag_and_unfreeze_noop_avoid_suspending_live_test_client(monkeypatch):
+def test_unfreeze_is_noop_when_page_was_never_frozen(monkeypatch):
+    cdp_calls = []
+
+    class FakePage:
+        pass
+
+    monkeypatch.setattr(native_web, "_set_script_execution", lambda page, disabled: cdp_calls.append(disabled))
+
+    page = FakePage()
+    native_web.unfreeze(page)
+    assert cdp_calls == []
+
+    native_web._freeze(page)
+    assert cdp_calls == [True]
+    native_web.unfreeze(page)
+    assert cdp_calls == [True, False]
+    native_web.unfreeze(page)
+    assert cdp_calls == [True, False]
+
+
+def test_read_form_freeze_flag_avoids_suspending_live_test_client(monkeypatch):
+    pytest.importorskip("playwright.sync_api")
     cdp_calls = []
 
     class FakePage:
@@ -1386,20 +1407,12 @@ def test_freeze_flag_and_unfreeze_noop_avoid_suspending_live_test_client(monkeyp
     monkeypatch.setattr(native_web, "_set_script_execution", lambda page, disabled: cdp_calls.append(disabled))
 
     page = FakePage()
-    # Live checkpoint read with freeze=False must not toggle CDP script execution.
     result = native_web.read_form(page, pii.Filter(), "Orders", freeze=False)
     assert result["title"] == "Orders"
     assert cdp_calls == []
 
-    # Unfreezing a page that was never frozen is a no-op.
-    native_web.unfreeze(page)
-    assert cdp_calls == []
-
-    # Final read with default freeze=True suspends scripts; unfreeze resumes once.
     native_web.read_form(page, pii.Filter(), "Orders")
     assert cdp_calls == [True]
-    native_web.unfreeze(page)
-    assert cdp_calls == [True, False]
     native_web.unfreeze(page)
     assert cdp_calls == [True, False]
 
