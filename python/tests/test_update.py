@@ -1396,3 +1396,84 @@ def test_a_failed_jar_step_in_an_elevated_console_says_how_to_start_edt(monkeypa
     assert update.update_jar() is False
 
     assert "without administrator rights" in capsys.readouterr().out
+
+
+def test_fetch_json_retries_transient_ssl_eof_and_http_5xx(monkeypatch):
+    import io
+    import ssl
+    import urllib.error
+
+    monkeypatch.setattr(update, "_HTTP_RETRY_DELAYS", (0.0, 0.0))
+    calls = {"n": 0}
+
+    class _OkResp:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return b'{"tag_name": "v0.84.1"}'
+
+    def fake_urlopen(req, timeout=60):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise urllib.error.URLError(ssl.SSLEOFError("EOF occurred in violation of protocol"))
+        if calls["n"] == 2:
+            raise urllib.error.HTTPError(req.full_url, 502, "Bad Gateway", {}, io.BytesIO(b""))
+        return _OkResp()
+
+    monkeypatch.setattr(update.urllib.request, "urlopen", fake_urlopen)
+    assert update._fetch_json("https://api.github.com/repos/keyfire/edt-bridge/releases/latest") == {
+        "tag_name": "v0.84.1"
+    }
+    assert calls["n"] == 3
+
+
+def test_fetch_json_does_not_retry_http_404(monkeypatch):
+    import io
+    import urllib.error
+
+    monkeypatch.setattr(update, "_HTTP_RETRY_DELAYS", (0.0, 0.0))
+    calls = {"n": 0}
+
+    def fake_urlopen(req, timeout=60):
+        calls["n"] += 1
+        raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, io.BytesIO(b""))
+
+    monkeypatch.setattr(update.urllib.request, "urlopen", fake_urlopen)
+    with pytest.raises(urllib.error.HTTPError):
+        update._fetch_json("https://api.github.com/repos/keyfire/edt-bridge/releases/tags/v9.9.9")
+    assert calls["n"] == 1
+
+
+def test_download_retries_mid_stream_ssl_error_cleanly(monkeypatch, tmp_path):
+    import ssl
+
+    monkeypatch.setattr(update, "_HTTP_RETRY_DELAYS", (0.0, 0.0))
+    calls = {"n": 0}
+
+    class _FlakyResp:
+        def __init__(self, fail):
+            self._fail = fail
+            self._sent = False
+
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+        def read(self, size=-1):
+            if self._fail:
+                if not self._sent:
+                    self._sent = True
+                    return b"partial"
+                raise ssl.SSLEOFError("EOF occurred in violation of protocol")
+            if not self._sent:
+                self._sent = True
+                return b"complete-payload"
+            return b""
+
+    def fake_urlopen(url, timeout=600):
+        calls["n"] += 1
+        return _FlakyResp(fail=(calls["n"] == 1))
+
+    monkeypatch.setattr(update.urllib.request, "urlopen", fake_urlopen)
+    target = tmp_path / "asset.jar"
+    update._download("https://example.invalid/asset.jar", target)
+    assert calls["n"] == 2
+    assert target.read_bytes() == b"complete-payload"

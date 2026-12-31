@@ -224,3 +224,43 @@ def test_the_command_prints_the_report_and_the_problems(edt, capsys):
     assert json.loads(captured.out)["configurations"][0]["kind"] == "user"
     assert "-clean" in captured.err
     assert cli.run("doctor", ["--edt-dir", str(edt.parent / "absent")]) == 1
+
+
+def test_running_bridge_older_than_dropins_jar_is_a_problem(edt, monkeypatch):
+    monkeypatch.setattr(server.Backend, "status", lambda self: {"version": "0.47.2"})
+
+    report = doctor.diagnose(server.Backend())
+
+    assert report["bridge"] == {"port": 8770, "version": "0.47.2"}
+    assert any(
+        "0.47.2" in p and "0.48.1.202611161200" in p and "NoClassDefFoundError" in p
+        for p in report["problems"]
+    )
+
+
+def test_running_bridge_matching_dropins_jar_has_no_version_problem(edt, monkeypatch):
+    monkeypatch.setattr(server.Backend, "status", lambda self: {"version": "0.48.1"})
+
+    report = doctor.diagnose(server.Backend())
+
+    assert report["bridge"] == {"port": 8770, "version": "0.48.1"}
+    assert report["problems"] == []
+
+
+def test_enhance_bridge_reply_adds_restart_hint_on_noclassdeffounderror():
+    reply = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "error": {
+            "code": -32603,
+            "message": "internal: NoClassDefFoundError: io/github/keyfire/edtbridge/edt/PlatformGateway$InfobasesResult",
+        },
+    }
+    server._enhance_bridge_reply("edt_infobases", {}, reply)
+    msg = reply["error"]["message"]
+    assert "restart EDT" in msg
+    assert "edt-bridge-mcp doctor" in msg
+
+    # Idempotent when hint is already present.
+    server._enhance_bridge_reply("edt_infobases", {}, reply)
+    assert reply["error"]["message"] == msg

@@ -48,6 +48,10 @@ import com._1c.g5.v8.dt.form.model.ManagedFormFieldType;
 import com._1c.g5.v8.dt.form.model.ManagedFormGroupType;
 import com._1c.g5.v8.dt.mcore.McoreFactory;
 import com._1c.g5.v8.dt.mcore.StandardCommandGroup;
+import com._1c.g5.v8.dt.mcore.TypeDescription;
+import com._1c.g5.v8.dt.form.model.DataPath;
+import com._1c.g5.v8.dt.form.model.Table;
+import io.github.keyfire.edtbridge.mcp.McpServer;
 import com._1c.g5.v8.dt.metadata.mdclass.AdjustableBoolean;
 import com._1c.g5.v8.dt.metadata.mdclass.Catalog;
 import com._1c.g5.v8.dt.metadata.mdclass.CommandGroup;
@@ -317,6 +321,57 @@ class TopAuditFixesRegressionTest {
         assertTrue(DynamicListSettingsEdits.removeField(extInfo, "CoveragePercent"));
         assertEquals(2, extInfo.getFields().size());
         assertFalse(DynamicListSettingsEdits.removeField(extInfo, "CoveragePercent"));
+    }
+
+    @Test
+    void dynamicListFieldsPreserveValueTypeWithoutFormAttributeColumns() {
+        Form form = FormFactory.eINSTANCE.createForm();
+        FormAttribute list = FormFactory.eINSTANCE.createFormAttribute();
+        list.setName("List");
+        DynamicListExtInfo extInfo = FormFactory.eINSTANCE.createDynamicListExtInfo();
+        list.setExtInfo(extInfo);
+        form.getAttributes().add(list);
+
+        assertTrue(DynamicListSettingsEdits.isDynamicList(list));
+        TypeDescription numType = McoreFactory.eINSTANCE.createTypeDescription();
+        assertTrue(DynamicListSettingsEdits.ensureField(extInfo, "Coverage", "Обеспечение, %", numType));
+        assertTrue(list.getColumns().isEmpty(), "DynamicList must not gain <columns> entries");
+
+        DataCompositionSchemaDataSetField field = DynamicListSettingsEdits.findField(extInfo, "coverage");
+        assertNotNull(field);
+        assertSame(numType, field.getValueType());
+        assertEquals(List.of("Coverage"), DynamicListSettingsEdits.fieldNames(extInfo));
+
+        TypeDescription strType = McoreFactory.eINSTANCE.createTypeDescription();
+        assertTrue(DynamicListSettingsEdits.updateField(extInfo, "Coverage", "Статус", true, strType));
+        assertSame(strType, field.getValueType());
+        assertEquals("Статус", field.getTitle().getLocalValue().getContent().get("ru"));
+
+        // Table backed by DynamicList validates Items.<Table>.CurrentData.<Field> against extInfo.fields.
+        Table table = FormFactory.eINSTANCE.createTable();
+        table.setName("ListTable");
+        DataPath listPath = FormFactory.eINSTANCE.createDataPath();
+        listPath.getSegments().add("List");
+        table.setDataPath(listPath);
+        form.getItems().add(table);
+
+        assertNull(FormWriteGateway.validateItemDataPath(form, "field", "Items.ListTable.CurrentData.Coverage", null));
+        String missing = FormWriteGateway.validateItemDataPath(form, "field", "Items.ListTable.CurrentData.Missing", null);
+        assertNotNull(missing);
+        assertTrue(missing.contains("Missing"), missing);
+    }
+
+    @Test
+    void linkageErrorDescriptionSuggestsRestartingEdt() {
+        String msg = McpServer.describeLinkageError(
+                new NoClassDefFoundError("io/github/keyfire/edtbridge/edt/PlatformGateway$InfobasesResult"));
+        assertTrue(msg.contains("NoClassDefFoundError"), msg);
+        assertTrue(msg.contains("restart EDT"), msg);
+        assertTrue(msg.contains("edt-bridge-mcp doctor"), msg);
+
+        String awt = McpServer.describeLinkageError(new java.awt.AWTError("headless"));
+        assertTrue(awt.contains("AWTError"), awt);
+        assertFalse(awt.contains("restart EDT"), awt);
     }
 
     @Test

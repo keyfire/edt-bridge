@@ -648,8 +648,17 @@ applyI18n();loadStatus();loadTools();
         } catch (Exception e) {
             send(ex, 200, gson.toJson(errorObj(JsonNull.INSTANCE, -32603, "internal: " + e.getMessage())));
         } catch (LinkageError | java.awt.AWTError e) {
-            send(ex, 200, gson.toJson(errorObj(JsonNull.INSTANCE, -32603, "internal: " + e.getClass().getSimpleName() + ": " + e.getMessage())));
+            send(ex, 200, gson.toJson(errorObj(JsonNull.INSTANCE, -32603, describeLinkageError(e))));
         }
+    }
+
+    public static String describeLinkageError(Throwable e) {
+        String base = "internal: " + e.getClass().getSimpleName() + ": " + e.getMessage();
+        if (e instanceof LinkageError) {
+            return base + " - the edt-bridge jar in dropins may have been updated while EDT was running; "
+                    + "restart EDT (edt-bridge-mcp shutdown) and check edt-bridge-mcp doctor";
+        }
+        return base;
     }
 
     /** GET / - human-facing status dashboard (no token required; read-only info + UI). */

@@ -1008,6 +1008,7 @@ class Backend:
             arguments = strip_client_metadata_arguments(name, arguments)
             answer = self.forward({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                                    "params": {"name": name, "arguments": arguments}})
+            _enhance_bridge_reply(name, arguments, answer)
         except (OSError, ValueError) as exc:
             raise RuntimeError(f"the bridge did not answer: {request_failure(exc)}") from exc
         error = answer.get("error")
@@ -2262,8 +2263,18 @@ def _attach_structured_content(result: object) -> None:
 
 
 def _enhance_bridge_reply(name: str | None, arguments: dict, reply: dict) -> None:
-    """Upgrade unknown-argument / unknown-objectType diagnostics from an older bridge jar."""
-    if not isinstance(name, str) or not isinstance(arguments, dict) or not isinstance(reply, dict):
+    """Upgrade unknown-argument, unknown-objectType, and LinkageError diagnostics from a bridge jar."""
+    if not isinstance(reply, dict):
+        return
+    err = reply.get("error")
+    if isinstance(err, dict) and isinstance(err.get("message"), str):
+        msg = err["message"]
+        if ("NoClassDefFoundError" in msg or "LinkageError" in msg) and "restart EDT" not in msg:
+            err["message"] = (
+                f"{msg} - the edt-bridge jar in dropins may have been updated while EDT was running; "
+                "restart EDT (edt-bridge-mcp shutdown) and check edt-bridge-mcp doctor"
+            )
+    if not isinstance(name, str) or not isinstance(arguments, dict):
         return
     result = reply.get("result")
     if not isinstance(result, dict):

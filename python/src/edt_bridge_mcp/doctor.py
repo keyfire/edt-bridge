@@ -180,6 +180,15 @@ def diagnose(backend) -> dict:
     status = backend.status()
     bridge = None if status is None else {"port": backend._active_port,
                                           "version": status.get("version")}
+    if bridge is not None and jars:
+        live = bridge.get("version")
+        disk = jars[-1]
+        disk_version = disk["version"]
+        if live and not (disk_version == live or disk_version.startswith(f"{live}.")):
+            problems.append(
+                f"running bridge on port {bridge['port']} is {live}, but dropins contains "
+                f"{disk_version} ({disk['path']}) - restart EDT (edt-bridge-mcp shutdown) to "
+                "avoid NoClassDefFoundError and load the new jar")
     serving = [process for process in processes if not backend.workspace or (
         process["workspace"]
         and backend._path_key(process["workspace"]) == backend._path_key(backend.workspace))]

@@ -42,12 +42,15 @@ from __future__ import annotations
 import argparse
 import contextlib
 import hashlib
+import http.client
 import json
 import os
 import re
 import shutil
+import ssl
 import subprocess
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -61,25 +64,55 @@ from . import __version__, cli, i18n, plugins
 RELEASES_LATEST = "https://api.github.com/repos/keyfire/edt-bridge/releases/latest"
 RELEASES_BY_TAG = "https://api.github.com/repos/keyfire/edt-bridge/releases/tags/v{version}"
 JAR_PREFIX = "io.github.keyfire.edtbridge_"
+_HTTP_RETRY_DELAYS = (1.0, 2.0)
 
 
 def log(message: str) -> None:
     print(f"[self-update] {message}", flush=True)
 
 
+def _is_transient_http_error(exc: BaseException) -> bool:
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code == 429 or 500 <= exc.code < 600
+    return isinstance(exc, (
+        urllib.error.URLError,
+        ssl.SSLError,
+        TimeoutError,
+        ConnectionError,
+        http.client.HTTPException,
+    ))
+
+
+def _with_http_retry(action):
+    delays = _HTTP_RETRY_DELAYS
+    for attempt in range(len(delays) + 1):
+        try:
+            return action()
+        except Exception as exc:
+            if attempt >= len(delays) or not _is_transient_http_error(exc):
+                raise
+            time.sleep(delays[attempt])
+
+
 def _fetch_json(url: str) -> dict:
-    req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json"})
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    def _once() -> dict:
+        req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json"})
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    return _with_http_retry(_once)
 
 
 def _download(url: str, target: Path) -> None:
-    with urllib.request.urlopen(url, timeout=600) as resp, open(target, "wb") as f:
-        while True:
-            chunk = resp.read(65536)
-            if not chunk:
-                break
-            f.write(chunk)
+    def _once() -> None:
+        with urllib.request.urlopen(url, timeout=600) as resp, open(target, "wb") as f:
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                f.write(chunk)
+
+    _with_http_retry(_once)
 
 
 def _sha256(path: Path) -> str:
@@ -759,8 +792,11 @@ def _simple_files() -> list[dict]:
     """
     request = urllib.request.Request(PYPI_SIMPLE, headers={"Accept": SIMPLE_ACCEPT})
     try:
-        with urllib.request.urlopen(request, timeout=30) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        def _once() -> dict:
+            with urllib.request.urlopen(request, timeout=30) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+
+        data = _with_http_retry(_once)
     except (OSError, ValueError):
         return []
     files = []
@@ -907,8 +943,11 @@ def update_wrapper(source: str | None = None, version: str | None = None) -> boo
                 return True
             log(f"downloading edt-bridge-mcp {target} from PyPI...")
             try:
-                with urllib.request.urlopen(url, timeout=600) as resp:
-                    blob = resp.read()
+                def _download_wheel() -> bytes:
+                    with urllib.request.urlopen(url, timeout=600) as resp:
+                        return resp.read()
+
+                blob = _with_http_retry(_download_wheel)
             except OSError as error:
                 raise _UpdateError(f"could not download the wheel: {error}") from error
             _clear_owned(site)

@@ -13,7 +13,7 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
-## 2026-12-31 – 0.84.0
+## 2026-12-31 – 0.84.1
 
 ### Added
 
@@ -23,11 +23,14 @@ to the code and the reasoning behind it.
 
 ### Changed
 
+- `edt-bridge-mcp doctor` now reports when a running bridge answers with a different version than the jar installed in `dropins`. On `NoClassDefFoundError` or `LinkageError` from the bridge, both the Java server and Python wrapper now suggest restarting EDT and running `edt-bridge-mcp doctor`.
 - `edt_add_form_item` now accepts `groupType: "usual"` as an alias for `USUAL_GROUP` and ignores `showTitle: false` on a `CommandBar` with a warning instead of failing the call. `edt_add_form_command` suggests close standard picture names (`Save`, `Update`, and similar aliases), and `edt_module_text`, `edt_form_structure`, and `edt_test_form` normalize shorthand `ManagerModule` and omitted `.Form.` paths.
 - `edt_test_form` now expands `"Подробно"`, `"Техническая информация"`, and `"OpenReport"` inside web-client error modals, keeps the 1C dialog text at the start of `error`, deduplicates repeated browser console lines, and collects panel messages, `1Cv8Log` entries, and `httpd-error.log` tails on errors.
 
 ### Fixed
 
+- `edt_add_form_attribute`, `edt_modify_form_attribute`, and `edt_remove_form_attribute` with `columnOf` targeting a `DynamicList` now write directly to `DynamicListExtInfo.fields` (preserving `valueType` and title) instead of adding `<columns>` blocks. This avoids `SU121` warnings and keeps `ibcmd config import` from rejecting `DynamicList` data paths on adopted extension forms.
+- `edt-bridge-mcp self-update` now retries transient TLS, network, and HTTP 5xx/429 errors when querying GitHub Releases or downloading assets and wheels instead of aborting on a single dropped connection.
 - `edt_add_form_attribute`, `edt_modify_form_attribute`, and `edt_modify_object` no longer lose changes to attributes, `DynamicList` query text, or `conditionalAppearance` on borrowed extension forms. Form writes now record changed extension properties, keep `DynamicListExtInfo` fields in sync with added columns, verify the serialized `Form.form` on disk, and avoid 30-second disk-sync stalls.
 - `edt_test_form` in Version 8.5 web clients no longer marks visible items inside `Pages` tabs as `offscreen`, no longer aborts `expect_error_dialog` steps early through the overlay poller, dismisses matched web error dialogs through real pointer and keyboard events, and activates table rows automatically on `action: "input"` into form table columns.
 - Multi-scenario `edt_test_form` web runs no longer hang on `reopen` between scenarios or crash the Version 8.5 Go to URL dialog. Intermediate scenario captures now read the form and take screenshots without suspending page JavaScript via CDP, keeping the 1C test client session responsive, and `Shift+F11` navigation types links through keyboard events and submits with `Enter` instead of `fill()` plus `Tab` and button click.

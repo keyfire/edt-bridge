@@ -1169,8 +1169,7 @@ public final class FormWriteGateway {
                     }
                     DbViewDef resolvedMainTable = (isDynamicList && !asColumn && dl.mainTable() != null)
                             ? resolveMainTable(tx, dl.mainTable(), baseReference) : null;
-                    AbstractFormAttribute attribute;
-                    FormAttribute columnOwner = null;
+                    AbstractFormAttribute attribute = null;
                     if (asColumn) {
                         FormAttribute owner = findAttribute(form, columnOf);
                         if (owner == null) {
@@ -1178,10 +1177,16 @@ public final class FormWriteGateway {
                             return null;
                         }
                         markAdoptedForExtension(form, owner);
+                        if (owner.getExtInfo() instanceof DynamicListExtInfo extInfo) {
+                            // DynamicList attributes cannot carry FormAttributeColumn (<columns>):
+                            // EDT flags SU121 and ibcmd config import rejects DynamicList data paths.
+                            // Store the field in DynamicListExtInfo.fields with its valueType instead.
+                            DynamicListSettingsEdits.ensureField(extInfo, name, titleRu, td);
+                            return null;
+                        }
                         FormAttributeColumn column = FormFactory.eINSTANCE.createFormAttributeColumn();
                         owner.getColumns().add(column);
                         attribute = column;
-                        columnOwner = owner;
                     } else {
                         FormAttribute plain = FormFactory.eINSTANCE.createFormAttribute();
                         form.getAttributes().add(plain);
@@ -1200,11 +1205,6 @@ public final class FormWriteGateway {
                         attribute.getTitle().put("ru", titleRu);
                     }
                     applyAttributeOptions(attribute, fillChecking, settingsSavedData);
-                    if (asColumn && columnOwner != null
-                            && columnOwner.getExtInfo() instanceof DynamicListExtInfo extInfo
-                            && DynamicListSettingsEdits.shouldSyncFields(extInfo, form.getBaseForm() != null)) {
-                        DynamicListSettingsEdits.ensureField(extInfo, name, titleRu);
-                    }
                     if (isDynamicList && !asColumn && attribute instanceof FormAttribute formAttribute) {
                         DynamicListExtInfo extInfo = FormFactory.eINSTANCE.createDynamicListExtInfo();
                         populateDynamicListExtInfo(extInfo, resolvedMainTable, effectiveCustomQuery,
@@ -1594,15 +1594,45 @@ public final class FormWriteGateway {
                 @Override
                 public Object execute(IBmTransaction tx, IProgressMonitor monitor) {
                     Form form = resolveForm(tx, formFqn);
-                    AbstractFormAttribute attribute = (form == null) ? null
-                            : findMember(form, columnOf, name);
+                    if (form == null) {
+                        failure[0] = "the form disappeared between validation and apply";
+                        return null;
+                    }
+                    FormAttribute columnOwner = asColumn ? findAttribute(form, columnOf) : null;
+                    AbstractFormAttribute attribute = findMember(form, columnOf, name);
+                    if (asColumn && columnOwner != null
+                            && columnOwner.getExtInfo() instanceof DynamicListExtInfo extInfo) {
+                        markAdoptedForExtension(form, columnOwner);
+                        TypeDescription td = null;
+                        if (wantsType) {
+                            td = types.typeDescriptionFor(tx, typeSpec, version, true, baseReference);
+                            if (td == null) {
+                                failure[0] = "type does not parse: \"" + typeSpec + "\"";
+                                return null;
+                            }
+                        }
+                        boolean updated = DynamicListSettingsEdits.updateField(
+                                extInfo, name, titleRu, wantsTitle, td);
+                        if (!updated && attribute == null) {
+                            failure[0] = "the attribute disappeared between validation and apply";
+                            return null;
+                        }
+                        if (!updated) {
+                            String effectiveTitle = wantsTitle ? titleRu
+                                    : (attribute.getTitle() == null ? null : attribute.getTitle().get("ru"));
+                            DynamicListSettingsEdits.ensureField(extInfo, attribute.getName(), effectiveTitle, td);
+                        }
+                        if (attribute instanceof FormAttributeColumn) {
+                            // Clean up legacy <columns> entries on DynamicList attributes so ibcmd accepts them.
+                            columnOwner.getColumns().remove(attribute);
+                        }
+                        return null;
+                    }
                     if (attribute == null) {
                         failure[0] = "the attribute disappeared between validation and apply";
                         return null;
                     }
-                    FormAttribute columnOwner = null;
                     if (attribute instanceof FormAttributeColumn) {
-                        columnOwner = findAttribute(form, columnOf);
                         markAdoptedForExtension(form, columnOwner);
                     } else {
                         markAdoptedForExtension(form, attribute);
@@ -1620,16 +1650,6 @@ public final class FormWriteGateway {
                             attribute.getTitle().removeKey("ru");
                         } else {
                             attribute.getTitle().put("ru", titleRu);
-                        }
-                    }
-                    if (attribute instanceof FormAttributeColumn && columnOwner != null
-                            && columnOwner.getExtInfo() instanceof DynamicListExtInfo extInfo
-                            && DynamicListSettingsEdits.shouldSyncFields(extInfo, form.getBaseForm() != null)) {
-                        String effectiveTitle = wantsTitle ? titleRu
-                                : (attribute.getTitle() == null ? null : attribute.getTitle().get("ru"));
-                        if (!DynamicListSettingsEdits.ensureField(extInfo, attribute.getName(), effectiveTitle)
-                                && wantsTitle) {
-                            DynamicListSettingsEdits.updateFieldTitle(extInfo, attribute.getName(), titleRu);
                         }
                     }
                     if (main != null && attribute instanceof FormAttribute) {
@@ -1767,8 +1787,27 @@ public final class FormWriteGateway {
                 @Override
                 public Object execute(IBmTransaction tx, IProgressMonitor monitor) {
                     Form form = resolveForm(tx, formFqn);
-                    AbstractFormAttribute attribute = (form == null) ? null
-                            : findMember(form, columnOf, name);
+                    if (form == null) {
+                        failure[0] = "the form disappeared between validation and apply";
+                        return null;
+                    }
+                    boolean asColumn = columnOf != null && !columnOf.isBlank();
+                    if (asColumn) {
+                        FormAttribute owner = findAttribute(form, columnOf);
+                        if (owner != null && owner.getExtInfo() instanceof DynamicListExtInfo extInfo) {
+                            markAdoptedForExtension(form, owner);
+                            boolean removedField = DynamicListSettingsEdits.removeField(extInfo, name);
+                            AbstractFormAttribute legacyColumn = findMember(form, columnOf, name);
+                            if (legacyColumn instanceof FormAttributeColumn) {
+                                owner.getColumns().remove(legacyColumn);
+                            }
+                            if (!removedField && legacyColumn == null) {
+                                failure[0] = "the attribute disappeared between validation and apply";
+                            }
+                            return null;
+                        }
+                    }
+                    AbstractFormAttribute attribute = findMember(form, columnOf, name);
                     if (attribute == null) {
                         failure[0] = "the attribute disappeared between validation and apply";
                         return null;
@@ -1777,9 +1816,6 @@ public final class FormWriteGateway {
                         FormAttribute owner = findAttribute(form, columnOf);
                         markAdoptedForExtension(form, owner);
                         owner.getColumns().remove(attribute);
-                        if (owner != null && owner.getExtInfo() instanceof DynamicListExtInfo extInfo) {
-                            DynamicListSettingsEdits.removeField(extInfo, name);
-                        }
                     } else {
                         form.getAttributes().remove(attribute);
                     }
@@ -2903,6 +2939,16 @@ public final class FormWriteGateway {
                         if (a.getName() != null) {
                             r.members.add(a.getName());
                             if (a.getName().equalsIgnoreCase(name)) {
+                                free = false;
+                            }
+                        }
+                    }
+                    if (asColumn && owner.getExtInfo() instanceof DynamicListExtInfo extInfo) {
+                        for (String fieldName : DynamicListSettingsEdits.fieldNames(extInfo)) {
+                            if (r.members.stream().noneMatch(existing -> existing.equalsIgnoreCase(fieldName))) {
+                                r.members.add(fieldName);
+                            }
+                            if (fieldName.equalsIgnoreCase(name)) {
                                 free = false;
                             }
                         }
@@ -4080,6 +4126,13 @@ public final class FormWriteGateway {
             boolean hasColumn = tableAttr.getColumns().stream()
                     .anyMatch(col -> col.getName() != null && col.getName().equalsIgnoreCase(firstField));
             if (!hasColumn) {
+                return "field \"" + firstField + "\" not found in table \"" + table.getName()
+                        + "\" data source for dataPath \"" + dataPath + "\"";
+            }
+        } else if (tableAttr.getExtInfo() instanceof DynamicListExtInfo extInfo
+                && !extInfo.getFields().isEmpty()) {
+            String firstField = elementPath.fieldSegments().get(0);
+            if (DynamicListSettingsEdits.findField(extInfo, firstField) == null) {
                 return "field \"" + firstField + "\" not found in table \"" + table.getName()
                         + "\" data source for dataPath \"" + dataPath + "\"";
             }

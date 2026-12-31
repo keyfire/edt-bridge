@@ -47,6 +47,7 @@ import com._1c.g5.v8.dt.mcore.McoreFactory;
 import com._1c.g5.v8.dt.mcore.NullValue;
 import com._1c.g5.v8.dt.mcore.NumberValue;
 import com._1c.g5.v8.dt.mcore.StringValue;
+import com._1c.g5.v8.dt.mcore.TypeDescription;
 import com._1c.g5.v8.dt.mcore.Value;
 import com._1c.g5.v8.dt.metadata.dbview.DbViewDef;
 import io.github.keyfire.edtbridge.core.AllowedValues;
@@ -127,14 +128,54 @@ public final class DynamicListSettingsEdits {
         return extInfo != null && (!extInfo.getFields().isEmpty() || extInfo.isCustomQuery() || adoptedForm);
     }
 
-    /** Ensure {@code extInfo.getFields()} contains a {@code DataCompositionSchemaDataSetField} for {@code columnName}. */
-    public static boolean ensureField(DynamicListExtInfo extInfo, String columnName, String titleRu) {
-        if (extInfo == null || columnName == null || columnName.isBlank()) return false;
+    /** Whether {@code attribute} is a {@code DynamicList} form attribute. */
+    public static boolean isDynamicList(FormAttribute attribute) {
+        return attribute != null && attribute.getExtInfo() instanceof DynamicListExtInfo;
+    }
+
+    /** Find an existing {@code DataCompositionSchemaDataSetField} entry matching {@code columnName}. */
+    public static DataCompositionSchemaDataSetField findField(DynamicListExtInfo extInfo, String columnName) {
+        if (extInfo == null || columnName == null || columnName.isBlank()) return null;
         String trimmed = columnName.trim();
         for (DataSetField existing : extInfo.getFields()) {
             if (existing instanceof DataCompositionSchemaDataSetField field && matchesField(field, trimmed)) {
-                return false;
+                return field;
             }
+        }
+        return null;
+    }
+
+    /** Field names currently declared in {@code extInfo.getFields()}. */
+    public static List<String> fieldNames(DynamicListExtInfo extInfo) {
+        if (extInfo == null) return List.of();
+        List<String> names = new ArrayList<>();
+        for (DataSetField existing : extInfo.getFields()) {
+            if (existing instanceof DataCompositionSchemaDataSetField field) {
+                String candidate = field.getDataPath() != null && !field.getDataPath().isBlank()
+                        ? field.getDataPath() : field.getField();
+                if (candidate != null && !candidate.isBlank()) {
+                    names.add(candidate);
+                }
+            }
+        }
+        return names;
+    }
+
+    /** Ensure {@code extInfo.getFields()} contains a {@code DataCompositionSchemaDataSetField} for {@code columnName}. */
+    public static boolean ensureField(DynamicListExtInfo extInfo, String columnName, String titleRu) {
+        return ensureField(extInfo, columnName, titleRu, null);
+    }
+
+    /**
+     * Ensure {@code extInfo.getFields()} contains a {@code DataCompositionSchemaDataSetField} for
+     * {@code columnName} with an optional Russian title and {@link TypeDescription}.
+     */
+    public static boolean ensureField(DynamicListExtInfo extInfo, String columnName, String titleRu,
+            TypeDescription valueType) {
+        if (extInfo == null || columnName == null || columnName.isBlank()) return false;
+        String trimmed = columnName.trim();
+        if (findField(extInfo, trimmed) != null) {
+            return false;
         }
         DataCompositionSchemaDataSetField created =
                 com._1c.g5.v8.dt.dcs.model.schema.DcsFactory.eINSTANCE.createDataCompositionSchemaDataSetField();
@@ -143,21 +184,30 @@ public final class DynamicListSettingsEdits {
         if (titleRu != null && !titleRu.isBlank()) {
             created.setTitle(presentationRu(titleRu));
         }
+        if (valueType != null) {
+            created.setValueType(valueType);
+        }
         extInfo.getFields().add(created);
+        return true;
+    }
+
+    /** Update title and/or value type on an existing {@code DynamicListExtInfo} field entry. */
+    public static boolean updateField(DynamicListExtInfo extInfo, String columnName,
+            String titleRu, boolean updateTitle, TypeDescription valueType) {
+        DataCompositionSchemaDataSetField field = findField(extInfo, columnName);
+        if (field == null) return false;
+        if (updateTitle) {
+            field.setTitle(titleRu == null || titleRu.isBlank() ? null : presentationRu(titleRu));
+        }
+        if (valueType != null) {
+            field.setValueType(valueType);
+        }
         return true;
     }
 
     /** Update or clear the Russian title on an existing {@code DynamicListExtInfo} field entry. */
     public static boolean updateFieldTitle(DynamicListExtInfo extInfo, String columnName, String titleRu) {
-        if (extInfo == null || columnName == null || columnName.isBlank()) return false;
-        String trimmed = columnName.trim();
-        for (DataSetField existing : extInfo.getFields()) {
-            if (existing instanceof DataCompositionSchemaDataSetField field && matchesField(field, trimmed)) {
-                field.setTitle(titleRu == null || titleRu.isBlank() ? null : presentationRu(titleRu));
-                return true;
-            }
-        }
-        return false;
+        return updateField(extInfo, columnName, titleRu, true, null);
     }
 
     /** Remove any {@code DataCompositionSchemaDataSetField} entry matching {@code columnName}. */
