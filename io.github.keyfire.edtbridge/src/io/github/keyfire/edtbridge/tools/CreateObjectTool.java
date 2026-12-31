@@ -50,7 +50,7 @@ public final class CreateObjectTool {
                 + "РегистрСведений, РегистрНакопления, РегистрБухгалтерии, РегистрРасчета, Отчет, Обработка, "
                 + "ПланВидовХарактеристик, ПланСчетов, ПланВидовРасчета, БизнесПроцесс, Задача, ПланОбмена, "
                 + "Константа, ОбщийМодуль, Роль, HTTPСервис, Подсистема, РегламентноеЗадание, "
-                + "ПодпискаНаСобытие, ФункциональнаяОпция, ОбщаяФорма, ПакетXDTO"));
+                + "ПодпискаНаСобытие, ФункциональнаяОпция, ОбщаяФорма, ОбщаяКоманда, ПакетXDTO"));
         props.add("name", strProp("New object name (a valid 1C identifier, Cyrillic allowed). In an extension "
                 + "the extension's name prefix is added unless the name starts with it or skipPrefix=true is passed."));
         props.add("synonymRu", strProp("Russian synonym. Optional."));

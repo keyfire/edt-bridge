@@ -233,6 +233,24 @@ public final class FormItemEdits {
         }
         return hints.isEmpty() ? null : String.join(" ", hints);
     }
+
+    static boolean isCommandBar(FormItem item, EObject info) {
+        return item instanceof AutoCommandBar
+                || info instanceof CommandBarExtInfo
+                || (item instanceof FormGroup g && g.getType() == ManagedFormGroupType.COMMAND_BAR);
+    }
+
+    /** Advisory warning for benign no-op settings accepted for compatibility. */
+    public static String settingsWarning(FormItem item, Map<String, Object> settings) {
+        if (item == null || settings == null || settings.isEmpty()) {
+            return null;
+        }
+        EObject info = effectiveInfo(item, settings);
+        if (Boolean.FALSE.equals(settings.get("showTitle")) && isCommandBar(item, info)) {
+            return "showTitle=false was ignored on CommandBar (command bars do not have a title).";
+        }
+        return null;
+    }
     private static void compatible(FormItem item, FormItemContainer parent) {
         if (item.eContainer() == parent) { return; }
         Table sourceTable = tableOf(item.eContainer()), targetTable = tableOf(parent);
@@ -369,6 +387,17 @@ public final class FormItemEdits {
                 propertyTarget(item, info, key);
                 result.add(new Assignment(key, FormPropertyValues.parseShowCommandBar(value))); continue;
             }
+            if ("showTitle".equals(key) && isCommandBar(item, info)) {
+                if (Boolean.FALSE.equals(value)) {
+                    continue;
+                }
+                if (Boolean.TRUE.equals(value)) {
+                    throw new IllegalArgumentException(
+                            "showTitle=true is not supported on CommandBar (command bars do not have a title; "
+                            + "showTitle requires a usual group or a column group)");
+                }
+                throw new IllegalArgumentException("showTitle must be boolean");
+            }
             EObject target = propertyTarget(item, info, key);
             if (isInputFormat(key)) {
                 if (!(value instanceof String)) { throw new IllegalArgumentException(key + " must be a string"); }
@@ -431,6 +460,10 @@ public final class FormItemEdits {
     }
     private static EObject propertyTarget(FormItem item, EObject info, String key) {
         if ("picture".equals(key)) {
+            if (item instanceof Button) {
+                throw new IllegalArgumentException(
+                        "picture on a button is controlled by its FormCommand; set picture via edt_add_form_command or edt_modify_form_command");
+            }
             if (!(info instanceof PictureDecorationExtInfo) && !(info instanceof InputFieldExtInfo)) {
                 throw new IllegalArgumentException("picture requires a picture decoration or an input field");
             }
@@ -804,33 +837,50 @@ public final class FormItemEdits {
         applySettings(item, settings, changeType, true);
     }
 
+    private static boolean isAdoptedFormMember(EObject node) {
+        for (EObject cur = node; cur != null; cur = cur.eContainer()) {
+            if (cur instanceof Form form) {
+                return form.getBaseForm() != null;
+            }
+        }
+        return false;
+    }
+
     /** Write only the representation supported by the project's platform version. */
     @SuppressWarnings("unchecked")
     public static void applySettings(FormItem item, Map<String, Object> settings,
             Consumer<ManagedFormFieldType> changeType, boolean use851Title) {
         List<Assignment> changes = assignments(item, settings);
+        boolean adoptedForm = isAdoptedFormMember(item);
         if (settings.containsKey("fieldType")) {
             ManagedFormFieldType requested = fieldType(settings.get("fieldType"));
-            if (((FormField) item).getType() != requested) { changeType.accept(requested); }
+            if (((FormField) item).getType() != requested) {
+                changeType.accept(requested);
+                if (adoptedForm) item.getUserChangedProperties().put("type", Boolean.TRUE);
+            }
         }
         EObject info = effectiveInfo(item, Map.of());
         for (Assignment change : changes) {
             if ("choiceList".equals(change.key)) {
                 List<FormChoiceListDesTimeValue> target = (List<FormChoiceListDesTimeValue>) info.eGet(info.eClass().getEStructuralFeature("choiceList"));
                 target.clear(); target.addAll(choices(change.value));
+                if (adoptedForm) item.getUserChangedProperties().put("choiceList", Boolean.TRUE);
             } else if ("choiceParameters".equals(change.key)) {
                 InputFieldExtInfo input = (InputFieldExtInfo) info;
                 input.getChoiceParameters().clear();
                 input.getChoiceParameters().addAll(choiceParameters(change.value));
+                if (adoptedForm) item.getUserChangedProperties().put("choiceParameters", Boolean.TRUE);
             } else if ("choiceParameterLinks".equals(change.key)) {
                 InputFieldExtInfo input = (InputFieldExtInfo) info;
                 input.getChoiceParameterLinks().clear();
                 input.getChoiceParameterLinks().addAll(choiceParameterLinks(change.value));
+                if (adoptedForm) item.getUserChangedProperties().put("choiceParameterLinks", Boolean.TRUE);
             } else if ("toolTipRu".equals(change.key)) {
                 String value = (String) change.value;
                 EMap<String, String> targetMap;
                 if (item instanceof TooltipContainer container) {
                     targetMap = container.getToolTip();
+                    if (adoptedForm) item.getUserChangedProperties().put("toolTip", Boolean.TRUE);
                 } else {
                     ExtendedTooltipHolder holder = (ExtendedTooltipHolder) item;
                     ExtendedTooltip ext = holder.getExtendedTooltip();
@@ -839,6 +889,7 @@ public final class FormItemEdits {
                         holder.setExtendedTooltip(ext);
                     }
                     targetMap = ext.getTitle();
+                    if (adoptedForm) ext.getUserChangedProperties().put("title", Boolean.TRUE);
                 }
                 if (value.isBlank()) { targetMap.removeKey("ru"); }
                 else { targetMap.put("ru", value); }
@@ -849,11 +900,13 @@ public final class FormItemEdits {
                     throw new IllegalArgumentException("table \"" + table.getName() + "\" has no autoCommandBar");
                 }
                 bar.setAutoFill(((Boolean) change.value).booleanValue());
+                if (adoptedForm) bar.getUserChangedProperties().put("autofill", Boolean.TRUE);
             } else if (isInputFormat(change.key)) {
                 EMap<String, String> values = formats(info, change.key);
                 String value = (String) change.value;
                 if (value.isEmpty()) { values.removeKey("ru"); }
                 else { values.put("ru", value); }
+                if (adoptedForm) item.getUserChangedProperties().put(change.key, Boolean.TRUE);
             } else {
                 EObject target = propertyTarget(item, info, change.key);
                 EStructuralFeature feature = target.eClass().getEStructuralFeature(featureName(item, target, change.key));
@@ -861,30 +914,40 @@ public final class FormItemEdits {
                     FormPropertyValues.TriStateBoolean tri = (FormPropertyValues.TriStateBoolean) change.value;
                     if (tri.isAuto()) { target.eUnset(feature); }
                     else { target.eSet(feature, tri.value()); }
+                    if (adoptedForm && feature != null) item.getUserChangedProperties().put(feature.getName(), Boolean.TRUE);
                 } else if ("showTitle".equals(change.key)) {
                     EStructuralFeature current = info.eClass().getEStructuralFeature("showTitle851");
                     if (use851Title && current != null && current.getEType() instanceof EEnum) {
                         info.eUnset(feature);
                         info.eSet(current, ((EEnum) current.getEType()).getEEnumLiteralByLiteral(change.value.toString()).getInstance());
+                        if (adoptedForm) item.getUserChangedProperties().put(current.getName(), Boolean.TRUE);
                     } else {
                         if (current != null) { info.eUnset(current); }
                         info.eSet(feature, change.value);
+                        if (adoptedForm && feature != null) item.getUserChangedProperties().put(feature.getName(), Boolean.TRUE);
                     }
                 } else if ("scrollOnCompress".equals(change.key) && info instanceof PageGroupExtInfo) {
                     EStructuralFeature current = info.eClass().getEStructuralFeature("scrollOnCompress851");
                     if (use851Title && current != null) {
                         info.eUnset(feature);
                         info.eSet(current, change.value);
+                        if (adoptedForm) item.getUserChangedProperties().put(current.getName(), Boolean.TRUE);
                     } else {
                         if (current != null) { info.eUnset(current); }
                         info.eSet(feature, change.value);
+                        if (adoptedForm && feature != null) item.getUserChangedProperties().put(feature.getName(), Boolean.TRUE);
                     }
                 } else if (change.value == null) {
                     target.eUnset(feature);
+                    if (adoptedForm && feature != null) item.getUserChangedProperties().put(feature.getName(), Boolean.TRUE);
                 } else {
                     target.eSet(feature, change.value);
+                    if (adoptedForm && feature != null) item.getUserChangedProperties().put(feature.getName(), Boolean.TRUE);
                 }
-                if ("maxHeight".equals(change.key) && info instanceof InputFieldExtInfo) { ((InputFieldExtInfo) info).setAutoMaxHeight(false); }
+                if ("maxHeight".equals(change.key) && info instanceof InputFieldExtInfo) {
+                    ((InputFieldExtInfo) info).setAutoMaxHeight(false);
+                    if (adoptedForm) item.getUserChangedProperties().put("autoMaxHeight", Boolean.TRUE);
+                }
             }
         }
     }

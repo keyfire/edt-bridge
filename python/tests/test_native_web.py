@@ -1973,6 +1973,330 @@ def test_close_open_forms_uses_ctrl_f4_fallback_and_tab_tooltip_for_v85_docked_f
             browser.close()
 
 
+def test_visible_share_does_not_mark_pages_content_or_out_of_flow_offscreen():
+    """Pages tab headers (height ~26px, overflow-x hidden / overflow-y visible) and non-containing-block
+    wrappers must not falsely flag visible items inside tabs as offscreen, while real scrolled overflow still does."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    with sync_api.sync_playwright() as playwright:
+        try:
+            browser = playwright.chromium.launch()
+        except sync_api.Error:
+            pytest.skip("no Chromium for Playwright")
+        try:
+            page = browser.new_page(viewport={"width": 1280, "height": 800})
+            page.set_content("""
+                <style>
+                    body { margin: 0; font: 14px sans-serif; }
+                    #mainWorkArea { position: fixed; left: 0; top: 0; width: 1200px; height: 760px; }
+                    #workAreaItem_0 { width: 1200px; height: 760px; position: relative; }
+                    #workAreaItem_0headerTopLine { height: 32px; }
+                    #workAreaItem_0formContent { height: 700px; position: relative; overflow: auto; }
+                    .frameTabs { height: 26px; overflow-x: hidden; overflow-y: visible; }
+                    .frameTabsStrict { height: 26px; overflow: hidden; }
+                    .field { width: 220px; height: 28px; }
+                </style>
+                <div id="mainWorkArea">
+                    <div id="workAreaItem_0">
+                        <div id="workAreaItem_0headerTopLine">
+                            <span id="workAreaItem_0headerTopLine_title">Tabbed Form</span>
+                        </div>
+                        <div id="workAreaItem_0formContent">
+                            <div id="form1_mainGroup" style="position: relative; height: 600px;">
+                                <div id="form1_Pages" class="frameTabs">
+                                    <div id="form1_PageMain#title" class="tab select"><span data-content="Main">Main</span></div>
+                                    <div id="form1_PageMain_div" style="margin-top: 8px; height: 200px;">
+                                        <div id="form1_Customer" class="field">
+                                            <span id="form1_Customer#title_text">Customer</span>
+                                            <input id="form1_Customer_i0" value="Acme">
+                                        </div>
+                                        <div id="form1_Amount" class="field" style="margin-top: 40px;">
+                                            <span id="form1_Amount#title_text">Amount</span>
+                                            <input id="form1_Amount_i0" value="100">
+                                        </div>
+                                    </div>
+                                </div>
+                                <div id="form1_StaticClip" style="position: static; overflow: hidden; height: 10px; margin-top: 220px;">
+                                    <div id="form1_FloatingNote" class="field" style="position: absolute; top: 320px; left: 20px;">
+                                        <span id="form1_FloatingNote#title_text">Note</span>
+                                        <input id="form1_FloatingNote_i0" value="Visible">
+                                    </div>
+                                </div>
+                                <div id="form1_ScrolledPanel" style="overflow-y: auto; height: 40px; margin-top: 80px;">
+                                    <div style="height: 200px;"></div>
+                                    <div id="form1_HiddenBelowScroll" class="field">
+                                        <span id="form1_HiddenBelowScroll#title_text">Below</span>
+                                        <input id="form1_HiddenBelowScroll_i0" value="Far">
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            """)
+            raw = page.evaluate(
+                native_web._LAYOUT,
+                dict(native_web.LAYOUT_LIMITS, title="Tabbed Form", sheetNames=[]),
+            )
+            assert raw is not None
+            by_name = {row[0]: row for row in raw["items"]}
+            assert "Customer" in by_name
+            assert "Amount" in by_name
+            assert "FloatingNote" in by_name
+            assert "HiddenBelowScroll" in by_name
+            assert "offscreen" not in by_name["Customer"][5]
+            assert "cut" not in by_name["Customer"][5]
+            assert "offscreen" not in by_name["Amount"][5]
+            assert "offscreen" not in by_name["FloatingNote"][5]
+            assert "offscreen" in by_name["HiddenBelowScroll"][5]
+        finally:
+            browser.close()
+
+
+def test_expand_error_dialog_details_clicks_details_and_collects_console():
+    """expand_error_dialog_details clicks 'Подробно' / 'Техническая информация' and appends browser console errors."""
+    assert native_web.expand_error_dialog_details(None) is None
+    assert native_web.recent_console_errors(None) == []
+
+    sync_api = pytest.importorskip("playwright.sync_api")
+    with sync_api.sync_playwright() as playwright:
+        try:
+            browser = playwright.chromium.launch()
+        except sync_api.Error:
+            pytest.skip("no Chromium for Playwright")
+        try:
+            page = browser.new_page(viewport={"width": 1000, "height": 700})
+            native_web.install_console_observer(page)
+            page.set_content(
+                "<html><body>"
+                "<div id='ps1_win' class='errorWindow' style='position:fixed;z-index:50;width:540px;height:320px;'>"
+                "  <div id='form0_ErrorInfo'>К сожалению, возникла непредвиденная ошибка</div>"
+                "  <button id='form0_OK' class='press'>OK</button>"
+                "  <a id='form0_DetailsBtn' class='press' href='#'>Подробно</a>"
+                "  <a id='form0_TechBtn' class='press' href='#' style='display:none;'>Техническая информация</a>"
+                "  <textarea id='form0_ReportText' style='display:none;'></textarea>"
+                "</div>"
+                "<script>"
+                "console.error('Unhandled runtime exception in form module');"
+                "document.getElementById('form0_DetailsBtn').addEventListener('click', () => {"
+                "  document.getElementById('form0_TechBtn').style.display = 'inline-block';"
+                "});"
+                "document.getElementById('form0_TechBtn').addEventListener('click', () => {"
+                "  const ta = document.getElementById('form0_ReportText');"
+                "  ta.style.display = 'block';"
+                "  ta.value = 'Stack trace: Form.Module(42): Field not found (MissingField)';"
+                "});"
+                "</script></body></html>"
+            )
+            before = native_web.find_error_dialog(page)
+            assert before is not None
+            assert before["detail"] == ""
+
+            expanded = native_web.expand_error_dialog_details(page, time.monotonic() + 10)
+            assert expanded is not None
+            assert expanded.get("expanded") is True
+            assert "Form.Module(42): Field not found (MissingField)" in expanded["detail"]
+            assert "[browser console]" in expanded["detail"]
+            assert "Unhandled runtime exception in form module" in expanded["detail"]
+        finally:
+            browser.close()
+
+
+def test_format_console_errors_deduplicates_repeats_preserving_order():
+    raw = [
+        "console.error: Failed to load resource: the server responded with a status of 400 (Bad Request)",
+        "console.error: Failed to load resource: the server responded with a status of 400 (Bad Request)",
+        "console.error: Script error in form",
+        "console.error: Failed to load resource: the server responded with a status of 400 (Bad Request)",
+    ]
+    assert native_web.format_console_errors(raw) == [
+        "console.error: Failed to load resource: the server responded with a status of 400 (Bad Request) (x3)",
+        "console.error: Script error in form",
+    ]
+
+    class FakePage:
+        def __init__(self):
+            self.handlers = {}
+
+        def on(self, event, fn):
+            self.handlers[event] = fn
+
+    from types import SimpleNamespace
+
+    page = FakePage()
+    native_web.install_console_observer(page)
+    for _ in range(10):
+        page.handlers["console"](SimpleNamespace(type="error", text="Failed to load resource: 400 (Bad Request)"))
+    page.handlers["pageerror"]("TypeError: Cannot read properties of null")
+
+    recent = native_web.recent_console_errors(page)
+    assert recent == [
+        "console.error: Failed to load resource: 400 (Bad Request) (x10)",
+        "pageerror: TypeError: Cannot read properties of null",
+    ]
+
+
+def test_apache_error_log_stash_consume_and_filter(tmp_path):
+    apache_dir = tmp_path / "apache-123"
+    apache_dir.mkdir()
+    err_log = apache_dir / "httpd-error.log"
+    err_log.write_text(
+        "[Thu Dec 31 10:00:00 2026] [mpm_event:notice] [pid 1] AH00489: Apache/2.4 configured -- resuming normal operations\n"
+        "[Thu Dec 31 10:00:01 2026] [core:notice] [pid 1] AH00094: Command line: '/usr/sbin/httpd'\n"
+        "[Thu Dec 31 10:00:05 2026] [1cws:error] [pid 1] Failed to process request /test/e1cib/data: HTTP 400\n"
+        "[Thu Dec 31 10:00:09 2026] [mpm_event:notice] [pid 1] AH00491: caught SIGTERM, shutting down\n",
+        encoding="utf-8",
+    )
+
+    native_web._stash_apache_error_log(tmp_path, err_log)
+    err_log.unlink()
+    stashed = native_web.consume_apache_error_log(tmp_path)
+    assert "Failed to process request" in stashed
+    # Consumed once; second call returns empty since disk file was removed.
+    assert native_web.consume_apache_error_log(tmp_path) == ""
+
+    filtered = native_web.extract_relevant_apache_errors(stashed)
+    assert "Failed to process request /test/e1cib/data: HTTP 400" in filtered
+    assert "AH00489" not in filtered
+    assert "caught SIGTERM" not in filtered
+
+
+def test_expand_error_dialog_details_clicks_open_report_and_extracts_report_window():
+    """expand_error_dialog_details clicks 'OpenReport' / 'Открыть отчет' and extracts text from the opened report modal."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    with sync_api.sync_playwright() as playwright:
+        try:
+            browser = playwright.chromium.launch()
+        except sync_api.Error:
+            pytest.skip("no Chromium for Playwright")
+        try:
+            page = browser.new_page(viewport={"width": 1000, "height": 700})
+            page.set_content(
+                "<html><body>"
+                "<div id='ps1_win' class='errorWindow' style='position:fixed;z-index:50;width:540px;height:260px;'>"
+                "  <div id='form0_ErrorInfo'>К сожалению, возникла непредвиденная ошибка</div>"
+                "  <button id='form0_OK' class='press'>OK</button>"
+                "  <button id='form0_OpenReport' class='press'><span>Открыть отчет</span></button>"
+                "</div>"
+                "<div id='ps2_win' role='dialog' style='display:none;position:fixed;z-index:80;width:600px;height:360px;'>"
+                "  <div class='dialogHeader'><span class='dialogTitle'>Отчет об ошибке</span></div>"
+                "  <textarea id='form1_ReportText' style='width:500px;height:200px;'></textarea>"
+                "</div>"
+                "<script>"
+                "document.getElementById('form0_OpenReport').addEventListener('click', () => {"
+                "  const rep = document.getElementById('ps2_win');"
+                "  rep.style.display = 'block';"
+                "  document.getElementById('form1_ReportText').value = 'CommonModule.PriceCalc(88): Division by zero';"
+                "});"
+                "</script></body></html>"
+            )
+            expanded = native_web.expand_error_dialog_details(page, time.monotonic() + 10)
+            assert expanded is not None
+            assert expanded.get("expanded") is True
+            assert "CommonModule.PriceCalc(88): Division by zero" in expanded["detail"]
+        finally:
+            browser.close()
+
+
+def test_read_panel_messages_and_top_dialog_detects_error_window_and_message_box():
+    """read_panel_messages reads #messageCell while an error modal is open; top_dialog sees .errorWindow and .messageBox."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    with sync_api.sync_playwright() as playwright:
+        try:
+            browser = playwright.chromium.launch()
+        except sync_api.Error:
+            pytest.skip("no Chromium for Playwright")
+        try:
+            page = browser.new_page(viewport={"width": 1000, "height": 700})
+            page.set_content(
+                "<html><body>"
+                "<div id='form0_mainGroup' style='position:relative;width:800px;height:500px;'>"
+                "  <div id='form0_headerTopLine_title'>Документ Реализация</div>"
+                "</div>"
+                "<div id='messageCell' style='width:800px;height:80px;'>"
+                "  <div class='gridBody'>"
+                "    <div class='gridLine'>Не заполнено поле Контрагент</div>"
+                "    <div class='gridLine'>Проведение отменено пользователем</div>"
+                "  </div>"
+                "</div>"
+                "<div id='ps1_win' class='errorWindow' style='position:fixed;z-index:50;width:460px;height:180px;'>"
+                "  <div id='form1_ErrorInfo'>Не удалось провести документ Реализация 00001</div>"
+                "  <button id='form1_OK' class='press'>OK</button>"
+                "</div>"
+                "</body></html>"
+            )
+            msgs = native_web.read_panel_messages(page)
+            assert msgs == [
+                "Не заполнено поле Контрагент",
+                "Проведение отменено пользователем",
+            ]
+
+            res = page.evaluate(
+                native_web._WEB_FORM_ACTION_JS,
+                {"title": "Документ Реализация", "op": "top_dialog", "maxRows": 20, "maxColumns": 20, "maxItems": 100},
+            )
+            assert res["ok"] is True
+            assert res["dialog"] is not None
+            assert res["dialog"]["kind"] == "error"
+            assert "Не удалось провести документ Реализация 00001" in res["dialog"]["text"]
+
+            # Replace errorWindow with a .messageBox modal and verify top_dialog still detects it.
+            page.evaluate(
+                "() => {"
+                "  document.getElementById('ps1_win').remove();"
+                "  const box = document.createElement('div');"
+                "  box.className = 'messageBox';"
+                "  box.style.cssText = 'position:fixed;z-index:60;width:420px;height:150px;';"
+                "  box.innerHTML = \"<div class='messageBoxText'>Не удалось провести: остаток отрицательный</div>\";"
+                "  document.body.appendChild(box);"
+                "}"
+            )
+            res2 = page.evaluate(
+                native_web._WEB_FORM_ACTION_JS,
+                {"title": "Документ Реализация", "op": "top_dialog", "maxRows": 20, "maxColumns": 20, "maxItems": 100},
+            )
+            assert res2["ok"] is True
+            assert res2["dialog"] is not None
+            assert "Не удалось провести: остаток отрицательный" in res2["dialog"]["text"]
+        finally:
+            browser.close()
+
+
+def test_dismiss_error_dialog_uses_mouse_and_keyboard_fallback() -> None:
+    """When JS click() leaves a modal open, dismiss_error_dialog falls back to mouse.click and Enter/Escape."""
+    mouse_clicks: list[tuple[float, float]] = []
+    keys_pressed: list[str] = []
+    state = {"open": True}
+
+    class _Mouse:
+        def click(self, x: float, y: float) -> None:
+            mouse_clicks.append((x, y))
+
+    class _Keyboard:
+        def press(self, key: str) -> None:
+            keys_pressed.append(key)
+            if key == "Enter":
+                state["open"] = False
+
+    class _Page:
+        mouse = _Mouse()
+        keyboard = _Keyboard()
+
+        def evaluate(self, script: str, *_args):
+            if "OK_RE" in script:
+                return {"closed": True, "found": True, "x": 120.5, "y": 84.0}
+            return {"text": "Не удалось провести!"} if state["open"] else None
+
+        def wait_for_timeout(self, _ms: int) -> None:
+            return None
+
+    assert native_web.dismiss_error_dialog(_Page()) is True
+    assert mouse_clicks == [(120.5, 84.0)]
+    assert keys_pressed == ["Enter"]
+
+
+
+
+
 
 
 

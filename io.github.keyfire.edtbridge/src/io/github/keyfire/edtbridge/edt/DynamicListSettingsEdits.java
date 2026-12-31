@@ -25,6 +25,10 @@ import java.util.Set;
 
 import com._1c.g5.v8.dt.dcs.model.core.DataCompositionField;
 import com._1c.g5.v8.dt.dcs.model.core.DataCompositionSortDirection;
+import com._1c.g5.v8.dt.dcs.model.core.LocalString;
+import com._1c.g5.v8.dt.dcs.model.core.Presentation;
+import com._1c.g5.v8.dt.dcs.model.schema.DataCompositionSchemaDataSetField;
+import com._1c.g5.v8.dt.dcs.model.schema.DataSetField;
 import com._1c.g5.v8.dt.dcs.model.settings.DataCompositionComparisonType;
 import com._1c.g5.v8.dt.dcs.model.settings.DataCompositionFilter;
 import com._1c.g5.v8.dt.dcs.model.settings.DataCompositionFilterItem;
@@ -36,6 +40,8 @@ import com._1c.g5.v8.dt.dcs.model.settings.DcsFactory;
 import com._1c.g5.v8.dt.dcs.model.settings.FilterItem;
 import com._1c.g5.v8.dt.dcs.model.settings.OrderItem;
 import com._1c.g5.v8.dt.form.model.DynamicListExtInfo;
+import com._1c.g5.v8.dt.form.model.FormAttribute;
+import com._1c.g5.v8.dt.form.model.FormAttributeColumn;
 import com._1c.g5.v8.dt.mcore.BooleanValue;
 import com._1c.g5.v8.dt.mcore.McoreFactory;
 import com._1c.g5.v8.dt.mcore.NullValue;
@@ -109,6 +115,83 @@ public final class DynamicListSettingsEdits {
                 extInfo.setQueryText(null);
             }
         }
+    }
+
+    /**
+     * Whether {@code DynamicListExtInfo.fields} should be synchronized with explicit columns of the
+     * owning {@code DynamicList} attribute. Adopted list forms and custom-query lists often carry an
+     * explicit {@code <fields>} list in {@code Form.form}; omitting a new column there makes
+     * {@code ibcmd config import} reject {@code DataPath="<List>.<Column>"}.
+     */
+    public static boolean shouldSyncFields(DynamicListExtInfo extInfo, boolean adoptedForm) {
+        return extInfo != null && (!extInfo.getFields().isEmpty() || extInfo.isCustomQuery() || adoptedForm);
+    }
+
+    /** Ensure {@code extInfo.getFields()} contains a {@code DataCompositionSchemaDataSetField} for {@code columnName}. */
+    public static boolean ensureField(DynamicListExtInfo extInfo, String columnName, String titleRu) {
+        if (extInfo == null || columnName == null || columnName.isBlank()) return false;
+        String trimmed = columnName.trim();
+        for (DataSetField existing : extInfo.getFields()) {
+            if (existing instanceof DataCompositionSchemaDataSetField field && matchesField(field, trimmed)) {
+                return false;
+            }
+        }
+        DataCompositionSchemaDataSetField created =
+                com._1c.g5.v8.dt.dcs.model.schema.DcsFactory.eINSTANCE.createDataCompositionSchemaDataSetField();
+        created.setDataPath(trimmed);
+        created.setField(trimmed);
+        if (titleRu != null && !titleRu.isBlank()) {
+            created.setTitle(presentationRu(titleRu));
+        }
+        extInfo.getFields().add(created);
+        return true;
+    }
+
+    /** Update or clear the Russian title on an existing {@code DynamicListExtInfo} field entry. */
+    public static boolean updateFieldTitle(DynamicListExtInfo extInfo, String columnName, String titleRu) {
+        if (extInfo == null || columnName == null || columnName.isBlank()) return false;
+        String trimmed = columnName.trim();
+        for (DataSetField existing : extInfo.getFields()) {
+            if (existing instanceof DataCompositionSchemaDataSetField field && matchesField(field, trimmed)) {
+                field.setTitle(titleRu == null || titleRu.isBlank() ? null : presentationRu(titleRu));
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Remove any {@code DataCompositionSchemaDataSetField} entry matching {@code columnName}. */
+    public static boolean removeField(DynamicListExtInfo extInfo, String columnName) {
+        if (extInfo == null || columnName == null || columnName.isBlank()) return false;
+        String trimmed = columnName.trim();
+        return extInfo.getFields().removeIf(existing ->
+                existing instanceof DataCompositionSchemaDataSetField field && matchesField(field, trimmed));
+    }
+
+    /** Ensure every {@link FormAttributeColumn} on {@code owner} has a matching entry in {@code extInfo.getFields()}. */
+    public static int syncColumnsToFields(FormAttribute owner, DynamicListExtInfo extInfo, boolean adoptedForm) {
+        if (owner == null || !shouldSyncFields(extInfo, adoptedForm)) return 0;
+        int added = 0;
+        for (FormAttributeColumn column : owner.getColumns()) {
+            if (column == null || column.getName() == null || column.getName().isBlank()) continue;
+            String titleRu = column.getTitle() == null ? null : column.getTitle().get("ru");
+            if (ensureField(extInfo, column.getName(), titleRu)) {
+                added++;
+            }
+        }
+        return added;
+    }
+
+    private static boolean matchesField(DataCompositionSchemaDataSetField field, String name) {
+        return name.equalsIgnoreCase(field.getDataPath()) || name.equalsIgnoreCase(field.getField());
+    }
+
+    private static Presentation presentationRu(String titleRu) {
+        Presentation title = com._1c.g5.v8.dt.dcs.model.core.DcsFactory.eINSTANCE.createPresentation();
+        LocalString local = com._1c.g5.v8.dt.dcs.model.core.DcsFactory.eINSTANCE.createLocalString();
+        local.getContent().put("ru", titleRu);
+        title.setLocalValue(local);
+        return title;
     }
 
     /** Apply validated order/filter replacements to a live {@link DataCompositionSettings}. */

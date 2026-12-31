@@ -1665,12 +1665,32 @@ public final class BslGateway {
     }
 
 
+    private static final java.util.Set<String> KNOWN_MODULE_SUFFIXES = java.util.Set.of(
+            "ObjectModule", "ManagerModule", "RecordSetModule", "ValueManagerModule",
+            "CommandModule", "SessionModule", "ManagedApplicationModule", "OrdinaryApplicationModule",
+            "ExternalConnectionModule", "Module");
+
     /** Resolve an FQN (+ optional moduleType) to a workspace-relative .bsl path; lists candidates if ambiguous. */
     String resolveModulePath(IProject p, String fqn, String moduleType, ModuleTextResult r) {
         fqn = normalizeModuleOwnerFqn(fqn);
         if (fqn == null || fqn.isBlank()) {
             r.message = "provide fqn or modulePath";
             return null;
+        }
+        String effectiveModuleType = moduleType;
+        // Accept shorthand Owner.Name.ManagerModule (or ObjectModule/RecordSetModule/...) when moduleType is omitted.
+        String[] rawSegments = fqn.trim().split("\\.");
+        if (rawSegments.length == 3 && MetadataPaths.objectFolder(fqn) == null
+                && MetadataPaths.objectFolder(rawSegments[0] + "." + rawSegments[1]) != null) {
+            for (String suffix : KNOWN_MODULE_SUFFIXES) {
+                if (suffix.equalsIgnoreCase(rawSegments[2])) {
+                    fqn = rawSegments[0] + "." + rawSegments[1];
+                    if (effectiveModuleType == null || effectiveModuleType.isBlank()) {
+                        effectiveModuleType = suffix;
+                    }
+                    break;
+                }
+            }
         }
         // Where the sources sit follows from the FQN alone – that part lives in MetadataPaths and is
         // unit-tested without EDT. Only what needs the workspace stays here.
@@ -1679,6 +1699,11 @@ public final class BslGateway {
             String[] s = fqn.trim().split("\\.");
             if (s.length >= 4 && "Form".equalsIgnoreCase(s[s.length - 2])) {
                 r.message = "unsupported owner type for a form: " + s[0];
+            } else if (s.length == 3 && MetadataPaths.objectFolder(s[0] + "." + s[1]) != null) {
+                r.message = "cannot parse fqn: " + fqn
+                        + " (for a form use " + s[0] + "." + s[1] + ".Form." + s[2]
+                        + "; for an object/manager module pass fqn=\"" + s[0] + "." + s[1]
+                        + "\" with moduleType=\"ManagerModule\" or \"ObjectModule\")";
             } else if (s.length == 2) {
                 r.message = "unsupported object type: " + s[0] + " (pass modulePath directly)";
             } else {
@@ -1692,8 +1717,8 @@ public final class BslGateway {
             return folder + "/" + MetadataPaths.SINGLE_MODULE_FILE;
         }
         // A top object can have several module files. Pick by moduleType, else list candidates.
-        if (moduleType != null && !moduleType.isBlank()) {
-            return folder + "/" + moduleType + ".bsl";
+        if (effectiveModuleType != null && !effectiveModuleType.isBlank()) {
+            return folder + "/" + effectiveModuleType + ".bsl";
         }
         IFolder f = p.getFolder(folder);
         if (f.exists()) {

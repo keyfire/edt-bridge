@@ -713,6 +713,10 @@
             "type": "string",
             "description": "validate only the query literals inside this procedure/function"
           },
+          "baseProjectName": {
+            "type": "string",
+            "description": "optional base configuration project name for cross-project query validation: reads the module from projectName (e.g. an extension) and validates queries against baseProjectName; when omitted for an extension project, queries that fail in extension scope automatically fall back to its base project"
+          },
           "query": {
             "type": "string",
             "description": "Alias for queryText. Pass only one name."
@@ -4719,7 +4723,7 @@
           },
           "objectType": {
             "type": "string",
-            "description": "Object kind in Russian or the English metadata class name. Russian names: Справочник, Документ, Перечисление, РегистрСведений, РегистрНакопления, РегистрБухгалтерии, РегистрРасчета, Отчет, Обработка, ПланВидовХарактеристик, ПланСчетов, ПланВидовРасчета, БизнесПроцесс, Задача, ПланОбмена, Константа, ОбщийМодуль, Роль, HTTPСервис, Подсистема, РегламентноеЗадание, ПодпискаНаСобытие, ФункциональнаяОпция, ОбщаяФорма, ПакетXDTO"
+            "description": "Object kind in Russian or the English metadata class name. Russian names: Справочник, Документ, Перечисление, РегистрСведений, РегистрНакопления, РегистрБухгалтерии, РегистрРасчета, Отчет, Обработка, ПланВидовХарактеристик, ПланСчетов, ПланВидовРасчета, БизнесПроцесс, Задача, ПланОбмена, Константа, ОбщийМодуль, Роль, HTTPСервис, Подсистема, РегламентноеЗадание, ПодпискаНаСобытие, ФункциональнаяОпция, ОбщаяФорма, ОбщаяКоманда, ПакетXDTO"
           },
           "name": {
             "type": "string",
@@ -5252,7 +5256,7 @@
           },
           "subsystem": {
             "type": "string",
-            "description": "Subsystem FQN; nested form: Subsystem.Parent.Subsystem.Child"
+            "description": "Subsystem FQN (nested form: Subsystem.Parent.Subsystem.Child) or MainSection / Configuration for MainSectionCommandInterface"
           }
         },
         "required": [
@@ -5279,7 +5283,7 @@
           },
           "subsystem": {
             "type": "string",
-            "description": "Subsystem FQN; nested form: Subsystem.Parent.Subsystem.Child. In an extension the subsystem must be the extension's own or adopted with edt_adopt_object."
+            "description": "Subsystem FQN (nested form: Subsystem.Parent.Subsystem.Child) or MainSection / Configuration for MainSectionCommandInterface. In an extension a subsystem must be the extension's own or adopted with edt_adopt_object."
           },
           "commands": {
             "type": "array",
@@ -6393,5 +6397,5 @@
       ]
     }
   ],
-  "version": "0.83.3"
+  "version": "0.84.0"
 }

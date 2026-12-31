@@ -2147,5 +2147,409 @@ def test_bsl_templates_avoid_reserved_keywords_in_parameter_names():
                 )
 
 
+def test_blocking_generic_error_dialog_auto_expands_details_and_attaches_event_log(tmp_path, monkeypatch):
+    """Before failing with form_open_error/unexpected_dialog on a generic error modal, expand details and attach console/event log."""
+    from edt_bridge_mcp import native_web, pii
+
+    monkeypatch.setattr(native_form, "_OVERLAY_POLL_INTERVAL", 0.0)
+    monkeypatch.setattr(native_form, "_ERROR_WINDOW_STALL_SECONDS", 0.02)
+    monkeypatch.setattr(native_web, "start", lambda *a, **kw: (SimpleNamespace(poll=lambda: None), object(), "IdExp", []))
+    monkeypatch.setattr(native_web, "wait_for_browser", lambda page, seconds: time.sleep(min(0.01, seconds)))
+    monkeypatch.setattr(native_web, "dismiss_known_start_dialogs", lambda page, deadline: [])
+    monkeypatch.setattr(native_web, "read_form", lambda *a, **kw: {"title": "", "items": []})
+    monkeypatch.setattr(native_web, "read_notifications", lambda *a, **kw: [])
+    monkeypatch.setattr(
+        native_web,
+        "find_error_dialog",
+        lambda _page: {
+            "kind": "error",
+            "title": "",
+            "text": "К сожалению, возникла непредвиденная ошибка",
+            "detail": "",
+            "buttons": ["OK", "Подробно"],
+        },
+    )
+    expand_calls = {"n": 0}
+
+    def fake_expand(_page, _deadline=None):
+        expand_calls["n"] += 1
+        return {
+            "kind": "error",
+            "title": "",
+            "text": "К сожалению, возникла непредвиденная ошибка",
+            "detail": "Form.Module(17): Attribute not found",
+            "buttons": ["OK", "Подробно", "Техническая информация"],
+        }
+
+    monkeypatch.setattr(native_web, "expand_error_dialog_details", fake_expand)
+    monkeypatch.setattr(native_web, "recent_console_errors", lambda _page: ["console.error: HTTP 500 on form open"])
+    monkeypatch.setattr(native_form, "_spawn", lambda *_a, **_kw: SimpleNamespace(poll=lambda: None))
+
+    args = _fixture_args(tmp_path)
+    args.output_dir.mkdir()
+    (args.test_infobase / "1Cv8Log").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(
+        native_form,
+        "_read_event_log",
+        lambda _base, _started: {"errors": [{"event": "_$Session$_.Error", "comment": "Server exception in OnCreateAtServer"}]},
+    )
+    args._web_filter = pii.Filter()
+    args._web_paths = (tmp_path, args.test_infobase)
+    args._web_language = "ru"
+    args._web_screenshots = set()
+    args.web_screenshot = False
+
+    report = native_form._run_session(
+        args, args.test_infobase, args.epf, args.output_dir,
+        tmp_path / "session-expand-err", tmp_path / "manager", {},
+        ["1cv8", "ENTERPRISE"], "Xvfb", time.monotonic() + 30, [{"action": "read_form"}],
+    )
+    assert expand_calls["n"] == 1
+    assert report["ok"] is False
+    assert report["status"] == "form_open_error"
+    assert "Form.Module(17): Attribute not found" in report["dialog"]["detail"]
+    assert "HTTP 500 on form open" in report["dialog"]["detail"]
+    assert "Server exception in OnCreateAtServer" in report["dialog"]["detail"]
+    assert "Form.Module(17): Attribute not found" in report["error"]
+
+
+def test_web_error_dialog_summary_keeps_dialog_text_first_and_collects_messages(tmp_path, monkeypatch):
+    """Top-level error must lead with dialog text (never displaced by repeated 400 console noise) and keep panel messages."""
+    from edt_bridge_mcp import native_web, pii
+
+    monkeypatch.setattr(native_form, "_OVERLAY_POLL_INTERVAL", 0.0)
+    monkeypatch.setattr(native_form, "_ERROR_WINDOW_STALL_SECONDS", 0.02)
+    monkeypatch.setattr(native_web, "start", lambda *a, **kw: (SimpleNamespace(poll=lambda: None), object(), "IdMsg", []))
+    monkeypatch.setattr(native_web, "wait_for_browser", lambda page, seconds: time.sleep(min(0.01, seconds)))
+    monkeypatch.setattr(native_web, "dismiss_known_start_dialogs", lambda page, deadline: [])
+    monkeypatch.setattr(native_web, "read_form", lambda *a, **kw: {"title": "", "items": []})
+    monkeypatch.setattr(native_web, "read_notifications", lambda *a, **kw: [])
+    monkeypatch.setattr(
+        native_web,
+        "read_panel_messages",
+        lambda _page, _flt=None: ["Не заполнена ставка НДС", "Документ не проведен"],
+    )
+    monkeypatch.setattr(
+        native_web,
+        "find_error_dialog",
+        lambda _page: {
+            "kind": "error",
+            "title": "",
+            "text": "Не удалось провести документ РеализацияТоваровУслуг 00001",
+            "detail": "",
+            "buttons": ["OK"],
+        },
+    )
+    monkeypatch.setattr(native_web, "expand_error_dialog_details", lambda _page, _deadline=None: None)
+    monkeypatch.setattr(
+        native_web,
+        "recent_console_errors",
+        lambda _page: [
+            "console.error: Failed to load resource: the server responded with a status of 400 (Bad Request)"
+        ] * 10,
+    )
+
+    def spawn_with_progress(_stack, argv, _env, _log):
+        if "/TestManager" in argv:
+            req = json.loads(Path(next(arg[2:] for arg in argv if arg.startswith("/C"))).read_text(encoding="utf-8"))
+            Path(req["progress"]).write_text(json.dumps({"stage": "click", "step": 1}), encoding="utf-8")
+        return SimpleNamespace(poll=lambda: None)
+
+    monkeypatch.setattr(native_form, "_spawn", spawn_with_progress)
+
+    args = _fixture_args(tmp_path)
+    args.output_dir.mkdir()
+    apache_dir = tmp_path / "apache-test"
+    apache_dir.mkdir()
+    (apache_dir / "httpd-error.log").write_text(
+        "[mpm_event:notice] AH00489: resuming normal operations\n"
+        "[1cws:error] Request /test/e1cib/data failed with status 400\n",
+        encoding="utf-8",
+    )
+    args._web_filter = pii.Filter()
+    args._web_paths = (tmp_path, args.test_infobase)
+    args._web_language = "ru"
+    args._web_screenshots = set()
+    args.web_screenshot = False
+
+    report = native_form._run_session(
+        args, args.test_infobase, args.epf, args.output_dir,
+        tmp_path / "session-400-msg", tmp_path / "manager", {},
+        ["1cv8", "ENTERPRISE"], "Xvfb", time.monotonic() + 30, [{"action": "click", "button": "Провести"}],
+    )
+    assert report["ok"] is False
+    assert report["status"] == "unexpected_dialog"
+    dialog_text = "Не удалось провести документ РеализацияТоваровУслуг 00001"
+    assert dialog_text in report["error"]
+    assert report["error"].index(dialog_text) < report["error"].index("[browser console]")
+    assert "(x10)" in report["dialog"]["detail"]
+    assert "[httpd-error.log]" in report["dialog"]["detail"]
+    assert "Request /test/e1cib/data failed with status 400" in report["dialog"]["detail"]
+    assert "AH00489" not in report["dialog"]["detail"]
+    assert report["messages"] == ["Не заполнена ставка НДС", "Документ не проведен"]
+
+
+def test_web_poller_respects_expect_error_dialog_and_avoids_false_unexpected_dialog(tmp_path, monkeypatch):
+    """Overlay poller waits past _ERROR_WINDOW_STALL_SECONDS when the active step sets expect_error_dialog."""
+    from edt_bridge_mcp import native_web, pii
+
+    monkeypatch.setattr(native_form, "_OVERLAY_POLL_INTERVAL", 0.0)
+    monkeypatch.setattr(native_form, "_ERROR_WINDOW_STALL_SECONDS", 0.02)
+    monkeypatch.setattr(native_web, "start", lambda *a, **kw: (SimpleNamespace(poll=lambda: None), object(), "IdExpDlg", []))
+    monkeypatch.setattr(native_web, "wait_for_browser", lambda page, seconds: time.sleep(min(0.01, seconds)))
+    monkeypatch.setattr(native_web, "dismiss_known_start_dialogs", lambda page, deadline: [])
+    monkeypatch.setattr(native_web, "read_form", lambda *a, **kw: {"title": "", "items": []})
+    monkeypatch.setattr(native_web, "read_notifications", lambda *a, **kw: [])
+    monkeypatch.setattr(native_web, "read_panel_messages", lambda _page, _flt=None: [])
+
+    steps = [{"action": "click", "button": "Провести", "expect_error_dialog": {"contains": "Не удалось провести"}}]
+    state = {"polls": 0, "result_path": None}
+
+    def spawn_delayed_ok(_stack, argv, _env, _log):
+        if "/TestManager" in argv:
+            req = json.loads(Path(next(arg[2:] for arg in argv if arg.startswith("/C"))).read_text(encoding="utf-8"))
+            Path(req["progress"]).write_text(json.dumps({"stage": "click", "step": 1}), encoding="utf-8")
+            state["result_path"] = Path(req["result"])
+        return SimpleNamespace(poll=lambda: None)
+
+    def delayed_expected_dialog(_page):
+        state["polls"] += 1
+        # Stay visible longer than _ERROR_WINDOW_STALL_SECONDS (0.02s), then let manager finish.
+        if state["polls"] < 5:
+            return {
+                "kind": "error",
+                "title": "",
+                "text": "Не удалось провести документ",
+                "detail": "",
+                "buttons": ["OK"],
+            }
+        if state["result_path"] is not None and not state["result_path"].is_file():
+            state["result_path"].write_text(
+                json.dumps({
+                    "status": "scenario_observed",
+                    "observations": [{"action": "click", "completed": True, "errorDialog": "Не удалось провести документ", "dialogClosed": True}],
+                }),
+                encoding="utf-8",
+            )
+        return None
+
+    monkeypatch.setattr(native_form, "_spawn", spawn_delayed_ok)
+    monkeypatch.setattr(native_web, "find_error_dialog", delayed_expected_dialog)
+
+    args = _fixture_args(tmp_path)
+    args.output_dir.mkdir()
+    args._web_filter = pii.Filter()
+    args._web_paths = (tmp_path, args.test_infobase)
+    args._web_language = "ru"
+    args._web_screenshots = set()
+    args.web_screenshot = False
+
+    ok_report = native_form._run_session(
+        args, args.test_infobase, args.epf, args.output_dir,
+        tmp_path / "session-exp-ok", tmp_path / "manager", {},
+        ["1cv8", "ENTERPRISE"], "Xvfb", time.monotonic() + 30, steps,
+    )
+    assert ok_report["ok"] is True
+
+    # If stall threshold IS reached and the dialog matches expect_error_dialog, poller tries browser dismiss instead of unexpected_dialog.
+    monkeypatch.setattr(native_form, "_error_dialog_stall_seconds", lambda _step, _wait: 0.02)
+    dismissed = {"calls": 0}
+    state2 = {"result_path": None}
+
+    def spawn_blocked_until_dismiss(_stack, argv, _env, _log):
+        if "/TestManager" in argv:
+            req = json.loads(Path(next(arg[2:] for arg in argv if arg.startswith("/C"))).read_text(encoding="utf-8"))
+            Path(req["progress"]).write_text(json.dumps({"stage": "click", "step": 1}), encoding="utf-8")
+            state2["result_path"] = Path(req["result"])
+        return SimpleNamespace(poll=lambda: None)
+
+    def fake_dismiss(_page, _deadline=None):
+        dismissed["calls"] += 1
+        if state2["result_path"] is not None:
+            state2["result_path"].write_text(
+                json.dumps({
+                    "status": "scenario_observed",
+                    "observations": [{"action": "click", "completed": True, "errorDialog": "Не удалось провести документ", "dialogClosed": True}],
+                }),
+                encoding="utf-8",
+            )
+        return True
+
+    monkeypatch.setattr(native_form, "_spawn", spawn_blocked_until_dismiss)
+    monkeypatch.setattr(native_web, "dismiss_error_dialog", fake_dismiss)
+    monkeypatch.setattr(
+        native_web,
+        "find_error_dialog",
+        lambda _page: None if dismissed["calls"] else {"kind": "error", "text": "Не удалось провести документ", "buttons": ["OK"]},
+    )
+
+    ok_after_dismiss = native_form._run_session(
+        args, args.test_infobase, args.epf, args.output_dir,
+        tmp_path / "session-exp-dismiss", tmp_path / "manager", {},
+        ["1cv8", "ENTERPRISE"], "Xvfb", time.monotonic() + 30, steps,
+    )
+    assert dismissed["calls"] == 1
+    assert ok_after_dismiss["ok"] is True
+
+    # If stall threshold IS reached and the dialog does NOT match expect_error_dialog -> assertion_failed, not unexpected_dialog.
+    monkeypatch.setattr(
+        native_web,
+        "find_error_dialog",
+        lambda _page: {"kind": "error", "text": "Другая ошибка сервера", "buttons": ["OK"]},
+    )
+    def spawn_mismatch(_stack, argv, _env, _log):
+        if "/TestManager" in argv:
+            req = json.loads(Path(next(a[2:] for a in argv if a.startswith("/C"))).read_text(encoding="utf-8"))
+            Path(req["progress"]).write_text(json.dumps({"stage": "click", "step": 1}), encoding="utf-8")
+        return SimpleNamespace(poll=lambda: None)
+
+    monkeypatch.setattr(native_form, "_spawn", spawn_mismatch)
+    mismatch_report = native_form._run_session(
+        args, args.test_infobase, args.epf, args.output_dir,
+        tmp_path / "session-exp-mismatch", tmp_path / "manager", {},
+        ["1cv8", "ENTERPRISE"], "Xvfb", time.monotonic() + 30, steps,
+    )
+    assert mismatch_report["ok"] is False
+    assert mismatch_report["status"] == "assertion_failed"
+    assert mismatch_report["errorDialog"] == "Другая ошибка сервера"
+
+
+def test_in_place_native_check_rereads_event_log_on_failure(tmp_path, monkeypatch):
+    """When in_place=True (owns_copy=False) and a session fails without eventLogErrors, _native_check re-reads 1Cv8Log."""
+    from edt_bridge_mcp import native_web, pii
+
+    platform = tmp_path / "platform"
+    platform.mkdir()
+    for exe in ("1cv8", "ibcmd"):
+        (platform / exe).write_text("", encoding="utf-8")
+    ib = tmp_path / "ib"
+    (ib / "1Cv8Log").mkdir(parents=True)
+    (ib / "1Cv8.1CD").write_text("", encoding="utf-8")
+    epf = tmp_path / "sample.epf"
+    epf.write_bytes(b"epf")
+    out = tmp_path / "out"
+    out.mkdir()
+
+    args = SimpleNamespace(
+        platform_bin=platform,
+        test_infobase=ib,
+        epf=epf,
+        erf=None,
+        form="ExternalDataProcessor.Sample.Form.Form",
+        form_title=None,
+        navigation_link=None,
+        button=None,
+        expect_message=None,
+        user=None,
+        timeout=30,
+        in_place=True,
+        _web_filter=pii.Filter(),
+        _extensions=(),
+        _scenario={"steps": [{"action": "read_form"}]},
+    )
+
+    monkeypatch.setattr(native_form.shutil, "which", lambda _name: "/usr/bin/Xvfb")
+    monkeypatch.setattr(native_web, "use_infobase_in_place", lambda _stack, base: (tmp_path, base))
+    monkeypatch.setattr(
+        native_form,
+        "_require_client_environment",
+        lambda _a, _p, _b, _e, report: report.setdefault(
+            "clientEnvironment", {"systemLanguage": {"value": "ru"}}
+        ),
+    )
+    monkeypatch.setattr(native_form, "_display", lambda *_a, **_kw: {})
+    monkeypatch.setattr(native_form, "_prepare_manager", lambda *_a, **_kw: (tmp_path / "mgr", epf))
+    monkeypatch.setattr(
+        native_form,
+        "_run_session",
+        lambda *_a, **_kw: {
+            "ok": False,
+            "status": "form_open_error",
+            "error": "The web client displayed an error dialog while opening the form",
+            "eventLog": {"read": True, "errors": []},
+        },
+    )
+    monkeypatch.setattr(
+        native_form,
+        "_read_event_log",
+        lambda _base, _started: {
+            "read": True,
+            "errors": [{"event": "_$Session$_.Error", "comment": "Module compilation error at line 12"}],
+        },
+    )
+
+    report = {"ok": False}
+    native_form._native_check(args, ib, epf, out, report)
+    assert report["ok"] is False
+    assert report["eventLogErrors"]
+    assert "Module compilation error at line 12" in report["error"]
+
+
+def test_bsl_driver_supports_table_input_expected_error_dialog_and_diagnostic_messages():
+    """Verify BSL driver handles table-column input, MessageBox/ErrorWindow expect_error_dialog, and messages on unexpected_dialog."""
+    bsl = native_form._DRIVER.read_text(encoding="utf-8-sig")
+    # Table-column input support
+    assert "FindContainingFormTable(Target, Field)" in bsl
+    assert "PrepareTableRowForInput(OwnerTable)" in bsl
+    assert "FormTable.ChangeRow();" in bsl
+    assert "FormTable.AddRow();" in bsl
+    assert "OwnerTable.EndEditRow(False);" in bsl
+    # CloseExpectedErrorDialog supports both ErrorWindow and MessageBox with wait loop
+    assert "CloseExpectedErrorDialog(Application, Target, ExpectedText, Observation, Request, Report)" in bsl
+    assert "IsMessageBox(Candidate.FormName)" in bsl
+    # Diagnostic messages collected on UnexpectedDialog
+    assert "CollectDiagnosticMessages(MessageWindow, Report);" in bsl
+    # BSL typography hygiene on the driver file
+    assert "ё" not in bsl.lower()
+    assert "\u2014" not in bsl
+    assert "\u2013" not in bsl
+    assert "\u00ab" not in bsl and "\u00bb" not in bsl
+
+
+def test_unexpected_dialog_from_manager_propagates_panel_messages_to_report_and_answer(tmp_path, monkeypatch):
+    """Messages returned by the BSL manager on unexpected_dialog survive onto report['messages'] and form_run.answer()."""
+    from edt_bridge_mcp import form_run
+
+    monkeypatch.setattr(native_form, "_display", lambda *_a, **_kw: {})
+    monkeypatch.setattr(native_form, "_free_port", lambda: 1538)
+    monkeypatch.setattr(native_form, "_wait_for_client", lambda *_a, **_kw: None)
+    monkeypatch.setattr(native_form, "_capture", lambda *_a, **_kw: {})
+
+    def spawn_unexpected_with_messages(_stack, argv, _env, _log):
+        if "/TestManager" in argv:
+            req = json.loads(Path(next(a[2:] for a in argv if a.startswith("/C"))).read_text(encoding="utf-8"))
+            Path(req["result"]).write_text(
+                json.dumps({
+                    "status": "unexpected_dialog",
+                    "stage": "click",
+                    "step": 1,
+                    "dialog": {"kind": "error", "text": "Не удалось провести документ", "buttons": ["OK"]},
+                    "messages": ["Поле Контрагент не заполнено", "Отказ при проведении"],
+                }),
+                encoding="utf-8",
+            )
+        return SimpleNamespace(poll=lambda: None)
+
+    monkeypatch.setattr(native_form, "_spawn", spawn_unexpected_with_messages)
+    args = _fixture_args(tmp_path)
+    args.output_dir.mkdir()
+    args.web_screenshot = False
+
+    report = native_form._run_session(
+        args, args.test_infobase, args.epf, args.output_dir,
+        tmp_path / "session-bsl-msgs", tmp_path / "manager", {},
+        ["1cv8", "ENTERPRISE"], "Xvfb", time.monotonic() + 30, [{"action": "click", "button": "Провести"}],
+    )
+    assert report["ok"] is False
+    assert report["status"] == "unexpected_dialog"
+    assert report["messages"] == ["Поле Контрагент не заполнено", "Отказ при проведении"]
+
+    ans = form_run.answer(report)
+    assert ans["messages"] == ["Поле Контрагент не заполнено", "Отказ при проведении"]
+    assert ans["dialogText"] == "Не удалось провести документ"
+
+
+
+
 
 

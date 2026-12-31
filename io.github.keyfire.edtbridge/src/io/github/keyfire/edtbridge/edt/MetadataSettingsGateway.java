@@ -198,6 +198,7 @@ public final class MetadataSettingsGateway {
                 result.message = result.changes.isEmpty() ? "The requested settings already match" : "dry-run: nothing written";
                 return result;
             }
+            String beforeFormHash = null;
             if (isForm[0] || (isCommonForm[0] && touchesFormContent[0])) {
                 String editorProblem = FormIdentifiersGateway.editorProblem(model, fqn);
                 if (editorProblem != null) {
@@ -205,6 +206,7 @@ public final class MetadataSettingsGateway {
                     result.message = editorProblem;
                     return result;
                 }
+                beforeFormHash = FormFileSync.hashDiskFile(FormFileSync.resolveFormFile(model, fqn));
             }
             model.execute(new AbstractBmTask<Object>("edt-bridge.metadataSettings.apply") {
                 @Override public Object execute(IBmTransaction tx, IProgressMonitor monitor) {
@@ -264,22 +266,39 @@ public final class MetadataSettingsGateway {
                 result.message = "The requested settings already match";
                 return result;
             }
+            List<String> formExpectedTokens = new ArrayList<>();
+            if (properties != null && properties.get("conditionalAppearance") instanceof List<?> caRules && !caRules.isEmpty()) {
+                formExpectedTokens.add("conditionalAppearance");
+            }
             if (isCommonForm[0]) {
                 boolean serialized = true;
+                List<String> exportedFqns = new ArrayList<>();
                 if (touchesMd[0]) {
                     export(model, exportFqn[0], result);
                     serialized &= result.serialized;
+                    exportedFqns.add(exportFqn[0]);
                 }
                 if (touchesFormContent[0] && extraExportFqn[0] != null) {
                     export(model, extraExportFqn[0], result);
                     serialized &= result.serialized;
+                    exportedFqns.add(extraExportFqn[0]);
                 }
                 result.serialized = serialized;
                 if (touchesFormContent[0]) {
+                    String verifyError = FormWriteGateway.awaitAndVerifyFormExport(
+                            project, model, fqn, exportedFqns, beforeFormHash, formExpectedTokens);
+                    if (verifyError != null) {
+                        result.ok = false;
+                        result.serialized = false;
+                        result.message = "The model changed, but Form.form on disk was not verified: " + verifyError;
+                        return result;
+                    }
                     FormValidationSupport.afterFormWrite(project, model, fqn);
                 }
             } else {
+                List<String> exportedFqns = new ArrayList<>();
                 export(model, exportFqn[0], result);
+                if (exportFqn[0] != null) exportedFqns.add(exportFqn[0]);
                 if (!appliedModuleSlots.isEmpty()) {
                     AdoptedModuleExtension.ensureModuleFiles(project, fqn, appliedModuleSlots);
                 }
@@ -287,14 +306,29 @@ public final class MetadataSettingsGateway {
                     boolean mainSerialized = result.serialized;
                     export(model, extraExportFqn[0], result);
                     result.serialized = mainSerialized && result.serialized;
+                    exportedFqns.add(extraExportFqn[0]);
                 }
                 if (isForm[0] && FormSettings.touchesMdForm(properties)
                         && mdOwnerExportFqn[0] != null && !mdOwnerExportFqn[0].equals(exportFqn[0])) {
                     boolean formSerialized = result.serialized;
                     export(model, mdOwnerExportFqn[0], result);
                     result.serialized = formSerialized && result.serialized;
+                    exportedFqns.add(mdOwnerExportFqn[0]);
                 }
                 if (isForm[0]) {
+                    boolean expectFormFileChange = properties == null
+                            || !FormSettings.touchesMdForm(properties)
+                            || properties.size() > 1;
+                    String verifyError = expectFormFileChange
+                            ? FormWriteGateway.awaitAndVerifyFormExport(
+                                    project, model, fqn, exportedFqns, beforeFormHash, formExpectedTokens)
+                            : null;
+                    if (verifyError != null) {
+                        result.ok = false;
+                        result.serialized = false;
+                        result.message = "The model changed, but Form.form on disk was not verified: " + verifyError;
+                        return result;
+                    }
                     FormValidationSupport.afterFormWrite(project, model, fqn);
                 } else if ("CommonModule".equals(kind)) {
                     FormValidationSupport.afterCommonModuleWrite(project, model, fqn);
@@ -325,7 +359,7 @@ public final class MetadataSettingsGateway {
     private static Map<String, Change> updateMetadata(IBmTransaction tx, EObject object,
             Map<String, Object> properties, Version version, boolean apply) {
         return MetadataObjectProperties.update(tx, object, properties,
-                spec -> new MetadataWriteGateway().typeDescriptionFor(tx, spec, version, false), apply);
+                spec -> new MetadataWriteGateway().typeDescriptionFor(tx, spec, version, false), version, apply);
     }
 
     public Result modifyExternalObject(String projectName, String fqn, Map<String, String> values, boolean apply) {
@@ -450,6 +484,30 @@ public final class MetadataSettingsGateway {
     }
     static Subsystem subsystem(IBmTransaction tx, String fqn) {
         String[] segments = fqn == null ? new String[0] : fqn.split("\\.", -1);
+        if (segments.length >= 3 && "Subsystem".equals(segments[0])) {
+            boolean looksShorthand = segments.length % 2 != 0;
+            if (!looksShorthand) {
+                for (int i = 2; i < segments.length; i += 2) {
+                    if (!"Subsystem".equals(segments[i])) {
+                        looksShorthand = true;
+                        break;
+                    }
+                }
+            }
+            if (looksShorthand) {
+                List<String> names = new ArrayList<>();
+                for (int i = 1; i < segments.length; i++) {
+                    if (!"Subsystem".equals(segments[i]) && !segments[i].isBlank()) {
+                        names.add(segments[i]);
+                    }
+                }
+                if (names.size() >= 2) {
+                    String suggested = "Subsystem." + String.join(".Subsystem.", names);
+                    throw new IllegalArgumentException("Invalid Subsystem FQN: " + fqn
+                            + " (nested subsystems repeat the prefix: use " + suggested + ")");
+                }
+            }
+        }
         if (segments.length < 2 || segments.length % 2 != 0) throw new IllegalArgumentException("A complete Subsystem FQN is required");
         for (int i = 0; i < segments.length; i += 2) {
             if (!"Subsystem".equals(segments[i]) || segments[i + 1].isBlank()) {

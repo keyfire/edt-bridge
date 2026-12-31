@@ -24,18 +24,26 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
 
+import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EClass;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EReference;
 import org.eclipse.emf.ecore.EStructuralFeature;
+import org.eclipse.emf.ecore.InternalEObject;
 import org.eclipse.emf.ecore.util.EcoreUtil;
+import org.eclipse.xtext.naming.QualifiedName;
+import org.eclipse.xtext.resource.IEObjectDescription;
 
 import com._1c.g5.v8.bm.core.IBmTransaction;
+import com._1c.g5.v8.dt.mcore.CommandGroup;
 import com._1c.g5.v8.dt.mcore.Field;
+import com._1c.g5.v8.dt.mcore.McorePackage;
+import com._1c.g5.v8.dt.mcore.StandardCommandGroup;
 import com._1c.g5.v8.dt.mcore.TypeDescription;
 import com._1c.g5.v8.dt.metadata.common.ApplicationUsePurpose;
 import com._1c.g5.v8.dt.metadata.common.ChoiceParameter;
 import com._1c.g5.v8.dt.metadata.common.ChoiceParameterLink;
+import com._1c.g5.v8.dt.metadata.mdclass.BasicCommand;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicDbObject;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicForm;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
@@ -46,6 +54,8 @@ import com._1c.g5.v8.dt.metadata.mdclass.FunctionalOption;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.XDTOPackage;
+import com._1c.g5.v8.dt.platform.IEObjectProvider;
+import com._1c.g5.v8.dt.platform.version.Version;
 
 import io.github.keyfire.edtbridge.core.AllowedValues;
 import io.github.keyfire.edtbridge.edt.MetadataSettingsGateway.Change;
@@ -55,6 +65,19 @@ final class MetadataObjectProperties {
     private static final String TYPE = "type";
     private static final String SOURCE = "source";
     private static final String DATA_LOCK_FIELDS = "dataLockFields";
+    private static final String GROUP = "group";
+    static final List<String> STANDARD_COMMAND_GROUPS = List.of(
+            "NavigationPanelImportant",
+            "NavigationPanelOrdinary",
+            "NavigationPanelSeeAlso",
+            "FormNavigationPanelImportant",
+            "FormNavigationPanelGoTo",
+            "FormNavigationPanelSeeAlso",
+            "ActionsPanelCreate",
+            "ActionsPanelReports",
+            "ActionsPanelTools",
+            "FormCommandBarImportant",
+            "FormCommandBarCreateBasedOn");
     private static final MetadataProperties SCALARS = new MetadataProperties(
             "synonymRu", "comment",
             "version",
@@ -78,7 +101,10 @@ final class MetadataObjectProperties {
     private MetadataObjectProperties() {}
 
     static boolean supports(EObject object) {
-        return object != null && (!SCALARS.available(object.eClass()).isEmpty() || !formSlots(object).isEmpty());
+        return object != null
+                && (!SCALARS.available(object.eClass()).isEmpty()
+                        || !formSlots(object).isEmpty()
+                        || object instanceof BasicCommand);
     }
 
     static List<String> supportedNames(EObject object) {
@@ -154,6 +180,18 @@ final class MetadataObjectProperties {
             entry.put("current", lockNames(databaseObject.getDataLockFields()));
             properties.add(entry);
         }
+        if (object instanceof BasicCommand command) {
+            var entry = new LinkedHashMap<String, Object>();
+            entry.put("name", GROUP);
+            entry.put("type", "string");
+            entry.put("note", "Standard command group (e.g. ActionsPanelTools, NavigationPanelOrdinary) or CommandGroup.<Name>.");
+            entry.put("values", availableCommandGroupNames(tx));
+            String currentGroup = renderCommandGroup(command.getGroup());
+            if (currentGroup != null) {
+                entry.put("current", currentGroup);
+            }
+            properties.add(entry);
+        }
         for (var slotEntry : formSlots(object).entrySet()) {
             String slotName = slotEntry.getKey();
             FormSlot slot = slotEntry.getValue();
@@ -182,6 +220,10 @@ final class MetadataObjectProperties {
         if (object instanceof BasicForm form && !form.getUsePurposes().isEmpty()) {
             result.put(MetadataObjectContent.USE_PURPOSES, MetadataObjectContent.renderUsePurposes(form));
         }
+        if (object instanceof BasicCommand command) {
+            String group = renderCommandGroup(command.getGroup());
+            if (group != null) result.put(GROUP, group);
+        }
         for (var slotEntry : formSlots(object).entrySet()) {
             Object current = object.eGet(slotEntry.getValue().feature());
             if (current instanceof BasicForm form && form.getName() != null) {
@@ -193,11 +235,22 @@ final class MetadataObjectProperties {
 
     static Map<String, Change> update(EObject object, Map<String, Object> properties,
             Function<String, TypeDescription> resolveType, boolean apply) {
-        return update(null, object, properties, resolveType, apply);
+        return update(null, object, properties, resolveType, Version.LATEST, null, apply);
     }
 
     static Map<String, Change> update(IBmTransaction tx, EObject object, Map<String, Object> properties,
             Function<String, TypeDescription> resolveType, boolean apply) {
+        return update(tx, object, properties, resolveType, Version.LATEST, null, apply);
+    }
+
+    static Map<String, Change> update(IBmTransaction tx, EObject object, Map<String, Object> properties,
+            Function<String, TypeDescription> resolveType, Version version, boolean apply) {
+        return update(tx, object, properties, resolveType, version, null, apply);
+    }
+
+    static Map<String, Change> update(IBmTransaction tx, EObject object, Map<String, Object> properties,
+            Function<String, TypeDescription> resolveType, Version version,
+            IEObjectProvider commandGroupProvider, boolean apply) {
         var scalars = new LinkedHashMap<>(properties);
         boolean hasType = scalars.containsKey(TYPE);
         Object requestedType = scalars.remove(TYPE);
@@ -205,6 +258,8 @@ final class MetadataObjectProperties {
         Object requestedSource = scalars.remove(SOURCE);
         boolean hasLocks = scalars.containsKey(DATA_LOCK_FIELDS);
         Object requestedLocks = scalars.remove(DATA_LOCK_FIELDS);
+        boolean hasGroup = scalars.containsKey(GROUP);
+        Object requestedGroup = scalars.remove(GROUP);
         boolean hasChoiceParams = scalars.containsKey(ChoiceProperties.CHOICE_PARAMETERS);
         Object requestedChoiceParams = scalars.remove(ChoiceProperties.CHOICE_PARAMETERS);
         boolean hasChoiceLinks = scalars.containsKey(ChoiceProperties.CHOICE_PARAMETER_LINKS);
@@ -339,6 +394,15 @@ final class MetadataObjectProperties {
             newLocks = lockFields(databaseObject, requestedLocks);
         }
 
+        BasicCommand basicCommand = object instanceof BasicCommand value ? value : null;
+        CommandGroup newGroup = null;
+        if (hasGroup) {
+            if (basicCommand == null) {
+                throw new IllegalArgumentException("group is only supported on commands (e.g. CommonCommand)");
+            }
+            newGroup = resolveCommandGroup(tx, requestedGroup, version, commandGroupProvider);
+        }
+
         var changes = new LinkedHashMap<String, Change>();
         var scalarNames = scalars.keySet().iterator();
         for (var entry : scalarValues.entrySet()) {
@@ -432,6 +496,16 @@ final class MetadataObjectProperties {
                 databaseObject.getDataLockFields().addAll(newLocks);
             }
         }
+        if (hasGroup) {
+            String before = renderCommandGroup(basicCommand.getGroup());
+            String after = renderCommandGroup(newGroup);
+            if (!sameCommandGroup(basicCommand.getGroup(), newGroup, before, after)) {
+                changes.put(GROUP, new Change(before, after));
+                if (apply) {
+                    basicCommand.setGroup(newGroup);
+                }
+            }
+        }
         for (var entry : formUpdates.entrySet()) {
             String slotName = entry.getKey();
             FormSlot slot = slots.get(slotName);
@@ -489,8 +563,174 @@ final class MetadataObjectProperties {
             names.add(MetadataObjectContent.REMOVE_CONTENT);
         }
         if (object instanceof BasicDbObject) names.add(DATA_LOCK_FIELDS);
+        if (object instanceof BasicCommand) names.add(GROUP);
         names.addAll(slots.keySet());
         return names;
+    }
+
+    static CommandGroup resolveCommandGroup(IBmTransaction tx, Object raw, Version version,
+            IEObjectProvider explicitProvider) {
+        if (!(raw instanceof String text) || text.isBlank()) {
+            throw new IllegalArgumentException(
+                    "group must be a non-empty standard command group (e.g. ActionsPanelTools) or CommandGroup.<Name>");
+        }
+        String trimmed = text.trim();
+        boolean isExtension = isExtensionTransaction(tx);
+        String customName = stripPrefixIgnoreCase(trimmed, "CommandGroup.");
+        if (customName == null) {
+            customName = stripPrefixIgnoreCase(trimmed, "ГруппаКоманд.");
+        }
+        if (customName != null) {
+            if (customName.isBlank()) {
+                throw new IllegalArgumentException("group must specify a command group name after CommandGroup.");
+            }
+            String fqn = "CommandGroup." + customName.trim();
+            EObject found = tx == null ? null : tx.getTopObjectByFqn(fqn);
+            if (found instanceof CommandGroup custom) {
+                return custom;
+            }
+            String adoptHint = isExtension
+                    ? "; in an extension, adopt the base command group first with edt_adopt_object(fqn=\"" + fqn + "\")"
+                    : "";
+            throw new IllegalArgumentException("command group not found: " + fqn + adoptHint);
+        }
+
+        boolean explicitStandard = false;
+        String key = stripPrefixIgnoreCase(trimmed, "StandardCommandGroup.");
+        if (key != null) {
+            explicitStandard = true;
+        } else {
+            key = stripPrefixIgnoreCase(trimmed, "СтандартнаяГруппаКоманд.");
+            if (key != null) {
+                explicitStandard = true;
+            } else {
+                key = trimmed;
+            }
+        }
+        if (key.isBlank()) {
+            throw new IllegalArgumentException("group must specify a standard command group name");
+        }
+
+        Version effectiveVersion = version == null ? Version.LATEST : version;
+        IEObjectProvider provider = explicitProvider != null
+                ? explicitProvider
+                : IEObjectProvider.Registry.INSTANCE.get(McorePackage.Literals.COMMAND_GROUP, effectiveVersion);
+        if (provider != null) {
+            CommandGroup standard = standardCommandGroup(key, provider);
+            if (standard != null) {
+                return standard;
+            }
+        }
+        if (!explicitStandard && tx != null) {
+            EObject found = tx.getTopObjectByFqn("CommandGroup." + key);
+            if (found instanceof CommandGroup custom) {
+                return custom;
+            }
+        }
+        if (provider == null && isKnownStandardCommandGroup(key)) {
+            throw new IllegalStateException("EDT gives no standard command groups for version " + effectiveVersion);
+        }
+        String adoptHint = isExtension
+                ? " (in an extension, adopt a base CommandGroup first with edt_adopt_object)"
+                : "";
+        throw new IllegalArgumentException("command group not found: " + trimmed
+                + "; use a standard command group (" + String.join(", ", STANDARD_COMMAND_GROUPS)
+                + ") or CommandGroup.<Name>" + adoptHint);
+    }
+
+    static String renderCommandGroup(CommandGroup group) {
+        if (group == null) return null;
+        if (group.eIsProxy()) {
+            URI uri = ((InternalEObject) group).eProxyURI();
+            String raw = uri == null ? null : (uri.fragment() != null ? uri.fragment() : uri.lastSegment());
+            if (raw != null) {
+                while (raw.startsWith("/")) {
+                    raw = raw.substring(1);
+                }
+                if (group instanceof StandardCommandGroup) {
+                    int dot = raw.lastIndexOf('.');
+                    return dot >= 0 ? raw.substring(dot + 1) : raw;
+                }
+                return raw;
+            }
+        }
+        if (group instanceof StandardCommandGroup standard) {
+            return standard.getName();
+        }
+        if (group instanceof com._1c.g5.v8.dt.metadata.mdclass.CommandGroup custom) {
+            return custom.getName() == null ? null : "CommandGroup." + custom.getName();
+        }
+        return null;
+    }
+
+    private static boolean sameCommandGroup(CommandGroup current, CommandGroup target, String before, String after) {
+        if (current == target) return true;
+        if (current == null || target == null) return false;
+        if (before != null && after != null) return before.equals(after);
+        return EcoreUtil.equals(current, target);
+    }
+
+    private static CommandGroup standardCommandGroup(String key, IEObjectProvider provider) {
+        IEObjectDescription matched = null;
+        for (IEObjectDescription description : provider.getEObjectDescriptions(any -> true)) {
+            QualifiedName qualified = description == null ? null : description.getName();
+            if (qualified == null || qualified.isEmpty()) continue;
+            String last = qualified.getLastSegment();
+            if (last != null && last.equalsIgnoreCase(key)) {
+                matched = description;
+                if ("intnl".equalsIgnoreCase(description.getUserData("script"))) {
+                    break;
+                }
+            }
+        }
+        if (matched == null) return null;
+        if (!"intnl".equalsIgnoreCase(matched.getUserData("script")) && matched.getEObjectURI() != null) {
+            URI targetUri = matched.getEObjectURI();
+            for (IEObjectDescription description : provider.getEObjectDescriptions(any -> true)) {
+                if (description != null
+                        && "intnl".equalsIgnoreCase(description.getUserData("script"))
+                        && targetUri.equals(description.getEObjectURI())) {
+                    matched = description;
+                    break;
+                }
+            }
+        }
+        EObject proxy = provider.createProxy(matched.getName().toString());
+        return proxy instanceof CommandGroup group ? group : null;
+    }
+
+    private static List<String> availableCommandGroupNames(IBmTransaction tx) {
+        List<String> values = new ArrayList<>(STANDARD_COMMAND_GROUPS);
+        if (tx != null && tx.getTopObjectByFqn("Configuration") instanceof Configuration configuration) {
+            for (com._1c.g5.v8.dt.metadata.mdclass.CommandGroup group : configuration.getCommandGroups()) {
+                if (group != null && !group.eIsProxy() && group.getName() != null && !group.getName().isBlank()) {
+                    values.add("CommandGroup." + group.getName());
+                }
+            }
+        }
+        return values;
+    }
+
+    private static boolean isExtensionTransaction(IBmTransaction tx) {
+        if (tx == null) return false;
+        EObject cfgObj = tx.getTopObjectByFqn("Configuration");
+        return cfgObj instanceof Configuration cfg
+                && (RoleRightsGateway.adopted(cfg) || cfg.getExtension() != null);
+    }
+
+    private static boolean isKnownStandardCommandGroup(String key) {
+        for (String standard : STANDARD_COMMAND_GROUPS) {
+            if (standard.equalsIgnoreCase(key)) return true;
+        }
+        return false;
+    }
+
+    private static String stripPrefixIgnoreCase(String text, String prefix) {
+        if (text.length() >= prefix.length()
+                && text.regionMatches(true, 0, prefix, 0, prefix.length())) {
+            return text.substring(prefix.length());
+        }
+        return null;
     }
 
     private static Map<String, FormSlot> formSlots(EObject object) {

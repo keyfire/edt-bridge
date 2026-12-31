@@ -1036,10 +1036,12 @@ Procedure RunScenario(Application, Target, MessageWindow, Request, Steps, Report
             BeforeForms = OpenFormKeys(Application);
             Button.Click();
             If ReadClientError(Application, Report, "command_error") Then
+                CollectDiagnosticMessages(MessageWindow, Report);
                 Return;
             EndIf;
             If Step.Property("expect_error_dialog") Then
-                If Not CloseExpectedErrorDialog(Application, Step.expect_error_dialog, Observation, Request, Report) Then
+                If Not CloseExpectedErrorDialog(Application, Target, Step.expect_error_dialog, Observation, Request, Report) Then
+                    CollectDiagnosticMessages(MessageWindow, Report);
                     Return;
                 EndIf;
                 Target = EnsureLiveTarget(Application, Target, OriginalTarget);
@@ -1050,6 +1052,7 @@ Procedure RunScenario(Application, Target, MessageWindow, Request, Steps, Report
             ElsIf Step.Property("expect_warning") Then
                 If Not ObserveExpectedWarning(Application, Target, MessageWindow, BeforeMessages,
                     Step.expect_warning, Observation, Request, Report) Then
+                    CollectDiagnosticMessages(MessageWindow, Report);
                     Return;
                 EndIf;
                 If Observation.Property("warningDialog") Then
@@ -1061,12 +1064,15 @@ Procedure RunScenario(Application, Target, MessageWindow, Request, Steps, Report
                 EndIf;
             ElsIf Step.Property("expect_question") Then
                 If Not AnswerExpectedQuestion(Application, Target, Step.expect_question, Observation, Request, Report) Then
+                    CollectDiagnosticMessages(MessageWindow, Report);
                     Return;
                 EndIf;
                 If ReadClientError(Application, Report, "command_error") Then
+                    CollectDiagnosticMessages(MessageWindow, Report);
                     Return;
                 EndIf;
                 If UnexpectedDialog(Application, Target, Report) Then
+                    CollectDiagnosticMessages(MessageWindow, Report);
                     Return;
                 EndIf;
                 Target = EnsureLiveTarget(Application, Target, OriginalTarget);
@@ -1076,6 +1082,7 @@ Procedure RunScenario(Application, Target, MessageWindow, Request, Steps, Report
                 EndTry;
             ElsIf UnexpectedDialog(Application, Target, Report) Then
                 // A window over the form stops the next step anyway; its text tells what the solution did.
+                CollectDiagnosticMessages(MessageWindow, Report);
                 Return;
             EndIf;
             Target = EnsureLiveTarget(Application, Target, OriginalTarget);
@@ -1160,19 +1167,49 @@ Procedure RunScenario(Application, Target, MessageWindow, Request, Steps, Report
                     Raise NStr("en = 'The selected field is not visible.'; ru = 'Выбранное поле не отображается.'");
                 EndIf;
                 If Step.action = "input" Then
-                    Field.Activate();
-                    If Step.text = "" Then
-                        Field.Clear();
-                    Else
-                        Field.InputText(Step.text);
-                        If Step.Property("choose") And Step.choose = True Then
+                    OwnerTable = FindContainingFormTable(Target, Field);
+                    TableRowStarted = False;
+                    InputDone = False;
+                    Try
+                        ApplyFieldInput(Field, Step);
+                        InputDone = True;
+                    Except
+                        Failure = ОбработкаОшибок.КраткоеПредставлениеОшибки(ИнформацияОбОшибке());
+                        If OwnerTable <> Undefined Then
+                            TableRowStarted = PrepareTableRowForInput(OwnerTable);
                             Try
-                                Field.ChooseFromList(Step.text);
+                                ApplyFieldInput(Field, Step);
+                                InputDone = True;
                             Except
+                                Failure = ОбработкаОшибок.КраткоеПредставлениеОшибки(ИнформацияОбОшибке());
                             EndTry;
                         EndIf;
+                        If Not InputDone Then
+                            If Step.text = "" Then
+                                Raise StrTemplate(
+                                    NStr("en = 'Failed to clear field %1 (type: %2): %3'; ru = 'Не удалось очистить поле %1 (тип: %2): %3'"),
+                                    Field.Name,
+                                    String(Field.Type),
+                                    Failure);
+                            Else
+                                Raise StrTemplate(
+                                    NStr("en = 'Failed to enter text into field %1 (type: %2): %3'; ru = 'Не удалось ввести текст в поле %1 (тип: %2): %3'"),
+                                    Field.Name,
+                                    String(Field.Type),
+                                    Failure);
+                            EndIf;
+                        EndIf;
+                    EndTry;
+                    Try
+                        Target.GotoNextItem();
+                    Except
+                    EndTry;
+                    If TableRowStarted And OwnerTable <> Undefined Then
+                        Try
+                            OwnerTable.EndEditRow(False);
+                        Except
+                        EndTry;
                     EndIf;
-                    Target.GotoNextItem();
                     Observation.Insert("completed", True);
                 ElsIf Step.action = "assert_field" Then
                     Observation.Insert("actual", ClampText(Field.GetDataPresentation()));
@@ -1208,6 +1245,98 @@ Procedure RunScenario(Application, Target, MessageWindow, Request, Steps, Report
     Report.status = "scenario_observed";
 EndProcedure
 
+Procedure CollectDiagnosticMessages(MessageWindow, Report)
+    If MessageWindow = Undefined Then
+        Return;
+    EndIf;
+    Try
+        DiagnosticMessages = VisibleMessages(MessageWindow, Report, "afterMessagePanel");
+        If DiagnosticMessages.Count() > 0 Then
+            Report.Insert("messages", DiagnosticMessages);
+        EndIf;
+    Except
+    EndTry;
+EndProcedure
+
+Procedure ApplyFieldInput(Field, Step)
+    Field.Activate();
+    If Step.text = "" Then
+        Field.Clear();
+    Else
+        Field.InputText(Step.text);
+        If Step.Property("choose") And Step.choose = True Then
+            Try
+                Field.ChooseFromList(Step.text);
+            Except
+            EndTry;
+        EndIf;
+    EndIf;
+EndProcedure
+
+Function FindContainingFormTable(Target, Field)
+    Try
+        Current = Field.Parent;
+        Depth = 0;
+        While Current <> Undefined And Depth < 16 Do
+            If TypeOf(Current) = Type("TestedFormTable") Then
+                Return Current;
+            EndIf;
+            Current = Current.Parent;
+            Depth = Depth + 1;
+        EndDo;
+    Except
+    EndTry;
+    Try
+        Return FindTableContainingFieldName(Target.GetChildObjects(), Field.Name, Undefined);
+    Except
+        Return Undefined;
+    EndTry;
+EndFunction
+
+Function FindTableContainingFieldName(Items, FieldName, CurrentTable)
+    For Each Item In Items Do
+        ItemType = TypeOf(Item);
+        If ItemType = Type("TestedFormTable") Then
+            Found = FindTableContainingFieldName(Item.GetChildObjects(), FieldName, Item);
+            If Found <> Undefined Then
+                Return Found;
+            EndIf;
+        ElsIf ItemType = Type("TestedFormGroup") Then
+            Found = FindTableContainingFieldName(Item.GetChildObjects(), FieldName, CurrentTable);
+            If Found <> Undefined Then
+                Return Found;
+            EndIf;
+        ElsIf ItemType = Type("TestedFormField") And CurrentTable <> Undefined And Item.Name = FieldName Then
+            Return CurrentTable;
+        EndIf;
+    EndDo;
+    Return Undefined;
+EndFunction
+
+Function PrepareTableRowForInput(FormTable)
+    Try
+        FormTable.Activate();
+    Except
+    EndTry;
+    Try
+        FormTable.ChangeRow();
+        Return True;
+    Except
+    EndTry;
+    Try
+        FormTable.GotoFirstRow();
+        FormTable.ChangeRow();
+        Return True;
+    Except
+    EndTry;
+    Try
+        FormTable.AddRow();
+        Return True;
+    Except
+    EndTry;
+    Return False;
+EndFunction
+
 Function NeedsMessageObservation(Steps, ClickIndex)
     For Index = ClickIndex + 1 To Steps.Count() - 1 Do
         Action = Steps[Index].action;
@@ -1220,37 +1349,84 @@ Function NeedsMessageObservation(Steps, ClickIndex)
     Return False;
 EndFunction
 
-Function CloseExpectedErrorDialog(Application, ExpectedText, Observation, Request, Report)
+Function CloseExpectedErrorDialog(Application, Target, ExpectedText, Observation, Request, Report)
     Report.stage = "expected_error_dialog";
-    Window = Application.GetActiveWindow();
+    Deadline = CurrentUniversalDateInMilliseconds() + Request.waitSeconds * 1000;
     Dialog = Undefined;
-    For Each Candidate In Window.FindObjects(Type("TestedForm")) Do
-        If Candidate.FormName = "ErrorWindow" Then
-            If Dialog <> Undefined Then
-                Raise NStr("en = 'The error dialog is ambiguous.'; ru = 'Найдено несколько диалогов ошибки.'");
+    While True Do
+        Window = Application.GetActiveWindow();
+        If Window <> Undefined Then
+            For Each Candidate In Window.FindObjects(Type("TestedForm")) Do
+                If Candidate.FormName = "ErrorWindow" Then
+                    If Dialog <> Undefined And Dialog <> Candidate Then
+                        Raise NStr("en = 'The error dialog is ambiguous.'; ru = 'Найдено несколько диалогов ошибки.'");
+                    EndIf;
+                    Dialog = Candidate;
+                EndIf;
+            EndDo;
+        EndIf;
+        If Dialog = Undefined Then
+            Candidate = RaisedDialog(Application, Target);
+            If Candidate <> Undefined And (Candidate.FormName = "ErrorWindow" Or IsMessageBox(Candidate.FormName)) Then
+                Dialog = Candidate;
             EndIf;
-            Dialog = Candidate;
+        EndIf;
+        If Dialog <> Undefined Or CurrentUniversalDateInMilliseconds() >= Deadline Then
+            Break;
         EndIf;
     EndDo;
     If Dialog = Undefined Then
         Raise NStr("en = 'The expected native error dialog was not found.'; ru = 'Ожидаемый штатный диалог ошибки не найден.'");
     EndIf;
-    Texts = Dialog.FindObjects(Type("TestedFormDecoration"), , "ErrorInfo", Request.waitSeconds);
-    If Texts.Count() <> 1 Then
+    ActualText = "";
+    If Dialog.FormName = "ErrorWindow" Then
+        Try
+            Texts = Dialog.FindObjects(Type("TestedFormDecoration"), , "ErrorInfo", Request.waitSeconds);
+            If Texts.Count() = 1 Then
+                ActualText = Texts[0].TitleText;
+            EndIf;
+        Except
+        EndTry;
+    EndIf;
+    If IsBlankString(ActualText) Then
+        ActualText = DescribeDialog(Dialog).text;
+    EndIf;
+    If IsBlankString(ActualText) Then
         Raise NStr("en = 'The error dialog text was not found.'; ru = 'Текст диалога ошибки не найден.'");
     EndIf;
-    ActualText = Texts[0].TitleText;
     Report.Insert("errorDialog", ActualText);
     Report.Insert("expectedErrorDialog", ExpectedText);
     If Not DialogTextMatches(ActualText, ExpectedText) Then
         Report.status = "assertion_failed";
+        Report.Insert("dialog", DescribeDialog(Dialog));
         Return False;
     EndIf;
-    Buttons = Dialog.FindObjects(Type("TestedFormButton"), , "OK", Request.waitSeconds);
-    If Buttons.Count() <> 1 Then
+    Button = Undefined;
+    If Dialog.FormName = "ErrorWindow" Then
+        Try
+            Buttons = Dialog.FindObjects(Type("TestedFormButton"), , "OK", Request.waitSeconds);
+            If Buttons.Count() = 1 Then
+                Button = Buttons[0];
+            EndIf;
+        Except
+        EndTry;
+    EndIf;
+    If Button = Undefined Then
+        Visible = VisibleButtons(Dialog);
+        For Each CandidateButton In Visible Do
+            AnswerKey = QuestionAnswerKey(CandidateButton.TitleText);
+            If AnswerKey = "ok" Or AnswerKey = "close" Then
+                Button = CandidateButton;
+                Break;
+            EndIf;
+        EndDo;
+        If Button = Undefined And Visible.Count() = 1 Then
+            Button = Visible[0];
+        EndIf;
+    EndIf;
+    If Button = Undefined Then
         Raise NStr("en = 'The error dialog OK button was not found.'; ru = 'Кнопка OK диалога ошибки не найдена.'");
     EndIf;
-    Button = Buttons[0];
     If Not Button.CurrentVisible() Or Not Button.CurrentEnable() Then
         Raise NStr("en = 'The error dialog OK button is unavailable.'; ru = 'Кнопка OK диалога ошибки недоступна.'");
     EndIf;

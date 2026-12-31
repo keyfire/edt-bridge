@@ -29,7 +29,8 @@ public final class CommandInterfaceTool {
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
         props.add("projectName", ToolJson.strProp("EDT project name; in an extension, the extension project"));
-        props.add("subsystem", ToolJson.strProp("Subsystem FQN; nested form: Subsystem.Parent.Subsystem.Child"));
+        props.add("subsystem", ToolJson.strProp("Subsystem FQN (nested form: Subsystem.Parent.Subsystem.Child) "
+                + "or MainSection / Configuration for MainSectionCommandInterface"));
         return ToolJson.descriptor(name(), "Read the command interface of a subsystem section the way EDT derives "
                 + "it for the client: the groups of the navigation and actions panels and, in each, the commands in "
                 + "the order shown, with visibility in common and by role and whether the visibility or the group "

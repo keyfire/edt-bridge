@@ -12,6 +12,7 @@ import tempfile
 import time
 import weakref
 import xml.etree.ElementTree as ET
+from collections import deque
 from pathlib import Path
 from urllib.parse import quote, urlencode, urlsplit, urlunsplit
 
@@ -309,6 +310,12 @@ _LAYOUT = r"""
     const barAreas = formCommandBarAreas(target);
     // The share of a box inside the window and its scrolled containers: an item can lie in the form and still
     // be out of sight, past the window edge or below a scrolled panel.
+    const clipsAxis = val => val === "hidden" || val === "scroll" || val === "auto" || val === "clip";
+    const isFixedContainingBlock = st => (st.transform && st.transform !== "none")
+        || (st.perspective && st.perspective !== "none")
+        || (st.filter && st.filter !== "none")
+        || /\b(paint|layout|strict|content)\b/.test(st.contain || "");
+    const isAbsContainingBlock = st => st.position !== "static" || isFixedContainingBlock(st);
     const visibleShare = node => {
         let [left, top, width, height] = rect(node);
         let right = left + width, bottom = top + height;
@@ -320,10 +327,34 @@ _LAYOUT = r"""
         };
         const bar = barAreas.find(b => b.contains(node));
         const root = bar || target.area;
-        clip(...(bar ? rect(bar) : view));
+        const nodePos = getComputedStyle(node).position;
+        if (nodePos !== "fixed" || isFixedContainingBlock(getComputedStyle(root))) {
+            clip(...(bar ? rect(bar) : view));
+        }
         clip(0, 0, innerWidth, innerHeight);
+        let flow = (nodePos === "fixed" || nodePos === "absolute") ? nodePos : "normal";
+        const isPageContent = !node.closest("[role=tab], .tab, .stab");
         for (let scope = node.parentElement; scope && scope !== root; scope = scope.parentElement) {
-            if (getComputedStyle(scope).overflow !== "visible") clip(...rect(scope));
+            const st = getComputedStyle(scope);
+            if (flow === "fixed") {
+                if (!isFixedContainingBlock(st)) continue;
+            } else if (flow === "absolute") {
+                if (!isAbsContainingBlock(st)) continue;
+            }
+            const [sx, sy, sw, sh] = rect(scope);
+            const isPagesHeaderWrapper = isPageContent
+                && sh > 0 && sh <= 48
+                && (scope.classList.contains("frameTabs")
+                    || (Boolean(scope.closest(".frameTabs")) && !scope.closest("[id$='_div']")));
+            if (clipsAxis(st.overflowX)) {
+                left = Math.max(left, sx);
+                right = Math.min(right, sx + sw);
+            }
+            if (clipsAxis(st.overflowY) && !isPagesHeaderWrapper) {
+                top = Math.max(top, sy);
+                bottom = Math.min(bottom, sy + sh);
+            }
+            flow = (st.position === "fixed" || st.position === "absolute") ? st.position : "normal";
         }
         return Math.max(0, right - left) * Math.max(0, bottom - top) / area;
     };
@@ -1332,9 +1363,18 @@ _ERROR_WINDOW_INSPECT_JS = r"""
     }
 
     const detailParts = [];
-    for (const sel of ["[id$=_AdditionalInfo]", "[id$=_ServerText]"]) {
+    const detailSelectors = [
+        "[id$=_AdditionalInfo]", "[id$=_ServerText]",
+        "[id$=_TechInfo]", "[id$=_TechnicalInfo]", "[id$=_Details]",
+        "[id$=_ErrorDescription]", "[id$=_ReportText]", "[id$=_Report]",
+        "[id$=_StackTrace]", "[id$=_ErrorText]", "[id$=_Information]", "[id$=_TechInfoText]",
+        ".errorDetails", ".techInfo", ".errorReportText",
+        "textarea", "pre",
+    ];
+    for (const sel of detailSelectors) {
         for (const el of root.querySelectorAll(sel)) {
-            const val = cleanMultiline(el.textContent || "");
+            const raw = (el.matches("textarea, input") ? (el.value || "") : (el.textContent || ""));
+            const val = cleanMultiline(raw);
             if (val && val !== text && !detailParts.includes(val)) {
                 detailParts.push(val);
             }
@@ -1346,12 +1386,483 @@ _ERROR_WINDOW_INSPECT_JS = r"""
 }
 """
 
+_ERROR_WINDOW_EXPAND_JS = r"""
+() => {
+    const shown = el => {
+        if (!el || !el.isConnected) return false;
+        const style = getComputedStyle(el);
+        if (style.display === "none" || style.visibility !== "visible") return false;
+        if (Number(style.opacity || "1") === 0) return false;
+        const box = el.getBoundingClientRect();
+        return el.getClientRects().length > 0 && box.width > 0 && box.height > 0;
+    };
+    const clean = text => String(text || "").replace(/\u00a0/g, " ").replace(/[ \t\r\n]+/g, " ").trim();
+    const errorNodes = [...document.querySelectorAll(".errorWindow, [id$=_ErrorInfo]")].filter(shown);
+    if (!errorNodes.length) return {clicked: false};
+
+    const containers = [];
+    const seen = new Set();
+    for (const node of errorNodes) {
+        const root = node.closest(".errorWindow, [id^=ps][id$=win], .modal, [role=dialog], [role=alertdialog]") || node.parentElement || node;
+        if (!root || seen.has(root) || !shown(root)) continue;
+        seen.add(root);
+        let z = 0;
+        let cur = root;
+        while (cur && cur !== document.body) {
+            const parsed = Number.parseInt(getComputedStyle(cur).zIndex || "", 10);
+            if (Number.isFinite(parsed) && parsed > z) z = parsed;
+            cur = cur.parentElement;
+        }
+        containers.push({root, z});
+    }
+    if (!containers.length) return {clicked: false};
+    containers.sort((a, b) => b.z - a.z);
+    const root = containers[0].root;
+
+    const HEADER_SEL = "[id$=headerTopLine], .dialogHeader, .boxHeader, .winHeader, .modalHeader";
+    const EXPAND_RE = /^(подробно|подробнее|показать подробности|техническая информация|открыть отч[её]т|показать отч[её]т|отч[её]т об ошибке|open\s*report|show\s*report|error\s*report|details|show details|more details|technical information)(?:\s|$|[.\u2026:])/i;
+    const ID_EXPAND_RE = /(?:^|_)openreport$/i;
+    const candidates = [
+        ...root.querySelectorAll("a, button, [role=button], .press, .hyperlink, input[type=button], summary, span, div"),
+    ].filter(el => (
+        shown(el)
+        && !el.closest(HEADER_SEL)
+        && el.getAttribute("data-edt-bridge-expanded") !== "1"
+        && !el.closest("[data-edt-bridge-expanded='1']")
+        && !el.querySelector("[data-edt-bridge-expanded='1']")
+    ));
+
+    // Prefer innermost clickable elements matching the detail/technical-info/OpenReport caption or id.
+    const matches = [];
+    for (const el of candidates) {
+        const caption = el.matches("input[type=button], input[type=submit]")
+            ? clean(el.value)
+            : clean(el.innerText || el.getAttribute("title") || el.getAttribute("aria-label") || "");
+        const idMatch = ID_EXPAND_RE.test(String(el.id || ""));
+        const captionMatch = Boolean(caption) && caption.length <= 60 && EXPAND_RE.test(caption);
+        if (captionMatch || idMatch) {
+            matches.push({el, caption: caption || String(el.id || "")});
+        }
+    }
+    const leaf = matches.find(m => !matches.some(other => other.el !== m.el && m.el.contains(other.el)));
+    if (!leaf) return {clicked: false};
+    leaf.el.setAttribute("data-edt-bridge-expanded", "1");
+    leaf.el.click();
+    return {clicked: true, caption: leaf.caption};
+}
+"""
+
+_ERROR_REPORT_EXTRACT_JS = r"""
+(baseText) => {
+    const shown = el => {
+        if (!el || !el.isConnected) return false;
+        const style = getComputedStyle(el);
+        if (style.display === "none" || style.visibility !== "visible") return false;
+        if (Number(style.opacity || "1") === 0) return false;
+        const box = el.getBoundingClientRect();
+        return el.getClientRects().length > 0 && box.width > 0 && box.height > 0;
+    };
+    const clean = text => String(text || "").replace(/\u00a0/g, " ").replace(/[ \t\r\n]+/g, " ").trim();
+    const cleanMultiline = text => String(text || "")
+        .replace(/\u00a0/g, " ")
+        .replace(/\r\n/g, "\n")
+        .split("\n")
+        .map(line => line.replace(/[ \t]+/g, " ").trim())
+        .filter(Boolean)
+        .join("\n");
+    const normBase = cleanMultiline(baseText || "");
+    const HEADER_SEL = "[id$=headerTopLine], .dialogHeader, .boxHeader, .winHeader, .modalHeader";
+    const TITLE_SEL = "[id$=headerTopLine_title], [id$=captionText], .dialogTitle, .boxTitle, [role=heading]";
+    const REPORT_TITLE_RE = /(отч[её]т об ошибке|ошибк|техническая информация|подробн|error report|technical information|report)/i;
+    const detailSelectors = [
+        "[id$=_AdditionalInfo]", "[id$=_ServerText]",
+        "[id$=_TechInfo]", "[id$=_TechnicalInfo]", "[id$=_Details]",
+        "[id$=_ErrorDescription]", "[id$=_ReportText]", "[id$=_Report]",
+        "[id$=_StackTrace]", "[id$=_ErrorText]", "[id$=_Information]", "[id$=_TechInfoText]",
+        ".errorDetails", ".techInfo", ".errorReportText",
+        "textarea", "pre",
+    ];
+    const roots = [
+        ...document.querySelectorAll("[id^=ps][id$=win], .modal, [role=dialog], [role=alertdialog], .errorWindow"),
+    ].filter(shown);
+    const ranked = roots.map(root => {
+        let z = 0;
+        let cur = root;
+        while (cur && cur !== document.body) {
+            const parsed = Number.parseInt(getComputedStyle(cur).zIndex || "", 10);
+            if (Number.isFinite(parsed) && parsed > z) z = parsed;
+            cur = cur.parentElement;
+        }
+        return {root, z};
+    }).sort((a, b) => b.z - a.z);
+
+    for (const {root} of ranked) {
+        const parts = [];
+        for (const sel of detailSelectors) {
+            for (const el of root.querySelectorAll(sel)) {
+                const raw = el.matches("textarea, input") ? (el.value || "") : (el.textContent || "");
+                const val = cleanMultiline(raw);
+                if (val && val !== normBase && !parts.includes(val)) parts.push(val);
+            }
+        }
+        if (parts.length) return parts.join("\n").trim();
+        const titleNode = root.querySelector(TITLE_SEL);
+        const title = titleNode && shown(titleNode) ? clean(titleNode.getAttribute("title") || titleNode.innerText) : "";
+        if (REPORT_TITLE_RE.test(title)) {
+            const staticParts = [...root.querySelectorAll(".staticText, .messageBoxText, .dialogMessage, p")]
+                .filter(el => shown(el) && !el.closest(HEADER_SEL))
+                .map(el => cleanMultiline(el.innerText))
+                .filter(val => val && val !== normBase);
+            if (staticParts.length) return [...new Set(staticParts)].join("\n").trim();
+        }
+    }
+    return "";
+}
+"""
+
+_PANEL_MESSAGES_JS = r"""
+() => {
+    const shown = node => {
+        if (!node || !node.isConnected) return false;
+        const style = getComputedStyle(node);
+        return style.display !== "none" && style.visibility === "visible" && node.getClientRects().length > 0;
+    };
+    const clean = text => String(text || "").replace(/\u00a0/g, " ").replace(/[ \t\r\n]+/g, " ").trim();
+    const seen = new Set();
+    const out = [];
+    for (const panel of document.querySelectorAll("#messageCell, [id$=messageCell]")) {
+        if (!shown(panel)) continue;
+        let lines = [...panel.querySelectorAll(".gridBody .gridLine")].filter(shown);
+        if (!lines.length) {
+            lines = [...panel.querySelectorAll(".messageText, .messageLine, [role=listitem]")].filter(shown);
+        }
+        for (const line of lines) {
+            const text = clean(line.innerText);
+            if (text && !seen.has(text)) {
+                seen.add(text);
+                out.push(text);
+            }
+        }
+    }
+    return out;
+}
+"""
+
+_DISMISS_ERROR_DIALOG_JS = r"""
+() => {
+    const shown = el => {
+        if (!el || !el.isConnected) return false;
+        const style = getComputedStyle(el);
+        if (style.display === "none" || style.visibility !== "visible") return false;
+        if (Number(style.opacity || "1") === 0) return false;
+        const box = el.getBoundingClientRect();
+        return el.getClientRects().length > 0 && box.width > 0 && box.height > 0;
+    };
+    const clean = text => String(text || "").replace(/\u00a0/g, " ").replace(/[ \t\r\n]+/g, " ").trim();
+    const nodes = [...document.querySelectorAll(".errorWindow, [id$=_ErrorInfo], .messageBox, .msgBox")].filter(shown);
+    if (!nodes.length) return {closed: false, found: false};
+    const containers = [];
+    const seen = new Set();
+    for (const node of nodes) {
+        const root = node.closest(".errorWindow, .messageBox, .msgBox, [id^=ps][id$=win], .modal, [role=dialog], [role=alertdialog]") || node.parentElement || node;
+        if (!root || seen.has(root) || !shown(root)) continue;
+        seen.add(root);
+        let z = 0;
+        let cur = root;
+        while (cur && cur !== document.body) {
+            const parsed = Number.parseInt(getComputedStyle(cur).zIndex || "", 10);
+            if (Number.isFinite(parsed) && parsed > z) z = parsed;
+            cur = cur.parentElement;
+        }
+        containers.push({root, z});
+    }
+    if (!containers.length) return {closed: false, found: false};
+    containers.sort((a, b) => b.z - a.z);
+    const root = containers[0].root;
+    const HEADER_SEL = "[id$=headerTopLine], .dialogHeader, .boxHeader, .winHeader, .modalHeader";
+    const BUTTON_SEL = "a.press, .press, button, [role=button], input[type=button], input[type=submit]";
+    const OK_RE = /^(ok|ок|закрыть|close)$/i;
+    const buttons = [...root.querySelectorAll(BUTTON_SEL)].filter(el => shown(el) && !el.closest(HEADER_SEL));
+    const leafButtons = buttons.filter(el => !buttons.some(other => other !== el && el.contains(other)));
+    let target = leafButtons.find(el => {
+        const caption = el.matches("input[type=button], input[type=submit]")
+            ? clean(el.value)
+            : clean(el.innerText || el.getAttribute("title") || el.getAttribute("aria-label") || "");
+        return OK_RE.test(caption) || /(?:^|_)ok$/i.test(String(el.id || ""));
+    });
+    if (!target && leafButtons.length === 1) target = leafButtons[0];
+    if (!target) return {closed: false, found: true};
+    const rect = target.getBoundingClientRect();
+    const cx = rect.width > 0 ? rect.left + rect.width / 2 : null;
+    const cy = rect.height > 0 ? rect.top + rect.height / 2 : null;
+    try {
+        target.dispatchEvent(new MouseEvent("mousedown", {bubbles: true, cancelable: true, button: 0}));
+        target.dispatchEvent(new MouseEvent("mouseup", {bubbles: true, cancelable: true, button: 0}));
+    } catch (_e) {}
+    target.click();
+    return {closed: true, found: true, x: cx, y: cy};
+}
+"""
+
+
+_CONSOLE_ERRORS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+_MAX_CONSOLE_ERRORS = 25
+_APACHE_ERROR_LOGS: dict[str, str] = {}
+_APACHE_NOISE_RE = re.compile(
+    r"(?:mpm_event:notice|resuming normal operations|caught SIGTERM|shutting down"
+    r"|AH00489:|AH00491:|AH00094:|AH00558:)",
+    re.IGNORECASE,
+)
+
+
+def _stash_apache_error_log(root, log_path) -> None:
+    """Capture the tail of httpd-error.log right after Apache exits and before TemporaryDirectory cleanup."""
+    key = str(root)
+    with contextlib.suppress(OSError):
+        path = Path(log_path)
+        if path.is_file():
+            text = path.read_text(encoding="utf-8", errors="replace")
+            if text.strip():
+                if len(_APACHE_ERROR_LOGS) >= 32:
+                    _APACHE_ERROR_LOGS.pop(next(iter(_APACHE_ERROR_LOGS)), None)
+                _APACHE_ERROR_LOGS[key] = text[-16_000:]
+
+
+def consume_apache_error_log(root) -> str:
+    """Return and remove the stashed httpd-error.log tail for ``root``, or fall back to scanning disk."""
+    if root is None:
+        return ""
+    key = str(root)
+    stashed = _APACHE_ERROR_LOGS.pop(key, "")
+    if stashed:
+        return stashed
+    root_path = Path(root)
+    candidates = [root_path / "httpd-error.log"]
+    with contextlib.suppress(OSError):
+        candidates.extend(sorted(root_path.glob("apache-*/httpd-error.log")))
+    for cand in candidates:
+        with contextlib.suppress(OSError):
+            if cand.is_file():
+                text = cand.read_text(encoding="utf-8", errors="replace")
+                if text.strip():
+                    return text[-16_000:]
+    return ""
+
+
+def extract_relevant_apache_errors(raw_text: str, *, max_lines: int = 15, max_chars: int = 1500) -> str:
+    """Filter routine Apache startup/shutdown notices and return a compact relevant tail."""
+    if not isinstance(raw_text, str) or not raw_text.strip():
+        return ""
+    relevant = []
+    for raw_line in raw_text.splitlines():
+        line = raw_line.strip()
+        if not line or _APACHE_NOISE_RE.search(line):
+            continue
+        relevant.append(line)
+    if not relevant:
+        return ""
+    tail = relevant[-max(1, int(max_lines)):]
+    joined = "\n".join(tail)
+    return joined[-max_chars:] if len(joined) > max_chars else joined
+
+
+def format_console_errors(lines) -> list[str]:
+    """Deduplicate identical browser console error lines as '<line> (xN)' preserving first-seen order."""
+    counts: dict[str, int] = {}
+    order: list[str] = []
+    for raw in lines or ():
+        line = str(raw or "").strip()
+        if not line:
+            continue
+        if line not in counts:
+            counts[line] = 1
+            order.append(line)
+        else:
+            counts[line] += 1
+    return [f"{line} (x{counts[line]})" if counts[line] > 1 else line for line in order]
+
+
+def install_console_observer(page) -> None:
+    """Capture browser console errors and uncaught page errors for diagnostics."""
+    on = getattr(page, "on", None)
+    if not callable(on):
+        return
+    try:
+        if page in _CONSOLE_ERRORS:
+            return
+        bucket: deque[str] = deque(maxlen=_MAX_CONSOLE_ERRORS)
+        _CONSOLE_ERRORS[page] = bucket
+    except TypeError:
+        return
+
+    def _on_console(msg) -> None:
+        with contextlib.suppress(Exception):
+            kind = str(getattr(msg, "type", "") or "").lower()
+            if kind in ("error", "assert"):
+                text = str(getattr(msg, "text", "") or "").strip()
+                if text:
+                    bucket.append(f"console.{kind}: {text[:400]}")
+
+    def _on_pageerror(err) -> None:
+        with contextlib.suppress(Exception):
+            text = str(err or "").strip()
+            if text:
+                bucket.append(f"pageerror: {text[:400]}")
+
+    with contextlib.suppress(Exception):
+        on("console", _on_console)
+        on("pageerror", _on_pageerror)
+
+
+def recent_console_errors(page, limit: int = 10) -> list[str]:
+    """Return the most recent deduplicated browser console / page errors recorded for ``page``."""
+    if page is None:
+        return []
+    try:
+        bucket = _CONSOLE_ERRORS.get(page)
+    except TypeError:
+        return []
+    if not bucket:
+        return []
+    return format_console_errors(list(bucket))[-max(1, int(limit)):]
+
+
+def read_panel_messages(page, flt=None) -> list[str]:
+    """Read visible 1C message-panel entries from any visible #messageCell in the web client DOM."""
+    if page is None or not callable(getattr(page, "evaluate", None)):
+        return []
+    try:
+        raw = page.evaluate(_PANEL_MESSAGES_JS)
+    except Exception:  # noqa: BLE001
+        return []
+    if not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    for item in raw:
+        text = str(item or "").strip()
+        if not text:
+            continue
+        if flt is not None:
+            text = flt.text(text)
+        if text and text not in out:
+            out.append(text)
+    return out
+
+
+def dismiss_error_dialog(page, deadline=None) -> bool:
+    """Click the OK/Close button of a visible error/message modal in the web client DOM."""
+    if page is None or not callable(getattr(page, "evaluate", None)):
+        return False
+
+    def _pause(sec: float) -> None:
+        wait_sec = sec
+        if deadline is not None:
+            wait_sec = min(wait_sec, max(0.02, deadline - time.monotonic()))
+        with contextlib.suppress(Exception):
+            wait_for_browser(page, wait_sec)
+
+    def _still_open() -> bool:
+        try:
+            return bool(find_error_dialog(page))
+        except Exception:  # noqa: BLE001
+            return False
+
+    try:
+        res = page.evaluate(_DISMISS_ERROR_DIALOG_JS)
+    except Exception:  # noqa: BLE001
+        return False
+    clicked = isinstance(res, dict) and bool(res.get("closed"))
+    if clicked:
+        _pause(0.25)
+    # In 1C 8.5 web client, synthetic JS click() alone may not close modal dialogs
+    # that require real pointer events or keyboard confirmation.
+    if isinstance(res, dict) and res.get("found") and (not clicked or _still_open()):
+        x = res.get("x")
+        y = res.get("y")
+        mouse = getattr(page, "mouse", None)
+        if x is not None and y is not None and mouse is not None and callable(getattr(mouse, "click", None)):
+            with contextlib.suppress(Exception):
+                mouse.click(float(x), float(y))
+                clicked = True
+                _pause(0.25)
+    if (not clicked) or (isinstance(res, dict) and res.get("found") and _still_open()):
+        keyboard = getattr(page, "keyboard", None)
+        if keyboard is not None and callable(getattr(keyboard, "press", None)):
+            for key_name in ("Enter", "Escape"):
+                with contextlib.suppress(Exception):
+                    keyboard.press(key_name)
+                    clicked = True
+                    _pause(0.2)
+                if not _still_open():
+                    break
+    return clicked
+
 
 def find_error_dialog(page):
     """Inspect a visible 1C ErrorWindow modal in the web client DOM without mutating it, or return None."""
     if page is None or not callable(getattr(page, "evaluate", None)):
         return None
     return page.evaluate(_ERROR_WINDOW_INSPECT_JS)
+
+
+def expand_error_dialog_details(page, deadline=None):
+    """Expand 'Details' / 'Technical information' / 'OpenReport' inside an active error modal and re-inspect it.
+
+    Clicks up to two detail-reveal controls (e.g. 'Подробно', 'Техническая информация', 'OpenReport' /
+    'Открыть отчет'), collects the expanded stack/description text (including a newly opened report
+    window if applicable), and appends deduplicated recent browser console errors if any.
+    """
+    if page is None or not callable(getattr(page, "evaluate", None)):
+        return None
+    try:
+        before = find_error_dialog(page)
+    except Exception:  # noqa: BLE001
+        before = None
+    expanded_any = False
+    for _ in range(2):
+        try:
+            res = page.evaluate(_ERROR_WINDOW_EXPAND_JS)
+        except Exception:  # noqa: BLE001
+            break
+        if not isinstance(res, dict) or not res.get("clicked"):
+            break
+        expanded_any = True
+        wait_sec = 0.25
+        if deadline is not None:
+            wait_sec = min(wait_sec, max(0.02, deadline - time.monotonic()))
+        with contextlib.suppress(Exception):
+            wait_for_browser(page, wait_sec)
+    try:
+        dialog = find_error_dialog(page)
+    except Exception:  # noqa: BLE001
+        dialog = None
+    if expanded_any and (not isinstance(dialog, dict) or not str(dialog.get("detail") or "").strip()):
+        base_text = ""
+        if isinstance(dialog, dict):
+            base_text = str(dialog.get("text") or "")
+        elif isinstance(before, dict):
+            base_text = str(before.get("text") or "")
+        extracted = ""
+        with contextlib.suppress(Exception):
+            extracted = str(page.evaluate(_ERROR_REPORT_EXTRACT_JS, base_text) or "").strip()
+        if not isinstance(dialog, dict) and isinstance(before, dict):
+            dialog = dict(before)
+        if isinstance(dialog, dict) and extracted:
+            existing_detail = str(dialog.get("detail") or "").strip()
+            if extracted not in existing_detail:
+                dialog["detail"] = f"{existing_detail}\n{extracted}".strip() if existing_detail else extracted
+    if not isinstance(dialog, dict):
+        return dialog
+    console_lines = format_console_errors(recent_console_errors(page))
+    if console_lines:
+        existing = str(dialog.get("detail") or "").strip()
+        missing = [line for line in console_lines if line not in existing]
+        if missing:
+            block = "[browser console]\n" + "\n".join(missing)
+            dialog["detail"] = f"{existing}\n{block}".strip() if existing else block
+    if expanded_any:
+        dialog["expanded"] = True
+    return dialog
 
 
 def find_question_dialog(page):
@@ -1679,6 +2190,8 @@ def start(stack, paths, platform, navigation_link, external, user, language, dea
     root, base = paths
     folder = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="apache-", dir=root)))
     folder.chmod(0o711)
+    # LIFO callback: runs right after Apache exits and before TemporaryDirectory removes folder.
+    stack.callback(_stash_apache_error_log, root, folder / "httpd-error.log")
     port = free_port()
     config = folder / "httpd.conf"
     config.write_text(_apache_config(folder, base, port, modules, wsap), encoding="utf-8", newline="")
@@ -1691,6 +2204,7 @@ def start(stack, paths, platform, navigation_link, external, user, language, dea
         stack.callback(browser.close)
         page = browser.new_page(viewport={"width": vp_width, "height": vp_height},
                                 accept_downloads=False, service_workers="block")
+        install_console_observer(page)
         install_notification_observer(page)
         prefix = f"http://127.0.0.1:{port}/"
         page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(prefix) else route.abort())
@@ -3331,6 +3845,7 @@ def connect_external(
         context = browser.new_context(**context_kwargs)
         stack.callback(context.close)
         page = context.new_page()
+        install_console_observer(page)
         install_notification_observer(page)
         page.route(
             "**/*",
@@ -3554,9 +4069,56 @@ _WEB_FORM_ACTION_JS = r"""
         return {ok: true, actual: {fields, tables, spreadsheets, truncated: formState.truncated}, title: target.title};
     }
     if (op === "top_dialog") {
-        const over = forms.filter(f => f.z > target.z).sort((a, b) => b.z - a.z);
-        if (!over.length) return {ok: true, dialog: null, title: target.title};
-        return {ok: true, dialog: {title: over[0].title, text: clean(over[0].group.innerText)}, title: target.title};
+        const candidates = [];
+        for (const f of forms) {
+            if (f.z > target.z) {
+                const isErr = Boolean(f.group.closest(".errorWindow") || f.group.querySelector("[id$=_ErrorInfo]"));
+                const msgNode = f.group.querySelector("[id$=_ErrorInfo], [id$=_Message], .messageBoxText, .dialogMessage");
+                const txt = msgNode && shown(msgNode) ? clean(msgNode.innerText) : clean(f.group.innerText);
+                candidates.push({z: f.z, kind: isErr ? "error" : "dialog", title: f.title, text: txt});
+            }
+        }
+        const HEADER_SEL = "[id$=headerTopLine], .dialogHeader, .boxHeader, .winHeader, .modalHeader";
+        const TITLE_SEL = "[id$=headerTopLine_title], [id$=captionText], .dialogTitle, .boxTitle, [role=heading]";
+        const modalNodes = [
+            ...document.querySelectorAll(".errorWindow, [id$=_ErrorInfo], .messageBox, .msgBox, [role=dialog], [role=alertdialog]"),
+        ].filter(shown);
+        const seenRoots = new Set();
+        for (const node of modalNodes) {
+            const root = node.closest(".errorWindow, .messageBox, .msgBox, [id^=ps][id$=win], .modal, [role=dialog], [role=alertdialog]") || node;
+            if (!root || seenRoots.has(root) || !shown(root)) continue;
+            if (root === target.group || root === target.floating) continue;
+            if (target.floating && root.contains(target.floating)) continue;
+            if (root.contains(target.group)) continue;
+            seenRoots.add(root);
+            let z = 0;
+            let cur = root;
+            while (cur && cur !== document.body) {
+                const parsed = Number.parseInt(getComputedStyle(cur).zIndex || "", 10);
+                if (Number.isFinite(parsed) && parsed > z) z = parsed;
+                cur = cur.parentElement;
+            }
+            if (z < target.z) continue;
+            const titleNode = root.querySelector(TITLE_SEL);
+            const title = titleNode && shown(titleNode) ? clean(titleNode.getAttribute("title") || titleNode.innerText) : "";
+            const isErr = Boolean(root.classList.contains("errorWindow") || root.querySelector("[id$=_ErrorInfo]"));
+            const textNodes = [...root.querySelectorAll("[id$=_ErrorInfo], [id$=_Message], .messageBoxText, .dialogMessage")]
+                .filter(el => shown(el) && !el.closest(HEADER_SEL));
+            let text = textNodes.map(el => clean(el.innerText)).filter(Boolean).join(" ").trim();
+            if (!text) {
+                const staticNodes = [...root.querySelectorAll(".staticText, p")]
+                    .filter(el => shown(el) && !el.closest(HEADER_SEL));
+                text = staticNodes.map(el => clean(el.innerText)).filter(Boolean).join(" ").trim();
+            }
+            if (!text) text = clean(root.innerText);
+            if (text || title) {
+                candidates.push({z, kind: isErr ? "error" : "warning", title, text});
+            }
+        }
+        if (!candidates.length) return {ok: true, dialog: null, title: target.title};
+        candidates.sort((a, b) => b.z - a.z);
+        const top = candidates[0];
+        return {ok: true, dialog: {kind: top.kind, title: top.title, text: top.text}, title: target.title};
     }
     return {ok: false, status: "driver_failed"};
 }
@@ -3946,10 +4508,17 @@ def execute_web_steps(page, steps, form_title, deadline):
                 if "expect_error_dialog" in step or "expect_warning" in step:
                     dlg_res = _run_op("top_dialog")
                     dialog = dlg_res.get("dialog") if dlg_res.get("ok") else None
+                    if dialog is None:
+                        with contextlib.suppress(Exception):
+                            dialog = find_error_dialog(page)
                     if dialog is not None:
                         text = dialog.get("text") or dialog.get("title") or ""
                         page.keyboard.press("Escape")
                         wait_for_browser(page, min(0.15, max(0.02, deadline - time.monotonic())), Error)
+                        with contextlib.suppress(Exception):
+                            still_open = find_error_dialog(page)
+                            if isinstance(still_open, dict):
+                                dismiss_error_dialog(page, deadline)
                         if "expect_error_dialog" in step:
                             obs.update(errorDialog=text, dialogClosed=True)
                         else:

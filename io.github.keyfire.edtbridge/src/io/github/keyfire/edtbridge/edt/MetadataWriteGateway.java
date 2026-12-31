@@ -2061,7 +2061,7 @@ public final class MetadataWriteGateway {
 
     private static final List<String> CREATE_PROPERTY_TYPES = List.of(
             "HTTPService", "ScheduledJob", "Subsystem",
-            "EventSubscription", "FunctionalOption", "CommonForm", "XDTOPackage",
+            "EventSubscription", "FunctionalOption", "CommonForm", "CommonCommand", "XDTOPackage",
             "Constant", "ExchangePlan");
 
     static void createProperties(EObject object, Map<String, Object> properties, boolean apply) {
@@ -2082,7 +2082,7 @@ public final class MetadataWriteGateway {
         Function<String, TypeDescription> resolveType = tx == null
                 ? ignored -> null
                 : spec -> new MetadataWriteGateway().typeDescriptionFor(tx, spec, version, false);
-        MetadataObjectProperties.update(tx, object, properties, resolveType, apply);
+        MetadataObjectProperties.update(tx, object, properties, resolveType, version, apply);
     }
 
     /** Resolve the metadata-object factory from the MD plugin's Guice injector. */
@@ -3466,7 +3466,11 @@ public final class MetadataWriteGateway {
                 target = baseReference.apply(part.refFqn);
             }
             if (!(target instanceof MdObject)) {
-                throw new IllegalStateException("reference target not resolvable: " + part.refFqn);
+                String hint = FormColors.isExtensionTransaction(tx)
+                        ? "; in an extension, adopt it from the base configuration first with edt_adopt_object(fqn=\""
+                                + part.refFqn + "\")"
+                        : "";
+                throw new IllegalStateException("reference target not resolvable: " + part.refFqn + hint);
             }
             TypeItem ref = MdProducedTypesUtil.getProducedType((MdObject) target, part.producedTypeEClass);
             if (ref == null) {

@@ -121,23 +121,29 @@ final class FormSettings {
 
     static void apply(Form form, Map<String, Object> properties, boolean use851Title, Pictures pictures, Types types,
             Colors colors) {
+        boolean adoptedForm = form != null && form.getBaseForm() != null;
         for (Assignment assignment : prepare(form, properties, pictures, types, colors)) {
             if ("titleRu".equals(assignment.name)) {
                 String text = (String) assignment.value;
                 if (text.isBlank()) form.getTitle().removeKey("ru");
                 else form.getTitle().put("ru", text);
+                if (adoptedForm) form.getUserChangedProperties().put("title", Boolean.TRUE);
                 continue;
             }
             if ("createButtonsGroupTitleRu".equals(assignment.name)) {
                 String text = (String) assignment.value;
                 if (text.isBlank()) form.getCreateButtonsGroupTitle().removeKey("ru");
                 else form.getCreateButtonsGroupTitle().put("ru", text);
+                if (adoptedForm) form.getUserChangedProperties().put("createButtonsGroupTitle", Boolean.TRUE);
                 continue;
             }
             if (SHOW_COMMAND_BAR.equals(assignment.name)) {
                 FormPropertyValues.TriStateBoolean tri = (FormPropertyValues.TriStateBoolean) assignment.value;
                 if (tri.isAuto()) form.eUnset(assignment.feature);
                 else form.eSet(assignment.feature, tri.value());
+                if (adoptedForm && assignment.feature != null) {
+                    form.getUserChangedProperties().put(assignment.feature.getName(), Boolean.TRUE);
+                }
                 continue;
             }
             if (CONDITIONAL_APPEARANCE.equals(assignment.name)) {
@@ -145,6 +151,7 @@ final class FormSettings {
                 List<FormConditionalAppearanceEdits.RuleSpec> rules =
                         (List<FormConditionalAppearanceEdits.RuleSpec>) assignment.value;
                 FormConditionalAppearanceEdits.apply(form, rules, colors);
+                if (adoptedForm) form.getUserChangedProperties().put("conditionalAppearance", Boolean.TRUE);
                 continue;
             }
             if (PARAMETERS.equals(assignment.name)) {
@@ -161,17 +168,28 @@ final class FormSettings {
                     if (literal != null) {
                         form.eUnset(assignment.feature);
                         form.eSet(current, literal.getInstance());
+                        if (adoptedForm) form.getUserChangedProperties().put(current.getName(), Boolean.TRUE);
                         continue;
                     }
                 }
                 if (current != null) form.eUnset(current);
                 form.eSet(assignment.feature, assignment.value);
+                if (adoptedForm && assignment.feature != null) {
+                    form.getUserChangedProperties().put(assignment.feature.getName(), Boolean.TRUE);
+                }
                 continue;
             }
             if (assignment.value == null) {
                 assignment.target.eUnset(assignment.feature);
             } else {
                 assignment.target.eSet(assignment.feature, assignment.value);
+            }
+            if (adoptedForm && assignment.feature != null) {
+                if (assignment.target instanceof com._1c.g5.v8.dt.form.model.FormVisualEntity entity) {
+                    entity.getUserChangedProperties().put(assignment.feature.getName(), Boolean.TRUE);
+                } else if (assignment.target == form) {
+                    form.getUserChangedProperties().put(assignment.feature.getName(), Boolean.TRUE);
+                }
             }
         }
     }

@@ -1124,6 +1124,143 @@ def _merge_notifications(target, incoming, flt=None):
         target["notifications"] = merged
 
 
+_HTTP_ERROR_SIGNAL_RE = re.compile(
+    r"(?:HTTP\s+[45]\d\d|\b(?:400|403|404|500|502|503|504)\b|bad\s+request|internal\s+server\s+error)",
+    re.IGNORECASE,
+)
+
+
+def _format_dialog_summary(dialog_info, limit=600):
+    """Build a concise top-level error summary with dialog text ALWAYS first and detail appended."""
+    text = str(dialog_info.get("text") or "").strip()
+    detail = str(dialog_info.get("detail") or "").strip()
+    if text and detail and detail != text:
+        combined = detail if detail.startswith(text) else f"{text}\n{detail}"
+    else:
+        combined = text or detail
+    return combined[:limit]
+
+
+def _normalize_dialog_text(text):
+    return (
+        str(text or "")
+        .replace("\r\n", "\n")
+        .replace("\r", "\n")
+        .replace("\u00a0", " ")
+        .replace("\u202f", " ")
+    )
+
+
+def _dialog_matches_expectation(dialog_info, expected_spec):
+    """Check whether a visible web error/warning dialog matches expect_error_dialog / expect_warning."""
+    if expected_spec is None or not isinstance(dialog_info, dict):
+        return False
+    candidates = [
+        _normalize_dialog_text(dialog_info.get("text") or ""),
+        _normalize_dialog_text(dialog_info.get("detail") or ""),
+    ]
+    if isinstance(expected_spec, dict):
+        if "text" in expected_spec:
+            want = _normalize_dialog_text(expected_spec["text"]).strip()
+            return any(cand.strip() == want for cand in candidates if cand.strip())
+        if "contains" in expected_spec:
+            needle = _normalize_dialog_text(expected_spec["contains"])
+            return bool(needle) and any(needle in cand for cand in candidates)
+        return False
+    want = _normalize_dialog_text(expected_spec).strip()
+    return any(cand.strip() == want for cand in candidates if cand.strip())
+
+
+def _active_step_spec(progress_path, steps, scenarios):
+    """Return the currently running step dict from progress.json and the scenario specification, or None."""
+    if not progress_path.is_file():
+        return None
+    try:
+        prog = json.loads(progress_path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(prog, dict):
+        return None
+    if isinstance(steps, list):
+        step_no = prog.get("step")
+        if isinstance(step_no, int) and 1 <= step_no <= len(steps):
+            cand = steps[step_no - 1]
+            return cand if isinstance(cand, dict) else None
+    if isinstance(scenarios, list) and isinstance(prog.get("scenarios"), list):
+        parts = prog["scenarios"]
+        active_idx = None
+        for idx, part in enumerate(parts):
+            if isinstance(part, dict) and not part.get("finished"):
+                active_idx = idx
+        if active_idx is None and parts:
+            active_idx = len(parts) - 1
+        if active_idx is not None and 0 <= active_idx < len(scenarios):
+            part = parts[active_idx]
+            scen_steps = scenarios[active_idx].get("steps") if isinstance(scenarios[active_idx], dict) else None
+            step_no = part.get("step") if isinstance(part, dict) else None
+            if isinstance(scen_steps, list) and isinstance(step_no, int) and 1 <= step_no <= len(scen_steps):
+                cand = scen_steps[step_no - 1]
+                return cand if isinstance(cand, dict) else None
+    return None
+
+
+def _step_dialog_expectation(step_spec):
+    """Return (kind, spec) when step_spec expects an error/warning/question dialog, else (None, None)."""
+    if not isinstance(step_spec, dict):
+        return None, None
+    for key in ("expect_error_dialog", "expect_warning", "expect_question"):
+        if key in step_spec and step_spec[key] is not None:
+            return key, step_spec[key]
+    return None, None
+
+
+def _error_dialog_stall_seconds(step_spec, wait_seconds):
+    """Give the test manager at least waitSeconds + buffer before fail-fast when the step expects a dialog."""
+    kind, _ = _step_dialog_expectation(step_spec)
+    if kind is not None:
+        return max(_ERROR_WINDOW_STALL_SECONDS, float(wait_seconds) + 5.0)
+    return _ERROR_WINDOW_STALL_SECONDS
+
+
+def _has_event_log_errors(report):
+    if report.get("eventLogErrors"):
+        return True
+    log = report.get("eventLog")
+    return isinstance(log, dict) and bool(log.get("errors"))
+
+
+def _attach_httpd_error_log_fallback(report, web_paths):
+    """When form_open_error/unexpected_dialog has HTTP 4xx/5xx and empty eventLogErrors, append httpd-error.log tail."""
+    web_root = web_paths[0] if isinstance(web_paths, (tuple, list)) and web_paths else None
+    raw_log = native_web.consume_apache_error_log(web_root)
+    if report.get("ok"):
+        return
+    if report.get("status") not in ("form_open_error", "unexpected_dialog"):
+        return
+    if _has_event_log_errors(report) or not raw_log:
+        return
+    dialog = report.get("dialog") if isinstance(report.get("dialog"), dict) else None
+    haystack = " ".join(
+        str(part or "")
+        for part in (
+            report.get("error"),
+            dialog.get("text") if dialog else "",
+            dialog.get("detail") if dialog else "",
+        )
+    )
+    if not _HTTP_ERROR_SIGNAL_RE.search(haystack):
+        return
+    tail = native_web.extract_relevant_apache_errors(raw_log)
+    if not tail:
+        return
+    if dialog is not None:
+        existing = str(dialog.get("detail") or "").strip()
+        if "[httpd-error.log]" not in existing:
+            block = f"[httpd-error.log]\n{tail}"
+            dialog["detail"] = f"{existing}\n{block}".strip() if existing else block
+    report["httpdErrorLog"] = tail
+
+
 def _apply_event_log_diagnostics(report):
     if report.get("ok"):
         return
@@ -1136,6 +1273,20 @@ def _apply_event_log_diagnostics(report):
     compact = event_log.compact_errors(errors)
     if compact:
         report["eventLogErrors"] = compact
+        dialog = report.get("dialog")
+        if isinstance(dialog, dict):
+            existing_detail = str(dialog.get("detail") or "").strip()
+            log_lines = []
+            for entry in compact[-5:]:
+                if isinstance(entry, dict):
+                    msg = str(entry.get("message") or entry.get("comment") or entry.get("event") or "").strip()
+                else:
+                    msg = str(entry or "").strip()
+                if msg and msg not in existing_detail and msg not in log_lines:
+                    log_lines.append(msg)
+            if log_lines:
+                block = "[event log]\n" + "\n".join(log_lines)
+                dialog["detail"] = f"{existing_detail}\n{block}".strip() if existing_detail else block
     inter = report.get("interaction") if isinstance(report.get("interaction"), dict) else None
     base_err = report.get("error")
     if not (isinstance(base_err, str) and base_err.strip()) and inter:
@@ -1470,6 +1621,7 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
                 last_overlay_check = attempt_started
                 error_dialog_since = None
                 error_dialog_progress_mtime = None
+                expected_dialog_dismiss_tried = False
                 manager = _spawn(manager_stack, manager_args, manager_env, manager_process_log)
                 report["connectAttempts"] += 1
                 while not result.is_file():
@@ -1490,10 +1642,44 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
                             err_dialog = native_web.find_error_dialog(page)
                         if isinstance(err_dialog, dict) and (err_dialog.get("text") or err_dialog.get("detail")):
                             prog_mtime = progress.stat().st_mtime if progress.is_file() else None
+                            active_step = _active_step_spec(progress, steps, scenarios)
+                            expected_kind, expected_spec = _step_dialog_expectation(active_step)
+                            stall_limit = _error_dialog_stall_seconds(active_step, payload["waitSeconds"])
                             if error_dialog_since is None or prog_mtime != error_dialog_progress_mtime:
                                 error_dialog_since = now
                                 error_dialog_progress_mtime = prog_mtime
-                            elif now - error_dialog_since >= _ERROR_WINDOW_STALL_SECONDS and not result.is_file():
+                                expected_dialog_dismiss_tried = False
+                            elif now - error_dialog_since >= stall_limit and not result.is_file():
+                                dialog_text_low = str(err_dialog.get("text") or "").lower()
+                                matches_expected = (
+                                    expected_kind in ("expect_error_dialog", "expect_warning")
+                                    and _dialog_matches_expectation(err_dialog, expected_spec)
+                                )
+                                needs_expand = not matches_expected and (
+                                    not str(err_dialog.get("detail") or "").strip()
+                                    or "непредвиденная ошибка" in dialog_text_low
+                                    or "unexpected error" in dialog_text_low
+                                )
+                                if needs_expand:
+                                    with contextlib.suppress(Exception):
+                                        expanded = native_web.expand_error_dialog_details(page, deadline)
+                                        if isinstance(expanded, dict) and (expanded.get("text") or expanded.get("detail")):
+                                            merged = dict(err_dialog)
+                                            for key in ("title", "text", "detail", "buttons"):
+                                                if expanded.get(key):
+                                                    merged[key] = expanded[key]
+                                            err_dialog = merged
+                                console_lines = []
+                                with contextlib.suppress(Exception):
+                                    console_lines = native_web.format_console_errors(
+                                        native_web.recent_console_errors(page)
+                                    )
+                                detail_text = str(err_dialog.get("detail") or "").strip()
+                                if console_lines:
+                                    missing = [line for line in console_lines if line not in detail_text]
+                                    if missing:
+                                        block = "[browser console]\n" + "\n".join(missing)
+                                        detail_text = f"{detail_text}\n{block}".strip() if detail_text else block
                                 dialog_info = {
                                     "kind": "error",
                                     "text": str(err_dialog.get("text") or ""),
@@ -1501,10 +1687,43 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
                                 }
                                 if err_dialog.get("title"):
                                     dialog_info["title"] = str(err_dialog["title"])
-                                if err_dialog.get("detail"):
-                                    dialog_info["detail"] = str(err_dialog["detail"])
+                                if detail_text:
+                                    dialog_info["detail"] = detail_text
+                                panel_msgs = []
+                                with contextlib.suppress(Exception):
+                                    panel_msgs = native_web.read_panel_messages(
+                                        page, getattr(args, "_web_filter", None)
+                                    )
+                                if panel_msgs:
+                                    report["messages"] = panel_msgs
+                                if expected_kind in ("expect_error_dialog", "expect_warning"):
+                                    if _dialog_matches_expectation(dialog_info, expected_spec):
+                                        if not expected_dialog_dismiss_tried:
+                                            expected_dialog_dismiss_tried = True
+                                            with contextlib.suppress(Exception):
+                                                native_web.dismiss_error_dialog(page, deadline)
+                                            error_dialog_since = time.monotonic()
+                                            continue
+                                        report["dialog"] = dialog_info
+                                        summary = _format_dialog_summary(dialog_info)
+                                        raise _CheckError(
+                                            "driver_failed",
+                                            f"Expected dialog matched but stayed open in the web client: {summary}",
+                                        )
+                                    report["dialog"] = dialog_info
+                                    if expected_kind == "expect_error_dialog":
+                                        report["errorDialog"] = dialog_info["text"]
+                                        report["expectedErrorDialog"] = expected_spec
+                                    else:
+                                        report["warningDialog"] = dialog_info["text"]
+                                        report["expectedWarning"] = expected_spec
+                                    summary = _format_dialog_summary(dialog_info)
+                                    raise _CheckError(
+                                        "assertion_failed",
+                                        f"The web client error dialog did not match {expected_kind}: {summary}",
+                                    )
                                 report["dialog"] = dialog_info
-                                summary = (dialog_info.get("detail") or dialog_info["text"]).strip()[:600]
+                                summary = _format_dialog_summary(dialog_info)
                                 if progress.is_file():
                                     raise _CheckError(
                                         "unexpected_dialog",
@@ -1517,6 +1736,7 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
                         else:
                             error_dialog_since = None
                             error_dialog_progress_mtime = None
+                            expected_dialog_dismiss_tried = False
                     if client.poll() is not None or manager.poll() is not None:
                         raise _CheckError("session_exited", "A native session exited before reporting a result.")
                     pause(min(0.15, _seconds_left(deadline)))
@@ -1546,6 +1766,8 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
                     # A window over the form that no step expected: what the solution showed, not a failure
                     # of the check, so the caller can judge it.
                     report["dialog"] = data["dialog"]
+                if isinstance(data.get("messages"), list) and data["messages"] and "messages" not in report:
+                    report["messages"] = list(data["messages"])
                 for key in ("questionDialog", "expectedQuestion", "questionButtons"):
                     if key in data:
                         report[key] = data[key]
@@ -1650,6 +1872,16 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
                 if warnings:
                     report.setdefault("warnings", []).extend(warnings)
                 report.update(state)
+                if not report.get("ok") and not report.get("messages"):
+                    web_form = state.get("webForm") if isinstance(state.get("webForm"), dict) else None
+                    wf_msgs = web_form.get("messages") if isinstance(web_form, dict) else None
+                    if isinstance(wf_msgs, list) and wf_msgs:
+                        report["messages"] = list(wf_msgs)
+                    else:
+                        with contextlib.suppress(Exception):
+                            dom_msgs = native_web.read_panel_messages(page, getattr(args, "_web_filter", None))
+                            if dom_msgs:
+                                report["messages"] = dom_msgs
             elif client is not None and page is None and screenshot_required:
                 timeline.enter("screenshot")
                 try:
@@ -1690,9 +1922,15 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
             )
             if report["ok"] and need_any_screenshot and "screenshot" not in report:
                 report.update(ok=False, status="screenshot_failed")
-    if not report.get("ok") and base is not None and (Path(base) / "1Cv8Log").is_dir():
-        report["eventLog"] = _read_event_log(Path(base), session_started)
+    log_base = base
+    if log_base is None:
+        web_paths = getattr(args, "_web_paths", None)
+        if isinstance(web_paths, (tuple, list)) and len(web_paths) >= 2:
+            log_base = web_paths[1]
+    if not report.get("ok") and log_base is not None and (Path(log_base) / "1Cv8Log").is_dir():
+        report["eventLog"] = _read_event_log(Path(log_base), session_started)
         _apply_event_log_diagnostics(report)
+    _attach_httpd_error_log_fallback(report, getattr(args, "_web_paths", None))
     total, stages = timeline.close()
     timings = {"seconds": total, **stages}
     driver = _driver_timings(marks)
@@ -2259,6 +2497,11 @@ def _native_check(args, base, external, output, report):
         finally:
             if owns_copy:
                 report["eventLog"] = _read_event_log(base, started)
+            elif (not report.get("ok") and base is not None and (Path(base) / "1Cv8Log").is_dir()
+                  and not _has_event_log_errors(report)):
+                reread = _read_event_log(Path(base), started)
+                if reread.get("errors") or "eventLog" not in report:
+                    report["eventLog"] = reread
             report.update(_setup_logs(attempt_root))
             if not report["ok"]:
                 platform_logs = " ".join(report.get(key, "") for key in

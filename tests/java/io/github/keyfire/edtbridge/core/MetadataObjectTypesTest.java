@@ -46,6 +46,10 @@ class MetadataObjectTypesTest {
         assertEquals("CommonForm", MetadataObjectTypes.resolve("ОбщаяФорма"));
         assertEquals("CommonForm", MetadataObjectTypes.resolve("Общие формы"));
         assertEquals("CommonForm", MetadataObjectTypes.resolve("CommonForm"));
+        assertEquals("CommonCommand", MetadataObjectTypes.resolve("ОбщаяКоманда"));
+        assertEquals("CommonCommand", MetadataObjectTypes.resolve("Общие команды"));
+        assertEquals("CommonCommand", MetadataObjectTypes.resolve("CommonCommand"));
+        assertEquals("CommonCommand", MetadataObjectTypes.resolve("CommonCommands"));
         assertEquals("XDTOPackage", MetadataObjectTypes.resolve("ПакетXDTO"));
         assertEquals("XDTOPackage", MetadataObjectTypes.resolve("Пакеты XDTO"));
         assertEquals("XDTOPackage", MetadataObjectTypes.resolve("XDTOPackages"));

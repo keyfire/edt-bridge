@@ -13,10 +13,23 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
-## 2026-12-31 – 0.83.3
+## 2026-12-31 – 0.84.0
+
+### Added
+
+- `edt_create_object` and `edt_modify_object` now create and edit `CommonCommand` objects, including their `group` reference to standard command groups and custom `CommandGroup.<Name>` entries. In extensions, missing base command groups return an adoption hint for `edt_adopt_object`.
+- `edt_command_interface` and `edt_modify_command_interface` now support `MainSection` (`MainSectionCommandInterface`) alongside subsystems. Explicitly setting command visibility or placement creates and writes `.cmi` files on disk even when the command already sits in its default group, while repeated calls stay idempotent.
+- `edt_validate_query` now validates queries from an extension module against its base configuration project automatically, removing cross-project lookup errors when inspecting extension code.
+
+### Changed
+
+- `edt_add_form_item` now accepts `groupType: "usual"` as an alias for `USUAL_GROUP` and ignores `showTitle: false` on a `CommandBar` with a warning instead of failing the call. `edt_add_form_command` suggests close standard picture names (`Save`, `Update`, and similar aliases), and `edt_module_text`, `edt_form_structure`, and `edt_test_form` normalize shorthand `ManagerModule` and omitted `.Form.` paths.
+- `edt_test_form` now expands `"Подробно"`, `"Техническая информация"`, and `"OpenReport"` inside web-client error modals, keeps the 1C dialog text at the start of `error`, deduplicates repeated browser console lines, and collects panel messages, `1Cv8Log` entries, and `httpd-error.log` tails on errors.
 
 ### Fixed
 
+- `edt_add_form_attribute`, `edt_modify_form_attribute`, and `edt_modify_object` no longer lose changes to attributes, `DynamicList` query text, or `conditionalAppearance` on borrowed extension forms. Form writes now record changed extension properties, keep `DynamicListExtInfo` fields in sync with added columns, verify the serialized `Form.form` on disk, and avoid 30-second disk-sync stalls.
+- `edt_test_form` in Version 8.5 web clients no longer marks visible items inside `Pages` tabs as `offscreen`, no longer aborts `expect_error_dialog` steps early through the overlay poller, dismisses matched web error dialogs through real pointer and keyboard events, and activates table rows automatically on `action: "input"` into form table columns.
 - Multi-scenario `edt_test_form` web runs no longer hang on `reopen` between scenarios or crash the Version 8.5 Go to URL dialog. Intermediate scenario captures now read the form and take screenshots without suspending page JavaScript via CDP, keeping the 1C test client session responsive, and `Shift+F11` navigation types links through keyboard events and submits with `Enter` instead of `fill()` plus `Tab` and button click.
 - `edt_test_form` scenarios no longer fail on every `click` step with a read-only object field error on `Key` (`Клавиша`). In `0.83.1`, the `OpenFormKeys` and `ActiveOpenedForm` helpers assigned a local variable named `Key`, which collides with the read-only `Key` system enum in the 1C:Enterprise global context. The helpers now use `FormKey` and `FormKeys`, and a regression test checks embedded BSL modules against reserved platform globals.
 

@@ -36,8 +36,9 @@ public final class ModifyCommandInterfaceTool {
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
         props.add("projectName", ToolJson.strProp("EDT project name; in an extension, the extension project"));
-        props.add("subsystem", ToolJson.strProp("Subsystem FQN; nested form: Subsystem.Parent.Subsystem.Child. In an "
-                + "extension the subsystem must be the extension's own or adopted with edt_adopt_object."));
+        props.add("subsystem", ToolJson.strProp("Subsystem FQN (nested form: Subsystem.Parent.Subsystem.Child) "
+                + "or MainSection / Configuration for MainSectionCommandInterface. In an "
+                + "extension a subsystem must be the extension's own or adopted with edt_adopt_object."));
 
         JsonObject change = new JsonObject();
         change.addProperty("type", "object");

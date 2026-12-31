@@ -85,6 +85,13 @@ public final class ValidateQueryTool {
         me.addProperty("description",
                 "validate only the query literals inside this procedure/function");
 
+        JsonObject bp = new JsonObject();
+        bp.addProperty("type", "string");
+        bp.addProperty("description",
+                "optional base configuration project name for cross-project query validation: reads the module from "
+                + "projectName (e.g. an extension) and validates queries against baseProjectName; when omitted for an "
+                + "extension project, queries that fail in extension scope automatically fall back to its base project");
+
         JsonObject props = new JsonObject();
         props.add("projectName", pn);
         props.add("queryText", q);
@@ -92,6 +99,7 @@ public final class ValidateQueryTool {
         props.add("fqn", fq);
         props.add("moduleType", mt);
         props.add("method", me);
+        props.add("baseProjectName", bp);
 
         JsonArray req = new JsonArray();
         req.add("projectName");
@@ -124,6 +132,7 @@ public final class ValidateQueryTool {
         String queryText = optional(args, "queryText");
         String modulePath = optional(args, "modulePath");
         String fqn = optional(args, "fqn");
+        String baseProjectName = optional(args, "baseProjectName");
         if (project == null) {
             return McpServer.toolError("projectName is required");
         }
@@ -133,7 +142,8 @@ public final class ValidateQueryTool {
         }
         try {
             if (queryText != null) {
-                BslGateway.QueryValidation v = gateway.validateQuery(project, queryText);
+                ValidatedQuery resolved = validateWithFallback(project, baseProjectName, queryText);
+                BslGateway.QueryValidation v = resolved.result;
                 if (v.error != null) {
                     return McpServer.toolError("edt_validate_query: " + v.error);
                 }
@@ -147,6 +157,12 @@ public final class ValidateQueryTool {
                 payload.addProperty("errorCount", v.errorCount + flow.size());
                 payload.addProperty("warningCount", v.warningCount);
                 payload.addProperty("issueCount", issues.size());
+                if (resolved.validatedAgainst != null && !resolved.validatedAgainst.equals(project)) {
+                    payload.addProperty("validatedAgainstProject", resolved.validatedAgainst);
+                }
+                if (resolved.note != null) {
+                    payload.addProperty("note", resolved.note);
+                }
                 String hint = extensionScopeHint(project, v.baseProject, v.issues);
                 if (hint != null) {
                     payload.addProperty("hint", hint);
@@ -154,15 +170,37 @@ public final class ValidateQueryTool {
                 payload.add("issues", issues);
                 return McpServer.textResult(new GsonBuilder().setPrettyPrinting().create().toJson(payload));
             }
-            return validateModule(project, modulePath, fqn,
+            return validateModule(project, baseProjectName, modulePath, fqn,
                     optional(args, "moduleType"), optional(args, "method"));
         } catch (Exception e) {
             return McpServer.toolError("edt_validate_query failed: " + e.getMessage());
         }
     }
 
+    private record ValidatedQuery(BslGateway.QueryValidation result, String validatedAgainst, String note) { }
+
+    private ValidatedQuery validateWithFallback(String project, String explicitBaseProject, String queryText) {
+        if (explicitBaseProject != null && !explicitBaseProject.isBlank()) {
+            BslGateway.QueryValidation base = gateway.validateQuery(explicitBaseProject, queryText);
+            return new ValidatedQuery(base, explicitBaseProject,
+                    "validated against baseProjectName \"" + explicitBaseProject + "\"");
+        }
+        BslGateway.QueryValidation primary = gateway.validateQuery(project, queryText);
+        if (primary.error != null || primary.valid || primary.baseProject == null || primary.baseProject.isBlank()) {
+            return new ValidatedQuery(primary, project, null);
+        }
+        BslGateway.QueryValidation base = gateway.validateQuery(primary.baseProject, queryText);
+        if (base.error == null && base.errorCount < primary.errorCount) {
+            return new ValidatedQuery(base, primary.baseProject,
+                    "extension project \"" + project + "\" reported " + primary.errorCount
+                            + " scope error(s); auto-validated against base configuration \""
+                            + primary.baseProject + "\" (" + base.errorCount + " error(s))");
+        }
+        return new ValidatedQuery(primary, project, null);
+    }
+
     /** The module mode: pull the query literals out of the live module and validate each. */
-    private JsonObject validateModule(String project, String modulePath, String fqn,
+    private JsonObject validateModule(String project, String baseProjectName, String modulePath, String fqn,
             String moduleType, String method) {
         BslGateway.ModuleTextResult mt =
                 gateway.moduleText(project, fqn, moduleType, null, modulePath, true);
@@ -187,8 +225,10 @@ public final class ValidateQueryTool {
         int errors = 0;
         int warnings = 0;
         String firstHint = null;
+        String validatedAgainst = null;
         for (QueryLiterals.Candidate candidate : found) {
-            BslGateway.QueryValidation v = gateway.validateQuery(project, candidate.text);
+            ValidatedQuery resolved = validateWithFallback(project, baseProjectName, candidate.text);
+            BslGateway.QueryValidation v = resolved.result;
             if (v.error != null) {
                 return McpServer.toolError("edt_validate_query: " + v.error);
             }
@@ -200,6 +240,15 @@ public final class ValidateQueryTool {
             one.addProperty("valid", v.valid);
             one.addProperty("errorCount", v.errorCount);
             one.addProperty("warningCount", v.warningCount);
+            if (resolved.validatedAgainst != null && !resolved.validatedAgainst.equals(project)) {
+                one.addProperty("validatedAgainstProject", resolved.validatedAgainst);
+                if (validatedAgainst == null) {
+                    validatedAgainst = resolved.validatedAgainst;
+                }
+            }
+            if (resolved.note != null) {
+                one.addProperty("note", resolved.note);
+            }
             String hint = extensionScopeHint(project, v.baseProject, v.issues);
             if (hint != null) {
                 one.addProperty("hint", hint);
@@ -225,6 +274,9 @@ public final class ValidateQueryTool {
         }
         JsonObject payload = new JsonObject();
         payload.addProperty("modulePath", mt.modulePath);
+        if (validatedAgainst != null) {
+            payload.addProperty("validatedAgainstProject", validatedAgainst);
+        }
         if (method != null) {
             payload.addProperty("method", method);
         }

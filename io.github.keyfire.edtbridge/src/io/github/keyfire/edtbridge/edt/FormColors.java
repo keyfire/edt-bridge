@@ -29,6 +29,8 @@ import org.eclipse.emf.ecore.InternalEObject;
 import org.eclipse.xtext.naming.QualifiedName;
 import org.eclipse.xtext.resource.IEObjectDescription;
 import com._1c.g5.v8.bm.core.IBmTransaction;
+import com._1c.g5.v8.dt.core.platform.IExtensionProject;
+import com._1c.g5.v8.dt.core.platform.IV8ProjectManager;
 import com._1c.g5.v8.dt.mcore.AutoColor;
 import com._1c.g5.v8.dt.mcore.Color;
 import com._1c.g5.v8.dt.mcore.ColorDef;
@@ -39,6 +41,7 @@ import com._1c.g5.v8.dt.mcore.StyleColor;
 import com._1c.g5.v8.dt.metadata.mdclass.StyleItem;
 import com._1c.g5.v8.dt.platform.IEObjectProvider;
 import com._1c.g5.v8.dt.platform.version.Version;
+import com._1c.g5.wiring.ServiceAccess;
 import io.github.keyfire.edtbridge.core.ColorNames;
 
 /**
@@ -73,7 +76,7 @@ final class FormColors {
                 Color target = styleItemColor(tx, spec.name(), baseReference);
                 if (target == null) target = platformColor(spec.name(), "StyleColor", version);
                 if (target == null) {
-                    throw new IllegalArgumentException(missing(spec, version));
+                    throw new IllegalArgumentException(missing(spec, version, isExtensionTransaction(tx)));
                 }
                 ColorRef ref = McoreFactory.eINSTANCE.createColorRef();
                 ref.setColor(target);
@@ -82,7 +85,7 @@ final class FormColors {
             case WEB -> {
                 Color target = platformColor(spec.name(), "WebColor", version);
                 if (target == null) {
-                    throw new IllegalArgumentException(missing(spec, version));
+                    throw new IllegalArgumentException(missing(spec, version, false));
                 }
                 ColorRef ref = McoreFactory.eINSTANCE.createColorRef();
                 ref.setColor(target);
@@ -91,7 +94,7 @@ final class FormColors {
             case WINDOWS -> {
                 Color target = platformColor(spec.name(), "WindowsColor", version);
                 if (target == null) {
-                    throw new IllegalArgumentException(missing(spec, version));
+                    throw new IllegalArgumentException(missing(spec, version, false));
                 }
                 ColorRef ref = McoreFactory.eINSTANCE.createColorRef();
                 ref.setColor(target);
@@ -194,7 +197,19 @@ final class FormColors {
         return version == null ? null : IEObjectProvider.Registry.INSTANCE.get(McorePackage.Literals.COLOR, version);
     }
 
-    private static String missing(ColorNames.Spec spec, Version version) {
+    static boolean isExtensionTransaction(IBmTransaction tx) {
+        if (tx == null) return false;
+        try {
+            IV8ProjectManager pm = ServiceAccess.get(IV8ProjectManager.class);
+            if (pm == null) return false;
+            EObject cfg = tx.getTopObjectByFqn("Configuration");
+            return cfg != null && pm.getProject(cfg) instanceof IExtensionProject;
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    private static String missing(ColorNames.Spec spec, Version version, boolean isExtension) {
         List<String> similar = new ArrayList<>();
         IEObjectProvider provider = provider(version);
         if (provider != null) {
@@ -208,7 +223,11 @@ final class FormColors {
                 }
             }
         }
-        return "color not found: " + spec.kind() + "." + spec.name()
+        String adoptHint = (isExtension && spec.kind() == ColorNames.Kind.STYLE)
+                ? "; in an extension, adopt StyleItem." + spec.name()
+                        + " from the base configuration first with edt_adopt_object(fqn=\"StyleItem." + spec.name() + "\")"
+                : "";
+        return "color not found: " + spec.kind() + "." + spec.name() + adoptHint
                 + (similar.isEmpty() ? "" : "; similar platform colors: " + String.join(", ", similar));
     }
 

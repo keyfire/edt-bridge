@@ -1152,6 +1152,7 @@ public final class FormWriteGateway {
         final MetadataWriteGateway types = new MetadataWriteGateway();
         final String[] failure = {null};
         final String[] createdSettingsFqn = {null};
+        final String beforeFormHash = FormFileSync.hashDiskFile(FormFileSync.resolveFormFile(model, formFqn));
         try {
             model.execute(new AbstractBmTask<Object>("edt-bridge.addFormAttribute.apply") {
                 @Override
@@ -1169,15 +1170,18 @@ public final class FormWriteGateway {
                     DbViewDef resolvedMainTable = (isDynamicList && !asColumn && dl.mainTable() != null)
                             ? resolveMainTable(tx, dl.mainTable(), baseReference) : null;
                     AbstractFormAttribute attribute;
+                    FormAttribute columnOwner = null;
                     if (asColumn) {
                         FormAttribute owner = findAttribute(form, columnOf);
                         if (owner == null) {
                             failure[0] = "the owning attribute disappeared: " + columnOf;
                             return null;
                         }
+                        markAdoptedForExtension(form, owner);
                         FormAttributeColumn column = FormFactory.eINSTANCE.createFormAttributeColumn();
                         owner.getColumns().add(column);
                         attribute = column;
+                        columnOwner = owner;
                     } else {
                         FormAttribute plain = FormFactory.eINSTANCE.createFormAttribute();
                         form.getAttributes().add(plain);
@@ -1196,6 +1200,11 @@ public final class FormWriteGateway {
                         attribute.getTitle().put("ru", titleRu);
                     }
                     applyAttributeOptions(attribute, fillChecking, settingsSavedData);
+                    if (asColumn && columnOwner != null
+                            && columnOwner.getExtInfo() instanceof DynamicListExtInfo extInfo
+                            && DynamicListSettingsEdits.shouldSyncFields(extInfo, form.getBaseForm() != null)) {
+                        DynamicListSettingsEdits.ensureField(extInfo, name, titleRu);
+                    }
                     if (isDynamicList && !asColumn && attribute instanceof FormAttribute formAttribute) {
                         DynamicListExtInfo extInfo = FormFactory.eINSTANCE.createDynamicListExtInfo();
                         populateDynamicListExtInfo(extInfo, resolvedMainTable, effectiveCustomQuery,
@@ -1218,7 +1227,14 @@ public final class FormWriteGateway {
             r.message = "apply failed (nothing committed): " + failure[0];
             return r;
         }
-        finish(r, p, mm, model, formFqn, "added attribute \"" + name + "\" to ", createdSettingsFqn[0]);
+        List<String> expectedTokens = new ArrayList<>();
+        expectedTokens.add(name);
+        if (isDynamicList && !asColumn && dl.queryText() != null && !dl.queryText().isBlank()) {
+            String anchor = queryAnchorToken(dl.queryText());
+            if (anchor != null) expectedTokens.add(anchor);
+        }
+        finish(r, p, mm, model, formFqn, "added attribute \"" + name + "\" to ", beforeFormHash, expectedTokens,
+                createdSettingsFqn[0]);
         return r;
     }
 
@@ -1572,6 +1588,7 @@ public final class FormWriteGateway {
                 ? topObjectFqnGenerator() : null;
         final String[] failure = {null};
         final String[] exportSettingsFqn = {null};
+        final String beforeFormHash = FormFileSync.hashDiskFile(FormFileSync.resolveFormFile(model, formFqn));
         try {
             model.execute(new AbstractBmTask<Object>("edt-bridge.modifyFormAttribute.apply") {
                 @Override
@@ -1582,6 +1599,13 @@ public final class FormWriteGateway {
                     if (attribute == null) {
                         failure[0] = "the attribute disappeared between validation and apply";
                         return null;
+                    }
+                    FormAttribute columnOwner = null;
+                    if (attribute instanceof FormAttributeColumn) {
+                        columnOwner = findAttribute(form, columnOf);
+                        markAdoptedForExtension(form, columnOwner);
+                    } else {
+                        markAdoptedForExtension(form, attribute);
                     }
                     if (wantsType) {
                         TypeDescription td = types.typeDescriptionFor(tx, typeSpec, version, true, baseReference);
@@ -1596,6 +1620,16 @@ public final class FormWriteGateway {
                             attribute.getTitle().removeKey("ru");
                         } else {
                             attribute.getTitle().put("ru", titleRu);
+                        }
+                    }
+                    if (attribute instanceof FormAttributeColumn && columnOwner != null
+                            && columnOwner.getExtInfo() instanceof DynamicListExtInfo extInfo
+                            && DynamicListSettingsEdits.shouldSyncFields(extInfo, form.getBaseForm() != null)) {
+                        String effectiveTitle = wantsTitle ? titleRu
+                                : (attribute.getTitle() == null ? null : attribute.getTitle().get("ru"));
+                        if (!DynamicListSettingsEdits.ensureField(extInfo, attribute.getName(), effectiveTitle)
+                                && wantsTitle) {
+                            DynamicListSettingsEdits.updateFieldTitle(extInfo, attribute.getName(), titleRu);
                         }
                     }
                     if (main != null && attribute instanceof FormAttribute) {
@@ -1618,6 +1652,8 @@ public final class FormWriteGateway {
                             boolean clearMainTable = dl.mainTable() != null && dl.mainTable().isEmpty();
                             DynamicListSettingsEdits.applyDynamicListModify(extInfo, resolvedMainTable,
                                     clearMainTable, dl.customQuery(), dl.queryText(), dl.autoSaveUserSettings());
+                            DynamicListSettingsEdits.syncColumnsToFields(
+                                    formAttribute, extInfo, form.getBaseForm() != null);
                             if (wantsUseAlways) {
                                 replaceUseAlways(formAttribute, normalizedUseAlways);
                             }
@@ -1657,7 +1693,14 @@ public final class FormWriteGateway {
             r.message = "apply failed (nothing committed): " + failure[0];
             return r;
         }
-        finish(r, p, mm, model, formFqn, "changed attribute \"" + name + "\" of ", exportSettingsFqn[0]);
+        List<String> expectedTokens = new ArrayList<>();
+        expectedTokens.add(name);
+        if (dl != null && dl.queryText() != null && !dl.queryText().isBlank()) {
+            String anchor = queryAnchorToken(dl.queryText());
+            if (anchor != null) expectedTokens.add(anchor);
+        }
+        finish(r, p, mm, model, formFqn, "changed attribute \"" + name + "\" of ", beforeFormHash, expectedTokens,
+                exportSettingsFqn[0]);
         return r;
     }
 
@@ -1731,7 +1774,12 @@ public final class FormWriteGateway {
                         return null;
                     }
                     if (attribute instanceof FormAttributeColumn) {
-                        findAttribute(form, columnOf).getColumns().remove(attribute);
+                        FormAttribute owner = findAttribute(form, columnOf);
+                        markAdoptedForExtension(form, owner);
+                        owner.getColumns().remove(attribute);
+                        if (owner != null && owner.getExtInfo() instanceof DynamicListExtInfo extInfo) {
+                            DynamicListSettingsEdits.removeField(extInfo, name);
+                        }
                     } else {
                         form.getAttributes().remove(attribute);
                     }
@@ -2655,6 +2703,7 @@ public final class FormWriteGateway {
                         failure[0] = "the command disappeared between validation and apply";
                         return null;
                     }
+                    markAdoptedForExtension(form, command);
                     FormCommandEdits.validate(form, opts, raw -> FormPictures.reference(tx, raw, version));
                     if (wantsTitle) {
                         if (titleRu.isBlank()) {
@@ -2779,6 +2828,7 @@ public final class FormWriteGateway {
                         failure[0] = "the command disappeared between validation and apply";
                         return null;
                     }
+                    markAdoptedForExtension(form, command);
                     form.getFormCommands().remove(command);
                     return null;
                 }
@@ -2945,24 +2995,137 @@ public final class FormWriteGateway {
         });
     }
 
+    /**
+     * In an extension form ({@code form.getBaseForm() != null}), auto-adopted attributes, commands
+     * and parameters carry {@code adopted == Boolean.FALSE}, which causes EDT's
+     * {@code FormExtensionService.filterExtensionBelongingObject} to strip them on export. Marking
+     * a modified member {@code adopted = Boolean.TRUE} preserves it in {@code Form.form}.
+     */
+    static void markAdoptedForExtension(Form form, Object member) {
+        if (form != null && form.getBaseForm() != null
+                && member instanceof com._1c.g5.v8.dt.form.model.ExtensionAdoptedProperty prop) {
+            if (Boolean.FALSE.equals(prop.getAdopted())) {
+                prop.setAdopted(Boolean.TRUE);
+            }
+            if (Boolean.TRUE.equals(prop.getUnchanged())) {
+                prop.setUnchanged(null);
+            }
+        }
+    }
+
+    static void markUserChanged(Form form, FormVisualEntity entity, String featureName) {
+        if (form != null && form.getBaseForm() != null && entity != null
+                && featureName != null && !featureName.isBlank()) {
+            entity.getUserChangedProperties().put(featureName, Boolean.TRUE);
+        }
+    }
+
+    static String queryAnchorToken(String queryText) {
+        if (queryText == null) return null;
+        for (String line : queryText.split("\\R")) {
+            String trimmed = line.trim();
+            if (!trimmed.isEmpty() && !trimmed.startsWith("//")) {
+                return trimmed.length() > 48 ? trimmed.substring(0, 48) : trimmed;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Wait for EDT's native EXP_O/EXP_B export tasks and verify {@code Form.form} on disk.
+     * Returns {@code null} when verified (or when running without a workspace file in unit tests),
+     * otherwise a diagnostic reason why the disk file does not reflect the edit.
+     */
+    static String awaitAndVerifyFormExport(IProject project, IBmModel model, String formFqn,
+            List<String> exportFqns, String beforeHash, List<String> expectedTokens) {
+        boolean timedOut = false;
+        if (project != null && exportFqns != null && !exportFqns.isEmpty()) {
+            try {
+                DeleteExportSynchronization.Result sync = DeleteExportSynchronization.await(project, exportFqns);
+                timedOut = sync.timedOut;
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                timedOut = true;
+            }
+        }
+        IFile formFile = FormFileSync.resolveFormFile(model, formFqn);
+        if (formFile == null || formFile.getLocation() == null) {
+            return null;
+        }
+        FormFileSync.recordExported(formFile);
+        String diskText = FormFileSync.readDiskContent(formFile);
+        if (diskText == null) {
+            return "Form.form is missing or unreadable on disk after export";
+        }
+        String afterHash = FormFileSync.hashDiskFile(formFile);
+        List<String> missing = new ArrayList<>();
+        if (expectedTokens != null) {
+            for (String token : expectedTokens) {
+                if (token == null || token.isBlank()) continue;
+                if (!diskText.contains(token) && !diskText.contains(xmlEscapeText(token))) {
+                    missing.add(token);
+                }
+            }
+        }
+        if (!missing.isEmpty()) {
+            return "expected content not found in Form.form on disk after export"
+                    + (timedOut ? " (EXP_O/EXP_B timed out)" : "")
+                    + ": missing " + String.join(", ", missing);
+        }
+        if ((expectedTokens == null || expectedTokens.isEmpty())
+                && beforeHash != null && afterHash != null && beforeHash.equals(afterHash)) {
+            return "Form.form on disk did not change after export"
+                    + (timedOut ? " (EXP_O/EXP_B timed out)" : "");
+        }
+        if (timedOut && beforeHash != null && afterHash != null && beforeHash.equals(afterHash)) {
+            return "native EXP_O/EXP_B export timed out and Form.form on disk remained unchanged";
+        }
+        return null;
+    }
+
+    private static String xmlEscapeText(String raw) {
+        return raw.replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("\"", "&quot;");
+    }
+
     /** Serialize the changed form and fill in the success message. */
     private static void finish(FormMemberResult r, IProject p, IBmModelManager mm, IBmModel model,
             String formFqn, String what, String... extraExportFqns) {
+        finish(r, p, mm, model, formFqn, what, null, List.of(), extraExportFqns);
+    }
+
+    private static void finish(FormMemberResult r, IProject p, IBmModelManager mm, IBmModel model,
+            String formFqn, String what, String beforeFormHash, List<String> expectedTokens,
+            String... extraExportFqns) {
         String topFqn = formTopFqn(model, formFqn);
         IDtProject dtProject = mm.getDtProject(model);
         boolean exported = dtProject != null && topFqn != null && mm.forceExport(dtProject, topFqn);
         boolean exportedExtra = true;
         boolean hasExtra = false;
+        List<String> requestedFqns = new ArrayList<>();
+        if (topFqn != null && !topFqn.isBlank()) {
+            requestedFqns.add(topFqn);
+        }
         if (extraExportFqns != null) {
             for (String extra : extraExportFqns) {
                 if (extra != null && !extra.isBlank()) {
                     hasExtra = true;
                     exportedExtra &= dtProject != null && mm.forceExport(dtProject, extra);
+                    requestedFqns.add(extra);
                 }
             }
         }
+        String verifyError = awaitAndVerifyFormExport(p, model, formFqn, requestedFqns, beforeFormHash, expectedTokens);
         FormValidationSupport.afterFormWrite(p, model, formFqn);
         r.applied = true;
+        if (verifyError != null) {
+            r.ok = false;
+            r.message = what + formFqn + " - ERROR: in-memory edit did not persist to Form.form on disk ("
+                    + verifyError + ")";
+            return;
+        }
         r.message = what + formFqn
                 + ((exported && exportedExtra)
                         ? " (serialized to Form.form" + (hasExtra ? " + ListSettings.dcss" : "") + ")"
@@ -3363,7 +3526,9 @@ public final class FormWriteGateway {
     private static final Map<String, ManagedFormGroupType> GROUP_TYPES = new LinkedHashMap<>();
 
     static {
+        GROUP_TYPES.put("usual", ManagedFormGroupType.USUAL_GROUP);
         GROUP_TYPES.put("usualgroup", ManagedFormGroupType.USUAL_GROUP);
+        GROUP_TYPES.put("обычная", ManagedFormGroupType.USUAL_GROUP);
         GROUP_TYPES.put("обычнаягруппа", ManagedFormGroupType.USUAL_GROUP);
         GROUP_TYPES.put("группа", ManagedFormGroupType.USUAL_GROUP);
         GROUP_TYPES.put("page", ManagedFormGroupType.PAGE);
@@ -3503,7 +3668,7 @@ public final class FormWriteGateway {
 
         final String[] problem = {null};
         final String[] placement = {null};
-        final String[] buttonWarning = {null};
+        final String[] itemWarning = {null};
         final String[] boundPath = {null};  // a field bound past EDT's path converter, by canonical name
         model.executeReadonlyTask(new AbstractBmTask<Object>("edt-bridge.addFormItem.validate") {
             @Override
@@ -3559,9 +3724,12 @@ public final class FormWriteGateway {
                         Map<String, Object> resolvedOptions = FormColors.resolveSettings(
                                 FormPictures.resolve(options, tx, version), tx, version);
                         FormItemEdits.validateSettings(prototype, resolvedOptions);
+                        itemWarning[0] = appendWarning(itemWarning[0],
+                                FormItemEdits.settingsWarning(prototype, resolvedOptions));
                     }
                     if ("button".equals(itemKind) && problem[0] == null) {
-                        buttonWarning[0] = FormItemEdits.buttonWarning(destination.parent, resolvedCommand, options);
+                        itemWarning[0] = appendWarning(itemWarning[0],
+                                FormItemEdits.buttonWarning(destination.parent, resolvedCommand, options));
                     }
                 } catch (RuntimeException invalid) {
                     problem[0] = GatewaySupport.describeCause(invalid);
@@ -3597,8 +3765,8 @@ public final class FormWriteGateway {
         }
 
         if (!apply) {
-            if (r.ok && buttonWarning[0] != null) {
-                r.warning = buttonWarning[0];
+            if (r.ok && itemWarning[0] != null) {
+                r.warning = appendWarning(r.warning, itemWarning[0]);
             }
             return r;
         }
@@ -3734,10 +3902,16 @@ public final class FormWriteGateway {
         }
         r.ok = true;
         finishItem(r, mm, model, formFqn, "added " + itemKind + " \"" + r.name + "\" to ");
-        if (r.ok && buttonWarning[0] != null) {
-            r.warning = buttonWarning[0];
+        if (r.ok && itemWarning[0] != null) {
+            r.warning = appendWarning(r.warning, itemWarning[0]);
         }
         return r;
+    }
+
+    private static String appendWarning(String existing, String extra) {
+        if (extra == null || extra.isBlank()) return existing;
+        if (existing == null || existing.isBlank()) return extra;
+        return existing + " " + extra;
     }
 
     private static ManagedFormDecorationType parseDecorationType(String value) {
@@ -4225,6 +4399,7 @@ public final class FormWriteGateway {
             return r;
         }
         r.ok = Boolean.TRUE.equals(r.present);
+        final String[] settingsWarning = {null};
         if (r.ok) {
             String issue = model.executeReadonlyTask(new AbstractBmTask<String>("edt-bridge.modifyFormItem.settings") {
                 @Override public String execute(IBmTransaction tx, IProgressMonitor monitor) {
@@ -4238,6 +4413,7 @@ public final class FormWriteGateway {
                         Map<String, Object> resolvedOptions = FormColors.resolveSettings(
                                 FormPictures.resolve(options, tx, version), tx, version);
                         FormItemEdits.validateSettings(item, resolvedOptions);
+                        settingsWarning[0] = FormItemEdits.settingsWarning(item, resolvedOptions);
                         return null;
                     } catch (RuntimeException invalid) { return GatewaySupport.describeCause(invalid); }
                 }
@@ -4276,6 +4452,9 @@ public final class FormWriteGateway {
             r.message = "the form has no item named \"" + name + "\"";
         }
         if (!apply) {
+            if (r.ok && settingsWarning[0] != null) {
+                r.warning = appendWarning(r.warning, settingsWarning[0]);
+            }
             return r;
         }
         if (!r.ok) {
@@ -4305,13 +4484,16 @@ public final class FormWriteGateway {
                         } else {
                             title.put("ru", titleRu);
                         }
+                        markUserChanged(form, item, "title");
                     }
                     if (item instanceof Visible) {
                         if (visible != null) {
                             ((Visible) item).setVisible(visible.booleanValue());
+                            markUserChanged(form, item, "visible");
                         }
                         if (enabled != null) {
                             ((Visible) item).setEnabled(enabled.booleanValue());
+                            markUserChanged(form, item, "enabled");
                         }
                     } else if (visible != null || enabled != null) {
                         failure[0] = "item " + name + " has no visibility properties";
@@ -4319,6 +4501,7 @@ public final class FormWriteGateway {
                     }
                     if (renaming) {
                         item.setName(newName);
+                        markUserChanged(form, item, "name");
                         renameOwnChildren(item, name, newName, r.renamedChildren);
                     }
                     r.id = Integer.valueOf(item.getId());
@@ -4337,6 +4520,9 @@ public final class FormWriteGateway {
             r.name = newName;
         }
         finishItem(r, mm, model, formFqn, "changed item \"" + name + "\" of ");
+        if (r.ok && settingsWarning[0] != null) {
+            r.warning = appendWarning(r.warning, settingsWarning[0]);
+        }
         return r;
     }
 
@@ -4470,8 +4656,11 @@ public final class FormWriteGateway {
             String topFqn = formTopFqn(model, formFqn);
             IDtProject dtProject = mm.getDtProject(model);
             boolean exported = dtProject != null && topFqn != null && mm.forceExport(dtProject, topFqn);
-            if (dtProject != null) {
-                FormValidationSupport.afterFormWrite(dtProject.getWorkspaceProject(), model, formFqn);
+            IProject wsProject = dtProject == null ? null : dtProject.getWorkspaceProject();
+            List<String> requestedFqns = (topFqn != null && !topFqn.isBlank()) ? List.of(topFqn) : List.of();
+            String verifyError = awaitAndVerifyFormExport(wsProject, model, formFqn, requestedFqns, null, List.of());
+            if (wsProject != null) {
+                FormValidationSupport.afterFormWrite(wsProject, model, formFqn);
             }
             model.executeReadonlyTask(new AbstractBmTask<Object>("edt-bridge.formItem.readback") {
                 @Override public Object execute(IBmTransaction tx, IProgressMonitor monitor) {
@@ -4482,6 +4671,12 @@ public final class FormWriteGateway {
                     return null;
                 }
             });
+            if (verifyError != null) {
+                r.ok = false;
+                r.message = what + formFqn + " - ERROR: in-memory edit did not persist to Form.form on disk ("
+                        + verifyError + ")";
+                return;
+            }
             r.message = what + formFqn
                     + (exported ? " (serialized to Form.form)"
                             : " - WARNING: committed in-memory but forceExport did not persist (Form.form "
@@ -4502,11 +4697,11 @@ public final class FormWriteGateway {
         return dp;
     }
 
-    private static ManagedFormGroupType resolveGroupType(String spec) {
+    static ManagedFormGroupType resolveGroupType(String spec) {
         if (spec == null || spec.isBlank()) {
             return ManagedFormGroupType.USUAL_GROUP;
         }
-        String key = spec.trim().toLowerCase(Locale.ROOT).replace(" ", "").replace("_", "");
+        String key = spec.trim().toLowerCase(Locale.ROOT).replace(" ", "").replace("_", "").replace("-", "");
         return GROUP_TYPES.get(key);
     }
 

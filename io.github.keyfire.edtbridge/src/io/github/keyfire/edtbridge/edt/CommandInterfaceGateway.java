@@ -39,18 +39,23 @@ import com._1c.g5.v8.dt.cmi.model.CommandsPlacementFragment;
 import com._1c.g5.v8.dt.cmi.model.CommandsVisibility;
 import com._1c.g5.v8.dt.cmi.model.CommandsVisibilityFragment;
 import com._1c.g5.v8.dt.cmi.model.deriveddata.AbstractPanel;
+import com._1c.g5.v8.dt.cmi.model.deriveddata.CommandContainer;
 import com._1c.g5.v8.dt.cmi.model.deriveddata.CommandItem;
 import com._1c.g5.v8.dt.cmi.model.deriveddata.CommandItemGroup;
 import com._1c.g5.v8.dt.cmi.model.deriveddata.CommandInterfaceRoot;
+import com._1c.g5.v8.dt.cmi.model.deriveddata.MainSectionCommandInterface;
 import com._1c.g5.v8.dt.cmi.model.deriveddata.SubsystemCommandInterface;
 import com._1c.g5.v8.dt.cmi.model.util.CmiModelUtil;
 import com._1c.g5.v8.dt.core.naming.ITopObjectFqnGenerator;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
+import com._1c.g5.v8.dt.core.platform.IExtensionProject;
+import com._1c.g5.v8.dt.core.platform.IV8ProjectManager;
 import com._1c.g5.v8.dt.mcore.Command;
 import com._1c.g5.v8.dt.mcore.CommandGroup;
 import com._1c.g5.v8.dt.mcore.StandardCommandGroup;
 import com._1c.g5.v8.dt.metadata.mdclass.AdjustableBoolean;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicCommand;
+import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
 import com._1c.g5.v8.dt.metadata.mdclass.ForRoleType;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassFactory;
 import com._1c.g5.v8.dt.metadata.mdclass.MdClassPackage;
@@ -58,6 +63,9 @@ import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.v8.dt.metadata.mdclass.Role;
 import com._1c.g5.v8.dt.metadata.mdclass.StandardCommand;
 import com._1c.g5.v8.dt.metadata.mdclass.Subsystem;
+import com._1c.g5.v8.dt.metadata.mdclass.extension.ConfigurationExtension;
+import com._1c.g5.v8.dt.metadata.mdclass.extension.SubsystemExtension;
+import com._1c.g5.v8.dt.metadata.mdclass.extension.type.MdPropertyState;
 import com._1c.g5.wiring.ServiceAccess;
 import io.github.keyfire.edtbridge.core.CommandInterfaceEdit;
 
@@ -106,6 +114,17 @@ public final class CommandInterfaceGateway {
         public List<Change> changes;
     }
 
+    static boolean isMainSection(String subsystemFqn) {
+        if (subsystemFqn == null) return false;
+        String key = subsystemFqn.trim().toLowerCase(java.util.Locale.ROOT);
+        return key.equals("mainsection")
+                || key.equals("mainsectioncommandinterface")
+                || key.equals("configuration")
+                || key.equals("configuration.mainsectioncommandinterface")
+                || key.equals("главное")
+                || key.equals("основнойраздел");
+    }
+
     public Result read(String projectName, String subsystemFqn) {
         Result result = new Result();
         result.project = projectName;
@@ -113,12 +132,21 @@ public final class CommandInterfaceGateway {
         try {
             IBmModel model = model(projectName);
             ICommandInterfaceAccessor accessor = accessor();
+            boolean mainSection = isMainSection(subsystemFqn);
             model.executeReadonlyTask(new AbstractBmTask<Object>("edt-bridge.commandInterface.read") {
                 @Override
                 public Object execute(IBmTransaction tx, IProgressMonitor monitor) {
+                    CommandInterfaceRoot root = accessor.getRoot(tx);
+                    if (mainSection) {
+                        MainSectionCommandInterface section = mainSection(root);
+                        result.adoptedSubsystem = null;
+                        result.groups = groups(section);
+                        result.commandSources = new ArrayList<>();
+                        return null;
+                    }
                     Subsystem subsystem = MetadataSettingsGateway.subsystem(tx, subsystemFqn);
                     result.adoptedSubsystem = RoleRightsGateway.adopted(subsystem);
-                    SubsystemCommandInterface section = section(accessor.getRoot(tx), subsystem, subsystemFqn);
+                    SubsystemCommandInterface section = section(root, subsystem, subsystemFqn);
                     result.groups = groups(section);
                     result.commandSources = new ArrayList<>();
                     for (MdObject source : section.getCommandSources()) result.commandSources.add(RoleRightsGateway.fqn(source));
@@ -146,15 +174,33 @@ public final class CommandInterfaceGateway {
                 throw new IllegalArgumentException("nothing to change: give commands, order or both");
             }
             List<CommandInterfaceEdit.CommandChange> changes = commands == null ? List.of() : commands;
-            IBmModel model = model(projectName);
+            IProject project = project(projectName);
+            boolean extension = isExtensionProject(project);
+            IBmModel model = model(project);
             ICommandInterfaceAccessor accessor = accessor();
+            boolean mainSection = isMainSection(subsystemFqn);
             model.executeReadonlyTask(new AbstractBmTask<Object>("edt-bridge.commandInterface.inspect") {
                 @Override
                 public Object execute(IBmTransaction tx, IProgressMonitor monitor) {
-                    Subsystem subsystem = MetadataSettingsGateway.subsystem(tx, subsystemFqn);
-                    result.adoptedSubsystem = RoleRightsGateway.adopted(subsystem);
-                    Section section = new Section(section(accessor.getRoot(tx), subsystem, subsystemFqn), tx);
-                    result.changes = plan(section, changes, order, tx);
+                    CommandInterfaceRoot root = accessor.getRoot(tx);
+                    CommandContainer target;
+                    CommandInterface currentCmi;
+                    if (mainSection) {
+                        result.adoptedSubsystem = null;
+                        target = mainSection(root);
+                        EObject cfgObj = tx.getTopObjectByFqn("Configuration");
+                        currentCmi = (cfgObj instanceof Configuration cfg
+                                && cfg.getMainSectionCommandInterface() instanceof CommandInterface existing
+                                && attached(existing)) ? existing : null;
+                    } else {
+                        Subsystem subsystem = MetadataSettingsGateway.subsystem(tx, subsystemFqn);
+                        result.adoptedSubsystem = RoleRightsGateway.adopted(subsystem);
+                        target = section(root, subsystem, subsystemFqn);
+                        currentCmi = (subsystem.getCommandInterface() instanceof CommandInterface existing
+                                && attached(existing)) ? existing : null;
+                    }
+                    Section section = new Section(target, tx, extension);
+                    result.changes = plan(section, currentCmi, mainSection, changes, order, tx);
                     return null;
                 }
             });
@@ -169,18 +215,46 @@ public final class CommandInterfaceGateway {
             model.execute(new AbstractBmTask<Object>("edt-bridge.commandInterface.apply") {
                 @Override
                 public Object execute(IBmTransaction tx, IProgressMonitor monitor) {
-                    Subsystem subsystem = MetadataSettingsGateway.subsystem(tx, subsystemFqn);
-                    Section section = new Section(section(accessor.getRoot(tx), subsystem, subsystemFqn), tx);
-                    CommandInterface cmi = subsystem.getCommandInterface() instanceof CommandInterface existing ? existing : null;
-                    // An adopted subsystem without its own CommandInterface.cmi answers a placeholder that
-                    // is not attached to the model; changes made to it would never reach a file.
-                    if (cmi == null || !attached(cmi)) {
-                        ITopObjectFqnGenerator names = ServiceAccess.get(ITopObjectFqnGenerator.class);
-                        cmi = CmiModelUtil.createCommandInterface(tx,
-                                names.generateExternalPropertyFqn(subsystem, MdClassPackage.Literals.SUBSYSTEM__COMMAND_INTERFACE));
-                        subsystem.setCommandInterface(cmi);
-                        exported.add(RoleRightsGateway.fqn(subsystem));
+                    CommandInterfaceRoot root = accessor.getRoot(tx);
+                    CommandContainer target;
+                    CommandInterface cmi;
+                    if (mainSection) {
+                        EObject cfgObj = tx.getTopObjectByFqn("Configuration");
+                        if (!(cfgObj instanceof Configuration configuration)) {
+                            throw new IllegalArgumentException("Configuration is not available");
+                        }
+                        target = mainSection(root);
+                        cmi = configuration.getMainSectionCommandInterface() instanceof CommandInterface existing
+                                ? existing : null;
+                        if (cmi == null || !attached(cmi)) {
+                            ITopObjectFqnGenerator names = ServiceAccess.get(ITopObjectFqnGenerator.class);
+                            cmi = CmiModelUtil.createCommandInterface(tx, names.generateExternalPropertyFqn(
+                                    configuration, MdClassPackage.Literals.CONFIGURATION__MAIN_SECTION_COMMAND_INTERFACE));
+                            configuration.setMainSectionCommandInterface(cmi);
+                            if (!exported.contains("Configuration")) exported.add("Configuration");
+                        }
+                        if (ensureCommandInterfaceExtended(configuration) && !exported.contains("Configuration")) {
+                            exported.add("Configuration");
+                        }
+                    } else {
+                        Subsystem subsystem = MetadataSettingsGateway.subsystem(tx, subsystemFqn);
+                        target = section(root, subsystem, subsystemFqn);
+                        cmi = subsystem.getCommandInterface() instanceof CommandInterface existing ? existing : null;
+                        // An adopted subsystem without its own CommandInterface.cmi answers a placeholder that
+                        // is not attached to the model; changes made to it would never reach a file.
+                        String subFqn = RoleRightsGateway.fqn(subsystem);
+                        if (cmi == null || !attached(cmi)) {
+                            ITopObjectFqnGenerator names = ServiceAccess.get(ITopObjectFqnGenerator.class);
+                            cmi = CmiModelUtil.createCommandInterface(tx,
+                                    names.generateExternalPropertyFqn(subsystem, MdClassPackage.Literals.SUBSYSTEM__COMMAND_INTERFACE));
+                            subsystem.setCommandInterface(cmi);
+                            if (!exported.contains(subFqn)) exported.add(subFqn);
+                        }
+                        if (ensureCommandInterfaceExtended(subsystem) && !exported.contains(subFqn)) {
+                            exported.add(subFqn);
+                        }
                     }
+                    Section section = new Section(target, tx, extension);
                     for (CommandInterfaceEdit.CommandChange change : changes) {
                         Command command = section.command(change.command());
                         if (change.reset().contains("visibility")) resetVisibility(cmi, change.command());
@@ -189,9 +263,10 @@ public final class CommandInterfaceGateway {
                         }
                         if (change.reset().contains("group")) place(cmi, command, change.command(), null);
                         if (change.group() != null) {
-                            CommandGroup target = section.group(change.group(), tx);
-                            boolean byDefault = Objects.equals(change.group(), groupName(CmiModelUtil.getDefaultCommandGroup(command)));
-                            place(cmi, command, change.command(), byDefault ? null : target);
+                            CommandGroup targetGroup = section.group(change.group(), tx);
+                            boolean writePlacement = shouldWritePlacement(mainSection, change.group(),
+                                    groupName(CmiModelUtil.getDefaultCommandGroup(command)));
+                            place(cmi, command, change.command(), writePlacement ? targetGroup : null);
                         }
                     }
                     if (order != null) {
@@ -225,8 +300,10 @@ public final class CommandInterfaceGateway {
         final Map<String, CommandGroup> groups = new LinkedHashMap<>();
         final Map<String, String> panelOf = new LinkedHashMap<>();
         final Map<String, List<String>> members = new LinkedHashMap<>();
+        final boolean extension;
 
-        Section(SubsystemCommandInterface section, IBmTransaction tx) {
+        Section(CommandContainer section, IBmTransaction tx, boolean extension) {
+            this.extension = extension;
             for (GroupOf group : allGroups(section)) {
                 String name = groupName(group.group.getCommandGroup());
                 groups.put(name, group.group.getCommandGroup());
@@ -245,8 +322,13 @@ public final class CommandInterfaceGateway {
         Command command(String name) {
             CommandItem item = items.get(name);
             if (item == null) {
+                if (items.isEmpty()) {
+                    throw new IllegalArgumentException("command not in this section: " + name
+                            + "; the section has: nothing (add objects to the subsystem via edt_update_subsystem first; "
+                            + "for a CommonForm, also enable useStandardCommands=true via edt_modify_object)");
+                }
                 throw new IllegalArgumentException("command not in this section: " + name + "; the section has: "
-                        + (items.isEmpty() ? "nothing" : String.join(", ", items.keySet())));
+                        + String.join(", ", items.keySet()));
             }
             return item.getCommand();
         }
@@ -255,7 +337,11 @@ public final class CommandInterfaceGateway {
             CommandGroup group = groups.get(name);
             if (group != null) return group;
             if (name.startsWith("CommandGroup.") && tx.getTopObjectByFqn(name) instanceof CommandGroup custom) return custom;
-            throw new IllegalArgumentException("command group not found: " + name + "; this section has: " + String.join(", ", groups.keySet()));
+            String adoptHint = (extension && name.startsWith("CommandGroup."))
+                    ? "; in an extension, adopt the base command group first with edt_adopt_object(fqn=\"" + name + "\")"
+                    : "";
+            throw new IllegalArgumentException("command group not found: " + name + adoptHint
+                    + "; this section has: " + String.join(", ", groups.keySet()));
         }
 
         String panel(String group, IBmTransaction tx) {
@@ -267,7 +353,7 @@ public final class CommandInterfaceGateway {
 
     private record GroupOf(CommandItemGroup group, String panel) { }
 
-    private static List<GroupOf> allGroups(SubsystemCommandInterface section) {
+    private static List<GroupOf> allGroups(CommandContainer section) {
         List<GroupOf> groups = new ArrayList<>();
         var navigation = section.getNavigationPanel();
         if (navigation != null) {
@@ -294,7 +380,7 @@ public final class CommandInterfaceGateway {
         for (CommandItemGroup group : panel.getCustomGroups()) add(groups, group, name);
     }
 
-    private static List<GroupView> groups(SubsystemCommandInterface section) {
+    private static List<GroupView> groups(CommandContainer section) {
         List<GroupView> views = new ArrayList<>();
         for (GroupOf group : allGroups(section)) {
             GroupView view = new GroupView();
@@ -317,8 +403,8 @@ public final class CommandInterfaceGateway {
     }
 
     /** What changes, checked against the section before anything is written. */
-    private static List<Change> plan(Section section, List<CommandInterfaceEdit.CommandChange> changes,
-            CommandInterfaceEdit.Order order, IBmTransaction tx) {
+    private static List<Change> plan(Section section, CommandInterface currentCmi, boolean mainSection,
+            List<CommandInterfaceEdit.CommandChange> changes, CommandInterfaceEdit.Order order, IBmTransaction tx) {
         List<Change> plan = new ArrayList<>();
         for (CommandInterfaceEdit.CommandChange change : changes) {
             Command command = section.command(change.command());
@@ -328,7 +414,11 @@ public final class CommandInterfaceGateway {
                 Map<String, Object> after = change.visible() != null
                         ? visibilityView(visibility(section, change, tx))
                         : visibilityView(CmiModelUtil.getDefaultCommandVisible(command));
-                if (!before.equals(after) || change.reset().contains("visibility") && item.isVisibilityCustomized()) {
+                boolean writeVisibility = change.visible() != null
+                        ? needsVisibilityWrite(currentCmi, change.command(), before, after)
+                        : (!before.equals(after) || item.isVisibilityCustomized()
+                                || hasVisibilityFragment(currentCmi, change.command()));
+                if (writeVisibility) {
                     plan.add(change(change.command(), "visible", before, after));
                 }
             }
@@ -342,7 +432,11 @@ public final class CommandInterfaceGateway {
                     throw new IllegalArgumentException(change.command() + " belongs to the " + from + " panel; "
                             + target + " is in the " + to + " panel");
                 }
-                if (!Objects.equals(current, target) || change.reset().contains("group") && item.isGroupCustomized()) {
+                boolean writeGroup = change.group() != null
+                        ? needsGroupWrite(currentCmi, mainSection, change.command(), current, target)
+                        : (!Objects.equals(current, target) || item.isGroupCustomized()
+                                || hasAnyPlacementFragment(currentCmi, change.command()));
+                if (writeGroup) {
                     plan.add(change(change.command(), "group", current, target));
                 }
             }
@@ -355,6 +449,72 @@ public final class CommandInterfaceGateway {
             if (!current.equals(order.commands())) plan.add(change(order.group(), "order", current, order.commands()));
         }
         return plan;
+    }
+
+    static boolean hasVisibilityFragment(CommandInterface cmi, String commandName) {
+        if (cmi == null || commandName == null || cmi.getCommandsVisibility() == null) return false;
+        for (CommandsVisibilityFragment fragment : cmi.getCommandsVisibility().getVisibilityFragments()) {
+            if (commandName.equals(commandName(fragment.getCommand()))) return true;
+        }
+        return false;
+    }
+
+    static boolean hasPlacementFragment(CommandInterface cmi, String commandName, String targetGroupName) {
+        if (cmi == null || commandName == null || targetGroupName == null || cmi.getCommandsPlacement() == null) {
+            return false;
+        }
+        for (CommandsPlacementFragment fragment : cmi.getCommandsPlacement().getPlacementFragments()) {
+            if (!targetGroupName.equals(groupName(fragment.getGroup()))) continue;
+            for (Command existing : fragment.getCommands()) {
+                if (commandName.equals(commandName(existing))) return true;
+            }
+        }
+        return false;
+    }
+
+    static boolean hasAnyPlacementFragment(CommandInterface cmi, String commandName) {
+        if (cmi == null || commandName == null || cmi.getCommandsPlacement() == null) return false;
+        for (CommandsPlacementFragment fragment : cmi.getCommandsPlacement().getPlacementFragments()) {
+            for (Command existing : fragment.getCommands()) {
+                if (commandName.equals(commandName(existing))) return true;
+            }
+        }
+        return false;
+    }
+
+    static boolean needsVisibilityWrite(CommandInterface cmi, String commandName,
+            Map<String, Object> before, Map<String, Object> after) {
+        return !Objects.equals(before, after) || cmi == null || !hasVisibilityFragment(cmi, commandName);
+    }
+
+    static boolean needsGroupWrite(CommandInterface cmi, boolean mainSection, String commandName,
+            String currentGroup, String targetGroup) {
+        if (!Objects.equals(currentGroup, targetGroup)) return true;
+        return mainSection && (cmi == null || !hasPlacementFragment(cmi, commandName, targetGroup));
+    }
+
+    static boolean shouldWritePlacement(boolean mainSection, String requestedGroup, String defaultGroup) {
+        return mainSection || !Objects.equals(requestedGroup, defaultGroup);
+    }
+
+    /**
+     * In an extension project, creating or updating {@code MainSectionCommandInterface.cmi} or an
+     * adopted subsystem's {@code CommandInterface.cmi} requires the matching control-block property
+     * to be {@code Extended}, otherwise EDT / {@code ibcmd} omit or ignore the file.
+     */
+    static boolean ensureCommandInterfaceExtended(EObject owner) {
+        if (owner instanceof Configuration cfg && cfg.getExtension() instanceof ConfigurationExtension ext) {
+            if (ext.getMainSectionCommandInterface() != MdPropertyState.EXTENDED) {
+                ext.setMainSectionCommandInterface(MdPropertyState.EXTENDED);
+                return true;
+            }
+        } else if (owner instanceof Subsystem sub && sub.getExtension() instanceof SubsystemExtension ext) {
+            if (ext.getCommandInterface() != MdPropertyState.EXTENDED) {
+                ext.setCommandInterface(MdPropertyState.EXTENDED);
+                return true;
+            }
+        }
+        return false;
     }
 
     private static Change change(String command, String property, Object before, Object after) {
@@ -516,13 +676,22 @@ public final class CommandInterfaceGateway {
 
     /** The group the way CommandInterface.cmi names it: NavigationPanelImportant, CommandGroup.Sales. */
     static String groupName(CommandGroup group) {
-        if (group instanceof StandardCommandGroup standard) return standard.getName();
+        if (group instanceof StandardCommandGroup standard) {
+            return standard.getName() != null ? standard.getName() : MetadataObjectProperties.renderCommandGroup(group);
+        }
         if (group instanceof com._1c.g5.v8.dt.metadata.mdclass.CommandGroup custom) return "CommandGroup." + custom.getName();
         return group == null ? "null" : CmiModelUtil.getCommandGroupName(group);
     }
 
     private static String panelOfCategory(String category) {
         return category.toUpperCase(java.util.Locale.ROOT).startsWith("NAVIGATION") ? "navigation" : "actions";
+    }
+
+    private static MainSectionCommandInterface mainSection(CommandInterfaceRoot root) {
+        MainSectionCommandInterface section = root == null ? null : root.getMainSectionCommandInterface();
+        if (section != null) return section;
+        throw new IllegalArgumentException("MainSectionCommandInterface is not available: EDT has not computed "
+                + "its derived command interface data yet");
     }
 
     private static SubsystemCommandInterface section(CommandInterfaceRoot root, Subsystem subsystem, String fqn) {
@@ -542,13 +711,30 @@ public final class CommandInterfaceGateway {
         return accessor;
     }
 
-    private static IBmModel model(String projectName) {
+    private static IProject project(String projectName) {
         if (projectName == null || projectName.isBlank()) throw new IllegalArgumentException("projectName is required");
         IProject project = ResourcesPlugin.getWorkspace().getRoot().getProject(projectName);
         if (!project.exists() || !project.isOpen()) throw new IllegalArgumentException("Project not found or closed: " + projectName);
+        return project;
+    }
+
+    private static boolean isExtensionProject(IProject project) {
+        try {
+            IV8ProjectManager pm = ServiceAccess.get(IV8ProjectManager.class);
+            return pm != null && pm.getProject(project) instanceof IExtensionProject;
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    private static IBmModel model(String projectName) {
+        return model(project(projectName));
+    }
+
+    private static IBmModel model(IProject project) {
         IBmModelManager manager = ServiceAccess.get(IBmModelManager.class);
         IBmModel model = manager == null ? null : manager.getModel(project);
-        if (model == null) throw new IllegalArgumentException("No BM model for project: " + projectName);
+        if (model == null) throw new IllegalArgumentException("No BM model for project: " + project.getName());
         return model;
     }
 

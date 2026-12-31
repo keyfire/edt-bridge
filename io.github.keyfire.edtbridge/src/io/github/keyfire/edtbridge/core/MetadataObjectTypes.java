@@ -62,6 +62,7 @@ public final class MetadataObjectTypes {
             new Kind("ПодпискаНаСобытие", "EventSubscription", "ПодпискиНаСобытия", "EventSubscriptions"),
             new Kind("ФункциональнаяОпция", "FunctionalOption", "ФункциональныеОпции", "FunctionalOptions"),
             new Kind("ОбщаяФорма", "CommonForm", "ОбщиеФормы", "CommonForms"),
+            new Kind("ОбщаяКоманда", "CommonCommand", "ОбщиеКоманды", "CommonCommands"),
             new Kind("ПакетXDTO", "XDTOPackage", "ПакетыXDTO", "XDTOPackages"));
 
     private static final Map<String, String> BY_KEY = buildIndex();

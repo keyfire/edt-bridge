@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.emf.ecore.EObject;
@@ -149,11 +150,31 @@ final class FormPictures {
         return provider;
     }
 
+    private static final Map<String, List<String>> STANDARD_PICTURE_SYNONYMS = Map.ofEntries(
+            Map.entry("save", List.of("Write", "SaveFile")),
+            Map.entry("сохранить", List.of("Write", "SaveFile")),
+            Map.entry("update", List.of("Refresh")),
+            Map.entry("обновить", List.of("Refresh")),
+            Map.entry("reload", List.of("Refresh")),
+            Map.entry("delete", List.of("Delete", "DeleteDirectly")),
+            Map.entry("remove", List.of("Delete", "DeleteListItem")),
+            Map.entry("add", List.of("CreateListItem", "AddListItem")),
+            Map.entry("new", List.of("CreateListItem")),
+            Map.entry("edit", List.of("Change")),
+            Map.entry("search", List.of("Find")),
+            Map.entry("copy", List.of("CloneListItem")),
+            Map.entry("filter", List.of("FilterByCurrentValue", "SetListSettings")),
+            Map.entry("settings", List.of("Settings", "CustomizeForm")));
+
     private static String missing(PictureNames.Name name, IEObjectProvider provider, Version version) {
         if (name.kind() == PictureNames.Kind.COMMON) {
             return "the configuration has no common picture " + name.name() + " (CommonPicture." + name.name() + ")";
         }
         Set<String> similar = new LinkedHashSet<>();
+        List<String> synonyms = STANDARD_PICTURE_SYNONYMS.get(name.name().toLowerCase(Locale.ROOT));
+        if (synonyms != null) {
+            similar.addAll(synonyms);
+        }
         String head = name.name().substring(0, Math.min(3, name.name().length())).toLowerCase(Locale.ROOT);
         IEObjectProvider source = provider == null ? provider(version) : provider;
         for (IEObjectDescription description : source.getEObjectDescriptions(any -> true)) {

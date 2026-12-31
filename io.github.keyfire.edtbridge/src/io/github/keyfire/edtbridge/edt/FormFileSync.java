@@ -16,6 +16,13 @@
  */
 package io.github.keyfire.edtbridge.edt;
 
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -48,20 +55,17 @@ import io.github.keyfire.edtbridge.core.BoundedWait;
  */
 final class FormFileSync {
     static final long WAIT_MS = 30_000;
+    static final long SHORT_IMPORT_WAIT_MS = 2_000;
+    static final long RECHECK_IMPORT_WAIT_MS = 300;
+    private static final ConcurrentHashMap<String, String> LAST_EXPORTED_HASH = new ConcurrentHashMap<>();
 
     private FormFileSync() { }
 
-    /**
-     * null when the form may be read for a write, also when there is no such form: the caller says
-     * that in its own words. Otherwise why nothing is written.
-     */
-    static String settle(IProject project, IBmModel model, String formFqn) {
+    static IFile resolveFormFile(IBmModel model, String formFqn) {
         IResourceLookup lookup = FormWriteGateway.coreService(IResourceLookup.class);
-        IBmModelManager manager = ServiceAccess.get(IBmModelManager.class);
-        if (lookup == null || manager == null || formFqn == null || formFqn.isBlank()) return null;
-        IFile file;
+        if (lookup == null || model == null || formFqn == null || formFqn.isBlank()) return null;
         try {
-            file = model.executeReadonlyTask(new AbstractBmTask<IFile>("edt-bridge.formFileSync.file") {
+            return model.executeReadonlyTask(new AbstractBmTask<IFile>("edt-bridge.formFileSync.file") {
                 @Override
                 public IFile execute(IBmTransaction tx, IProgressMonitor monitor) {
                     Form form = FormWriteGateway.resolveForm(tx, formFqn);
@@ -71,6 +75,50 @@ final class FormFileSync {
         } catch (RuntimeException unresolved) {
             return null;
         }
+    }
+
+    static String readDiskContent(IFile file) {
+        File disk = diskFile(file);
+        if (disk == null || !disk.isFile()) return null;
+        try {
+            return Files.readString(disk.toPath(), StandardCharsets.UTF_8);
+        } catch (IOException ignored) {
+            return null;
+        }
+    }
+
+    static String hashDiskFile(IFile file) {
+        File disk = diskFile(file);
+        if (disk == null || !disk.isFile()) return null;
+        try {
+            return sha256Hex(Files.readAllBytes(disk.toPath()));
+        } catch (IOException ignored) {
+            return null;
+        }
+    }
+
+    static void recordExported(IFile file) {
+        String key = cacheKey(file);
+        String hash = hashDiskFile(file);
+        if (key != null && hash != null) {
+            LAST_EXPORTED_HASH.put(key, hash);
+        }
+    }
+
+    static void clearRecordedExport(IFile file) {
+        String key = cacheKey(file);
+        if (key != null) LAST_EXPORTED_HASH.remove(key);
+    }
+
+    /**
+     * null when the form may be read for a write, also when there is no such form: the caller says
+     * that in its own words. Otherwise why nothing is written.
+     */
+    static String settle(IProject project, IBmModel model, String formFqn) {
+        IResourceLookup lookup = FormWriteGateway.coreService(IResourceLookup.class);
+        IBmModelManager manager = ServiceAccess.get(IBmModelManager.class);
+        if (lookup == null || manager == null || formFqn == null || formFqn.isBlank()) return null;
+        IFile file = resolveFormFile(model, formFqn);
         if (file == null) return null;
         String path = file.getProjectRelativePath().toPortableString();
         boolean changed = false;
@@ -91,9 +139,35 @@ final class FormFileSync {
             try {
                 changed = !file.isSynchronized(IResource.DEPTH_ZERO);
                 if (changed) {
+                    String diskHash = hashDiskFile(file);
+                    String lastExported = cacheKey(file) == null ? null : LAST_EXPORTED_HASH.get(cacheKey(file));
+                    boolean matchesOwnExport = diskHash != null && diskHash.equals(lastExported);
                     file.refreshLocal(IResource.DEPTH_ZERO, new NullProgressMonitor());
-                    // A queued background import does not count as active in waitModelSynchronization yet.
-                    importFinished = imported.await(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
+                    if (!matchesOwnExport) {
+                        // A queued background import does not count as active in waitModelSynchronization yet.
+                        // Wait briefly for the resource-sync callback instead of blindly blocking 30s when
+                        // EDT decides the refreshed file already matches the live model (no-op refresh).
+                        long shortWait = Math.min(TimeUnit.MILLISECONDS.toNanos(SHORT_IMPORT_WAIT_MS),
+                                Math.max(1L, deadline - System.nanoTime()));
+                        importFinished = imported.await(shortWait, TimeUnit.NANOSECONDS);
+                        if (!importFinished) {
+                            long syncRemaining = deadline - System.nanoTime();
+                            boolean synced = syncRemaining > 0 && BoundedWait.within(
+                                    () -> manager.waitModelSynchronization(project),
+                                    Math.max(1, TimeUnit.NANOSECONDS.toMillis(syncRemaining)), "edt-bridge-model-sync");
+                            if (synced) {
+                                long recheckWait = Math.min(TimeUnit.MILLISECONDS.toNanos(RECHECK_IMPORT_WAIT_MS),
+                                        Math.max(1L, deadline - System.nanoTime()));
+                                imported.await(recheckWait, TimeUnit.NANOSECONDS);
+                                // Once workspace refresh succeeded and model synchronization settled, the
+                                // model is caught up even if EDT skipped firing resourceSynchronized on an
+                                // identical or timestamp-only change.
+                                if (file.isSynchronized(IResource.DEPTH_ZERO)) {
+                                    importFinished = true;
+                                }
+                            }
+                        }
+                    }
                 }
             } finally {
                 model.removeResourceSyncListener(listener);
@@ -116,6 +190,30 @@ final class FormFileSync {
                         + seconds + " s; repeat the call when EDT is idle, or the write would put the old form back"
                 : "nothing written: EDT has not synchronized the model of " + project.getName() + " with its files in "
                         + seconds + " s; repeat the call when EDT is idle";
+    }
+
+    private static File diskFile(IFile file) {
+        return (file == null || file.getLocation() == null) ? null : file.getLocation().toFile();
+    }
+
+    private static String cacheKey(IFile file) {
+        if (file == null) return null;
+        if (file.getLocation() != null) return file.getLocation().toOSString();
+        return file.getFullPath() == null ? null : file.getFullPath().toPortableString();
+    }
+
+    private static String sha256Hex(byte[] bytes) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes);
+            StringBuilder sb = new StringBuilder(digest.length * 2);
+            for (byte b : digest) {
+                sb.append(Character.forDigit((b >>> 4) & 0xF, 16));
+                sb.append(Character.forDigit(b & 0xF, 16));
+            }
+            return sb.toString();
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static void refreshSiblingModule(IFile formFile) {

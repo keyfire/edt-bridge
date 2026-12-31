@@ -46,7 +46,7 @@ def test_modify_object_catalog_mentions_description_length_alongside_code_length
 def test_new_metadata_object_types_are_listed_in_create_object_catalog():
     properties = _tools()["edt_create_object"]["inputSchema"]["properties"]
     kinds = [kind.strip() for kind in properties["objectType"]["description"].split(":", 1)[1].split(",")]
-    for expected in ("ПодпискаНаСобытие", "ФункциональнаяОпция", "ОбщаяФорма", "ПакетXDTO"):
+    for expected in ("ПодпискаНаСобытие", "ФункциональнаяОпция", "ОбщаяФорма", "ОбщаяКоманда", "ПакетXDTO"):
         assert expected in kinds
 
 
