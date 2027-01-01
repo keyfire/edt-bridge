@@ -28,7 +28,7 @@ import com.google.gson.JsonObject;
  * MCP tool: edt_metadata_objects - list top-level metadata objects (optionally by type and
  * name substring) from the live BM model.
  */
-public final class MetadataObjectsTool {
+public final class MetadataObjectsTool implements McpTool {
 
     private static final int DEFAULT_LIMIT = 500;
 

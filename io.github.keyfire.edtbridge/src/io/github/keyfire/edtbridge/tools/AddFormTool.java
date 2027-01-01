@@ -28,7 +28,7 @@ import com.google.gson.JsonObject;
  * module are born valid rather than hand-assembled as XML. Dry-run by default; adding a form is
  * additive, so no force is needed, but a configured token is.
  */
-public final class AddFormTool {
+public final class AddFormTool implements McpTool {
 
     private final FormWriteGateway gateway = new FormWriteGateway();
 
@@ -43,24 +43,24 @@ public final class AddFormTool {
 
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("projectName", strProp("EDT project name"));
-        props.add("ownerFqn", strProp("Object that will carry the form, with an English type prefix, e.g. "
+        props.add("projectName", ToolJson.strProp("EDT project name"));
+        props.add("ownerFqn", ToolJson.strProp("Object that will carry the form, with an English type prefix, e.g. "
                 + "Catalog.Контрагенты, Document.Заказ, DataProcessor.X, ExternalDataProcessor.Y, "
                 + "InformationRegister.Z, Report.R"));
-        props.add("name", strProp("New form name (a valid 1C identifier, Cyrillic allowed), e.g. Форма, "
+        props.add("name", ToolJson.strProp("New form name (a valid 1C identifier, Cyrillic allowed), e.g. Форма, "
                 + "ФормаЭлемента, ФормаСписка"));
-        props.add("formType", strProp("Form kind. A FormType name - GENERIC, OBJECT, FOLDER, LIST, CHOICE, "
+        props.add("formType", ToolJson.strProp("Form kind. A FormType name - GENERIC, OBJECT, FOLDER, LIST, CHOICE, "
                 + "FOLDER_CHOICE, RECORD, RECORD_SET, REPORT, REPORT_SETTINGS, REPORT_VARIANT, CONSTANTS, "
                 + "SEARCH, SAVE, LOAD, DYNAMIC_LIST - or a Russian alias (ФормаЭлемента, ФормаСписка, "
                 + "ФормаВыбора, ФормаЗаписи, ФормаНабораЗаписей, ФормаОтчета, ФормаОбработки, ПроизвольнаяФорма). "
                 + "Optional - omitted picks the owner's usual kind (Catalog/Document/DataProcessor/"
                 + "ExternalDataProcessor -> OBJECT with the main Объект attribute, InformationRegister -> RECORD, "
                 + "Report/ExternalReport -> REPORT; pass GENERIC for a blank form without a main attribute)."));
-        props.add("synonymRu", strProp("Russian synonym. Optional."));
-        props.add("defaultForm", boolProp("Also make it the owner's default form. Optional, default false."));
-        props.add("columnCount", intProp("Column count passed to the generator (EDT's wizard default is 1). "
+        props.add("synonymRu", ToolJson.strProp("Russian synonym. Optional."));
+        props.add("defaultForm", ToolJson.boolProp("Also make it the owner's default form. Optional, default false."));
+        props.add("columnCount", ToolJson.intProp("Column count passed to the generator (EDT's wizard default is 1). "
                 + "Optional."));
-        props.add("apply", boolProp("false (default) = dry-run: validate (owner exists, carries forms, name "
+        props.add("apply", ToolJson.boolProp("false (default) = dry-run: validate (owner exists, carries forms, name "
                 + "free, form kind known) and return the plan, create nothing. true = create the form "
                 + "(BasicForm + generated Form content + Module.bsl). Verify edt_support_status EDITABLE "
                 + "first."));
@@ -96,17 +96,17 @@ public final class AddFormTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String project = getStr(args, "projectName");
-        String ownerFqn = getStr(args, "ownerFqn");
-        String name = getStr(args, "name");
+        String project = ToolJson.getStr(args, "projectName");
+        String ownerFqn = ToolJson.getStr(args, "ownerFqn");
+        String name = ToolJson.getStr(args, "name");
         if (project == null || ownerFqn == null || name == null) {
             return McpServer.toolError("projectName, ownerFqn and name are required");
         }
-        String formType = getStr(args, "formType");
-        String synonymRu = getStr(args, "synonymRu");
-        boolean defaultForm = getBool(args, "defaultForm");
+        String formType = ToolJson.getStr(args, "formType");
+        String synonymRu = ToolJson.getStr(args, "synonymRu");
+        boolean defaultForm = ToolJson.getBool(args, "defaultForm");
         Integer columnCount = getInt(args, "columnCount");
-        boolean apply = getBool(args, "apply");
+        boolean apply = ToolJson.getBool(args, "apply");
         try {
             FormWriteGateway.AddFormResult res = gateway.addForm(project, ownerFqn, name, formType,
                     synonymRu, defaultForm, columnCount, apply);
@@ -154,34 +154,10 @@ public final class AddFormTool {
         }
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static JsonObject boolProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "boolean");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static JsonObject intProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "integer");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 
-    private static boolean getBool(JsonObject a, String k) {
-        return a.has(k) && !a.get(k).isJsonNull() && a.get(k).getAsBoolean();
-    }
 
     private static Integer getInt(JsonObject a, String k) {
         return (a.has(k) && !a.get(k).isJsonNull()) ? Integer.valueOf(a.get(k).getAsInt()) : null;

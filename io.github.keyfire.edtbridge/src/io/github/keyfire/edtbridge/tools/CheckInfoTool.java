@@ -32,7 +32,7 @@ import com.google.gson.JsonObject;
  * this one says WHY the rule exists. Without it the id is a slug and the standard behind it stays in
  * the IDE, where an agent cannot read it.
  */
-public final class CheckInfoTool {
+public final class CheckInfoTool implements McpTool {
 
     private final DocsGateway gateway = new DocsGateway();
 
@@ -46,14 +46,14 @@ public final class CheckInfoTool {
         limit.addProperty("description", "Cap on listed checks (default 50).");
 
         JsonObject props = new JsonObject();
-        props.add("check", strProp("Check id, exactly as edt_project_errors reports it - the "
+        props.add("check", ToolJson.strProp("Check id, exactly as edt_project_errors reports it - the "
                 + "\"bundle:id\" form works as is. A short code (SU68) is resolved to its check when "
                 + "projectName is given. Text that matches no id is looked up among the TITLES, so "
                 + "pasting the problem message works too. Empty lists everything documented."));
-        props.add("projectName", strProp("The project that reported the problem. Needed for a short "
+        props.add("projectName", ToolJson.strProp("The project that reported the problem. Needed for a short "
                 + "code only: the check settings of the project assign the codes, and the same check "
                 + "can carry another code in another workspace."));
-        props.add("language", strProp("ru for the Russian text, en (default) otherwise. The checks "
+        props.add("language", ToolJson.strProp("ru for the Russian text, en (default) otherwise. The checks "
                 + "ship both."));
         props.add("limit", limit);
 
@@ -92,9 +92,9 @@ public final class CheckInfoTool {
 
     public JsonObject call(JsonObject args) {
         try {
-            String check = getStr(args, "check");
-            String projectName = getStr(args, "projectName");
-            String language = getStr(args, "language");
+            String check = ToolJson.getStr(args, "check");
+            String projectName = ToolJson.getStr(args, "projectName");
+            String language = ToolJson.getStr(args, "language");
             int limit = getInt(args, "limit");
 
             // A short code is a number of the project's check settings, and the descriptions are
@@ -172,16 +172,7 @@ public final class CheckInfoTool {
         }
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 
     private static int getInt(JsonObject a, String k) {
         return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsInt() : 0;

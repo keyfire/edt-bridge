@@ -33,7 +33,7 @@ import com.google.gson.JsonObject;
  * breaking change for consumers). Requires a configured token; the caller must verify
  * edt_support_status EDITABLE before apply.
  */
-public final class DeleteMethodTool {
+public final class DeleteMethodTool implements McpTool {
 
     private final BslGateway gateway = new BslGateway();
 
@@ -48,20 +48,20 @@ public final class DeleteMethodTool {
 
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("projectName", strProp("EDT project name"));
-        props.add("fqn", strProp("Module owner FQN: CommonModule.X, a form (DataProcessor.X.Form.Y / "
+        props.add("projectName", ToolJson.strProp("EDT project name"));
+        props.add("fqn", ToolJson.strProp("Module owner FQN: CommonModule.X, a form (DataProcessor.X.Form.Y / "
                 + "CommonForm.Y), or an object + moduleType. Alternatively pass modulePath."));
-        props.add("moduleType", strProp("For a top object with several modules: ObjectModule / ManagerModule "
+        props.add("moduleType", ToolJson.strProp("For a top object with several modules: ObjectModule / ManagerModule "
                 + "/ etc. (optional; forms and common modules resolve to Module.bsl)."));
-        props.add("modulePath", strProp("Workspace-relative .bsl path (alternative to fqn), e.g. "
+        props.add("modulePath", ToolJson.strProp("Workspace-relative .bsl path (alternative to fqn), e.g. "
                 + "src/CommonModules/X/Module.bsl"));
-        props.add("methodName", strProp("Name of the procedure/function to delete (case-insensitive, "
+        props.add("methodName", ToolJson.strProp("Name of the procedure/function to delete (case-insensitive, "
                 + "as BSL names are)."));
-        props.add("apply", boolProp("false (default) = dry-run: locate + validate + return the plan and the "
+        props.add("apply", ToolJson.boolProp("false (default) = dry-run: locate + validate + return the plan and the "
                 + "exact text that would be removed, write nothing. true = write the .bsl without the method "
                 + "(only if the result parses cleanly); also requires force=true. Verify edt_support_status "
                 + "EDITABLE first."));
-        props.add("force", boolProp("false (default) = refuse apply (deleting code is destructive; an "
+        props.add("force", ToolJson.boolProp("false (default) = refuse apply (deleting code is destructive; an "
                 + "exported method is breaking for consumers). true = the owner's explicit override; "
                 + "required for any apply. Has no effect on a dry-run."));
 
@@ -101,11 +101,11 @@ public final class DeleteMethodTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String project = getStr(args, "projectName");
-        String fqn = getStr(args, "fqn");
-        String modulePath = getStr(args, "modulePath");
-        String moduleType = getStr(args, "moduleType");
-        String methodName = getStr(args, "methodName");
+        String project = ToolJson.getStr(args, "projectName");
+        String fqn = ToolJson.getStr(args, "fqn");
+        String modulePath = ToolJson.getStr(args, "modulePath");
+        String moduleType = ToolJson.getStr(args, "moduleType");
+        String methodName = ToolJson.getStr(args, "methodName");
         if (project == null || methodName == null || (fqn == null && modulePath == null)) {
             return McpServer.toolError("projectName, methodName and (fqn or modulePath) are required");
         }
@@ -159,21 +159,6 @@ public final class DeleteMethodTool {
         }
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static JsonObject boolProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "boolean");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 }

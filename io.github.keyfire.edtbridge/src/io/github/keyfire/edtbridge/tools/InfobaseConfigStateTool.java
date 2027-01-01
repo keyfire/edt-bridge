@@ -34,7 +34,7 @@ import com.google.gson.JsonObject;
  * "differs" after a successful dynamic update, because that leaves container bookkeeping different
  * while the content matches.
  */
-public final class InfobaseConfigStateTool {
+public final class InfobaseConfigStateTool implements McpTool {
 
     private final DesignerAgentGateway gateway = new DesignerAgentGateway();
 
@@ -44,14 +44,14 @@ public final class InfobaseConfigStateTool {
 
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("infobase", strProp("Infobase registered in EDT - name or uuid, as edt_infobases "
+        props.add("infobase", ToolJson.strProp("Infobase registered in EDT - name or uuid, as edt_infobases "
                 + "lists them. File and server infobases are both reachable."));
-        props.add("extension", strProp("Ask about one extension's database configuration instead of "
+        props.add("extension", ToolJson.strProp("Ask about one extension's database configuration instead of "
                 + "the configuration itself. Optional."));
-        props.add("infobaseUser", strProp("1C infobase user, e.g. Администратор. The agent "
+        props.add("infobaseUser", ToolJson.strProp("1C infobase user, e.g. Администратор. The agent "
                 + "authenticates AS THIS USER; leave empty for an infobase without users."));
-        props.add("infobasePassword", strProp("That user's password (optional). Never echoed back."));
-        props.add("platformVersion", strProp("Platform build for the configurator, e.g. "
+        props.add("infobasePassword", ToolJson.strProp("That user's password (optional). Never echoed back."));
+        props.add("platformVersion", ToolJson.strProp("Platform build for the configurator, e.g. "
                 + "8.5.1.1302. FOUR digits pin that exact build and nothing else is started - a "
                 + "configurator of another build is refused by the server (\"Несоответствие версий "
                 + "клиента и сервера\"), so pin the stand's own build. Three digits (8.5.1) mean "
@@ -90,11 +90,11 @@ public final class InfobaseConfigStateTool {
     public JsonObject call(JsonObject args) {
         try {
             DesignerAgentGateway.ConfigStateResult res = gateway.databaseConfigState(
-                    getStr(args, "infobase"),
-                    getStr(args, "extension"),
-                    getStr(args, "infobaseUser"),
-                    getStr(args, "infobasePassword"),
-                    getStr(args, "platformVersion"));
+                    ToolJson.getStr(args, "infobase"),
+                    ToolJson.getStr(args, "extension"),
+                    ToolJson.getStr(args, "infobaseUser"),
+                    ToolJson.getStr(args, "infobasePassword"),
+                    ToolJson.getStr(args, "platformVersion"));
             JsonObject o = new JsonObject();
             o.addProperty("ok", res.ok);
             if (res.infobase != null) {
@@ -129,14 +129,5 @@ public final class InfobaseConfigStateTool {
         }
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 }

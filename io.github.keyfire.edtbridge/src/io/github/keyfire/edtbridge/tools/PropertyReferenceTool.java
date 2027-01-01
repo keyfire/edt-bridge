@@ -22,7 +22,7 @@ import io.github.keyfire.edtbridge.edt.PropertyReferenceGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** The properties a write tool takes for one target, with their types and accepted values. */
-public final class PropertyReferenceTool {
+public final class PropertyReferenceTool implements McpTool {
     private final PropertyReferenceGateway gateway = new PropertyReferenceGateway();
 
     public String name() { return "edt_property_reference"; }

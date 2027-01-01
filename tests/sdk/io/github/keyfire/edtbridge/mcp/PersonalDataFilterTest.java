@@ -121,4 +121,19 @@ class PersonalDataFilterTest {
 
         assertSame(module, PersonalDataFilter.apply("edt_module_text", module));
     }
+
+    @Test void structuredContentIsMaskedDirectlyAndKeptInSyncWithText() {
+        JsonObject payload = JsonParser.parseString("{\"ok\":true,\"sessions\":[{\"session\":\"5c1f\","
+                + "\"infobase\":\"orders\",\"userName\":\"Иванов И.И.\",\"host\":\"PC-IVANOV\"}]}")
+                .getAsJsonObject();
+        JsonObject result = McpServer.jsonResult(payload);
+
+        JsonObject filtered = PersonalDataFilter.apply(result, redact());
+        JsonObject sc = filtered.getAsJsonObject("structuredContent");
+        JsonObject session = sc.getAsJsonArray("sessions").get(0).getAsJsonObject();
+        assertEquals("[user]", session.get("userName").getAsString());
+        assertEquals("[computer]", session.get("host").getAsString());
+        assertEquals(2, sc.getAsJsonObject("piiFilter").get("masked").getAsInt());
+        assertEquals(sc, text(filtered));
+    }
 }

@@ -27,7 +27,7 @@ import io.github.keyfire.edtbridge.edt.ConfigurationSupportGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** Read the project rules for connected suppliers. */
-public final class ConfigurationSupportTool {
+public final class ConfigurationSupportTool implements McpTool {
     public String name() {
         return "edt_configuration_support";
     }

@@ -631,155 +631,64 @@ def shoot(html_path: Path, png_path: Path, scale: int, highlights: list[dict[str
                 if isinstance(outcome, dict):
                     measured_hi = outcome
 
-            def _collect_crop_targets(boxes_list: list[dict[str, Any]], explicit_targets: list[dict[str, Any]]) -> list[dict[str, Any]]:
-                if crop_to_items is None:
-                    return []
-                if crop_to_items["items"] is not None:
-                    return list(explicit_targets)
-                out_rects: list[dict[str, Any]] = []
-                for entry in boxes_list:
-                    if entry.get("frames"):
-                        out_rects.extend(entry["frames"])
-                    elif isinstance(entry.get("bounds"), dict):
-                        out_rects.append(entry["bounds"])
-                return out_rects
-
             if collapse_empty is not None:
                 raw_png = window.screenshot()
-                explicit_crop_targets = (measured_hi.get("cropTargets") or []) if measured_hi else []
-                boxes_with_targets = list(measured_hi.get("matched") or []) if measured_hi else []
-                extra_target_count = len(explicit_crop_targets)
-                for tr in explicit_crop_targets:
-                    boxes_with_targets.append({"bounds": tr, "_cropTarget": True})
-                collapsed = form_highlights.collapse_empty_png(
+                outcome = form_highlights.apply_collapsed_overlay(
                     raw_png,
                     collapse_empty,
                     scale_factor=factor,
-                    boxes=boxes_with_targets,
-                    obstacles=measured_hi.get("obstacles") if measured_hi else [],
+                    measured=measured_hi,
+                    highlights=highlights,
+                    crop_to_items=crop_to_items,
+                    auto_number=auto_number,
+                    callout_style=callout_style,
+                    callout_arrow=callout_arrow,
+                    callout_palette=callout_palette,
+                    new_overlay_page=lambda w, h: browser.new_page(
+                        viewport={"width": max(1, w), "height": max(1, h)},
+                        device_scale_factor=factor,
+                    ),
                 )
                 if capture_meta is not None:
-                    capture_meta["collapsedBands"] = collapsed["collapsedBands"]
-                final_png = collapsed["pngBytes"]
-                remapped_all = collapsed["boxes"]
-                remapped_hi = remapped_all[:len(remapped_all) - extra_target_count] if extra_target_count else remapped_all
-                remapped_crop_targets = [b["bounds"] for b in remapped_all[len(remapped_all) - extra_target_count:]] if extra_target_count else []
-                crop_targets = _collect_crop_targets(remapped_hi, remapped_crop_targets)
-                focus_box = (
-                    form_highlights.compute_crop_box(
-                        collapsed["cssWidth"], collapsed["cssHeight"], crop_targets,
-                        padding=crop_to_items["padding"],
-                    )
-                    if crop_targets and crop_to_items is not None
-                    else None
-                )
-                planned: list[dict[str, Any]] = []
-                if highlights is not None and measured_hi is not None:
-                    planned = form_highlights.layout_callouts(
-                        collapsed["cssWidth"],
-                        collapsed["cssHeight"],
-                        remapped_hi,
-                        obstacles=collapsed["obstacles"],
-                        break_strips=collapsed["breakStrips"],
-                        auto_number=auto_number,
-                        callout_style=callout_style,
-                        callout_arrow=callout_arrow,
-                        callout_palette=callout_palette,
-                        focus_bounds=focus_box,
-                    )
-                out_css_w, out_css_h = collapsed["cssWidth"], collapsed["cssHeight"]
-                out_px_w, out_px_h = collapsed["width"], collapsed["height"]
-                if crop_to_items is not None:
-                    crop_box = form_highlights.compute_crop_box(
-                        out_css_w, out_css_h, crop_targets, planned,
-                        padding=crop_to_items["padding"],
-                    )
-                    if crop_box is not None:
-                        final_png, out_px_w, out_px_h = form_highlights.crop_png_rgb(
-                            final_png, crop_box, scale_factor=factor
-                        )
-                        out_css_w, out_css_h = crop_box["width"], crop_box["height"]
-                        planned = form_highlights.shift_planned_items(planned, crop_box["x"], crop_box["y"])
-                        if capture_meta is not None:
+                    capture_meta["collapsedBands"] = outcome["collapsedBands"]
+                    if crop_to_items is not None:
+                        if outcome["cropBox"] is not None:
                             capture_meta["screenshotCropped"] = True
-                            capture_meta["screenshotCrop"] = crop_box
-                    elif capture_meta is not None and not capture_meta.get("screenshotCropped"):
-                        capture_meta["screenshotCropped"] = False
-                if planned:
-                    final_png = form_highlights.composite_overlay_png(
-                        lambda w, h: browser.new_page(
-                            viewport={"width": max(1, w), "height": max(1, h)},
-                            device_scale_factor=factor,
-                        ),
-                        final_png,
-                        out_css_w,
-                        out_css_h,
-                        planned,
-                    )
-                if highlights is not None and measured_hi is not None and highlight_report is not None:
-                    highlight_report.update({
-                        "matched": form_highlights.build_matched_report(planned),
-                        "missing": measured_hi.get("missing") or [],
-                        "otherPage": measured_hi.get("otherPage") or [],
-                    })
-                if crop_to_items is not None and measured_hi is not None and capture_meta is not None:
-                    if measured_hi.get("missingCropItems"):
-                        capture_meta["missingCropItems"] = measured_hi["missingCropItems"]
-                png_path.write_bytes(final_png)
-                return out_px_w, out_px_h
+                            capture_meta["screenshotCrop"] = outcome["cropBox"]
+                        elif not capture_meta.get("screenshotCropped"):
+                            capture_meta["screenshotCropped"] = False
+                        if outcome["missingCropItems"]:
+                            capture_meta["missingCropItems"] = outcome["missingCropItems"]
+                if outcome["highlightRaw"] is not None and highlight_report is not None:
+                    highlight_report.update(outcome["highlightRaw"])
+                png_path.write_bytes(outcome["pngBytes"])
+                return outcome["width"], outcome["height"]
 
             planned = []
             crop_box = None
             if measured_hi is not None:
                 canvas_w = measured_hi.get("canvasWidth") or 1
                 canvas_h = measured_hi.get("canvasHeight") or 1
-                crop_targets = _collect_crop_targets(
-                    measured_hi.get("matched") or [],
-                    measured_hi.get("cropTargets") or [],
+                planned, crop_box, highlight_raw = form_highlights.plan_live_overlay(
+                    canvas_w,
+                    canvas_h,
+                    measured_hi,
+                    highlights=highlights,
+                    crop_to_items=crop_to_items,
+                    auto_number=auto_number,
+                    callout_style=callout_style,
+                    callout_arrow=callout_arrow,
+                    callout_palette=callout_palette,
                 )
-                focus_box = (
-                    form_highlights.compute_crop_box(
-                        canvas_w, canvas_h, crop_targets,
-                        padding=crop_to_items["padding"],
+                if planned:
+                    page.evaluate(
+                        form_highlights.RENDER_PLANNED_OVERLAY_JS,
+                        {"selector": target_selector, "items": planned},
                     )
-                    if crop_targets and crop_to_items is not None
-                    else None
-                )
-                if highlights is not None:
-                    planned = form_highlights.layout_callouts(
-                        canvas_w,
-                        canvas_h,
-                        measured_hi.get("matched") or [],
-                        obstacles=measured_hi.get("obstacles") or [],
-                        auto_number=auto_number,
-                        callout_style=callout_style,
-                        callout_arrow=callout_arrow,
-                        callout_palette=callout_palette,
-                        focus_bounds=focus_box,
-                    )
-                    if planned:
-                        page.evaluate(
-                            form_highlights.RENDER_PLANNED_OVERLAY_JS,
-                            {"selector": target_selector, "items": planned},
-                        )
-                if crop_to_items is not None:
-                    crop_box = form_highlights.compute_crop_box(
-                        canvas_w, canvas_h, crop_targets, planned,
-                        padding=crop_to_items["padding"],
-                    )
-                    if capture_meta is not None and measured_hi.get("missingCropItems"):
-                        capture_meta["missingCropItems"] = measured_hi["missingCropItems"]
-                if highlights is not None and highlight_report is not None:
-                    reported = (
-                        form_highlights.shift_planned_items(planned, crop_box["x"], crop_box["y"])
-                        if crop_box is not None
-                        else planned
-                    )
-                    highlight_report.update({
-                        "matched": form_highlights.build_matched_report(reported),
-                        "missing": measured_hi.get("missing") or [],
-                        "otherPage": measured_hi.get("otherPage") or [],
-                    })
+                if crop_to_items is not None and capture_meta is not None and measured_hi.get("missingCropItems"):
+                    capture_meta["missingCropItems"] = measured_hi["missingCropItems"]
+                if highlight_raw is not None and highlight_report is not None:
+                    highlight_report.update(highlight_raw)
             if crop_box is not None:
                 raw_png = window.screenshot()
                 cropped_png, out_px_w, out_px_h = form_highlights.crop_png_rgb(

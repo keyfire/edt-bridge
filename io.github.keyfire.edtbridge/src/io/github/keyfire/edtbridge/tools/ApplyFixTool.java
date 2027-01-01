@@ -22,7 +22,7 @@ import io.github.keyfire.edtbridge.edt.QuickFixGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** EDT's own quick fix for one marker of one check. */
-public final class ApplyFixTool {
+public final class ApplyFixTool implements McpTool {
     private final QuickFixGateway gateway = new QuickFixGateway();
 
     public String name() { return "edt_apply_fix"; }

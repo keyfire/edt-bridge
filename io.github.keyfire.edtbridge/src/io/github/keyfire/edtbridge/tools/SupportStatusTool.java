@@ -22,7 +22,7 @@ import io.github.keyfire.edtbridge.edt.SupportStatusGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** Native editability preflight for metadata writes. */
-public final class SupportStatusTool {
+public final class SupportStatusTool implements McpTool {
     private final SupportStatusGateway gateway = new SupportStatusGateway();
     public String name() { return "edt_support_status"; }
     public JsonObject descriptor() {

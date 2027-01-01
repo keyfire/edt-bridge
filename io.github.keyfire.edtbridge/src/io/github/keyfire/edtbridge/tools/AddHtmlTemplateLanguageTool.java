@@ -22,7 +22,7 @@ import io.github.keyfire.edtbridge.edt.HtmlTemplateGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** Add one new language page to an existing HTML_DOCUMENT template through EDT's live model. */
-public final class AddHtmlTemplateLanguageTool {
+public final class AddHtmlTemplateLanguageTool implements McpTool {
     private final HtmlTemplateGateway gateway = new HtmlTemplateGateway();
 
     public String name() { return "edt_add_html_template_language"; }

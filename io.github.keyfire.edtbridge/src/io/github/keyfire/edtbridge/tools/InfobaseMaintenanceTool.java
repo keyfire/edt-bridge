@@ -34,7 +34,7 @@ import com.google.gson.JsonObject;
  * scheduled jobs are allowed to start. Raising {@code scheduled-jobs-deny} first lets those sessions
  * drain BY THEMSELVES, and nothing has to be killed.
  */
-public final class InfobaseMaintenanceTool {
+public final class InfobaseMaintenanceTool implements McpTool {
 
     private final ClusterGateway gateway = new ClusterGateway();
 
@@ -74,29 +74,29 @@ public final class InfobaseMaintenanceTool {
                 + "they usually drain within a minute.");
 
         JsonObject props = new JsonObject();
-        props.add("server", strProp("Cluster host, optionally with a port (the 1C server, not the "
+        props.add("server", ToolJson.strProp("Cluster host, optionally with a port (the 1C server, not the "
                 + "DBMS one). Required."));
-        props.add("infobase", strProp("Infobase name IN THE CLUSTER. Required - the denial flags "
+        props.add("infobase", ToolJson.strProp("Infobase name IN THE CLUSTER. Required - the denial flags "
                 + "belong to one infobase."));
         props.add("action", action);
         props.add("allowedAppIds", allowedAppIds);
-        props.add("sessionsDeny", boolProp("begin: also deny NEW sessions, not only scheduled "
+        props.add("sessionsDeny", ToolJson.boolProp("begin: also deny NEW sessions, not only scheduled "
                 + "jobs. Mind that this can lock out the updater too - set permissionCode to keep "
                 + "a door open. end ignores it and lowers both flags either way."));
-        props.add("permissionCode", strProp("begin with sessionsDeny: the pass-code that lets a "
+        props.add("permissionCode", ToolJson.strProp("begin with sessionsDeny: the pass-code that lets a "
                 + "session in while sessions are denied."));
-        props.add("deniedMessage", strProp("begin with sessionsDeny: message shown to a refused "
+        props.add("deniedMessage", ToolJson.strProp("begin with sessionsDeny: message shown to a refused "
                 + "session."));
         props.add("waitSeconds", waitSeconds);
-        props.add("clusterUser", strProp("Cluster administrator, when the cluster has one."));
-        props.add("clusterPassword", strProp("That administrator's password. Never echoed back."));
-        props.add("infobaseUser", strProp("Infobase administrator - the flags and the narrowed "
+        props.add("clusterUser", ToolJson.strProp("Cluster administrator, when the cluster has one."));
+        props.add("clusterPassword", ToolJson.strProp("That administrator's password. Never echoed back."));
+        props.add("infobaseUser", ToolJson.strProp("Infobase administrator - the flags and the narrowed "
                 + "session list need it; a bare call answers \"Недостаточно прав пользователя\"."));
-        props.add("infobasePassword", strProp("That user's password. Never echoed back."));
-        props.add("platformVersion", strProp("Platform build to pick rac from, e.g. 8.5.1.1302. "
+        props.add("infobasePassword", ToolJson.strProp("That user's password. Never echoed back."));
+        props.add("platformVersion", ToolJson.strProp("Platform build to pick rac from, e.g. 8.5.1.1302. "
                 + "FOUR digits pin that exact build - rac talks to a ras of its own build; three "
                 + "digits (8.5.1) mean the line: the newest installed build of it. Optional."));
-        props.add("apply", boolProp("begin/end: false (default) reports the plan and changes "
+        props.add("apply", ToolJson.boolProp("begin/end: false (default) reports the plan and changes "
                 + "nothing. The flags are reversible, so force is not required."));
 
         JsonArray required = new JsonArray();
@@ -140,13 +140,13 @@ public final class InfobaseMaintenanceTool {
     public JsonObject call(JsonObject args) {
         try {
             ClusterGateway.MaintenanceResult res = gateway.maintenance(
-                    getStr(args, "action"), getStr(args, "server"), getStr(args, "infobase"),
-                    getList(args, "allowedAppIds"), getBool(args, "sessionsDeny"),
-                    getStr(args, "permissionCode"), getStr(args, "deniedMessage"),
-                    getInt(args, "waitSeconds", 90), getStr(args, "clusterUser"),
-                    getStr(args, "clusterPassword"), getStr(args, "infobaseUser"),
-                    getStr(args, "infobasePassword"), getStr(args, "platformVersion"),
-                    getBool(args, "apply"));
+                    ToolJson.getStr(args, "action"), ToolJson.getStr(args, "server"), ToolJson.getStr(args, "infobase"),
+                    getList(args, "allowedAppIds"), ToolJson.getBool(args, "sessionsDeny"),
+                    ToolJson.getStr(args, "permissionCode"), ToolJson.getStr(args, "deniedMessage"),
+                    ToolJson.getInt(args, "waitSeconds", 90), ToolJson.getStr(args, "clusterUser"),
+                    ToolJson.getStr(args, "clusterPassword"), ToolJson.getStr(args, "infobaseUser"),
+                    ToolJson.getStr(args, "infobasePassword"), ToolJson.getStr(args, "platformVersion"),
+                    ToolJson.getBool(args, "apply"));
 
             JsonObject o = new JsonObject();
             o.addProperty("ok", res.ok);
@@ -203,31 +203,10 @@ public final class InfobaseMaintenanceTool {
         return out;
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static JsonObject boolProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "boolean");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 
-    private static boolean getBool(JsonObject a, String k) {
-        return a.has(k) && !a.get(k).isJsonNull() && a.get(k).getAsBoolean();
-    }
 
-    private static int getInt(JsonObject a, String k, int fallback) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsInt() : fallback;
-    }
 
     private static List<String> getList(JsonObject a, String k) {
         List<String> values = new ArrayList<>();

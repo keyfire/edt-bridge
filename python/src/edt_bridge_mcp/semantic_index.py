@@ -700,6 +700,61 @@ def _scan_sources(
     return entries
 
 
+def _fts_delete_items(conn: sqlite3.Connection, file_key: str) -> None:
+    conn.execute(
+        """
+        INSERT INTO items_fts(items_fts, rowid, call_path, name_tokens, signature, doc)
+        SELECT 'delete', id, call_path, name_tokens, signature, doc
+        FROM items WHERE file_key = ?
+        """,
+        (file_key,),
+    )
+
+
+def _fts_insert_items(conn: sqlite3.Connection, file_key: str) -> None:
+    conn.execute(
+        """
+        INSERT INTO items_fts(rowid, call_path, name_tokens, signature, doc)
+        SELECT id, call_path, name_tokens, signature, doc
+        FROM items WHERE file_key = ?
+        """,
+        (file_key,),
+    )
+
+
+def _replace_file_items(
+    conn: sqlite3.Connection,
+    file_key: str,
+    items: Sequence[semantic_extract.IndexedItem],
+    *,
+    update_fts: bool,
+) -> None:
+    if update_fts:
+        _fts_delete_items(conn, file_key)
+    conn.execute("DELETE FROM items WHERE file_key = ?", (file_key,))
+    if items:
+        conn.executemany(
+            """
+            INSERT INTO items (
+                file_key, source, project, path, line, call_path, owner_fqn,
+                module_kind, name, name_tokens, signature, directive, visibility,
+                deprecated, doc, first_doc, embed_text, content_hash
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                (
+                    file_key, it.source, it.project, it.path, it.line, it.call_path,
+                    it.owner_fqn, it.module_kind, it.name, it.name_tokens,
+                    it.signature, it.directive, it.visibility, it.deprecated,
+                    it.doc, it.first_doc, it.embed_text, it.content_hash,
+                )
+                for it in items
+            ],
+        )
+        if update_fts:
+            _fts_insert_items(conn, file_key)
+
+
 def _extract_file(source: str, root: Path, fpath: Path, project: str, scope: str) -> list[semantic_extract.IndexedItem]:
     if source == "bsl":
         return semantic_extract.extract_bsl_methods(root, fpath, project, scope=scope)
@@ -763,6 +818,12 @@ def build_index(
             row[0]: (int(row[1]), int(row[2]))
             for row in conn.execute("SELECT file_key, mtime_ns, size FROM files").fetchall()
         }
+        items_incremental_fts = bool(existing) and not reindex and not (
+            effective_audit and force_audit_mdo and effective_embed_md != prev_embed_md
+        )
+        audit_incremental_fts = (
+            bool(existing) and prev_audit and not reindex and not force_audit_bsl and not force_audit_mdo
+        )
         scanned = _scan_sources(target, include_audit=effective_audit)
         seen_keys: set[str] = set()
         files_updated = 0
@@ -783,73 +844,53 @@ def build_index(
             if unchanged:
                 if source == "bsl" and force_audit_bsl:
                     methods, edges = semantic_audit.extract_audit_bsl(root, fpath, project)
-                    semantic_audit.upsert_audit_bsl(conn, file_key, methods, edges)
+                    semantic_audit.upsert_audit_bsl(
+                        conn, file_key, methods, edges, update_fts=audit_incremental_fts,
+                    )
                     audit_dirty = True
                 elif source == "mdo" and force_audit_mdo:
                     obj, members, edges = semantic_audit.extract_mdo_metadata(root, fpath, project)
-                    semantic_audit.upsert_audit_mdo(conn, file_key, obj, members, edges)
-                    conn.execute("DELETE FROM items WHERE file_key = ?", (file_key,))
-                    if effective_embed_md and obj is not None:
-                        it = semantic_audit.metadata_to_indexed_item(obj)
-                        conn.execute(
-                            """
-                            INSERT INTO items (
-                                file_key, source, project, path, line, call_path, owner_fqn,
-                                module_kind, name, name_tokens, signature, directive, visibility,
-                                deprecated, doc, first_doc, embed_text, content_hash
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                            """,
-                            (
-                                file_key, it.source, it.project, it.path, it.line, it.call_path,
-                                it.owner_fqn, it.module_kind, it.name, it.name_tokens,
-                                it.signature, it.directive, it.visibility, it.deprecated,
-                                it.doc, it.first_doc, it.embed_text, it.content_hash,
-                            ),
-                        )
+                    semantic_audit.upsert_audit_mdo(
+                        conn, file_key, obj, members, edges, update_fts=audit_incremental_fts,
+                    )
+                    mdo_items = (
+                        [semantic_audit.metadata_to_indexed_item(obj)]
+                        if effective_embed_md and obj is not None
+                        else []
+                    )
+                    _replace_file_items(conn, file_key, mdo_items, update_fts=items_incremental_fts)
+                    if mdo_items or prev_embed_md:
                         dirty = True
                     audit_dirty = True
                 files_unchanged += 1
                 continue
 
             items: list[semantic_extract.IndexedItem] = []
-            if source in ("bsl", "feature", "docs"):
-                items = _extract_file(source, root, fpath, project, target.scope)
-            if effective_audit:
-                if source == "bsl":
-                    methods, edges = semantic_audit.extract_audit_bsl(root, fpath, project)
-                    semantic_audit.upsert_audit_bsl(conn, file_key, methods, edges)
-                    audit_dirty = True
-                elif source == "mdo":
-                    obj, members, edges = semantic_audit.extract_mdo_metadata(root, fpath, project)
-                    semantic_audit.upsert_audit_mdo(conn, file_key, obj, members, edges)
-                    if effective_embed_md and obj is not None:
-                        items = [semantic_audit.metadata_to_indexed_item(obj)]
-                    audit_dirty = True
-                elif source == "form":
-                    edges = semantic_audit.extract_form_bindings(root, fpath, project)
-                    semantic_audit.upsert_audit_form(conn, file_key, edges)
-                    audit_dirty = True
-
-            conn.execute("DELETE FROM items WHERE file_key = ?", (file_key,))
-            if items:
-                conn.executemany(
-                    """
-                    INSERT INTO items (
-                        file_key, source, project, path, line, call_path, owner_fqn,
-                        module_kind, name, name_tokens, signature, directive, visibility,
-                        deprecated, doc, first_doc, embed_text, content_hash
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    [
-                        (
-                            file_key, it.source, it.project, it.path, it.line, it.call_path,
-                            it.owner_fqn, it.module_kind, it.name, it.name_tokens,
-                            it.signature, it.directive, it.visibility, it.deprecated,
-                            it.doc, it.first_doc, it.embed_text, it.content_hash,
-                        )
-                        for it in items
-                    ],
+            if effective_audit and source == "bsl":
+                methods, edges = semantic_audit.extract_audit_bsl(root, fpath, project)
+                semantic_audit.upsert_audit_bsl(
+                    conn, file_key, methods, edges, update_fts=audit_incremental_fts,
                 )
+                items = semantic_audit.audit_methods_to_indexed_items(methods, scope=target.scope)
+                audit_dirty = True
+            else:
+                if source in ("bsl", "feature", "docs"):
+                    items = _extract_file(source, root, fpath, project, target.scope)
+                if effective_audit:
+                    if source == "mdo":
+                        obj, members, edges = semantic_audit.extract_mdo_metadata(root, fpath, project)
+                        semantic_audit.upsert_audit_mdo(
+                            conn, file_key, obj, members, edges, update_fts=audit_incremental_fts,
+                        )
+                        if effective_embed_md and obj is not None:
+                            items = [semantic_audit.metadata_to_indexed_item(obj)]
+                        audit_dirty = True
+                    elif source == "form":
+                        edges = semantic_audit.extract_form_bindings(root, fpath, project)
+                        semantic_audit.upsert_audit_form(conn, file_key, edges)
+                        audit_dirty = True
+
+            _replace_file_items(conn, file_key, items, update_fts=items_incremental_fts)
             conn.execute(
                 "INSERT OR REPLACE INTO files (file_key, source, project, mtime_ns, size) VALUES (?, ?, ?, ?, ?)",
                 (file_key, source, project, sig[0], sig[1]),
@@ -860,10 +901,10 @@ def build_index(
         removed = [k for k in existing if k not in seen_keys]
         if removed:
             for key in removed:
-                conn.execute("DELETE FROM items WHERE file_key = ?", (key,))
+                _replace_file_items(conn, key, (), update_fts=items_incremental_fts)
                 conn.execute("DELETE FROM files WHERE file_key = ?", (key,))
                 if effective_audit:
-                    semantic_audit.delete_audit_file(conn, key)
+                    semantic_audit.delete_audit_file(conn, key, update_fts=audit_incremental_fts)
                     audit_dirty = True
             dirty = True
 
@@ -871,9 +912,10 @@ def build_index(
             if on_stage:
                 on_stage("resolving_call_graph")
             semantic_audit.resolve_call_edges(conn)
-            if on_stage:
-                on_stage("rebuilding_audit_fts")
-            semantic_audit.rebuild_audit_fts(conn)
+            if not audit_incremental_fts:
+                if on_stage:
+                    on_stage("rebuilding_audit_fts")
+                semantic_audit.rebuild_audit_fts(conn)
             conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('audit_enabled', '1')")
             conn.execute(
                 "INSERT OR REPLACE INTO meta (key, value) VALUES ('audit_schema_version', ?)",
@@ -885,7 +927,7 @@ def build_index(
             )
 
         if dirty or audit_dirty:
-            if dirty:
+            if dirty and not items_incremental_fts:
                 if on_stage:
                     on_stage("rebuilding_fts")
                 conn.execute("INSERT INTO items_fts(items_fts) VALUES('rebuild')")

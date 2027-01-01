@@ -31,7 +31,7 @@ import com.google.gson.JsonObject;
  * Requires a configured token (write tool, owner decision); the caller must verify
  * edt_support_status EDITABLE before apply.
  */
-public final class AddPredefinedTool {
+public final class AddPredefinedTool implements McpTool {
 
     private final PredefinedGateway gateway = new PredefinedGateway();
 
@@ -46,22 +46,22 @@ public final class AddPredefinedTool {
 
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("projectName", strProp("EDT project name"));
-        props.add("ownerFqn", strProp("Metadata owner FQN, e.g. Catalog.Items or "
+        props.add("projectName", ToolJson.strProp("EDT project name"));
+        props.add("ownerFqn", ToolJson.strProp("Metadata owner FQN, e.g. Catalog.Items or "
                 + "ChartOfCharacteristicTypes.Characteristics (Russian kind prefixes work too)"));
-        props.add("name", strProp("New item name, a valid 1C identifier, e.g. Основной"));
-        props.add("parent", strProp("Optional slash path of the parent folder(s), e.g. Группа/Подгруппа. "
+        props.add("name", ToolJson.strProp("New item name, a valid 1C identifier, e.g. Основной"));
+        props.add("parent", ToolJson.strProp("Optional slash path of the parent folder(s), e.g. Группа/Подгруппа. "
                 + "Omit for a top-level item. Hierarchical owners only."));
-        props.add("code", strProp("Optional item code. EDT normalizes it (fixed-string padding, number "
+        props.add("code", ToolJson.strProp("Optional item code. EDT normalizes it (fixed-string padding, number "
                 + "kind) and checks tree-wide uniqueness; omit to auto-generate a unique code."));
-        props.add("description", strProp("Optional description (within the owner's description length)"));
-        props.add("isFolder", boolProp("true = create a folder (hierarchical owners with folders-and-items "
+        props.add("description", ToolJson.strProp("Optional description (within the owner's description length)"));
+        props.add("isFolder", ToolJson.boolProp("true = create a folder (hierarchical owners with folders-and-items "
                 + "hierarchy only); false (default) = an item"));
-        props.add("type", strProp("ChartOfCharacteristicTypes items only, required for items: the characteristic "
+        props.add("type", ToolJson.strProp("ChartOfCharacteristicTypes items only, required for items: the characteristic "
                 + "value type, e.g. Строка(10), Число(15,2), СправочникСсылка.Items. Must be contained in the owner's "
                 + "characteristic type (an empty owner type accepts any); refused on folders. Parsed by the shared "
                 + "type grammar."));
-        props.add("apply", boolProp("false (default) = dry-run: validate + return the plan, write nothing. "
+        props.add("apply", ToolJson.boolProp("false (default) = dry-run: validate + return the plan, write nothing. "
                 + "true = perform the write (create the item and serialize Predefined.xml). Verify "
                 + "edt_support_status EDITABLE first."));
 
@@ -101,9 +101,9 @@ public final class AddPredefinedTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String project = getStr(args, "projectName");
-        String ownerFqn = getStr(args, "ownerFqn");
-        String name = getStr(args, "name");
+        String project = ToolJson.getStr(args, "projectName");
+        String ownerFqn = ToolJson.getStr(args, "ownerFqn");
+        String name = ToolJson.getStr(args, "name");
         if (project == null || ownerFqn == null || name == null) {
             return McpServer.toolError("projectName, ownerFqn and name are required");
         }
@@ -112,8 +112,8 @@ public final class AddPredefinedTool {
         boolean apply = args.has("apply") && !args.get("apply").isJsonNull() && args.get("apply").getAsBoolean();
         try {
             PredefinedGateway.AddResult res = gateway.addPredefined(project, ownerFqn, name,
-                    getStr(args, "parent"), getStr(args, "code"), getStr(args, "description"),
-                    isFolder, getStr(args, "type"), apply);
+                    ToolJson.getStr(args, "parent"), ToolJson.getStr(args, "code"), ToolJson.getStr(args, "description"),
+                    isFolder, ToolJson.getStr(args, "type"), apply);
             JsonObject o = new JsonObject();
             o.addProperty("ok", res.ok);
             o.addProperty("applied", res.applied);
@@ -152,21 +152,6 @@ public final class AddPredefinedTool {
         }
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static JsonObject boolProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "boolean");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 }

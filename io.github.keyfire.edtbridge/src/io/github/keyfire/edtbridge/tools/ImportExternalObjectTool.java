@@ -22,7 +22,7 @@ import io.github.keyfire.edtbridge.edt.ExternalObjectImportGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** Import an existing external processor or report into a new EDT project. */
-public final class ImportExternalObjectTool {
+public final class ImportExternalObjectTool implements McpTool {
     private final ExternalObjectImportGateway gateway = new ExternalObjectImportGateway();
     public String name() { return "edt_import_external_object"; }
     public boolean isWrite() { return true; }

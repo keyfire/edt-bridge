@@ -27,7 +27,7 @@ import com.google.gson.JsonObject;
  * action at a handler procedure in the form module, optionally writing that procedure's stub (creating
  * the module when the form has none yet). Dry-run by default; additive, so no force.
  */
-public final class AddFormCommandTool {
+public final class AddFormCommandTool implements McpTool {
 
     private final FormWriteGateway gateway = new FormWriteGateway();
 

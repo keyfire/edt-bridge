@@ -23,7 +23,7 @@ import io.github.keyfire.edtbridge.edt.BslRefactorGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** Move a whole BSL method within its module after validating both intermediate and final parses. */
-public final class MoveMethodTool {
+public final class MoveMethodTool implements McpTool {
     private final BslRefactorGateway gateway = new BslRefactorGateway();
     public String name() { return "edt_move_method"; }
     public boolean isWrite() { return true; }

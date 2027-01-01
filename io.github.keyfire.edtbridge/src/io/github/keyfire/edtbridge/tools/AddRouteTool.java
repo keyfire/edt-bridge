@@ -32,7 +32,7 @@ import com.google.gson.JsonObject;
  * the service module. Requires a configured token; the caller must verify edt_support_status EDITABLE
  * before apply.
  */
-public final class AddRouteTool {
+public final class AddRouteTool implements McpTool {
 
     private final MetadataWriteGateway gateway = new MetadataWriteGateway();
 
@@ -47,20 +47,20 @@ public final class AddRouteTool {
 
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("projectName", strProp("EDT project name"));
-        props.add("serviceFqn", strProp("HTTP service to add the route to, e.g. HTTPService.Payments"));
-        props.add("name", strProp("URL template name – a valid 1C identifier, e.g. UserInfo. Unique within "
+        props.add("projectName", ToolJson.strProp("EDT project name"));
+        props.add("serviceFqn", ToolJson.strProp("HTTP service to add the route to, e.g. HTTPService.Payments"));
+        props.add("name", ToolJson.strProp("URL template name – a valid 1C identifier, e.g. UserInfo. Unique within "
                 + "the service."));
-        props.add("template", strProp("URL template, e.g. /userinfo or /subscribers/{id}. A leading slash is "
+        props.add("template", ToolJson.strProp("URL template, e.g. /userinfo or /subscribers/{id}. A leading slash is "
                 + "added if missing."));
-        props.add("httpMethod", strProp("HTTP method: GET (default), POST, PUT, DELETE, PATCH, HEAD, OPTIONS, "
+        props.add("httpMethod", ToolJson.strProp("HTTP method: GET (default), POST, PUT, DELETE, PATCH, HEAD, OPTIONS, "
                 + "..."));
-        props.add("handler", strProp("Handler procedure name in the service module (a valid 1C identifier). "
+        props.add("handler", ToolJson.strProp("Handler procedure name in the service module (a valid 1C identifier). "
                 + "Optional – defaults to name+httpMethod, e.g. UserInfoGET."));
-        props.add("synonymRu", strProp("Russian synonym for the url template (optional; defaults to name)."));
-        props.add("createHandler", boolProp("true = also splice a handler stub Функция <handler>(Запрос) into "
+        props.add("synonymRu", ToolJson.strProp("Russian synonym for the url template (optional; defaults to name)."));
+        props.add("createHandler", ToolJson.boolProp("true = also splice a handler stub Функция <handler>(Запрос) into "
                 + "the service module (region ОбработчикиСобытий), created via edt_add_method. Default false."));
-        props.add("apply", boolProp("false (default) = dry-run: validate + return the plan, write nothing. "
+        props.add("apply", ToolJson.boolProp("false (default) = dry-run: validate + return the plan, write nothing. "
                 + "true = create the url template and method and commit. Verify edt_support_status EDITABLE "
                 + "first."));
 
@@ -103,16 +103,16 @@ public final class AddRouteTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String project = getStr(args, "projectName");
-        String serviceFqn = getStr(args, "serviceFqn");
-        String name = getStr(args, "name");
-        String template = getStr(args, "template");
+        String project = ToolJson.getStr(args, "projectName");
+        String serviceFqn = ToolJson.getStr(args, "serviceFqn");
+        String name = ToolJson.getStr(args, "name");
+        String template = ToolJson.getStr(args, "template");
         if (project == null || serviceFqn == null || name == null || template == null) {
             return McpServer.toolError("projectName, serviceFqn, name and template are required");
         }
-        String httpMethod = getStr(args, "httpMethod");
-        String handler = getStr(args, "handler");
-        String synonymRu = getStr(args, "synonymRu");
+        String httpMethod = ToolJson.getStr(args, "httpMethod");
+        String handler = ToolJson.getStr(args, "handler");
+        String synonymRu = ToolJson.getStr(args, "synonymRu");
         boolean createHandler = args.has("createHandler") && !args.get("createHandler").isJsonNull()
                 && args.get("createHandler").getAsBoolean();
         boolean apply = args.has("apply") && !args.get("apply").isJsonNull() && args.get("apply").getAsBoolean();
@@ -177,21 +177,6 @@ public final class AddRouteTool {
         }
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static JsonObject boolProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "boolean");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 }

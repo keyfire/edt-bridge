@@ -481,3 +481,75 @@ def test_audit_cli_and_mcp_local_tool_work_offline(tmp_path, monkeypatch, capsys
     out = json.loads(capsys.readouterr().out)
     assert out["ok"] is True
     assert any(e["edgeKind"] == "event_subscription" for e in out["incoming"])
+
+
+def test_audit_single_pass_bsl_and_incremental_fts_integrity(tmp_path, monkeypatch):
+    import sqlite3
+
+    from edt_bridge_mcp import semantic_extract
+
+    monkeypatch.setenv("EDT_BRIDGE_SEMANTIC_CACHE", str(tmp_path / "cache"))
+    proj = _make_rich_project(tmp_path)
+    pstatus = semantic_embed.ProviderStatus(False, "none", None, 0, "disabled")
+    target = semantic_index.resolve_target(project_paths=[proj], scope="export_no_forms")
+
+    # Single-pass guard: extract_bsl_methods must not be called when audit=True
+    def _fail_double_parse(*_args, **_kwargs):
+        raise AssertionError("extract_bsl_methods should not be called when audit=True")
+
+    monkeypatch.setattr(semantic_extract, "extract_bsl_methods", _fail_double_parse)
+
+    initial_stages: list[str] = []
+    r1 = semantic_index.build_index(
+        target,
+        audit=True,
+        embed=False,
+        provider_status=pstatus,
+        on_stage=initial_stages.append,
+    )
+    assert r1["ok"] is True
+    assert "rebuilding_fts" in initial_stages
+    assert "rebuilding_audit_fts" in initial_stages
+
+    # Modify one BSL file and delete another: incremental update must skip full FTS rebuilds
+    time.sleep(0.02)
+    mod_file = proj / "src" / "CommonModules" / "Ценообразование" / "Module.bsl"
+    mod_text = mod_file.read_text(encoding="utf-8")
+    mod_file.write_text(
+        mod_text.replace("СекретныйКоэффициент", "ОбновленныйКоэффициент")
+        + "\n// Новая экспортная функция для инкрементального FTS\n"
+        + "Функция СвежаяФункцияРасчета() Экспорт\n\tВозврат 42;\nКонецФункции\n",
+        encoding="utf-8",
+    )
+    (proj / "src" / "ScheduledJobs" / "НочнойПересчетЦен" / "НочнойПересчетЦен.mdo").unlink()
+
+    inc_stages: list[str] = []
+    r2 = semantic_index.build_index(
+        target,
+        audit=True,
+        embed=False,
+        provider_status=pstatus,
+        on_stage=inc_stages.append,
+    )
+    assert r2["ok"] is True
+    assert "rebuilding_fts" not in inc_stages
+    assert "rebuilding_audit_fts" not in inc_stages
+
+    # Verify SQLite FTS5 integrity-check passes on all three FTS5 tables
+    db_path = target.db_path()
+    conn = sqlite3.connect(str(db_path))
+    try:
+        conn.execute("INSERT INTO items_fts(items_fts) VALUES('integrity-check')")
+        conn.execute("INSERT INTO audit_methods_fts(audit_methods_fts) VALUES('integrity-check')")
+        conn.execute("INSERT INTO metadata_objects_fts(metadata_objects_fts) VALUES('integrity-check')")
+    finally:
+        conn.close()
+
+    # Search reflects new tokens and drops removed ones
+    s_new = semantic_index.search_index(target, "СвежаяФункцияРасчета", mode="keyword", provider_status=pstatus)
+    assert any(it["callPath"] == "Ценообразование.СвежаяФункцияРасчета" for it in s_new["items"])
+    assert not semantic_audit.search_methods(db_path, "СекретныйКоэффициент")["items"]
+    assert [
+        it["callPath"]
+        for it in semantic_audit.search_methods(db_path, "ОбновленныйКоэффициент")["items"]
+    ] == ["Ценообразование.ВнутреннийРасчетЦены"]

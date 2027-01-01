@@ -34,7 +34,7 @@ import io.github.keyfire.edtbridge.mcp.McpServer;
  * outside the set can still be read about: the answer says that a call of it is refused and names
  * the sets that contain it.
  */
-public final class ToolHelpTool {
+public final class ToolHelpTool implements McpTool {
 
     public String name() {
         return "edt_tool_help";
@@ -42,6 +42,11 @@ public final class ToolHelpTool {
 
     public boolean isWrite() {
         return false;
+    }
+
+    @Override
+    public JsonObject call(JsonObject args) {
+        return McpServer.toolError("edt_tool_help requires the server tool registry");
     }
 
     public JsonObject descriptor() {

@@ -22,7 +22,7 @@ import io.github.keyfire.edtbridge.edt.RoleRightsGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** Read the rights of a role on one object, or list the objects the role has rights on. */
-public final class RoleRightsTool {
+public final class RoleRightsTool implements McpTool {
     static final String OBJECT_FQN = "Metadata FQN such as Catalog.Products, Configuration, "
             + "Catalog.Products.Attribute.Price, Catalog.Products.TabularSection.Goods.Attribute.Qty, "
             + "Catalog.Products.StandardAttribute.Description, "

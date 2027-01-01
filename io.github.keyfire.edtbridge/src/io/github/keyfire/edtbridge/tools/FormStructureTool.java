@@ -28,7 +28,7 @@ import com.google.gson.JsonObject;
  * the form's attributes, commands, parameters and event handlers. The serialized .form file is a
  * complex EMF model that is painful to read statically; EDT resolves it for us.
  */
-public final class FormStructureTool {
+public final class FormStructureTool implements McpTool {
 
     private static final int DEFAULT_LIMIT = 500;
 
@@ -40,17 +40,17 @@ public final class FormStructureTool {
 
     public JsonObject descriptor() {
         JsonObject props = ToolJson.formMemberProps();
-        props.add("fqn", strProp("The old name of formFqn. Still accepted, so calls written before the "
+        props.add("fqn", ToolJson.strProp("The old name of formFqn. Still accepted, so calls written before the "
                 + "form tools agreed on one name keep working; write formFqn in new ones."));
-        props.add("limit", intProp("Max items in the visual tree (default " + DEFAULT_LIMIT + "; <=0 means no cap)"));
-        props.add("flat", boolProp("Return the visual items as a flat preorder list with parent and depth fields instead of nested items arrays (keeps JSON depth shallow on large forms)."));
-        props.add("maxDepth", intProp("Max visual-tree nesting depth from the root (<=0 means unlimited; 1 = top level only). Containers cut off by maxDepth carry hasChildren: true."));
-        props.add("rootItem", strProp("Optional name of a form item to start the visual items subtree from instead of the whole form."));
-        props.add("section", strProp("Optional section filter: summary, items, attributes, commands, standardCommands, autoCommandBar, parameters, handlers, conditionalAppearance (comma-separated for multiple). Omit for all sections."));
-        props.add("kindFilter", strProp("Optional visual item kind/itemType filter (comma-separated, case-insensitive, e.g. Field,Table,Button). Keeps matching items (and their container path in tree mode)."));
-        props.add("compact", boolProp("true = omit verbose item properties, standardCommands and autoCommandBar to keep large form answers small. Default false."));
+        props.add("limit", ToolJson.intProp("Max items in the visual tree (default " + DEFAULT_LIMIT + "; <=0 means no cap)"));
+        props.add("flat", ToolJson.boolProp("Return the visual items as a flat preorder list with parent and depth fields instead of nested items arrays (keeps JSON depth shallow on large forms)."));
+        props.add("maxDepth", ToolJson.intProp("Max visual-tree nesting depth from the root (<=0 means unlimited; 1 = top level only). Containers cut off by maxDepth carry hasChildren: true."));
+        props.add("rootItem", ToolJson.strProp("Optional name of a form item to start the visual items subtree from instead of the whole form."));
+        props.add("section", ToolJson.strProp("Optional section filter: summary, items, attributes, commands, standardCommands, autoCommandBar, parameters, handlers, conditionalAppearance (comma-separated for multiple). Omit for all sections."));
+        props.add("kindFilter", ToolJson.strProp("Optional visual item kind/itemType filter (comma-separated, case-insensitive, e.g. Field,Table,Button). Keeps matching items (and their container path in tree mode)."));
+        props.add("compact", ToolJson.boolProp("true = omit verbose item properties, standardCommands and autoCommandBar to keep large form answers small. Default false."));
 
-        props.add("queryLimit", intProp("Maximum queryText characters per dynamic-list attribute (1-100000, default 20000). The response includes queryTextLength and queryTextTruncated."));
+        props.add("queryLimit", ToolJson.intProp("Maximum queryText characters per dynamic-list attribute (1-100000, default 20000). The response includes queryTextLength and queryTextTruncated."));
 
         JsonArray req = new JsonArray();
         req.add("projectName");
@@ -93,7 +93,7 @@ public final class FormStructureTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String project = getStr(args, "projectName");
+        String project = ToolJson.getStr(args, "projectName");
         String fqn = ToolJson.formFqn(args);
         if (project == null || fqn == null) {
             return McpServer.toolError("projectName and formFqn are required");
@@ -102,7 +102,7 @@ public final class FormStructureTool {
         boolean flat = getBool(args, "flat", false);
         boolean compact = getBool(args, "compact", false);
         int maxDepth = getInt(args, "maxDepth", 0);
-        String rootItem = getStr(args, "rootItem");
+        String rootItem = ToolJson.getStr(args, "rootItem");
         java.util.Set<String> sections = parseCsvSet(args, "section");
         java.util.Set<String> kindFilter = parseCsvSet(args, "kindFilter");
         try {
@@ -573,26 +573,8 @@ public final class FormStructureTool {
         return new GsonBuilder().setPrettyPrinting().create().toJson(o);
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static JsonObject intProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "integer");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static JsonObject boolProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "boolean");
-        o.addProperty("description", desc);
-        return o;
-    }
 
     private static boolean getBool(JsonObject a, String k, boolean def) {
         if (a.has(k) && !a.get(k).isJsonNull()) {
@@ -605,9 +587,6 @@ public final class FormStructureTool {
         return def;
     }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 
     private static int getInt(JsonObject a, String k, int def) {
         if (a.has(k) && !a.get(k).isJsonNull()) {

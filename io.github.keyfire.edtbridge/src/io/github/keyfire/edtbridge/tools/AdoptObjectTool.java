@@ -26,7 +26,7 @@ import com.google.gson.JsonObject;
  * configuration into an extension project through EDT's own {@code IModelObjectAdopter} - the step
  * that must happen before an extension can intercept anything on that object.
  */
-public final class AdoptObjectTool {
+public final class AdoptObjectTool implements McpTool {
 
     private final MetadataWriteGateway gateway = new MetadataWriteGateway();
 

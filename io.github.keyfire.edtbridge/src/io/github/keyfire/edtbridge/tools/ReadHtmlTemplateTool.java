@@ -11,7 +11,7 @@ import io.github.keyfire.edtbridge.edt.HtmlTemplateGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** Read one explicitly selected existing HTML template locale through the live EDT model. */
-public final class ReadHtmlTemplateTool {
+public final class ReadHtmlTemplateTool implements McpTool {
     private final HtmlTemplateGateway gateway = new HtmlTemplateGateway();
     public String name() { return "edt_read_html_template"; }
     public boolean isWrite() { return false; }

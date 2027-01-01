@@ -27,7 +27,7 @@ import com.google.gson.JsonObject;
  * through Eclipse's file buffers so modules open in an editor are searched as they currently stand,
  * unsaved edits included.
  */
-public final class SearchModulesTool {
+public final class SearchModulesTool implements McpTool {
 
     private final BslGateway gateway = new BslGateway();
 

@@ -25,7 +25,7 @@ import com.google.gson.JsonObject;
  * MCP tool: edt_cancel_job - stop a background job. A queued job never runs; a running one stops at its
  * next step, and the answer lists the steps it had already applied.
  */
-public final class CancelJobTool {
+public final class CancelJobTool implements McpTool {
 
     /** How long a cancel waits for the job to reach its next check before answering. */
     static final long WAIT_MILLIS = 10_000;

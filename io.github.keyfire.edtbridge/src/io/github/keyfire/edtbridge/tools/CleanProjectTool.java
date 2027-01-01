@@ -26,7 +26,7 @@ import com.google.gson.JsonObject;
  * again, the programmatic equivalent of EDT's "Clean" dialog. Waits for the problem count to stop
  * moving, so what comes back has settled instead of being a mid-validation snapshot.
  */
-public final class CleanProjectTool {
+public final class CleanProjectTool implements McpTool {
 
     private final ProjectGateway gateway = new ProjectGateway();
 

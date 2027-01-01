@@ -24,7 +24,7 @@ import com.google.gson.JsonObject;
  * MCP tool: edt_remove_form_item - WRITE (Phase 2), DESTRUCTIVE. Removes a form item and everything
  * nested inside it - a group takes its contents, a table its columns.
  */
-public final class RemoveFormItemTool {
+public final class RemoveFormItemTool implements McpTool {
 
     private final FormWriteGateway gateway = new FormWriteGateway();
 

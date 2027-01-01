@@ -26,7 +26,7 @@ import com.google.gson.JsonObject;
  * decoration) to a managed form through EDT's own form item management service - the one the form
  * editor calls - so naming, ids, a field's actual type and a table's columns come from EDT.
  */
-public final class AddFormItemTool {
+public final class AddFormItemTool implements McpTool {
 
     private final FormWriteGateway gateway = new FormWriteGateway();
 

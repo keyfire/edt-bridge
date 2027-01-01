@@ -27,7 +27,7 @@ import com.google.gson.JsonObject;
  * MCP tool: edt_metadata_details - core properties of a top-level metadata object from the
  * live EDT BM model (type, name, uuid, comment, ru synonym).
  */
-public final class MetadataDetailsTool {
+public final class MetadataDetailsTool implements McpTool {
 
     private final MetadataReadGateway gateway = new MetadataReadGateway();
 

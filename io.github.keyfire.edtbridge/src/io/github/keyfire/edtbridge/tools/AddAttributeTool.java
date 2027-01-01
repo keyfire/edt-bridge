@@ -29,7 +29,7 @@ import com.google.gson.JsonObject;
  * write – builds the TypeDescription, creates the selected field and commits. Requires a configured token
  * (write tool, owner decision); the caller must verify edt_support_status EDITABLE before apply.
  */
-public final class AddAttributeTool {
+public final class AddAttributeTool implements McpTool {
 
     private final MetadataWriteGateway gateway = new MetadataWriteGateway();
 
@@ -44,11 +44,11 @@ public final class AddAttributeTool {
 
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("projectName", strProp("EDT project name"));
-        props.add("ownerFqn", strProp("Metadata owner FQN, e.g. Enum.Status, Document.Order, "
+        props.add("projectName", ToolJson.strProp("EDT project name"));
+        props.add("ownerFqn", ToolJson.strProp("Metadata owner FQN, e.g. Enum.Status, Document.Order, "
                 + "Document.Order.TabularSection.Lines or InformationRegister.Versions"));
-        props.add("name", strProp("New field name, e.g. Комментарий"));
-        JsonObject kind = strProp("Member kind: attribute (default), resource, dimension, enumValue or tabularSection. "
+        props.add("name", ToolJson.strProp("New field name, e.g. Комментарий"));
+        JsonObject kind = ToolJson.strProp("Member kind: attribute (default), resource, dimension, enumValue or tabularSection. "
                 + "Resources and dimensions require a register, enum values require an enumeration, "
                 + "and tabular sections require a document or catalog.");
         JsonArray kinds = new JsonArray();
@@ -57,16 +57,16 @@ public final class AddAttributeTool {
         kind.add("enum", kinds);
         kind.addProperty("default", "attribute");
         props.add("kind", kind);
-        props.add("type", strProp("Required for attributes, resources and dimensions. Omit for enumValue and tabularSection. "
+        props.add("type", ToolJson.strProp("Required for attributes, resources and dimensions. Omit for enumValue and tabularSection. "
                 + "Value type: Строка(150), Число(15,2), Булево, Дата/ДатаВремя/Время, "
                 + "ХранилищеЗначения, ОпределяемыйТип.X, or a reference <kind>Ссылка.X, where <kind> is "
                 + "Справочник, Документ, Перечисление, ПланВидовХарактеристик, ПланСчетов, ПланВидовРасчета, "
                 + "БизнесПроцесс, Задача, ПланОбмена. Composite type: comma-separate parts, e.g. "
                 + "\"СправочникСсылка.A, СправочникСсылка.B\" or \"Строка(10), Число(5)\""));
-        props.add("synonymRu", strProp("Russian synonym (optional)"));
-        props.add("comment", strProp("Comment (optional)"));
+        props.add("synonymRu", ToolJson.strProp("Russian synonym (optional)"));
+        props.add("comment", ToolJson.strProp("Comment (optional)"));
         MetadataFieldToolOptions.properties(props);
-        props.add("apply", boolProp("false (default) = dry-run: validate + return the plan, write nothing. "
+        props.add("apply", ToolJson.boolProp("false (default) = dry-run: validate + return the plan, write nothing. "
                 + "true = perform the write (create the attribute and commit). Verify edt_support_status "
                 + "EDITABLE first."));
 
@@ -98,18 +98,18 @@ public final class AddAttributeTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String project = getStr(args, "projectName");
-        String ownerFqn = getStr(args, "ownerFqn");
-        String name = getStr(args, "name");
-        String type = getStr(args, "type");
+        String project = ToolJson.getStr(args, "projectName");
+        String ownerFqn = ToolJson.getStr(args, "ownerFqn");
+        String name = ToolJson.getStr(args, "name");
+        String type = ToolJson.getStr(args, "type");
         if (project == null || ownerFqn == null || name == null) {
             return McpServer.toolError("projectName, ownerFqn and name are required");
         }
-        String synonymRu = getStr(args, "synonymRu");
-        String comment = getStr(args, "comment");
+        String synonymRu = ToolJson.getStr(args, "synonymRu");
+        String comment = ToolJson.getStr(args, "comment");
         boolean apply = args.has("apply") && !args.get("apply").isJsonNull() && args.get("apply").getAsBoolean();
         try {
-            MetadataWriteGateway.AddAttrResult res = gateway.addAttribute(project, ownerFqn, name, type, synonymRu, comment, getStr(args, "kind"), MetadataFieldToolOptions.values(args), apply);
+            MetadataWriteGateway.AddAttrResult res = gateway.addAttribute(project, ownerFqn, name, type, synonymRu, comment, ToolJson.getStr(args, "kind"), MetadataFieldToolOptions.values(args), apply);
             JsonObject o = new JsonObject();
             o.addProperty("ok", res.ok);
             o.addProperty("applied", res.applied);
@@ -156,21 +156,6 @@ public final class AddAttributeTool {
         }
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static JsonObject boolProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "boolean");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 }

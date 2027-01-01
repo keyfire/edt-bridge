@@ -432,8 +432,6 @@ public final class QueryUsageGateway {
             if (folder.equals("CommonForms")) return "CommonForm." + parts[index + 1];
             if (folder.equals("CommonTemplates")) return "CommonTemplate." + parts[index + 1];
             String type = MetadataPaths.TYPE_BY_FOLDER.get(folder);
-            if (type == null && folder.equals("ExternalDataProcessors")) type = "ExternalDataProcessor";
-            if (type == null && folder.equals("ExternalReports")) type = "ExternalReport";
             if (type == null) continue;
             String owner = type + "." + parts[index + 1];
             for (int child = index + 2; child + 1 < parts.length; child++) {

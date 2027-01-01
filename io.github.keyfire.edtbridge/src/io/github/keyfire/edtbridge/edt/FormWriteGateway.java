@@ -2121,8 +2121,16 @@ public final class FormWriteGateway {
         String topFqn = formTopFqn(model, formFqn);
         IDtProject dtProject = mm.getDtProject(model);
         boolean exported = dtProject != null && topFqn != null && mm.forceExport(dtProject, topFqn);
+        List<String> requestedFqns = (topFqn != null && !topFqn.isBlank()) ? List.of(topFqn) : List.of();
+        String verifyError = awaitAndVerifyFormExport(p, model, formFqn, requestedFqns, null, List.of());
         FormValidationSupport.afterFormWrite(p, model, formFqn);
         r.applied = true;
+        if (verifyError != null) {
+            r.ok = false;
+            r.message = "registered " + r.eventRu + callTypeTag + " as " + r.signature + " on " + formFqn
+                    + " - ERROR: in-memory edit did not persist to Form.form on disk (" + verifyError + ")";
+            return r;
+        }
         r.message = "registered " + r.eventRu + callTypeTag + " as " + r.signature + " on " + formFqn
                 + (exported ? " (serialized to Form.form)"
                         : " - WARNING: committed in-memory but forceExport did not persist (Form.form "
@@ -2264,6 +2272,8 @@ public final class FormWriteGateway {
         String topFqn = formTopFqn(model, formFqn);
         IDtProject dtProject = mm.getDtProject(model);
         boolean exported = dtProject != null && topFqn != null && mm.forceExport(dtProject, topFqn);
+        List<String> requestedFqns = (topFqn != null && !topFqn.isBlank()) ? List.of(topFqn) : List.of();
+        String verifyError = awaitAndVerifyFormExport(p, model, formFqn, requestedFqns, null, List.of());
         FormValidationSupport.afterFormWrite(p, model, formFqn);
         r.applied = true;
         String callTypeTag = r.callType == null ? "" : " (" + r.callType + ")";
@@ -2281,6 +2291,14 @@ public final class FormWriteGateway {
                         ? "; deleted orphan procedure " + r.handler + "() from module"
                         : "; procedure " + r.handler + "() not deleted: " + del.message;
             }
+        }
+        if (verifyError != null) {
+            r.ok = false;
+            r.message = "removed handler " + r.handler + "()" + callTypeTag + " from " + r.eventRu
+                    + " on " + (r.owner == null ? formFqn : formFqn + " item \"" + r.owner + "\"")
+                    + " - ERROR: in-memory edit did not persist to Form.form on disk (" + verifyError + ")"
+                    + methodNote;
+            return r;
         }
         r.message = "removed handler " + r.handler + "()" + callTypeTag + " from " + r.eventRu
                 + " on " + (r.owner == null ? formFqn : formFqn + " item \"" + r.owner + "\"")
@@ -4331,12 +4349,7 @@ public final class FormWriteGateway {
      */
     static Table addTableWithName(IFormItemManagementService items, FormItemContainer parent,
             String dataPath, Form form, String requestedName, FormNewItemDescriptor descriptor) {
-        List<String> existingList = new ArrayList<>();
-        collectEveryItemName(form, existingList);
-        java.util.Set<String> existingLower = new java.util.HashSet<>();
-        for (String n : existingList) {
-            existingLower.add(n.toLowerCase(java.util.Locale.ROOT));
-        }
+        java.util.Set<String> existingLower = collectLowercaseItemNames(form);
         Table table = items.addTable(parent, dataPathOf(dataPath), true, form, descriptor);
         if (table != null && requestedName != null && !requestedName.isBlank()
                 && !requestedName.equals(table.getName())) {
@@ -4344,36 +4357,16 @@ public final class FormWriteGateway {
             table.setName(requestedName);
             existingLower.add(requestedName.toLowerCase(java.util.Locale.ROOT));
             if (previousName != null && !previousName.isBlank()) {
-                renameOwnChildrenUnique(table, previousName, requestedName, existingLower);
+                renameOwnChildren(table, previousName, requestedName, existingLower, null);
             }
         }
         return table;
     }
 
-    private static void renameOwnChildrenUnique(EObject item, String oldName, String newName,
-            java.util.Set<String> takenLower) {
-        for (EObject child : item.eContents()) {
-            if (child instanceof FormItem) {
-                FormItem nested = (FormItem) child;
-                String current = nested.getName();
-                if (current != null && current.startsWith(oldName)) {
-                    String candidate = newName + current.substring(oldName.length());
-                    String chosen = candidate;
-                    int suffix = 1;
-                    while (takenLower.contains(chosen.toLowerCase(java.util.Locale.ROOT))) {
-                        chosen = candidate + suffix++;
-                    }
-                    nested.setName(chosen);
-                    takenLower.add(chosen.toLowerCase(java.util.Locale.ROOT));
-                }
-                renameOwnChildrenUnique(nested, oldName, newName, takenLower);
-            }
-        }
-    }
-
     /** EDT derives button names from the command, ignoring the descriptor's explicit name. */
     static Button addButtonWithName(IFormItemManagementService items, FormItemContainer parent,
             FormCommand command, Form form, FormNewItemDescriptor descriptor) {
+        java.util.Set<String> existingLower = collectLowercaseItemNames(form);
         FormIdentifierService.INSTANCE.clearCaches(form);
         Button button = items.addButton(parent, command, null, form, descriptor);
         String requestedName = descriptor.getItemName();
@@ -4381,8 +4374,9 @@ public final class FormWriteGateway {
                 && !requestedName.equals(button.getName())) {
             String previousName = button.getName();
             button.setName(requestedName);
+            existingLower.add(requestedName.toLowerCase(java.util.Locale.ROOT));
             if (previousName != null && !previousName.isBlank()) {
-                renameOwnChildren(button, previousName, requestedName, new ArrayList<>());
+                renameOwnChildren(button, previousName, requestedName, existingLower, null);
             }
         }
         return button;
@@ -4553,9 +4547,11 @@ public final class FormWriteGateway {
                         return null;
                     }
                     if (renaming) {
+                        java.util.Set<String> existingLower = collectLowercaseItemNames(form);
                         item.setName(newName);
+                        existingLower.add(newName.toLowerCase(java.util.Locale.ROOT));
                         markUserChanged(form, item, "name");
-                        renameOwnChildren(item, name, newName, r.renamedChildren);
+                        renameOwnChildren(item, name, newName, existingLower, r.renamedChildren);
                     }
                     r.id = Integer.valueOf(item.getId());
                     return null;
@@ -4792,23 +4788,49 @@ public final class FormWriteGateway {
         }
     }
 
+    private static java.util.Set<String> collectLowercaseItemNames(Form form) {
+        List<String> existingList = new ArrayList<>();
+        collectEveryItemName(form, existingList);
+        java.util.Set<String> existingLower = new java.util.HashSet<>(existingList.size() * 2);
+        for (String n : existingList) {
+            existingLower.add(n.toLowerCase(java.util.Locale.ROOT));
+        }
+        return existingLower;
+    }
+
     /**
      * Rename the pieces EDT names after their owner - the extended tooltip, the context menu, a
      * table's command bar. They are not in {@code getItems()} (they are features of the item), so a
      * plain rename leaves them carrying the old name, which is exactly what the form editor does not
-     * do. Renamed pieces are reported, so the answer shows what else moved.
+     * do. Renamed pieces are reported when {@code renamed} is non-null, and when {@code takenLower}
+     * is provided every derived name is kept unique within the form.
      */
     static void renameOwnChildren(EObject item, String oldName, String newName, List<String> renamed) {
+        renameOwnChildren(item, oldName, newName, null, renamed);
+    }
+
+    static void renameOwnChildren(EObject item, String oldName, String newName,
+            java.util.Set<String> takenLower, List<String> renamed) {
         for (EObject child : item.eContents()) {
             if (child instanceof FormItem) {
                 FormItem nested = (FormItem) child;
                 String name = nested.getName();
                 if (name != null && name.startsWith(oldName)) {
-                    String moved = newName + name.substring(oldName.length());
-                    nested.setName(moved);
-                    renamed.add(moved);
+                    String candidate = newName + name.substring(oldName.length());
+                    String chosen = candidate;
+                    if (takenLower != null) {
+                        int suffix = 1;
+                        while (takenLower.contains(chosen.toLowerCase(java.util.Locale.ROOT))) {
+                            chosen = candidate + suffix++;
+                        }
+                        takenLower.add(chosen.toLowerCase(java.util.Locale.ROOT));
+                    }
+                    nested.setName(chosen);
+                    if (renamed != null) {
+                        renamed.add(chosen);
+                    }
                 }
-                renameOwnChildren(nested, oldName, newName, renamed);
+                renameOwnChildren(nested, oldName, newName, takenLower, renamed);
             }
         }
     }

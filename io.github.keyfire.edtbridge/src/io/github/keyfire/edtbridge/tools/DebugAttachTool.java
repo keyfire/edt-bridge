@@ -29,7 +29,7 @@ import com.google.gson.JsonObject;
  * Token-gated. STAND-ONLY: target a test stand, never production. Data-area scoping is not
  * yet applied – do not attach to a multi-tenant production IB.
  */
-public final class DebugAttachTool {
+public final class DebugAttachTool implements McpTool {
 
     private final DebugGateway gateway = new DebugGateway();
 
@@ -44,12 +44,12 @@ public final class DebugAttachTool {
 
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("projectName", strProp("EDT project name whose BSL modules map to the debugged infobase"));
-        props.add("serverUrl", strProp("Debug server (dbgs) host of the RUNNING infobase, e.g. the tests "
+        props.add("projectName", ToolJson.strProp("EDT project name whose BSL modules map to the debugged infobase"));
+        props.add("serverUrl", ToolJson.strProp("Debug server (dbgs) host of the RUNNING infobase, e.g. the tests "
                 + "stand. Required."));
-        props.add("serverPort", intProp("Debug server port. Optional (0/omit = default)."));
-        props.add("infobaseAlias", strProp("Infobase alias on the debug server. Optional (alias OR uuid)."));
-        props.add("infobaseUuid", strProp("Infobase UUID on the debug server. Optional (alias OR uuid)."));
+        props.add("serverPort", ToolJson.intProp("Debug server port. Optional (0/omit = default)."));
+        props.add("infobaseAlias", ToolJson.strProp("Infobase alias on the debug server. Optional (alias OR uuid)."));
+        props.add("infobaseUuid", ToolJson.strProp("Infobase UUID on the debug server. Optional (alias OR uuid)."));
 
         JsonArray req = new JsonArray();
         req.add("serverUrl");
@@ -76,13 +76,13 @@ public final class DebugAttachTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String serverUrl = getStr(args, "serverUrl");
+        String serverUrl = ToolJson.getStr(args, "serverUrl");
         if (serverUrl == null) {
             return McpServer.toolError("serverUrl is required");
         }
-        String project = getStr(args, "projectName");
-        String alias = getStr(args, "infobaseAlias");
-        String uuid = getStr(args, "infobaseUuid");
+        String project = ToolJson.getStr(args, "projectName");
+        String alias = ToolJson.getStr(args, "infobaseAlias");
+        String uuid = ToolJson.getStr(args, "infobaseUuid");
         int port = (args.has("serverPort") && !args.get("serverPort").isJsonNull())
                 ? args.get("serverPort").getAsInt() : 0;
         try {
@@ -115,21 +115,6 @@ public final class DebugAttachTool {
         }
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static JsonObject intProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "integer");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 }

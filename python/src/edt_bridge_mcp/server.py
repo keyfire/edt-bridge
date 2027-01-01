@@ -33,7 +33,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import difflib
 import hashlib
 import http.client
 import json
@@ -53,7 +52,24 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
 from . import __version__
-from . import cli, form_render, form_run, headless, i18n, job_events, jobs, plugins, scope, semantic_tools, toolsets, unit_run
+from . import arguments as _arguments
+from . import cli, form_render, form_run, headless, i18n, job_events, jobs, os_process, plugins, scope, semantic_tools, toolsets, unit_run
+from .arguments import (
+    CLIENT_METADATA_ARGUMENTS,
+    _CREATE_OBJECT_KINDS,
+    attach_structured_content as _attach_structured_content,
+    bridge_declared_arguments as _bridge_declared_arguments,
+    enhance_bridge_reply as _enhance_bridge_reply,
+    format_unknown_arguments,
+    nearest_argument,
+    resolve_object_type,
+    unknown_object_type_message,
+)
+from .os_process import (
+    parse_posix_lsof as _parse_posix_lsof,
+    parse_posix_ss as _parse_posix_ss,
+    parse_windows_netstat as _parse_windows_netstat,
+)
 
 PROTOCOL_FALLBACK = "2024-11-05"
 
@@ -138,10 +154,6 @@ def log(message: str) -> None:
     print(f"[edt-bridge-mcp] {message}", file=sys.stderr, flush=True)
 
 
-_SS_USER = re.compile(r'"([^"]+)",pid=(\d+)')
-_SS_PID = re.compile(r'\bpid=(\d+)')
-
-
 def _process_name(pid: int) -> str | None:
     """Best-effort executable name for a running PID on Windows or POSIX; None when unavailable."""
     if pid <= 0:
@@ -204,59 +216,6 @@ def _process_name(pid: int) -> str | None:
     except (OSError, ValueError, subprocess.SubprocessError):
         pass
     return None
-
-
-def _parse_windows_netstat(text: str, port: int) -> int | None:
-    """PID of the TCP listener on `port` from `netstat -ano -p TCP` output, preferring loopback."""
-    suffix = f":{port}"
-    fallback: int | None = None
-    for line in text.splitlines():
-        parts = line.split()
-        if len(parts) < 5 or parts[0].upper() != "TCP":
-            continue
-        local, foreign, state, pid_text = parts[1], parts[2], parts[3], parts[-1]
-        if not local.endswith(suffix) or not pid_text.isdigit():
-            continue
-        if state.upper() != "LISTENING" and foreign not in ("0.0.0.0:0", "[::]:0"):
-            continue
-        pid = int(pid_text)
-        if pid <= 0:
-            continue
-        if local.startswith(("127.0.0.1:", "[::1]:")):
-            return pid
-        if fallback is None:
-            fallback = pid
-    return fallback
-
-
-def _parse_posix_ss(text: str, port: int) -> tuple[int, str | None] | None:
-    """(pid, name) of the TCP listener on `port` from `ss -tlnp` output."""
-    suffix = f":{port}"
-    for line in text.splitlines():
-        parts = line.split()
-        if len(parts) < 5 or not any(part.endswith(suffix) for part in parts[:5]):
-            continue
-        match = _SS_USER.search(line)
-        if match:
-            return int(match.group(2)), match.group(1)
-        pid_match = _SS_PID.search(line)
-        if pid_match:
-            return int(pid_match.group(1)), None
-    return None
-
-
-def _parse_posix_lsof(text: str) -> tuple[int, str | None] | None:
-    """(pid, name) from `lsof -nP -iTCP:<port> -sTCP:LISTEN -F pc` output."""
-    pid: int | None = None
-    name: str | None = None
-    for line in text.splitlines():
-        if line.startswith("p") and line[1:].isdigit():
-            if pid is not None:
-                return pid, name
-            pid = int(line[1:])
-        elif line.startswith("c") and pid is not None and name is None:
-            name = line[1:].strip() or None
-    return (pid, name) if pid is not None else None
 
 
 def port_listener(port: int) -> tuple[int, str | None] | None:
@@ -1159,23 +1118,29 @@ class Backend:
 
     def startup_failure(self) -> str | None:
         """Why the headless EDT this process launched has exited, or None while it runs or if none was."""
-        return self._startup_failure()
+        with self._start_lock:
+            return self._startup_failure()
 
     def launched_alive(self) -> bool:
         """Whether this process launched a headless EDT whose supervisor is still running."""
-        return self._headless_process is not None and self._headless_process.poll() is None
+        process = self._headless_process
+        return process is not None and process.poll() is None
 
     def _startup_failure(self) -> str | None:
         """Read the supervised CLI exit, not the lifetime of its stdin feeder."""
-        if self._headless_process is None:
+        process = self._headless_process
+        if process is None:
             return None
+        state_path = self._headless_state
+        output_path = self._headless_output
         # Poll first: an exited supervisor has already published its final child status.
-        code = self._headless_process.poll()
+        code = process.poll()
         state = {}
-        try:
-            state = json.loads(self._headless_state.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            pass
+        if state_path is not None:
+            try:
+                state = json.loads(state_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                pass
         if "exitCode" in state:
             message = f"headless EDT exited with exit code {state['exitCode']} before becoming ready"
         elif state.get("error"):
@@ -1184,10 +1149,12 @@ class Backend:
             message = f"headless EDT supervisor exited with exit code {code} before becoming ready"
         else:
             return None
-        try:
-            tail = self._headless_output.read_bytes()[-16384:].decode("utf-8", errors="replace").strip()
-        except OSError:
-            tail = ""
+        tail = ""
+        if output_path is not None:
+            try:
+                tail = output_path.read_bytes()[-16384:].decode("utf-8", errors="replace").strip()
+            except OSError:
+                tail = ""
         return message + (f"\nLast EDT output:\n{tail}" if tail else "")
 
     def gui_pids(self) -> list[int]:
@@ -1343,22 +1310,7 @@ class Backend:
         """Probe Eclipse's first-byte OS lock without replacing its file or inode."""
         if not self.workspace:
             return False
-        lock = Path(self.workspace) / ".metadata" / ".lock"
-        try:
-            with lock.open("r+b", buffering=0) as handle:
-                if os.name == "nt":
-                    import msvcrt
-                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-                else:
-                    import fcntl
-                    fcntl.lockf(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB, 1)
-                    fcntl.lockf(handle.fileno(), fcntl.LOCK_UN, 1)
-        except FileNotFoundError:
-            return False
-        except OSError:
-            return True
-        return False
+        return os_process.existing_lock_held(Path(self.workspace) / ".metadata" / ".lock")
 
     def _find_exe(self, exe: str) -> Path | None:
         """Locate one executable of the EDT installation - the CLI and the GUI live side by side."""
@@ -1690,8 +1642,7 @@ class Backend:
             stopped = self.status() is None
             if stopped:
                 self._clear_workspace_port()
-                self._headless_process = None
-                self._cleanup_headless_dir()
+                self._finalize_stopped_headless()
             return stopped, []
         survivors = self.headless_pids()
         if not force:
@@ -1701,10 +1652,26 @@ class Backend:
             self._kill(pid)
         if self._wait(lambda: not self.headless_pids(), time.monotonic() + 10):
             self._clear_workspace_port()
-            self._headless_process = None
-            self._cleanup_headless_dir()
+            self._finalize_stopped_headless()
             return True, []
         return False, self.headless_pids()
+
+    def _finalize_stopped_headless(self) -> None:
+        """Wait briefly for our supervisor process to finish writing diagnostics, then clean up."""
+        with self._start_lock:
+            proc = self._headless_process
+            self._headless_process = None
+            folder = self._headless_dir
+            self._headless_dir = None
+            self._headless_state = None
+            self._headless_output = None
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.wait(timeout=2)
+            except (OSError, subprocess.SubprocessError):
+                pass
+        if folder is not None and folder.name.startswith("edtbridge-headless-"):
+            headless._remove_tree(folder, attempts=5, delay=0.1)
 
     def _parents(self) -> dict[int, int]:
         """pid -> parent pid for every process, in one query."""
@@ -1955,187 +1922,8 @@ def offline_tool_hint(
     return plugins.offline_doc_hint(tool_name, plugin_tools_map, selection)
 
 
-_SHORT_ARG_NAME = 5
-_MIN_TOKEN_LEN = 3
-_SEMANTIC_ARG_HINTS: dict[str, tuple[str, ...]] = {
-    "object": ("fqn", "objectFqn", "targetFqn", "ownerFqn"),
-    "project": ("projectName", "baseProjectName"),
-    "form": ("formFqn", "fqn"),
-    "module": ("modulePath", "moduleFqn", "fqn"),
-    "file": ("modulePath", "path"),
-    "path": ("modulePath", "path"),
-    "template": ("templateFqn",),
-    "namecontains": ("nameFilter",),
-    "contains": ("nameFilter",),
-    "filter": ("nameFilter",),
-    "kind": ("type", "objectType"),
-    "metadatatype": ("type", "objectType"),
-}
-
-#: Bilingual Russian/English metadata object kinds accepted by edt_create_object.
-_CREATE_OBJECT_KINDS: tuple[tuple[str, str, str, str], ...] = (
-    ("Справочник", "Catalog", "Справочники", "Catalogs"),
-    ("Документ", "Document", "Документы", "Documents"),
-    ("Перечисление", "Enum", "Перечисления", "Enums"),
-    ("РегистрСведений", "InformationRegister", "РегистрыСведений", "InformationRegisters"),
-    ("РегистрНакопления", "AccumulationRegister", "РегистрыНакопления", "AccumulationRegisters"),
-    ("РегистрБухгалтерии", "AccountingRegister", "РегистрыБухгалтерии", "AccountingRegisters"),
-    ("РегистрРасчета", "CalculationRegister", "РегистрыРасчета", "CalculationRegisters"),
-    ("Отчет", "Report", "Отчеты", "Reports"),
-    ("Обработка", "DataProcessor", "Обработки", "DataProcessors"),
-    ("ПланВидовХарактеристик", "ChartOfCharacteristicTypes",
-     "ПланыВидовХарактеристик", "ChartsOfCharacteristicTypes"),
-    ("ПланСчетов", "ChartOfAccounts", "ПланыСчетов", "ChartsOfAccounts"),
-    ("ПланВидовРасчета", "ChartOfCalculationTypes",
-     "ПланыВидовРасчета", "ChartsOfCalculationTypes"),
-    ("БизнесПроцесс", "BusinessProcess", "БизнесПроцессы", "BusinessProcesses"),
-    ("Задача", "Task", "Задачи", "Tasks"),
-    ("ПланОбмена", "ExchangePlan", "ПланыОбмена", "ExchangePlans"),
-    ("Константа", "Constant", "Константы", "Constants"),
-    ("ОбщийМодуль", "CommonModule", "ОбщиеМодули", "CommonModules"),
-    ("Роль", "Role", "Роли", "Roles"),
-    ("HTTPСервис", "HTTPService", "HTTPСервисы", "HTTPServices"),
-    ("Подсистема", "Subsystem", "Подсистемы", "Subsystems"),
-    ("РегламентноеЗадание", "ScheduledJob", "РегламентныеЗадания", "ScheduledJobs"),
-)
-
-
-def _normalize_kind_key(value: str) -> str:
-    return "".join(ch for ch in value.lower().replace("ё", "е") if ch.isalnum())
-
-
-_OBJECT_TYPE_INDEX: dict[str, str] = {
-    _normalize_kind_key(alias): english
-    for ru, english, ru_plural, en_plural in _CREATE_OBJECT_KINDS
-    for alias in (ru, ru_plural, english, en_plural)
-}
-
-
-def resolve_object_type(object_type: str | None) -> str | None:
-    """Resolve Russian/English (singular/plural/spaced/yo) metadata kind to canonical English MdClass."""
-    if not isinstance(object_type, str):
-        return None
-    key = _normalize_kind_key(object_type)
-    return _OBJECT_TYPE_INDEX.get(key) if key else None
-
-
-def unknown_object_type_message(object_type: str) -> str:
-    """Actionable bilingual error for an unrecognized edt_create_object objectType."""
-    candidates = [item for ru, en, _, _ in _CREATE_OBJECT_KINDS for item in (ru, en)]
-    suggestion = nearest_argument(_normalize_kind_key(object_type), candidates)
-    hint = ""
-    if suggestion:
-        en = resolve_object_type(suggestion)
-        pair = f" / '{en}'" if en and en != suggestion else ""
-        hint = f" (did you mean '{suggestion}'{pair}?)"
-    supported = ", ".join(f"{ru} ({en})" for ru, en, _, _ in _CREATE_OBJECT_KINDS)
-    return f'unknown objectType: "{object_type}"{hint} (supported: {supported})'
-
-
-def _normalized_arg(name: str) -> str:
-    return "".join(ch.lower() for ch in name if ch.isalnum())
-
-
-def _word_tokens(name: str) -> list[str]:
-    tokens: list[str] = []
-    current: list[str] = []
-    for index, ch in enumerate(name):
-        if not ch.isalnum():
-            if current:
-                tokens.append("".join(current).lower())
-                current.clear()
-            continue
-        if ch.isupper() and current:
-            prev = name[index - 1]
-            next_lower = index + 1 < len(name) and name[index + 1].islower()
-            if prev.islower() or prev.isdigit() or (prev.isupper() and next_lower):
-                tokens.append("".join(current).lower())
-                current.clear()
-        current.append(ch)
-    if current:
-        tokens.append("".join(current).lower())
-    return tokens
-
-
-def _levenshtein(left: str, right: str) -> int:
-    previous = list(range(len(right) + 1))
-    for i, a in enumerate(left, 1):
-        current = [i]
-        for j, b in enumerate(right, 1):
-            cost = 0 if a == b else 1
-            current.append(min(previous[j - 1] + cost, previous[j] + 1, current[-1] + 1))
-        previous = current
-    return previous[-1]
-
-
-def nearest_argument(name: str, declared) -> str | None:
-    """Closest declared argument name for a typo or common shorthand, or None."""
-    candidates = sorted(set(declared))
-    if not name or not candidates:
-        return None
-    wanted = _normalized_arg(name)
-    for candidate in candidates:
-        if _normalized_arg(candidate) == wanted:
-            return candidate
-    best: str | None = None
-    best_distance: int | None = None
-    forgiven = 0
-    for candidate in candidates:
-        plain = _normalized_arg(candidate)
-        dist = _levenshtein(wanted, plain)
-        if best_distance is None or dist < best_distance:
-            best_distance = dist
-            best = candidate
-            forgiven = 1 if min(len(wanted), len(plain)) < _SHORT_ARG_NAME else 2
-    if best_distance is not None and best_distance <= forgiven:
-        return best
-    if len(wanted) >= _MIN_TOKEN_LEN:
-        token_hits = [candidate for candidate in candidates if wanted in _word_tokens(candidate)]
-        if len(token_hits) == 1:
-            return token_hits[0]
-    for target in _SEMANTIC_ARG_HINTS.get(wanted, ()):
-        if target in candidates:
-            return target
-    near = difflib.get_close_matches(name, candidates, n=1, cutoff=0.7)
-    return near[0] if near else None
-
-
-def format_unknown_arguments(name: str, unknown: list[str], declared) -> str:
-    """Format a refusal naming every unknown argument, closest suggestions, and allowed schema names."""
-    ordered = sorted(set(declared))
-    named = []
-    for key in unknown:
-        near = nearest_argument(key, ordered)
-        named.append(f"'{key}'" + (f" (did you mean '{near}'?)" if near else ""))
-    return (f"{name}: unknown argument{'s' if len(unknown) > 1 else ''} " + ", ".join(named)
-            + ". Nothing was done - an argument that is not in the schema would be dropped, and "
-            "the answer would read as success. Arguments this tool takes: "
-            + (", ".join(ordered) or "(none)"))
-
-
-# Client-injected UI annotation keys (such as `toolSummary`) that some MCP hosts attach to
-# every `tools/call` payload for progress labels. Dropped before schema validation and
-# dispatch unless the target tool explicitly declares the key in its schema.
-CLIENT_METADATA_ARGUMENTS: frozenset[str] = frozenset({"toolSummary"})
-
-
 def _declared_arguments(name: str, tools: list[dict] | None = None) -> set[str] | None:
-    """Return declared inputSchema property names for `name`, or None when not found."""
-    for tool in (LOCAL_TOOLS if tools is None else tools):
-        if tool.get("name") == name:
-            props = tool.get("inputSchema", {}).get("properties", {})
-            return set(props) if isinstance(props, dict) else set()
-    return None
-
-
-def _bridge_declared_arguments(name: str) -> set[str] | None:
-    """Look up declared inputSchema property names for a packaged bridge tool, if known."""
-    from .catalog import bridge_tools
-
-    try:
-        return _declared_arguments(name, bridge_tools(allow_dev_mismatch=True))
-    except (OSError, RuntimeError, ValueError):
-        return None
+    return _arguments.declared_arguments(name, LOCAL_TOOLS if tools is None else tools)
 
 
 def strip_client_metadata_arguments(
@@ -2145,46 +1933,13 @@ def strip_client_metadata_arguments(
     *,
     declared: set[str] | frozenset[str] | None = None,
 ) -> dict:
-    """Return arguments without undeclared client UI metadata keys (e.g. `toolSummary`).
-
-    Keys that the target tool explicitly declares in its `inputSchema` are preserved.
-    Never mutates `arguments`; returns it unchanged when nothing needs to be stripped.
-    """
-    if not isinstance(arguments, dict) or not arguments:
-        return arguments
-    present = [key for key in CLIENT_METADATA_ARGUMENTS if key in arguments]
-    if not present:
-        return arguments
-    if declared is None and isinstance(name, str):
-        if tools is not None:
-            declared = _declared_arguments(name, tools)
-        else:
-            declared = _declared_arguments(name, LOCAL_TOOLS)
-            if declared is None:
-                declared = _bridge_declared_arguments(name)
-    allowed = set(declared) if declared is not None else set()
-    to_drop = {key for key in present if key not in allowed}
-    if not to_drop:
-        return arguments
-    return {key: value for key, value in arguments.items() if key not in to_drop}
+    return _arguments.strip_client_metadata_arguments(
+        name, arguments, tools, declared=declared, default_tools=LOCAL_TOOLS,
+    )
 
 
 def unknown_arguments(name: str, arguments: dict, tools: list[dict] | None = None) -> str | None:
-    """The refusal for a local call carrying names the tool does not declare, or None.
-
-    The bridge itself judges the names of its own tools; the wrapper serves edt_open_gui
-    and the plugin tools by itself, so the same judgement has to be made here. Dropping a
-    name in silence is worse than refusing: the answer then reads as a done deed for a
-    call that did something else.
-    """
-    declared = _declared_arguments(name, tools)
-    if declared is None:
-        return None
-    cleaned = strip_client_metadata_arguments(name, arguments, declared=declared)
-    unknown = [key for key in cleaned if key not in declared]
-    if not unknown:
-        return None
-    return format_unknown_arguments(name, unknown, declared)
+    return _arguments.unknown_arguments(name, arguments, tools, default_tools=LOCAL_TOOLS)
 
 
 def normalize_bridge_arguments(
@@ -2193,128 +1948,9 @@ def normalize_bridge_arguments(
     *,
     declared: set[str] | frozenset[str] | None = None,
 ) -> tuple[dict, str | None]:
-    """Normalize compatibility aliases and bilingual values before forwarding to the bridge.
-
-    Returns (normalized_arguments, error_message). Keeps the wrapper forward-compatible with
-    older bridge jars already loaded in EDT.
-    """
-    if not isinstance(name, str) or not isinstance(arguments, dict):
-        return arguments, None
-    arguments = strip_client_metadata_arguments(name, arguments, declared=declared)
-    if name == "edt_support_status" and "fqn" in arguments:
-        if "objectFqn" in arguments:
-            return arguments, "edt_support_status: pass only one of 'objectFqn' and 'fqn'"
-        normalized = dict(arguments)
-        normalized["objectFqn"] = normalized.pop("fqn")
-        return normalized, None
-    if name == "edt_metadata_objects":
-        aliases = (
-            ("project", "projectName"),
-            ("nameContains", "nameFilter"),
-            ("kind", "type"),
-            ("metadataType", "type"),
-        )
-        if any(alias in arguments for alias, _ in aliases):
-            normalized = dict(arguments)
-            for alias, canonical in aliases:
-                if alias in normalized:
-                    if canonical in normalized:
-                        return arguments, f"edt_metadata_objects: pass only one of '{canonical}' and '{alias}'"
-                    normalized[canonical] = normalized.pop(alias)
-            return normalized, None
-    if name == "edt_create_object" and isinstance(arguments.get("objectType"), str):
-        resolved = resolve_object_type(arguments["objectType"])
-        if resolved is not None and resolved != arguments["objectType"]:
-            normalized = dict(arguments)
-            normalized["objectType"] = resolved
-            return normalized, None
-    return arguments, None
-
-
-_BRIDGE_UNKNOWN_ARG_RE = re.compile(
-    r"^(?P<tool>[\w-]+): unknown arguments? .+?\. Arguments this tool takes: (?P<declared>.+)$",
-    re.S,
-)
-
-
-def _attach_structured_content(result: object) -> None:
-    """Mirror a JSON-object text block into MCP result.structuredContent.
-
-    Code-execution MCP clients unwrap structuredContent directly into an object instead of
-    passing a raw {content: [{type: "text", text: "..."}]} envelope. Keeping it in sync with
-    content[0].text guarantees both Java-side and wrapper-side tool results (and replies edited
-    by wrapper post-processing) expose the same parsed payload.
-    """
-    if not isinstance(result, dict):
-        return
-    content = result.get("content")
-    if not isinstance(content, list):
-        return
-    text: str | None = None
-    for item in content:
-        if not isinstance(item, dict):
-            continue
-        item_type = item.get("type")
-        body = item.get("text")
-        if isinstance(body, str) and (item_type is None or item_type == "text"):
-            text = body
-            break
-    if text is not None:
-        stripped = text.lstrip()
-        if stripped.startswith("{"):
-            try:
-                parsed = json.loads(stripped)
-            except ValueError:
-                parsed = None
-            if isinstance(parsed, dict):
-                result["structuredContent"] = parsed
-                return
-    result.pop("structuredContent", None)
-
-
-def _enhance_bridge_reply(name: str | None, arguments: dict, reply: dict) -> None:
-    """Upgrade unknown-argument, unknown-objectType, and LinkageError diagnostics from a bridge jar."""
-    if not isinstance(reply, dict):
-        return
-    err = reply.get("error")
-    if isinstance(err, dict) and isinstance(err.get("message"), str):
-        msg = err["message"]
-        if ("NoClassDefFoundError" in msg or "LinkageError" in msg) and "restart EDT" not in msg:
-            err["message"] = (
-                f"{msg} - the edt-bridge jar in dropins may have been updated while EDT was running; "
-                "restart EDT (edt-bridge-mcp shutdown) and check edt-bridge-mcp doctor"
-            )
-    if not isinstance(name, str) or not isinstance(arguments, dict):
-        return
-    result = reply.get("result")
-    if not isinstance(result, dict):
-        return
-    content = result.get("content")
-    if not isinstance(content, list) or not content or not isinstance(content[0], dict):
-        return
-    text = content[0].get("text")
-    if not isinstance(text, str):
-        return
-    if result.get("isError"):
-        match = _BRIDGE_UNKNOWN_ARG_RE.match(text.strip())
-        if match and match.group("tool") == name:
-            raw_declared = match.group("declared").strip()
-            declared = [] if raw_declared == "(none)" else [
-                item.strip() for item in raw_declared.split(",") if item.strip()
-            ]
-            cleaned_args = strip_client_metadata_arguments(name, arguments, declared=set(declared))
-            unknown = [key for key in cleaned_args if key not in declared]
-            if unknown:
-                content[0]["text"] = format_unknown_arguments(name, unknown, declared)
-                return
-    if name == "edt_create_object" and '"unknown objectType:' in text and "(ScheduledJob)" not in text:
-        try:
-            payload = json.loads(text)
-        except ValueError:
-            return
-        if isinstance(payload, dict) and payload.get("typeKnown") is False and isinstance(payload.get("objectType"), str):
-            payload["message"] = unknown_object_type_message(payload["objectType"])
-            content[0]["text"] = json.dumps(payload, ensure_ascii=False, indent=2)
+    return _arguments.normalize_bridge_arguments(
+        name, arguments, declared=declared, default_tools=LOCAL_TOOLS,
+    )
 
 
 # How many requests the wrapper serves at once. Enough that a slow tool does not block the

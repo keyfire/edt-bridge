@@ -25,7 +25,7 @@ import com.google.gson.JsonObject;
  * managed form. Items whose data path starts at that attribute are reported first, since dropping it
  * leaves them dangling - hence the required force.
  */
-public final class RemoveFormAttributeTool {
+public final class RemoveFormAttributeTool implements McpTool {
 
     private final FormWriteGateway gateway = new FormWriteGateway();
 

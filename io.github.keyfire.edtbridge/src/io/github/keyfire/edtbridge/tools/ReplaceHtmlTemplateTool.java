@@ -10,7 +10,7 @@ import io.github.keyfire.edtbridge.edt.HtmlTemplateGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** Replace the exact saved source of one existing HTML template language after a checked preview. */
-public final class ReplaceHtmlTemplateTool {
+public final class ReplaceHtmlTemplateTool implements McpTool {
     private final HtmlTemplateGateway gateway = new HtmlTemplateGateway();
     public String name() { return "edt_replace_html_template"; }
     public boolean isWrite() { return true; }

@@ -10,7 +10,7 @@ import io.github.keyfire.edtbridge.edt.SpreadsheetGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** A spreadsheet template as column widths and named row areas of cells. */
-public final class ReadSpreadsheetTool {
+public final class ReadSpreadsheetTool implements McpTool {
     private final SpreadsheetGateway gateway = new SpreadsheetGateway();
     public String name() { return "edt_read_spreadsheet"; }
 

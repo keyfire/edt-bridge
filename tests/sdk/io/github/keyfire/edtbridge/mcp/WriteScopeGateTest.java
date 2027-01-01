@@ -132,6 +132,23 @@ class WriteScopeGateTest {
     }
 
     @Test
+    void dcsAndSpreadsheetWritesRequireWritableProject() throws Exception {
+        System.setProperty(WriteScope.WRITE_PROPERTY, "Own");
+        System.setProperty(WriteScope.READ_PROPERTY, "Base");
+        JsonObject dcs = new JsonObject();
+        dcs.addProperty("projectName", "Base");
+        dcs.addProperty("templateFqn", "Report.Sales.Template.Main");
+        dcs.addProperty("apply", true);
+        assertTrue(text(call("edt_modify_dcs", dcs)).contains("projects open for writing: Own"));
+
+        JsonObject mxl = new JsonObject();
+        mxl.addProperty("projectName", "Base");
+        mxl.addProperty("templateFqn", "Report.Sales.Template.Print");
+        mxl.addProperty("apply", true);
+        assertTrue(text(call("edt_write_spreadsheet", mxl)).contains("projects open for writing: Own"));
+    }
+
+    @Test
     void configurationSupportReadRequiresReadableProject() throws Exception {
         System.setProperty(WriteScope.WRITE_PROPERTY, "Own");
         System.setProperty(WriteScope.READ_PROPERTY, "Base");

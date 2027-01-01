@@ -29,7 +29,7 @@ import io.github.keyfire.edtbridge.edt.CommandInterfaceGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** Change visibility, group and order of commands in a subsystem section. */
-public final class ModifyCommandInterfaceTool {
+public final class ModifyCommandInterfaceTool implements McpTool {
     public String name() { return "edt_modify_command_interface"; }
     public boolean isWrite() { return true; }
 

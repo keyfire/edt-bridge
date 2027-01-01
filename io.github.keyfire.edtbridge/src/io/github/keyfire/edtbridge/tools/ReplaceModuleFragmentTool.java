@@ -17,7 +17,7 @@ import io.github.keyfire.edtbridge.edt.BslGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** MCP tool: edt_replace_module_fragment - WRITE. Replace one exact fragment of a module. */
-public final class ReplaceModuleFragmentTool {
+public final class ReplaceModuleFragmentTool implements McpTool {
     private final BslGateway gateway = new BslGateway();
     public String name() { return "edt_replace_module_fragment"; }
     public boolean isWrite() { return true; }

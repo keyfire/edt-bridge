@@ -90,7 +90,7 @@ class Entry:
             mtime_matches = (
                 manifest.get("mtimeNs") == stat.st_mtime_ns
                 and stat.st_size > _FULL_HASH_THRESHOLD
-                and abs(time.time_ns() - stat.st_mtime_ns) >= _RACY_CLEAN_NS
+                and (time.time_ns() - stat.st_mtime_ns) >= _RACY_CLEAN_NS
             )
             if not mtime_matches and _sha256(data) != manifest.get("sha256"):
                 raise ValueError(f"{DATA_FILE} differs from the manifest")

@@ -27,7 +27,7 @@ import com.google.gson.JsonObject;
  * and whether each is a 1C:EDT project. Lets a caller discover what is addressable (e.g. which project
  * name maps to which folder on disk) before calling the other tools.
  */
-public final class ProjectsTool {
+public final class ProjectsTool implements McpTool {
 
     private final ProjectGateway gateway = new ProjectGateway();
 

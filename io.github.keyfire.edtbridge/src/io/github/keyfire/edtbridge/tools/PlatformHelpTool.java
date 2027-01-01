@@ -27,7 +27,7 @@ import com.google.gson.JsonObject;
  * inside EDT's platform doc bundles: search object/method/property/event pages by name (Russian or
  * English), or read a page as text. Lets an agent consult the actual API instead of guessing.
  */
-public final class PlatformHelpTool {
+public final class PlatformHelpTool implements McpTool {
 
     private final DocsGateway docs = new DocsGateway();
 
@@ -41,11 +41,11 @@ public final class PlatformHelpTool {
 
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("query", strProp("Search terms (Russian or English), e.g. \"ТаблицаЗначений Добавить\" "
+        props.add("query", ToolJson.strProp("Search terms (Russian or English), e.g. \"ТаблицаЗначений Добавить\" "
                 + "or \"ValueTable Add\". All terms must appear in the page title. Omit when reading a page."));
-        props.add("path", strProp("Read this exact page (a `path` from a search hit) as text instead "
+        props.add("path", ToolJson.strProp("Read this exact page (a `path` from a search hit) as text instead "
                 + "of searching."));
-        props.add("bundle", strProp("The `bundle` of the page to read (from the search hit). Optional – "
+        props.add("bundle", ToolJson.strProp("The `bundle` of the page to read (from the search hit). Optional – "
                 + "resolved from the index when omitted."));
         props.add("limit", numProp("Max search hits (default 15)."));
 
@@ -74,9 +74,9 @@ public final class PlatformHelpTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String query = getStr(args, "query");
-        String path = getStr(args, "path");
-        String bundle = getStr(args, "bundle");
+        String query = ToolJson.getStr(args, "query");
+        String path = ToolJson.getStr(args, "path");
+        String bundle = ToolJson.getStr(args, "bundle");
         int limit = (args.has("limit") && !args.get("limit").isJsonNull())
                 ? args.get("limit").getAsInt() : 0;
         try {
@@ -110,12 +110,6 @@ public final class PlatformHelpTool {
         }
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
     private static JsonObject numProp(String desc) {
         JsonObject o = new JsonObject();
@@ -124,7 +118,4 @@ public final class PlatformHelpTool {
         return o;
     }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 }

@@ -7,7 +7,7 @@ import com.google.gson.JsonObject;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** Reads one level of object, feature, module or method differences at a time. */
-public final class ComparisonDetailsTool {
+public final class ComparisonDetailsTool implements McpTool {
     private final CompareConfigurationsTool comparisons;
 
     public ComparisonDetailsTool(CompareConfigurationsTool comparisons) {

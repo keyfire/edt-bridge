@@ -27,9 +27,14 @@ import io.github.keyfire.edtbridge.edt.ConfigurationSupportGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** Enable editing in a project on full configuration support. */
-public final class EnableConfigurationEditingTool {
+public final class EnableConfigurationEditingTool implements McpTool {
     public String name() {
         return "edt_enable_configuration_editing";
+    }
+
+    @Override
+    public boolean isWrite() {
+        return true;
     }
 
     public JsonObject descriptor() {

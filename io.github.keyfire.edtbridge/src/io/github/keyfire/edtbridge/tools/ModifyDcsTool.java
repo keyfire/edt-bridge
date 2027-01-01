@@ -27,10 +27,14 @@ import io.github.keyfire.edtbridge.edt.HtmlTemplateGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** Change a part of a data composition schema - a field, a parameter, a query, a fragment - without sending the whole XML. */
-public final class ModifyDcsTool {
+public final class ModifyDcsTool implements McpTool {
     private final HtmlTemplateGateway gateway = new HtmlTemplateGateway();
 
     public String name() { return "edt_modify_dcs"; }
+    @Override
+    public boolean isWrite() { return true; }
+
+    @Override
     public boolean isWrite(JsonObject args) { return ReadHtmlTemplateTool.flag(args, "apply"); }
 
     public JsonObject descriptor() {

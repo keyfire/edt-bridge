@@ -28,7 +28,7 @@ import com.google.gson.JsonObject;
  * tool: requires (1) a configured token, (2) per-call allowCodeExecution=true, and (3) the server-side
  * switch EDT_BRIDGE_ALLOW_EVALUATE=1. Off by default. STAND-ONLY, never production.
  */
-public final class DebugEvaluateTool {
+public final class DebugEvaluateTool implements McpTool {
 
     private final DebugGateway gateway = new DebugGateway();
 
@@ -43,12 +43,12 @@ public final class DebugEvaluateTool {
 
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("sessionId", strProp("The debug session id returned by edt_debug_attach"));
-        props.add("expression", strProp("BSL expression to evaluate in the suspended frame (e.g. a "
+        props.add("sessionId", ToolJson.strProp("The debug session id returned by edt_debug_attach"));
+        props.add("expression", ToolJson.strProp("BSL expression to evaluate in the suspended frame (e.g. a "
                 + "variable name, or 1+1). Executes against the live infobase."));
-        props.add("threadName", strProp("Which suspended thread (optional; default = first suspended)."));
-        props.add("frameLevel", intProp("Stack frame level to evaluate in (optional; default 0 = top)."));
-        props.add("allowCodeExecution", boolProp("MUST be true to run – explicit confirmation that this "
+        props.add("threadName", ToolJson.strProp("Which suspended thread (optional; default = first suspended)."));
+        props.add("frameLevel", ToolJson.intProp("Stack frame level to evaluate in (optional; default 0 = top)."));
+        props.add("allowCodeExecution", ToolJson.boolProp("MUST be true to run – explicit confirmation that this "
                 + "executes arbitrary BSL against a live infobase."));
 
         JsonArray req = new JsonArray();
@@ -80,12 +80,12 @@ public final class DebugEvaluateTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String sessionId = getStr(args, "sessionId");
-        String expression = getStr(args, "expression");
+        String sessionId = ToolJson.getStr(args, "sessionId");
+        String expression = ToolJson.getStr(args, "expression");
         if (sessionId == null || expression == null) {
             return McpServer.toolError("sessionId and expression are required");
         }
-        String threadName = getStr(args, "threadName");
+        String threadName = ToolJson.getStr(args, "threadName");
         int frameLevel = (args.has("frameLevel") && !args.get("frameLevel").isJsonNull())
                 ? args.get("frameLevel").getAsInt() : 0;
         boolean allow = args.has("allowCodeExecution") && !args.get("allowCodeExecution").isJsonNull()
@@ -119,28 +119,7 @@ public final class DebugEvaluateTool {
         }
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static JsonObject intProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "integer");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static JsonObject boolProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "boolean");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 }

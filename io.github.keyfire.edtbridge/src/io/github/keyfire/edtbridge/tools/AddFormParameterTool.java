@@ -30,7 +30,7 @@ import io.github.keyfire.edtbridge.mcp.McpServer;
  * managed form, parsing its value type with the same grammar {@code edt_add_form_attribute} uses.
  * Dry-run by default; additive, so no force.
  */
-public final class AddFormParameterTool {
+public final class AddFormParameterTool implements McpTool {
 
     private final FormWriteGateway gateway = new FormWriteGateway();
 

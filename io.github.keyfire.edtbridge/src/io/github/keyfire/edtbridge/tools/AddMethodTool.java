@@ -31,7 +31,7 @@ import com.google.gson.JsonObject;
  * text and writes the .bsl, but ONLY if the spliced module re-parses cleanly (the safety invariant).
  * Requires a configured token (write tool); the caller must verify edt_support_status EDITABLE before apply.
  */
-public final class AddMethodTool {
+public final class AddMethodTool implements McpTool {
 
     private final BslGateway gateway = new BslGateway();
 
@@ -46,27 +46,27 @@ public final class AddMethodTool {
 
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("projectName", strProp("EDT project name"));
-        props.add("fqn", strProp("Module owner FQN: CommonModule.X, a form (DataProcessor.X.Form.Y / "
+        props.add("projectName", ToolJson.strProp("EDT project name"));
+        props.add("fqn", ToolJson.strProp("Module owner FQN: CommonModule.X, a form (DataProcessor.X.Form.Y / "
                 + "CommonForm.Y), or an object + moduleType. Alternatively pass modulePath."));
-        props.add("moduleType", strProp("For a top object with several modules: ObjectModule / ManagerModule "
+        props.add("moduleType", ToolJson.strProp("For a top object with several modules: ObjectModule / ManagerModule "
                 + "/ etc. (optional; forms and common modules resolve to Module.bsl)."));
-        props.add("modulePath", strProp("Workspace-relative .bsl path (alternative to fqn), e.g. "
+        props.add("modulePath", ToolJson.strProp("Workspace-relative .bsl path (alternative to fqn), e.g. "
                 + "src/CommonModules/X/Module.bsl"));
-        props.add("methodText", strProp("The full BSL procedure/function text (exactly ONE method), e.g. "
+        props.add("methodText", ToolJson.strProp("The full BSL procedure/function text (exactly ONE method), e.g. "
                 + "\"Процедура Имя() Экспорт ... КонецПроцедуры\". Must parse as one method."));
-        props.add("region", strProp("Region name or full nested path, e.g. Public/Helpers. "
+        props.add("region", ToolJson.strProp("Region name or full nested path, e.g. Public/Helpers. "
                 + "A short name must be unique. Methods are inserted directly in the chosen region."));
-        props.add("createRegion", boolProp("When region is given and does not exist yet in the module, "
+        props.add("createRegion", ToolJson.boolProp("When region is given and does not exist yet in the module, "
                 + "true creates #Область <region> ... #КонецОбласти (or #Region ... #EndRegion for English code) "
                 + "and inserts the method inside it. Default false."));
-        props.add("beforeMethod", strProp("Insert before this method, including its attached documentation "
+        props.add("beforeMethod", ToolJson.strProp("Insert before this method, including its attached documentation "
                 + "and pragmas. Mutually exclusive with afterMethod; must be unique in the selected scope."));
-        props.add("afterMethod", strProp("Insert after this method. Mutually exclusive with beforeMethod; "
+        props.add("afterMethod", ToolJson.strProp("Insert after this method. Mutually exclusive with beforeMethod; "
                 + "must be unique in the selected scope."));
-        props.add("serverBlock", boolProp("Optional: place the method inside the module's server preprocessor "
+        props.add("serverBlock", ToolJson.boolProp("Optional: place the method inside the module's server preprocessor "
                 + "block (#Если Сервер ... #КонецЕсли). Combined with region = the region inside that block."));
-        props.add("apply", boolProp("false (default) = dry-run: validate + return the plan, write nothing. "
+        props.add("apply", ToolJson.boolProp("false (default) = dry-run: validate + return the plan, write nothing. "
                 + "true = write the .bsl (only if the result parses cleanly). Verify edt_support_status "
                 + "EDITABLE, first."));
 
@@ -106,14 +106,14 @@ public final class AddMethodTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String project = getStr(args, "projectName");
-        String fqn = getStr(args, "fqn");
-        String modulePath = getStr(args, "modulePath");
-        String moduleType = getStr(args, "moduleType");
-        String methodText = getStr(args, "methodText");
-        String region = getStr(args, "region");
-        String beforeMethod = getStr(args, "beforeMethod");
-        String afterMethod = getStr(args, "afterMethod");
+        String project = ToolJson.getStr(args, "projectName");
+        String fqn = ToolJson.getStr(args, "fqn");
+        String modulePath = ToolJson.getStr(args, "modulePath");
+        String moduleType = ToolJson.getStr(args, "moduleType");
+        String methodText = ToolJson.getStr(args, "methodText");
+        String region = ToolJson.getStr(args, "region");
+        String beforeMethod = ToolJson.getStr(args, "beforeMethod");
+        String afterMethod = ToolJson.getStr(args, "afterMethod");
         if (beforeMethod != null && afterMethod != null) {
             return McpServer.toolError("beforeMethod and afterMethod are mutually exclusive");
         }
@@ -192,21 +192,6 @@ public final class AddMethodTool {
         }
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static JsonObject boolProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "boolean");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 }

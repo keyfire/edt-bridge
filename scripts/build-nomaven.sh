@@ -129,8 +129,10 @@ resolve_glob() {
 
 bundles_file="$root/scripts/build-bundles.txt"
 need=()
-while IFS= read -r line; do
+while IFS= read -r line || [ -n "$line" ]; do
   line="${line%$'\r'}"
+  line="${line#"${line%%[![:space:]]*}"}"
+  line="${line%"${line##*[![:space:]]}"}"
   case "$line" in ''|'#'*) continue ;; esac
   need+=("$line")
 done < "$bundles_file"

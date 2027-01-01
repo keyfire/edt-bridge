@@ -28,7 +28,7 @@ import com.google.gson.JsonObject;
  * client in batch mode) and registers it in EDT's infobases list. EDT resolves the platform itself
  * (see edt_platform_installations). Dry-run by default (validation only); token-gated.
  */
-public final class CreateInfobaseTool {
+public final class CreateInfobaseTool implements McpTool {
 
     private final PlatformGateway gateway = new PlatformGateway();
 
@@ -42,18 +42,18 @@ public final class CreateInfobaseTool {
 
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("name", strProp("Infobase display name (as it appears in EDT's infobases list)"));
-        props.add("path", strProp("Absolute folder for the file infobase, e.g. D:\\Bases\\test1 "
+        props.add("name", ToolJson.strProp("Infobase display name (as it appears in EDT's infobases list)"));
+        props.add("path", ToolJson.strProp("Absolute folder for the file infobase, e.g. D:\\Bases\\test1 "
                 + "(created if missing)"));
-        props.add("platform", strProp("Optional platform build or line, e.g. 8.5.1.1302 or 8.3.24 – "
+        props.add("platform", ToolJson.strProp("Optional platform build or line, e.g. 8.5.1.1302 or 8.3.24 – "
                 + "omit to let EDT resolve the installation itself. FOUR digits name one build, three "
                 + "or fewer a line (its newest installed build, then other lines descending). The "
                 + "pin binds the on-disk fallback, which creates the base with its own client; the "
                 + "EDT route hands the string to EDT's own resolver, and what that picks is EDT's "
                 + "decision, not ours - the result reports the build actually used."));
-        props.add("cf", strProp("Optional path to a .cf file to load as the initial configuration – "
+        props.add("cf", ToolJson.strProp("Optional path to a .cf file to load as the initial configuration – "
                 + "omit for a blank base"));
-        props.add("apply", boolProp("false (default) = dry-run: validate the request only. true = "
+        props.add("apply", ToolJson.boolProp("false (default) = dry-run: validate the request only. true = "
                 + "create the infobase and register it in EDT."));
 
         JsonArray req = new JsonArray();
@@ -87,13 +87,13 @@ public final class CreateInfobaseTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String name = getStr(args, "name");
-        String path = getStr(args, "path");
+        String name = ToolJson.getStr(args, "name");
+        String path = ToolJson.getStr(args, "path");
         if (name == null || path == null) {
             return McpServer.toolError("name and path are required");
         }
-        String platform = getStr(args, "platform");
-        String cf = getStr(args, "cf");
+        String platform = ToolJson.getStr(args, "platform");
+        String cf = ToolJson.getStr(args, "cf");
         boolean apply = args.has("apply") && !args.get("apply").isJsonNull() && args.get("apply").getAsBoolean();
         try {
             PlatformGateway.CreateInfobaseResult res =
@@ -119,21 +119,6 @@ public final class CreateInfobaseTool {
         }
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static JsonObject boolProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "boolean");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 }

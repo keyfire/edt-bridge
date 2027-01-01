@@ -31,7 +31,7 @@ import com.google.gson.JsonObject;
  * infobase has its own changes) aborts. Dry-run by default; token-gated. THE INFOBASE IS MUTATED –
  * use on stands you own, not production.
  */
-public final class UpdateInfobaseTool {
+public final class UpdateInfobaseTool implements McpTool {
 
     private final PlatformGateway gateway = new PlatformGateway();
     private final BslGateway bsl = new BslGateway();
@@ -47,11 +47,11 @@ public final class UpdateInfobaseTool {
 
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("projectName", strProp("EDT project to update the infobase from (a configuration "
+        props.add("projectName", ToolJson.strProp("EDT project to update the infobase from (a configuration "
                 + "or a configuration-extension project)"));
-        props.add("infobase", strProp("Target infobase name or uuid (see edt_infobases). Optional – "
+        props.add("infobase", ToolJson.strProp("Target infobase name or uuid (see edt_infobases). Optional – "
                 + "defaults to the project's associated infobase."));
-        props.add("apply", boolProp("false (default) = dry-run: resolve the target and report the "
+        props.add("apply", ToolJson.boolProp("false (default) = dry-run: resolve the target and report the "
                 + "current project-vs-infobase state. true = update the infobase configuration."));
         JsonObject transport = new JsonObject();
         transport.addProperty("type", "string");
@@ -64,31 +64,31 @@ public final class UpdateInfobaseTool {
         transports.add("agent");
         transport.add("enum", transports);
         props.add("transport", transport);
-        props.add("infobaseUser", strProp("agent transport: 1C infobase user, e.g. Администратор. "
+        props.add("infobaseUser", ToolJson.strProp("agent transport: 1C infobase user, e.g. Администратор. "
                 + "Empty for an infobase without users."));
-        props.add("infobasePassword", strProp("agent transport: that user's password. Never echoed "
+        props.add("infobasePassword", ToolJson.strProp("agent transport: that user's password. Never echoed "
                 + "back."));
-        props.add("platformVersion", strProp("agent transport: platform build for the configurator, "
+        props.add("platformVersion", ToolJson.strProp("agent transport: platform build for the configurator, "
                 + "e.g. 8.5.1.1302. FOUR digits pin that exact build and nothing else is started - a "
                 + "configurator of another build is refused by the server (\"Несоответствие версий "
                 + "клиента и сервера\"), so pin the build the stand runs. Three digits (8.5.1) mean "
                 + "the line: the newest installed build of it."));
-        props.add("extension", strProp("agent transport: load the project as this extension of the "
+        props.add("extension", ToolJson.strProp("agent transport: load the project as this extension of the "
                 + "infobase. Left out, an extension project is recognised by its adopted root and its "
                 + "own name is used; a configuration project loads as the configuration."));
-        props.add("updateDatabaseConfig", boolProp("agent transport: apply the database configuration "
+        props.add("updateDatabaseConfig", ToolJson.boolProp("agent transport: apply the database configuration "
                 + "after loading (default true). Off leaves the infobase holding new code and running "
                 + "the old one until edt_update_database_config is called."));
-        props.add("fullLoad", boolProp("agent transport: load the whole configuration (default false). "
+        props.add("fullLoad", ToolJson.boolProp("agent transport: load the whole configuration (default false). "
                 + "Otherwise, compare the full export with the last successful load and load only changed "
                 + "files when the saved infobase, platform and configuration generation match and no "
                 + "full-load condition applies. loadMode and loadReason report the selected mode and reason."));
-        props.add("answer", strProp("agent transport: which option to give when the platform stops and asks - the "
+        props.add("answer", ToolJson.strProp("agent transport: which option to give when the platform stops and asks - the "
                 + "value it offered (or the label). Left out, the question comes back in \"question\" "
                 + "with its options and NOTHING is answered: one option ends other users' sessions "
                 + "and another applies the change dynamically on live sessions, so the choice is "
                 + "yours to make, not this tool's. Ask once, read the options, call again with answer."));
-        props.add("sessionTermination", strProp("agent transport: disable (default), prompt or force - "
+        props.add("sessionTermination", ToolJson.strProp("agent transport: disable (default), prompt or force - "
                 + "what to do when applying needs an exclusive lock and sessions hold the infobase. "
                 + "On a lively infobase force does not settle it - BackgroundJob sessions respawn "
                 + "within a minute and the update loses the race; raise a maintenance window with "
@@ -154,13 +154,13 @@ public final class UpdateInfobaseTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String projectName = getStr(args, "projectName");
+        String projectName = ToolJson.getStr(args, "projectName");
         if (projectName == null) {
             return McpServer.toolError("projectName is required");
         }
-        String infobase = getStr(args, "infobase");
+        String infobase = ToolJson.getStr(args, "infobase");
         boolean apply = args.has("apply") && !args.get("apply").isJsonNull() && args.get("apply").getAsBoolean();
-        if ("agent".equalsIgnoreCase(getStr(args, "transport"))) {
+        if ("agent".equalsIgnoreCase(ToolJson.getStr(args, "transport"))) {
             return viaAgent(args, projectName, infobase, apply);
         }
         try {
@@ -225,12 +225,12 @@ public final class UpdateInfobaseTool {
             DesignerAgentGateway.LoadProjectResult res = agent.loadProject(
                     projectName,
                     infobase,
-                    getStr(args, "extension"),
-                    getStr(args, "sessionTermination"),
-                    getStr(args, "infobaseUser"),
-                    getStr(args, "infobasePassword"),
-                    getStr(args, "platformVersion"),
-                    getStr(args, "answer"),
+                    ToolJson.getStr(args, "extension"),
+                    ToolJson.getStr(args, "sessionTermination"),
+                    ToolJson.getStr(args, "infobaseUser"),
+                    ToolJson.getStr(args, "infobasePassword"),
+                    ToolJson.getStr(args, "platformVersion"),
+                    ToolJson.getStr(args, "answer"),
                     !args.has("updateDatabaseConfig") || args.get("updateDatabaseConfig").isJsonNull()
                             || args.get("updateDatabaseConfig").getAsBoolean(),
                     args.has("fullLoad") && !args.get("fullLoad").isJsonNull()
@@ -313,21 +313,6 @@ public final class UpdateInfobaseTool {
         }
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static JsonObject boolProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "boolean");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 }

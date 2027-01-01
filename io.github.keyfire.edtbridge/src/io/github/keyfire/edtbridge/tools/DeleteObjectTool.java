@@ -23,7 +23,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 
 /** Native metadata deletion with an explicit possible-reference audit; every apply requires force. */
-public final class DeleteObjectTool {
+public final class DeleteObjectTool implements McpTool {
     private final MetadataWriteGateway gateway = new MetadataWriteGateway();
 
     public String name() { return "edt_delete_object"; }
@@ -31,14 +31,14 @@ public final class DeleteObjectTool {
 
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("projectName", strProp("EDT project name"));
-        props.add("targetFqn", strProp("Object or child member to delete, for example Catalog.Partners "
+        props.add("projectName", ToolJson.strProp("EDT project name"));
+        props.add("targetFqn", ToolJson.strProp("Object or child member to delete, for example Catalog.Partners "
                 + "or InformationRegister.Versions.Resource.Version"));
-        props.add("apply", boolProp("false (default): report native delete items, indexed inbound references "
+        props.add("apply", ToolJson.boolProp("false (default): report native delete items, indexed inbound references "
                 + "and possible BSL/query/form references; change nothing. true: run native delete with force=true, "
                 + "verify target absence in the live BM model, and audit remaining candidates. "
                 + "A complete BSL/query/form cascade is not guaranteed. Verify edt_support_status EDITABLE first."));
-        props.add("force", boolProp("Required for every apply. Acknowledges irreversible deletion and possible "
+        props.add("force", ToolJson.boolProp("Required for every apply. Acknowledges irreversible deletion and possible "
                 + "remaining references, incomplete audit coverage and retained form controls with dataPath cleared. "
                 + "Does not override native refactoring problems or a plan with no checked delete items."));
 
@@ -75,11 +75,11 @@ public final class DeleteObjectTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String project = getStr(args, "projectName");
-        String fqn = getStr(args, "targetFqn");
+        String project = ToolJson.getStr(args, "projectName");
+        String fqn = ToolJson.getStr(args, "targetFqn");
         if (project == null || fqn == null) return McpServer.toolError("projectName and targetFqn are required");
-        boolean apply = getBool(args, "apply");
-        boolean force = getBool(args, "force");
+        boolean apply = ToolJson.getBool(args, "apply");
+        boolean force = ToolJson.getBool(args, "force");
         try {
             MetadataWriteGateway.DeleteObjectResult result = gateway.deleteObject(project, fqn, apply, force);
             var gson = new GsonBuilder().serializeNulls().setPrettyPrinting().create();
@@ -97,18 +97,4 @@ public final class DeleteObjectTool {
         }
     }
 
-    private static JsonObject strProp(String description) {
-        JsonObject result = new JsonObject(); result.addProperty("type", "string");
-        result.addProperty("description", description); return result;
-    }
-    private static JsonObject boolProp(String description) {
-        JsonObject result = new JsonObject(); result.addProperty("type", "boolean");
-        result.addProperty("description", description); return result;
-    }
-    private static String getStr(JsonObject arguments, String key) {
-        return arguments.has(key) && !arguments.get(key).isJsonNull() ? arguments.get(key).getAsString() : null;
-    }
-    private static boolean getBool(JsonObject arguments, String key) {
-        return arguments.has(key) && !arguments.get(key).isJsonNull() && arguments.get(key).getAsBoolean();
-    }
 }

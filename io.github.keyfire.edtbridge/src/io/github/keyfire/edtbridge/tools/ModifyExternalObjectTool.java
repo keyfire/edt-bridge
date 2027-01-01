@@ -7,7 +7,7 @@ import io.github.keyfire.edtbridge.edt.MetadataSettingsGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** Edits the settings of an existing external data processor or report. */
-public final class ModifyExternalObjectTool {
+public final class ModifyExternalObjectTool implements McpTool {
     public String name() { return "edt_modify_external_object"; }
     public boolean isWrite() { return true; }
 

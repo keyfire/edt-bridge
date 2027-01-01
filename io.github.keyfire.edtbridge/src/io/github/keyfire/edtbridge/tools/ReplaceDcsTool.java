@@ -10,7 +10,7 @@ import io.github.keyfire.edtbridge.edt.HtmlTemplateGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** Replace the complete source of one data composition schema template, exactly as supplied. */
-public final class ReplaceDcsTool {
+public final class ReplaceDcsTool implements McpTool {
     private final HtmlTemplateGateway gateway = new HtmlTemplateGateway();
     public String name() { return "edt_replace_dcs"; }
     public boolean isWrite() { return true; }

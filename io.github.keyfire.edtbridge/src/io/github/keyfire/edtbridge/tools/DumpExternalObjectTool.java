@@ -27,7 +27,7 @@ import com.google.gson.JsonObject;
  * report of a project into a binary .epf/.erf via EDT's own IExternalObjectDumper. Requires a
  * locally installed 1C platform matching the project version. Dry-run by default; token-gated.
  */
-public final class DumpExternalObjectTool {
+public final class DumpExternalObjectTool implements McpTool {
 
     private final MetadataWriteGateway gateway = new MetadataWriteGateway();
 
@@ -41,15 +41,15 @@ public final class DumpExternalObjectTool {
 
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("projectName", strProp("External object project name in the workspace"));
-        props.add("objectName", strProp("The external data processor / report name inside the "
+        props.add("projectName", ToolJson.strProp("External object project name in the workspace"));
+        props.add("objectName", ToolJson.strProp("The external data processor / report name inside the "
                 + "project (usually equals the project name)"));
-        props.add("kind", strProp("processor (default) or report"));
-        props.add("targetPath", strProp("Absolute path of the .epf/.erf file to write"));
-        props.add("logPath", strProp("Where to write the platform build log. Optional - defaults to "
+        props.add("kind", ToolJson.strProp("processor (default) or report"));
+        props.add("targetPath", ToolJson.strProp("Absolute path of the .epf/.erf file to write"));
+        props.add("logPath", ToolJson.strProp("Where to write the platform build log. Optional - defaults to "
                 + "<targetPath>.log, next to the artefact. Only the on-disk build route produces a log; "
                 + "read it when a build fails, that is where the platform reports why."));
-        props.add("route", strProp("Which builder to use: auto (default) = EDT's own dumper, falling "
+        props.add("route", ToolJson.strProp("Which builder to use: auto (default) = EDT's own dumper, falling "
                 + "back to the platform found on disk when EDT refuses; edt = EDT's dumper only; "
                 + "disk = the on-disk platform only. The fallback matters for an object bound to a "
                 + "base configuration: EDT's route then wants a developed application of an infobase, "
@@ -58,13 +58,13 @@ public final class DumpExternalObjectTool {
                 + "EDT_BRIDGE_DUMP_INFOBASE, otherwise in an empty one, where types of the base "
                 + "configuration (catalog or enumeration references) fail the import with an XDTO "
                 + "exception."));
-        props.add("infobase", strProp("File infobase that carries the base configuration, for the build "
+        props.add("infobase", ToolJson.strProp("File infobase that carries the base configuration, for the build "
                 + "to run in a copy of: its name or uuid in edt_infobases, or its absolute path (the "
                 + "directory, its 1Cv8.1CD, or File=\"<directory>\";). Types of the base configuration "
                 + "then resolve; the infobase itself is neither opened nor changed. It takes the build to "
                 + "the on-disk platform: with route auto the build goes straight there, route edt is "
                 + "refused. Optional - defaults to EDT_BRIDGE_DUMP_INFOBASE, otherwise an empty infobase."));
-        props.add("apply", boolProp("false (default) = dry-run: resolve the object and validate that "
+        props.add("apply", ToolJson.boolProp("false (default) = dry-run: resolve the object and validate that "
                 + "dump generation is available (local 1C platform). true = write the file."));
 
         JsonArray req = new JsonArray();
@@ -102,18 +102,18 @@ public final class DumpExternalObjectTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String projectName = getStr(args, "projectName");
-        String objectName = getStr(args, "objectName");
-        String targetPath = getStr(args, "targetPath");
+        String projectName = ToolJson.getStr(args, "projectName");
+        String objectName = ToolJson.getStr(args, "objectName");
+        String targetPath = ToolJson.getStr(args, "targetPath");
         if (projectName == null || objectName == null || targetPath == null) {
             return McpServer.toolError("projectName, objectName and targetPath are required");
         }
-        String kind = getStr(args, "kind");
+        String kind = ToolJson.getStr(args, "kind");
         boolean apply = args.has("apply") && !args.get("apply").isJsonNull() && args.get("apply").getAsBoolean();
         try {
             MetadataWriteGateway.DumpExternalObjectResult res =
                     gateway.dumpExternalObject(projectName, objectName, kind, targetPath,
-                            getStr(args, "logPath"), getStr(args, "route"), getStr(args, "infobase"), apply);
+                            ToolJson.getStr(args, "logPath"), ToolJson.getStr(args, "route"), ToolJson.getStr(args, "infobase"), apply);
             JsonObject o = answer(res);
             return McpServer.textResult(new GsonBuilder().setPrettyPrinting().create().toJson(o));
         } catch (Exception e) {
@@ -166,21 +166,6 @@ public final class DumpExternalObjectTool {
         return o;
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static JsonObject boolProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "boolean");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 }

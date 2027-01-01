@@ -142,6 +142,8 @@ class MetadataPathsTest {
             assertEquals(entry.getKey(), MetadataPaths.FOLDER_BY_TYPE.get(type.toLowerCase()),
                     "folder " + entry.getKey() + " maps to type " + type + ", which must map back");
         }
+        assertEquals("ExternalDataProcessor", MetadataPaths.TYPE_BY_FOLDER.get("ExternalDataProcessors"));
+        assertEquals("ExternalReport", MetadataPaths.TYPE_BY_FOLDER.get("ExternalReports"));
     }
 
     @Test

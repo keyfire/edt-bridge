@@ -1379,13 +1379,48 @@ public final class ProjectGateway {
     public java.util.Map<String, Object> backgroundJobs() { return ProjectProgress.backgroundJobs(); }
 
     boolean modelsReady(String projectName) {
-        List<ProjInfo> selected = new ArrayList<>();
-        for (ProjInfo pi : listProjectsDetailed()) {
-            if (pi.open && (projectName == null || projectName.isBlank() || projectName.equals(pi.name))) {
-                selected.add(pi);
+        List<IProject> selected = selectProjects(projectName);
+        if (selected.isEmpty()) {
+            return false;
+        }
+        IBmModelManager mm = awaitBmModelManager();
+        IDerivedDataManagerProvider provider =
+                FormWriteGateway.coreService(IDerivedDataManagerProvider.class);
+        for (IProject p : selected) {
+            boolean dtProject = false;
+            try {
+                for (String nat : p.getDescription().getNatureIds()) {
+                    if (nat.contains("com._1c.g5.v8.dt") || nat.toLowerCase().contains("dtproject")) {
+                        dtProject = true;
+                        break;
+                    }
+                }
+            } catch (CoreException ignored) {
+                // description unavailable
+            }
+            var model = mm == null ? null : mm.getModel(p);
+            if (!dtProject && model != null) {
+                dtProject = true;
+            }
+            if (!dtProject) {
+                continue;
+            }
+            if (model == null || model.isDisposed()) {
+                return false;
+            }
+            try {
+                if (mm.isLocked(p)) {
+                    return false;
+                }
+                IDerivedDataManager derived = provider == null ? null : provider.get(p);
+                if (derived == null || !derived.isAllComputed()) {
+                    return false;
+                }
+            } catch (RuntimeException | LinkageError ignored) {
+                return false;
             }
         }
-        return !selected.isEmpty() && selected.stream().allMatch(pi -> !pi.dtProject || pi.modelReady);
+        return true;
     }
 
     /** Outcome of {@link #cleanProject}. */
@@ -1737,10 +1772,41 @@ public final class ProjectGateway {
         return r;
     }
 
-    /** Problem count for a project, or -1 when it cannot be read. */
+    /** Lightweight problem count for polling without allocating Problem DTOs or extraInfo maps. */
     private int countProblems(String projectName) {
         try {
-            return getProjectErrors(projectName).size();
+            List<IProject> projects = selectProjects(projectName);
+            int total = 0;
+            IMarkerManager mgr = null;
+            try {
+                mgr = ServiceAccess.get(IMarkerManager.class);
+            } catch (RuntimeException | LinkageError ignored) {
+                // headless CLI without EDT marker store - count Eclipse markers only
+            }
+            for (IProject p : projects) {
+                IMarker[] markers = p.findMarkers(IMarker.PROBLEM, true, IResource.DEPTH_INFINITE);
+                for (IMarker m : markers) {
+                    int sev = m.getAttribute(IMarker.SEVERITY, IMarker.SEVERITY_INFO);
+                    if (sev == IMarker.SEVERITY_ERROR || sev == IMarker.SEVERITY_WARNING) {
+                        total++;
+                    }
+                }
+                if (mgr != null) {
+                    int[] edtCount = {0};
+                    try {
+                        mgr.markers(MarkerFilter.createProjectFilter(p)).forEach(mk -> {
+                            MarkerSeverity ms = mk.getSeverity();
+                            if (ms != null && ms != MarkerSeverity.NONE) {
+                                edtCount[0]++;
+                            }
+                        });
+                    } catch (RuntimeException | LinkageError ignored) {
+                        // ignore EDT marker store errors
+                    }
+                    total += edtCount[0];
+                }
+            }
+            return total;
         } catch (CoreException | RuntimeException e) {
             return -1;
         }

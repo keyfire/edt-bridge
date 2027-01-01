@@ -25,7 +25,7 @@ import com.google.gson.JsonObject;
  * form. Buttons wired to it are reported first, since they are left dangling - hence the required
  * force. The handler procedure in the form module is left alone.
  */
-public final class RemoveFormCommandTool {
+public final class RemoveFormCommandTool implements McpTool {
 
     private final FormWriteGateway gateway = new FormWriteGateway();
 

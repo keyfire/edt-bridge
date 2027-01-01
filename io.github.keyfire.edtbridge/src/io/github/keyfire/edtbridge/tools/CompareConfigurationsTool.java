@@ -25,7 +25,7 @@ import io.github.keyfire.edtbridge.edt.ConfigurationComparisonGateway.Source;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** Starts native comparisons and pages their immutable results. */
-public final class CompareConfigurationsTool {
+public final class CompareConfigurationsTool implements McpTool {
     private static final Logger LOG = Logger.getLogger(CompareConfigurationsTool.class.getName());
     private static final Gson GSON = new Gson();
     private static final int MAX_RESULTS = 4;

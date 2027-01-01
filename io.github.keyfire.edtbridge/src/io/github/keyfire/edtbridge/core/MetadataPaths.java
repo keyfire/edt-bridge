@@ -77,6 +77,8 @@ public final class MetadataPaths {
             Map.entry("ExchangePlans", "ExchangePlan"), Map.entry("Constants", "Constant"),
             Map.entry("CommonModules", "CommonModule"), Map.entry("CommonForms", "CommonForm"),
             Map.entry("CommonCommands", "CommonCommand"),
+            Map.entry("ExternalDataProcessors", "ExternalDataProcessor"),
+            Map.entry("ExternalReports", "ExternalReport"),
             Map.entry("HTTPServices", "HTTPService"), Map.entry("WebServices", "WebService"),
             Map.entry("EventSubscriptions", "EventSubscription"),
             Map.entry("FunctionalOptions", "FunctionalOption"),

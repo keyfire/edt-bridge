@@ -22,7 +22,7 @@ import io.github.keyfire.edtbridge.edt.QueryUsageGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** Search the actual query fields of dynamic lists and DCS datasets. */
-public final class SearchQueriesTool {
+public final class SearchQueriesTool implements McpTool {
     private final QueryUsageGateway gateway = new QueryUsageGateway();
     public String name() { return "edt_search_queries"; }
     public boolean isWrite() { return false; }

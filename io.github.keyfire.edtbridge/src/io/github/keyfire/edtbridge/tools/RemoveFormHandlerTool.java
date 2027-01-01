@@ -24,7 +24,7 @@ import com.google.gson.JsonObject;
  * MCP tool: edt_remove_form_handler - WRITE (Phase 2), DESTRUCTIVE. Removes an event handler entry
  * from {@code Form.form} without deleting the BSL procedure from the form module.
  */
-public final class RemoveFormHandlerTool {
+public final class RemoveFormHandlerTool implements McpTool {
 
     private final FormWriteGateway gateway = new FormWriteGateway();
 

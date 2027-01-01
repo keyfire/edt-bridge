@@ -10,9 +10,13 @@ import io.github.keyfire.edtbridge.edt.SpreadsheetGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** Write a spreadsheet template from column widths and named row areas of cells. */
-public final class WriteSpreadsheetTool {
+public final class WriteSpreadsheetTool implements McpTool {
     private final SpreadsheetGateway gateway = new SpreadsheetGateway();
     public String name() { return "edt_write_spreadsheet"; }
+    @Override
+    public boolean isWrite() { return true; }
+
+    @Override
     public boolean isWrite(JsonObject args) { return ReadHtmlTemplateTool.flag(args, "apply"); }
 
     public JsonObject descriptor() {

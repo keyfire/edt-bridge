@@ -29,7 +29,7 @@ import com.google.gson.JsonObject;
  * in the infobase changes, but a dump reads every byte of it, so it is token-gated and dry-run by
  * default like the other write tools.
  */
-public final class InfobaseDumpTool {
+public final class InfobaseDumpTool implements McpTool {
 
     private final IbcmdGateway gateway = new IbcmdGateway();
 
@@ -44,21 +44,21 @@ public final class InfobaseDumpTool {
 
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("outputPath", strProp("Path of the .dt file to write. Refused if it already exists."));
-        props.add("databasePath", strProp("File infobase directory. Use this OR the DBMS coordinates."));
-        props.add("dbms", strProp("DBMS kind: MSSQLServer, PostgreSQL, IBMDB2, OracleDatabase."));
-        props.add("dbServer", strProp("DBMS host (optional for a local instance)."));
-        props.add("dbName", strProp("Database name (required with dbms)."));
-        props.add("dbUser", strProp("DBMS user (optional). The DATABASE account, not the 1C one."));
-        props.add("dbPassword", strProp("DBMS password (optional). Never echoed back."));
-        props.add("infobaseUser", strProp("1C infobase user, e.g. Администратор. Required when the "
+        props.add("outputPath", ToolJson.strProp("Path of the .dt file to write. Refused if it already exists."));
+        props.add("databasePath", ToolJson.strProp("File infobase directory. Use this OR the DBMS coordinates."));
+        props.add("dbms", ToolJson.strProp("DBMS kind: MSSQLServer, PostgreSQL, IBMDB2, OracleDatabase."));
+        props.add("dbServer", ToolJson.strProp("DBMS host (optional for a local instance)."));
+        props.add("dbName", ToolJson.strProp("Database name (required with dbms)."));
+        props.add("dbUser", ToolJson.strProp("DBMS user (optional). The DATABASE account, not the 1C one."));
+        props.add("dbPassword", ToolJson.strProp("DBMS password (optional). Never echoed back."));
+        props.add("infobaseUser", ToolJson.strProp("1C infobase user, e.g. Администратор. Required when the "
                 + "infobase authenticates its users."));
-        props.add("infobasePassword", strProp("1C infobase password (optional). Never echoed back."));
-        props.add("platformVersion", strProp("Platform build to pick the ibcmd install from, e.g. "
+        props.add("infobasePassword", ToolJson.strProp("1C infobase password (optional). Never echoed back."));
+        props.add("platformVersion", ToolJson.strProp("Platform build to pick the ibcmd install from, e.g. "
                 + "8.5.1.1302. FOUR digits pin that exact build (ibcmd is missing from some builds "
                 + "of a line); three digits (8.5.1) mean the line: the newest installed build of "
                 + "it. Optional."));
-        props.add("apply", boolProp("false (default) = dry-run: resolve ibcmd, check the destination "
+        props.add("apply", ToolJson.boolProp("false (default) = dry-run: resolve ibcmd, check the destination "
                 + "and return the plan, write nothing. true = take the dump."));
 
         JsonArray req = new JsonArray();
@@ -88,24 +88,24 @@ public final class InfobaseDumpTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String outputPath = getStr(args, "outputPath");
+        String outputPath = ToolJson.getStr(args, "outputPath");
         if (outputPath == null) {
             return McpServer.toolError("outputPath is required");
         }
         IbcmdArgs.Target target = IbcmdArgs.target(
-                getStr(args, "databasePath"),
-                getStr(args, "dbms"),
-                getStr(args, "dbServer"),
-                getStr(args, "dbName"),
-                getStr(args, "dbUser"),
-                getStr(args, "dbPassword"),
-                getStr(args, "infobaseUser"),
-                getStr(args, "infobasePassword"));
+                ToolJson.getStr(args, "databasePath"),
+                ToolJson.getStr(args, "dbms"),
+                ToolJson.getStr(args, "dbServer"),
+                ToolJson.getStr(args, "dbName"),
+                ToolJson.getStr(args, "dbUser"),
+                ToolJson.getStr(args, "dbPassword"),
+                ToolJson.getStr(args, "infobaseUser"),
+                ToolJson.getStr(args, "infobasePassword"));
         boolean apply = args.has("apply") && !args.get("apply").isJsonNull()
                 && args.get("apply").getAsBoolean();
         try {
             IbcmdGateway.DumpResult res = gateway.dumpInfobase(target, outputPath,
-                    getStr(args, "platformVersion"), apply);
+                    ToolJson.getStr(args, "platformVersion"), apply);
             JsonObject o = new JsonObject();
             o.addProperty("ok", res.ok);
             o.addProperty("applied", res.applied);
@@ -133,21 +133,6 @@ public final class InfobaseDumpTool {
         }
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static JsonObject boolProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "boolean");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 }

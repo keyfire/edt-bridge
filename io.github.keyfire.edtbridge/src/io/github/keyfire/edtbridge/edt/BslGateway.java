@@ -81,7 +81,6 @@ import org.eclipse.xtext.util.CancelIndicator;
 import org.eclipse.xtext.validation.CheckMode;
 import org.eclipse.xtext.validation.IResourceValidator;
 import org.eclipse.xtext.validation.Issue;
-import org.osgi.framework.Bundle;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.FrameworkUtil;
 
@@ -629,6 +628,11 @@ public final class BslGateway {
         String detached = ModuleOwnerFiles.problem(relPath, sibling -> p.getFile(sibling).exists());
         if (detached != null) {
             r.message = "refused: " + detached;
+            return r;
+        }
+        String dirty = dirtyEditorMessage(file);
+        if (dirty != null) {
+            r.message = dirty;
             return r;
         }
         try {
@@ -1268,6 +1272,11 @@ public final class BslGateway {
         r.modulePath = relPath;
         if (methodName == null || methodName.isBlank()) {
             r.message = "methodName is required";
+            return r;
+        }
+        String dirty = dirtyEditorMessage(file);
+        if (dirty != null) {
+            r.message = dirty;
             return r;
         }
         try {
@@ -2765,6 +2774,28 @@ public final class BslGateway {
                             ? "; " + r.filesWithUnsavedChanges + " read from unsaved editor buffers" : "");
         }
         return r;
+    }
+
+    /** Refuse to overwrite a module file on disk while an open editor holds unsaved modifications. */
+    private static String dirtyEditorMessage(org.eclipse.core.resources.IFile file) {
+        if (file == null) {
+            return null;
+        }
+        try {
+            org.eclipse.core.filebuffers.ITextFileBufferManager mgr =
+                    org.eclipse.core.filebuffers.FileBuffers.getTextFileBufferManager();
+            if (mgr != null) {
+                org.eclipse.core.filebuffers.ITextFileBuffer buf = mgr.getTextFileBuffer(
+                        file.getFullPath(), org.eclipse.core.filebuffers.LocationKind.IFILE);
+                if (buf != null && buf.isDirty()) {
+                    return "refused: module has unsaved editor changes; save the module editor before editing "
+                            + file.getProjectRelativePath();
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // headless / no text file buffer manager - disk is authoritative
+        }
+        return null;
     }
 
     /**

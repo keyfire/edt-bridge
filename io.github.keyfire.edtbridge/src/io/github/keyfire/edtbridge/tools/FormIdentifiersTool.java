@@ -25,7 +25,7 @@ import io.github.keyfire.edtbridge.edt.FormIdentifiersGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** Audit every contained visual item and optionally repair explicitly selected duplicate IDs. */
-public final class FormIdentifiersTool {
+public final class FormIdentifiersTool implements McpTool {
     private final FormIdentifiersGateway gateway = new FormIdentifiersGateway();
 
     public String name() { return "edt_form_identifiers"; }

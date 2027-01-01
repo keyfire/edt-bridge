@@ -44,7 +44,7 @@ import java.util.List;
  * shared temporary table manager, or assemble one batch from several literals, so there the same
  * read is reported as INFO with the verdict left to the caller.
  */
-public final class ValidateQueryTool {
+public final class ValidateQueryTool implements McpTool {
 
     private final BslGateway gateway = new BslGateway();
 

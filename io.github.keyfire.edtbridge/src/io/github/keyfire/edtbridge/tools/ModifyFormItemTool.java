@@ -24,7 +24,7 @@ import com.google.gson.JsonObject;
  * MCP tool: edt_modify_form_item - WRITE (Phase 2). Changes a form item's title, visibility or enabled
  * state. These are the design-time values; runtime BSL may still override them.
  */
-public final class ModifyFormItemTool {
+public final class ModifyFormItemTool implements McpTool {
 
     private final FormWriteGateway gateway = new FormWriteGateway();
 

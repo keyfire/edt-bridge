@@ -22,7 +22,7 @@ import io.github.keyfire.edtbridge.edt.CommandInterfaceGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** Read the command interface of a subsystem section as EDT derives it. */
-public final class CommandInterfaceTool {
+public final class CommandInterfaceTool implements McpTool {
     public String name() { return "edt_command_interface"; }
     public boolean isWrite() { return false; }
 

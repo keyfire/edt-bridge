@@ -31,7 +31,7 @@ import com.google.gson.JsonPrimitive;
  * type, title, main flag, fill checking or saved-in-settings paths. Renaming is not offered: item
  * bindings address an attribute by name, so a rename belongs to the refactoring engine, not a property edit.
  */
-public final class ModifyFormAttributeTool {
+public final class ModifyFormAttributeTool implements McpTool {
 
     private final FormWriteGateway gateway = new FormWriteGateway();
 

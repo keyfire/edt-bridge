@@ -10,7 +10,7 @@ import io.github.keyfire.edtbridge.edt.SpreadsheetGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** A spreadsheet template drawn to a PNG, the way the template editor shows it. */
-public final class SpreadsheetRenderTool {
+public final class SpreadsheetRenderTool implements McpTool {
     private final SpreadsheetGateway gateway = new SpreadsheetGateway();
     public String name() { return "edt_spreadsheet_render"; }
 

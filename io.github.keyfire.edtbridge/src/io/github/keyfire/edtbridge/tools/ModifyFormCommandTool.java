@@ -25,7 +25,7 @@ import com.google.gson.JsonObject;
  * tooltip or the handler procedure its action points at. The procedure itself is not renamed - the
  * command is only re-pointed.
  */
-public final class ModifyFormCommandTool {
+public final class ModifyFormCommandTool implements McpTool {
 
     private final FormWriteGateway gateway = new FormWriteGateway();
 

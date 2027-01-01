@@ -32,7 +32,7 @@ import com.google.gson.JsonObject;
  * surface: an apply requires a configured token AND force=true (the owner's explicit
  * breaking-change override); the caller must verify edt_support_status EDITABLE before apply.
  */
-public final class RenameTool {
+public final class RenameTool implements McpTool {
 
     private final MetadataWriteGateway gateway = new MetadataWriteGateway();
     private final BslRefactorGateway bsl = new BslRefactorGateway();
@@ -48,20 +48,20 @@ public final class RenameTool {
 
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("projectName", strProp("EDT project name"));
-        props.add("targetFqn", strProp("Object or child member to rename, by full FQN: a top object "
+        props.add("projectName", ToolJson.strProp("EDT project name"));
+        props.add("targetFqn", ToolJson.strProp("Object or child member to rename, by full FQN: a top object "
                 + "(e.g. Catalog.Контрагенты) or a child (e.g. Catalog.Контрагенты.Attribute.ИНН)"));
-        props.add("method", strProp("Compatible method alias: a short method name with targetFqn, or a full "
+        props.add("method", ToolJson.strProp("Compatible method alias: a short method name with targetFqn, or a full "
                 + "method FQN such as CommonModule.Api.Run. Conflicting methodName/targetFqn values are refused."));
-        props.add("methodName", strProp("BSL method mode: rename this unique procedure/function through EDT's "
+        props.add("methodName", ToolJson.strProp("BSL method mode: rename this unique procedure/function through EDT's "
                 + "native refactoring. Supply modulePath or targetFqn as the module owner."));
-        props.add("modulePath", strProp("Method mode: project-relative BSL module path."));
-        props.add("moduleType", strProp("Method mode: ObjectModule, ManagerModule, etc. when targetFqn owns several modules."));
-        props.add("newName", strProp("New name (a valid 1C identifier, Cyrillic allowed)"));
-        props.add("apply", boolProp("false (default) = dry-run: build the refactoring and return the full "
+        props.add("modulePath", ToolJson.strProp("Method mode: project-relative BSL module path."));
+        props.add("moduleType", ToolJson.strProp("Method mode: ObjectModule, ManagerModule, etc. when targetFqn owns several modules."));
+        props.add("newName", ToolJson.strProp("New name (a valid 1C identifier, Cyrillic allowed)"));
+        props.add("apply", ToolJson.boolProp("false (default) = dry-run: build the refactoring and return the full "
                 + "change list + problems, perform nothing. true = perform the cascade (metadata + BSL). "
                 + "Verify edt_support_status EDITABLE first."));
-        props.add("force", boolProp("false (default) = refuse apply (rename is breaking for peer "
+        props.add("force", ToolJson.boolProp("false (default) = refuse apply (rename is breaking for peer "
                 + "configurations). true = the owner's explicit breaking-change override; "
                 + "required for any apply. Has no effect on a dry-run."));
 
@@ -95,12 +95,12 @@ public final class RenameTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String project = getStr(args, "projectName");
-        String targetFqn = getStr(args, "targetFqn");
-        String newName = getStr(args, "newName");
-        String methodName = getStr(args, "methodName");
+        String project = ToolJson.getStr(args, "projectName");
+        String targetFqn = ToolJson.getStr(args, "targetFqn");
+        String newName = ToolJson.getStr(args, "newName");
+        String methodName = ToolJson.getStr(args, "methodName");
         try {
-            BslRenameTarget.Target target = BslRenameTarget.resolve(targetFqn, methodName, getStr(args, "method"));
+            BslRenameTarget.Target target = BslRenameTarget.resolve(targetFqn, methodName, ToolJson.getStr(args, "method"));
             if (target != null) {
                 targetFqn = target.owner();
                 methodName = target.methodName();
@@ -108,7 +108,7 @@ public final class RenameTool {
         } catch (IllegalArgumentException exception) {
             return McpServer.toolError(exception.getMessage());
         }
-        String modulePath = getStr(args, "modulePath");
+        String modulePath = ToolJson.getStr(args, "modulePath");
         if (project == null || newName == null || (targetFqn == null && modulePath == null)) {
             return McpServer.toolError("projectName, newName and targetFqn (or modulePath in method mode) are required");
         }
@@ -120,7 +120,7 @@ public final class RenameTool {
         try {
             if (methodName != null) {
                 BslRefactorGateway.Result result = bsl.renameMethod(project, targetFqn,
-                        getStr(args, "moduleType"), modulePath, methodName, newName, apply, force);
+                        ToolJson.getStr(args, "moduleType"), modulePath, methodName, newName, apply, force);
                 return McpServer.textResult(new GsonBuilder().serializeNulls().setPrettyPrinting().create().toJson(result));
             }
             MetadataWriteGateway.RenameResult res = gateway.renameObject(project, targetFqn, newName, apply, force);
@@ -190,21 +190,6 @@ public final class RenameTool {
         }
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static JsonObject boolProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "boolean");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 }

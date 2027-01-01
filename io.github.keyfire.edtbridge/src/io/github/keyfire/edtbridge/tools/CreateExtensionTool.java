@@ -29,7 +29,7 @@ import com.google.gson.JsonObject;
  * and purpose. Dry-run by default. Creating a project is additive → no force; still requires a
  * configured token.
  */
-public final class CreateExtensionTool {
+public final class CreateExtensionTool implements McpTool {
 
     private final MetadataWriteGateway gateway = new MetadataWriteGateway();
 
@@ -44,20 +44,20 @@ public final class CreateExtensionTool {
 
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("name", strProp("New extension project (and extension configuration) name – "
+        props.add("name", ToolJson.strProp("New extension project (and extension configuration) name – "
                 + "a valid identifier, Cyrillic allowed"));
-        props.add("baseProjectName", strProp("Base configuration project in the workspace that the "
+        props.add("baseProjectName", ToolJson.strProp("Base configuration project in the workspace that the "
                 + "extension extends"));
-        props.add("namePrefix", strProp("Extension name prefix stamped on its Configuration "
+        props.add("namePrefix", ToolJson.strProp("Extension name prefix stamped on its Configuration "
                 + "(e.g. \"Расш_\"); required"));
-        props.add("purpose", strProp("Extension purpose: Customization/Адаптация (default), "
+        props.add("purpose", ToolJson.strProp("Extension purpose: Customization/Адаптация (default), "
                 + "AddOn/Дополнение, Patch/Исправление. Optional."));
-        props.add("synonym", strProp("Extension synonym – the human-readable name shown in the "
+        props.add("synonym", ToolJson.strProp("Extension synonym – the human-readable name shown in the "
                 + "infobase, written for the language adopted from the base configuration. Optional."));
-        props.add("keepMappingToExtendedConfigurationObjectsByIDs", boolProp(
+        props.add("keepMappingToExtendedConfigurationObjectsByIDs", ToolJson.boolProp(
                 "true (default, matches the EDT wizard) links adopted objects to base objects by UUID; "
                 + "false links by name (required for detachable extensions). Optional."));
-        props.add("apply", boolProp("false (default) = dry-run: validate (name free, base project has "
+        props.add("apply", ToolJson.boolProp("false (default) = dry-run: validate (name free, base project has "
                 + "a Configuration) and return the plan, create nothing. true = create the project, "
                 + "then read its Configuration back and report what landed."));
 
@@ -97,14 +97,14 @@ public final class CreateExtensionTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String name = getStr(args, "name");
-        String baseProjectName = getStr(args, "baseProjectName");
-        String namePrefix = getStr(args, "namePrefix");
+        String name = ToolJson.getStr(args, "name");
+        String baseProjectName = ToolJson.getStr(args, "baseProjectName");
+        String namePrefix = ToolJson.getStr(args, "namePrefix");
         if (name == null || baseProjectName == null || namePrefix == null) {
             return McpServer.toolError("name, baseProjectName and namePrefix are required");
         }
-        String purpose = getStr(args, "purpose");
-        String synonym = getStr(args, "synonym");
+        String purpose = ToolJson.getStr(args, "purpose");
+        String synonym = ToolJson.getStr(args, "synonym");
         Boolean keepMappingByIds = null;
         if (args.has("keepMappingToExtendedConfigurationObjectsByIDs")
                 && !args.get("keepMappingToExtendedConfigurationObjectsByIDs").isJsonNull()) {
@@ -167,21 +167,6 @@ public final class CreateExtensionTool {
         }
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static JsonObject boolProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "boolean");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 }

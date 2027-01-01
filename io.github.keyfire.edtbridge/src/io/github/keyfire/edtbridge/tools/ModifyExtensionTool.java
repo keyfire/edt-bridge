@@ -7,7 +7,7 @@ import io.github.keyfire.edtbridge.edt.MetadataSettingsGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** Edits metadata of an existing EDT configuration extension project. */
-public final class ModifyExtensionTool {
+public final class ModifyExtensionTool implements McpTool {
     public String name() { return "edt_modify_extension"; }
     public boolean isWrite() { return true; }
 

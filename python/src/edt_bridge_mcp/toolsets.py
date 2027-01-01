@@ -308,12 +308,24 @@ def _annotate_project_text(text: str, selection: Selection, unavailable: set[str
     return text if marked == advice else text[:start] + marked + text[end:]
 
 
+def _result_payload(result: dict, content: object, *, use_structured: bool) -> tuple[dict | None, bool]:
+    """Read JSON payload from result.structuredContent when available, else parse content.text."""
+    if use_structured:
+        sc = result.get("structuredContent")
+        if isinstance(sc, dict):
+            return sc, True
+    parsed = _text_payload(content)
+    return (parsed, False) if isinstance(parsed, dict) else (None, False)
+
+
 def annotate_advisory(tool, result, selection: Selection, unavailable: set[str]) -> None:
     """Annotate only the known advisory field of a forwarded tool response."""
     if not (unavailable and isinstance(result, dict) and isinstance(result.get("content"), list)):
         return
-    for content in result["content"]:
-        payload = _text_payload(content)
+    contents = result["content"]
+    use_structured = len(contents) == 1
+    for content in contents:
+        payload, from_structured = _result_payload(result, content, use_structured=use_structured)
         if not isinstance(payload, dict):
             if tool == _PROJECT_ERRORS and isinstance(content, dict) and content.get("type") == "text":
                 text = content.get("text")
@@ -329,7 +341,10 @@ def annotate_advisory(tool, result, selection: Selection, unavailable: set[str])
                 marked = _annotate_project_text(body, selection, unavailable)
                 if marked != body:
                     payload["result"] = marked
-                    content["text"] = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+                    if isinstance(content, dict):
+                        content["text"] = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+                    if from_structured:
+                        result["structuredContent"] = payload
                 continue
         field = _ADVISORY_FIELDS.get(source) if isinstance(source, str) else None
         if not (field and isinstance(body, dict) and isinstance(body.get(field), str)):
@@ -338,7 +353,10 @@ def annotate_advisory(tool, result, selection: Selection, unavailable: set[str])
         marked = _annotate(advice, selection, unavailable)
         if marked != advice:
             body[field] = marked
-            content["text"] = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+            if isinstance(content, dict):
+                content["text"] = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+            if from_structured:
+                result["structuredContent"] = payload
 
 
 def has_advisory(tool) -> bool:
@@ -357,7 +375,7 @@ def agree_with_selection(result: dict, selection: Selection, unavailable: set[st
     content = result.get("content") or []
     if not isinstance(content, list) or len(content) != 1:
         return result
-    payload = _text_payload(content[0])
+    payload, from_structured = _result_payload(result, content[0], use_structured=True)
     if not isinstance(payload, dict) or not isinstance(payload.get("name"), str):
         return result
     described = annotated_descriptor(payload, selection, unavailable or set())
@@ -365,6 +383,8 @@ def agree_with_selection(result: dict, selection: Selection, unavailable: set[st
         described = dict(described, available=False, note=selection.note(payload))
     if described != payload:
         content[0]["text"] = json.dumps(described, ensure_ascii=False, indent=2)
+        if from_structured:
+            result["structuredContent"] = described
     return result
 
 

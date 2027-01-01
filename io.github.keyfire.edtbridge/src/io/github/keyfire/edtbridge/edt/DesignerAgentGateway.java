@@ -113,6 +113,13 @@ public final class DesignerAgentGateway {
     /** Running agents, keyed by the infobase connection string they were started for. */
     private static final Map<String, Agent> AGENTS = new ConcurrentHashMap<>();
 
+    /** Per-connection locks serializing start/forget so concurrent callers never launch two 1cv8 processes. */
+    private static final Map<String, Object> CONNECTION_LOCKS = new ConcurrentHashMap<>();
+
+    private static Object connectionLock(String connection) {
+        return CONNECTION_LOCKS.computeIfAbsent(connection, ignored -> new Object());
+    }
+
     /**
      * Base directories THIS bridge process created, until they are removed again.
      *
@@ -263,125 +270,127 @@ public final class DesignerAgentGateway {
             return r;
         }
         String connection = resolved.address;
-        Agent running = AGENTS.get(connection);
-        if (running != null && running.process != null && running.process.isAlive()) {
-            // The identity is bound to the agent at start and the SSH session uses it, so a user
-            // named here would never reach authentication. Handing the agent back anyway would do
-            // the work as somebody else - or, with no user bound, die in a bare "Auth fail".
-            if (!AgentUser.serves(running.user, user)) {
-                r.message = AgentUser.mismatch(running.user, user);
-                return r;
-            }
-            // A build is honoured to the digit; a LINE is served by any build OF THAT LINE. Measuring
-            // the running agent against the newest build of the line instead turned away the very
-            // agent the caller wanted: on a stand pinned to 8.5.1.1302, with 8.5.1.1464 also on disk,
-            // a request for the line 8.5.1 refused the running 8.5.1.1302 and advised a restart -
-            // which would have started 8.5.1.1464, the build that stand's server refuses. And the
-            // disk is not touched at all when the running agent already serves.
-            if (!PlatformSelection.reusable(running.platformVersion, platformVersion)) {
-                List<PlatformGateway.DiskPlatform> scanned = platform.scanFullPlatforms();
-                PlatformGateway.DiskPlatform wanted = findDesignerInstall(scanned, platformVersion);
-                if (wanted == null) {
-                    r.message = PlatformSelection.unavailable("full install with a configurator",
-                            platformVersion,
-                            PlatformGateway.versionsCarrying(scanned, "1cv8.exe", "1cv8"));
+        synchronized (connectionLock(connection)) {
+            Agent running = AGENTS.get(connection);
+            if (running != null && running.process != null && running.process.isAlive()) {
+                // The identity is bound to the agent at start and the SSH session uses it, so a user
+                // named here would never reach authentication. Handing the agent back anyway would do
+                // the work as somebody else - or, with no user bound, die in a bare "Auth fail".
+                if (!AgentUser.serves(running.user, user)) {
+                    r.message = AgentUser.mismatch(running.user, user);
                     return r;
                 }
-                r.message = PlatformSelection.alreadyRunning(running.platformVersion,
-                        platformVersion, wanted.version);
+                // A build is honoured to the digit; a LINE is served by any build OF THAT LINE. Measuring
+                // the running agent against the newest build of the line instead turned away the very
+                // agent the caller wanted: on a stand pinned to 8.5.1.1302, with 8.5.1.1464 also on disk,
+                // a request for the line 8.5.1 refused the running 8.5.1.1302 and advised a restart -
+                // which would have started 8.5.1.1464, the build that stand's server refuses. And the
+                // disk is not touched at all when the running agent already serves.
+                if (!PlatformSelection.reusable(running.platformVersion, platformVersion)) {
+                    List<PlatformGateway.DiskPlatform> scanned = platform.scanFullPlatforms();
+                    PlatformGateway.DiskPlatform wanted = findDesignerInstall(scanned, platformVersion);
+                    if (wanted == null) {
+                        r.message = PlatformSelection.unavailable("full install with a configurator",
+                                platformVersion,
+                                PlatformGateway.versionsCarrying(scanned, "1cv8.exe", "1cv8"));
+                        return r;
+                    }
+                    r.message = PlatformSelection.alreadyRunning(running.platformVersion,
+                            platformVersion, wanted.version);
+                    return r;
+                }
+                r.ok = true;
+                r.agents.add(running);
+                r.message = "an agent for " + resolved.label + " is already running on port " + running.port;
                 return r;
             }
-            r.ok = true;
-            r.agents.add(running);
-            r.message = "an agent for " + resolved.label + " is already running on port " + running.port;
-            return r;
-        }
-        // Before starting anything: remains hold the very lock this agent is about to ask for, and the
-        // failure they cause ("Ошибка блокировки информационной базы для конфигурирования") reads as if
-        // somebody else were configuring the infobase. Swept on EVERY start, not once per bridge
-        // process - an agent can also die while the bridge that started it lives on, and that is
-        // precisely the case a once-per-process sweep would never reach.
-        List<String> swept = sweep(false);
-        List<PlatformGateway.DiskPlatform> scanned = platform.scanFullPlatforms();
-        PlatformGateway.DiskPlatform install = findDesignerInstall(scanned, platformVersion);
-        if (install == null) {
-            r.message = PlatformSelection.unavailable("full install with a configurator", platformVersion,
-                    PlatformGateway.versionsCarrying(scanned, "1cv8.exe", "1cv8"));
-            return r;
-        }
-        Path exe = PlatformGateway.firstExisting(install.binDir, "1cv8.exe", "1cv8");
-        if (exe == null) {
-            r.message = "the install at " + install.binDir + " has no 1cv8 executable";
-            return r;
-        }
-        int port = freePort();
-        if (port < 0) {
-            r.message = "no free port for the agent in " + FIRST_PORT + ".." + LAST_PORT;
-            return r;
-        }
+            // Before starting anything: remains hold the very lock this agent is about to ask for, and the
+            // failure they cause ("Ошибка блокировки информационной базы для конфигурирования") reads as if
+            // somebody else were configuring the infobase. Swept on EVERY start, not once per bridge
+            // process - an agent can also die while the bridge that started it lives on, and that is
+            // precisely the case a once-per-process sweep would never reach.
+            List<String> swept = sweep(false);
+            List<PlatformGateway.DiskPlatform> scanned = platform.scanFullPlatforms();
+            PlatformGateway.DiskPlatform install = findDesignerInstall(scanned, platformVersion);
+            if (install == null) {
+                r.message = PlatformSelection.unavailable("full install with a configurator", platformVersion,
+                        PlatformGateway.versionsCarrying(scanned, "1cv8.exe", "1cv8"));
+                return r;
+            }
+            Path exe = PlatformGateway.firstExisting(install.binDir, "1cv8.exe", "1cv8");
+            if (exe == null) {
+                r.message = "the install at " + install.binDir + " has no 1cv8 executable";
+                return r;
+            }
+            int port = freePort();
+            if (port < 0) {
+                r.message = "no free port for the agent in " + FIRST_PORT + ".." + LAST_PORT;
+                return r;
+            }
 
-        Agent agent = new Agent();
-        agent.infobase = resolved.label;
-        agent.connectionString = connection;
-        agent.port = port;
-        agent.platformVersion = install.version;
-        agent.user = user == null ? "" : user;
-        agent.password = password == null ? "" : password;
-        agent.startedAtMillis = System.currentTimeMillis();
-        agent.lastUsedMillis = agent.startedAtMillis;
-        r.plan = "Start a configurator agent " + install.version + " for " + resolved.label
-                + " on 127.0.0.1:" + port;
+            Agent agent = new Agent();
+            agent.infobase = resolved.label;
+            agent.connectionString = connection;
+            agent.port = port;
+            agent.platformVersion = install.version;
+            agent.user = user == null ? "" : user;
+            agent.password = password == null ? "" : password;
+            agent.startedAtMillis = System.currentTimeMillis();
+            agent.lastUsedMillis = agent.startedAtMillis;
+            r.plan = "Start a configurator agent " + install.version + " for " + resolved.label
+                    + " on 127.0.0.1:" + port;
 
-        Path baseDir = null;
-        try {
-            baseDir = Files.createTempDirectory(AgentRecord.BASE_DIR_PREFIX);
-            OWN_TRACES.add(baseDir.toAbsolutePath().toString());
-            agent.baseDir = baseDir.toString();
-            Path log = baseDir.resolve(AGENT_LOG);
-            // The parameters are glued to their values (/FD:\base, /AgentPort1543): that is the
-            // platform's own convention, and a shell that rewrites slash-arguments into paths (git
-            // bash does) breaks the launch silently - the process starts and does nothing.
-            List<String> cmd = List.of(exe.toString(), "DESIGNER", connection,
-                    "/AgentMode",
-                    "/AgentListenAddress" + "127.0.0.1",
-                    "/AgentPort" + port,
-                    "/AgentSSHHostKeyAuto",
-                    "/AgentBaseDir" + baseDir,
-                    "/Out" + log,
-                    "/DisableStartupDialogs", "/DisableStartupMessages");
-            ProcessBuilder pb = new ProcessBuilder(cmd);
-            pb.redirectErrorStream(true);
-            pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
-            agent.process = pb.start();
-            agent.pid = agent.process.pid();
+            Path baseDir = null;
+            try {
+                baseDir = Files.createTempDirectory(AgentRecord.BASE_DIR_PREFIX);
+                OWN_TRACES.add(baseDir.toAbsolutePath().toString());
+                agent.baseDir = baseDir.toString();
+                Path log = baseDir.resolve(AGENT_LOG);
+                // The parameters are glued to their values (/FD:\base, /AgentPort1543): that is the
+                // platform's own convention, and a shell that rewrites slash-arguments into paths (git
+                // bash does) breaks the launch silently - the process starts and does nothing.
+                List<String> cmd = List.of(exe.toString(), "DESIGNER", connection,
+                        "/AgentMode",
+                        "/AgentListenAddress" + "127.0.0.1",
+                        "/AgentPort" + port,
+                        "/AgentSSHHostKeyAuto",
+                        "/AgentBaseDir" + baseDir,
+                        "/Out" + log,
+                        "/DisableStartupDialogs", "/DisableStartupMessages");
+                ProcessBuilder pb = new ProcessBuilder(cmd);
+                pb.redirectErrorStream(true);
+                pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
+                agent.process = pb.start();
+                agent.pid = agent.process.pid();
 
-            if (!awaitPort(port, agent.process)) {
-                String why = readAgentLog(log);
-                agent.process.destroyForcibly();
+                if (!awaitPort(port, agent.process)) {
+                    String why = readAgentLog(log);
+                    agent.process.destroyForcibly();
+                    removeTrace(baseDir);
+                    r.message = "the agent did not start listening on port " + port
+                            + (why.isBlank() ? "" : ": " + why);
+                    return r;
+                }
+            } catch (IOException ex) {
+                if (agent.process != null) {
+                    agent.process.destroyForcibly();
+                }
                 removeTrace(baseDir);
-                r.message = "the agent did not start listening on port " + port
-                        + (why.isBlank() ? "" : ": " + why);
+                r.message = "could not start the agent: " + GatewaySupport.describeCause(ex);
                 return r;
             }
-        } catch (IOException ex) {
-            if (agent.process != null) {
-                agent.process.destroyForcibly();
-            }
-            removeTrace(baseDir);
-            r.message = "could not start the agent: " + GatewaySupport.describeCause(ex);
+
+            AGENTS.put(connection, agent);
+            writeRecord(agent);
+            startReaper();
+            r.ok = true;
+            r.started = true;
+            r.agents.add(agent);
+            r.message = "agent " + install.version + " for " + resolved.label
+                    + " listening on 127.0.0.1:" + port
+                    + (swept.isEmpty() ? "" : ". Swept before starting: " + String.join("; ", swept));
             return r;
         }
-
-        AGENTS.put(connection, agent);
-        writeRecord(agent);
-        startReaper();
-        r.ok = true;
-        r.started = true;
-        r.agents.add(agent);
-        r.message = "agent " + install.version + " for " + resolved.label
-                + " listening on 127.0.0.1:" + port
-                + (swept.isEmpty() ? "" : ". Swept before starting: " + String.join("; ", swept));
-        return r;
     }
 
     /** Agents this bridge has running, plus what earlier bridge processes left behind. */
@@ -602,7 +611,11 @@ public final class DesignerAgentGateway {
 
     /** Drop the stopped agent, end a session it left behind, and remove its trace on disk. */
     private static void forget(Agent agent) {
-        AGENTS.remove(agent.connectionString);
+        if (agent.connectionString != null) {
+            synchronized (connectionLock(agent.connectionString)) {
+                AGENTS.remove(agent.connectionString, agent);
+            }
+        }
         if (agent.killed && agent.clusterSessionId != null) {
             new DesignerAgentGateway().endRecordedSession(agent.record());
         }

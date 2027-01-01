@@ -27,7 +27,7 @@ import com.google.gson.JsonObject;
  * (engine "model") so the edt-bridge-mcp wrapper renders the managed form to PNG in the look of
  * the 1C client (engine "client", default), in TAXI (8.3) or VERSION8_5 and LIGHT/DARK theme.
  */
-public final class FormRenderTool {
+public final class FormRenderTool implements McpTool {
 
     private final FormGateway gateway = new FormGateway();
 
@@ -37,15 +37,15 @@ public final class FormRenderTool {
 
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("projectName", strProp("EDT project name"));
-        props.add("formFqn", strProp("Form FQN, e.g. CommonForm.МояФорма, "
+        props.add("projectName", ToolJson.strProp("EDT project name"));
+        props.add("formFqn", ToolJson.strProp("Form FQN, e.g. CommonForm.МояФорма, "
                 + "Catalog.Контрагенты.Form.ФормаЭлемента"));
-        props.add("fqn", strProp("The old name of formFqn. Still accepted, so calls written before the "
+        props.add("fqn", ToolJson.strProp("The old name of formFqn. Still accepted, so calls written before the "
                 + "form tools agreed on one name keep working; write formFqn in new ones."));
-        props.add("variant", strProp("Interface variant: TAXI (8.3) or VERSION8_5 (default VERSION8_5)"));
-        props.add("theme", strProp("Theme: LIGHT (default) or DARK"));
-        props.add("outPath", strProp("Absolute PNG output path (used by the edt-bridge-mcp wrapper)"));
-        props.add("engine", strProp("client (default): drawn by the edt-bridge-mcp wrapper in the look of the 1C "
+        props.add("variant", ToolJson.strProp("Interface variant: TAXI (8.3) or VERSION8_5 (default VERSION8_5)"));
+        props.add("theme", ToolJson.strProp("Theme: LIGHT (default) or DARK"));
+        props.add("outPath", ToolJson.strProp("Absolute PNG output path (used by the edt-bridge-mcp wrapper)"));
+        props.add("engine", ToolJson.strProp("client (default): drawn by the edt-bridge-mcp wrapper in the look of the 1C "
                 + "client. model: return the client view model JSON built directly from the BM form model without "
                 + "SWT or a display server."));
 
@@ -74,14 +74,14 @@ public final class FormRenderTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String project = getStr(args, "projectName");
+        String project = ToolJson.getStr(args, "projectName");
         String fqn = ToolJson.formFqn(args);
         if (project == null || fqn == null) {
             return McpServer.toolError("projectName and formFqn are required");
         }
-        String variant = getStr(args, "variant");
-        String theme = getStr(args, "theme");
-        String engine = getStr(args, "engine");
+        String variant = ToolJson.getStr(args, "variant");
+        String theme = ToolJson.getStr(args, "theme");
+        String engine = ToolJson.getStr(args, "engine");
         if (engine == null || engine.isBlank() || "client".equalsIgnoreCase(engine)) {
             return McpServer.toolError("edt_form_render with engine \"client\" (the default) is drawn by the "
                     + "edt-bridge-mcp wrapper: call the tool through it (MCP or edt-bridge-mcp call), or pass "
@@ -125,14 +125,5 @@ public final class FormRenderTool {
         }
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 }

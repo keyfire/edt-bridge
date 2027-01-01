@@ -28,7 +28,7 @@ import com.google.gson.JsonObject;
  * returned. Dry-run by default (apply=false). Requires a configured token; the caller must verify
  * edt_support_status EDITABLE before apply.
  */
-public final class ModifyAttributeTool {
+public final class ModifyAttributeTool implements McpTool {
 
     private final MetadataWriteGateway gateway = new MetadataWriteGateway();
 
@@ -43,21 +43,21 @@ public final class ModifyAttributeTool {
 
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("projectName", strProp("EDT project name"));
-        props.add("ownerFqn", strProp("Field owner FQN, e.g. Catalog.Products, Document.Order.TabularSection.Lines "
+        props.add("projectName", ToolJson.strProp("EDT project name"));
+        props.add("ownerFqn", ToolJson.strProp("Field owner FQN, e.g. Catalog.Products, Document.Order.TabularSection.Lines "
                 + "or InformationRegister.Versions"));
-        props.add("name", strProp("Existing field name to modify"));
-        JsonObject kind = strProp("Field kind: attribute (default), resource or dimension. Resources and dimensions require a register owner.");
+        props.add("name", ToolJson.strProp("Existing field name to modify"));
+        JsonObject kind = ToolJson.strProp("Field kind: attribute (default), resource or dimension. Resources and dimensions require a register owner.");
         JsonArray kinds = new JsonArray();
         kinds.add("attribute"); kinds.add("resource"); kinds.add("dimension");
         kind.add("enum", kinds);
         kind.addProperty("default", "attribute");
         props.add("kind", kind);
-        props.add("newType", strProp("New value type (same syntax as edt_add_attribute). Optional – omit to keep."));
-        props.add("newSynonymRu", strProp("New Russian synonym. Optional; empty string clears it."));
-        props.add("newComment", strProp("New comment. Optional; empty string clears it."));
+        props.add("newType", ToolJson.strProp("New value type (same syntax as edt_add_attribute). Optional – omit to keep."));
+        props.add("newSynonymRu", ToolJson.strProp("New Russian synonym. Optional; empty string clears it."));
+        props.add("newComment", ToolJson.strProp("New comment. Optional; empty string clears it."));
         MetadataFieldToolOptions.properties(props);
-        props.add("apply", boolProp("false (default) = dry-run: validate + return current→new plan, change nothing. "
+        props.add("apply", ToolJson.boolProp("false (default) = dry-run: validate + return current→new plan, change nothing. "
                 + "true = perform the change (commit + serialize). Verify edt_support_status EDITABLE first."));
 
         JsonArray req = new JsonArray();
@@ -87,19 +87,19 @@ public final class ModifyAttributeTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String project = getStr(args, "projectName");
-        String ownerFqn = getStr(args, "ownerFqn");
-        String name = getStr(args, "name");
+        String project = ToolJson.getStr(args, "projectName");
+        String ownerFqn = ToolJson.getStr(args, "ownerFqn");
+        String name = ToolJson.getStr(args, "name");
         if (project == null || ownerFqn == null || name == null) {
             return McpServer.toolError("projectName, ownerFqn and name are required");
         }
-        String newType = getStr(args, "newType");
+        String newType = ToolJson.getStr(args, "newType");
         String newSynonymRu = has(args, "newSynonymRu") ? args.get("newSynonymRu").getAsString() : null;
         String newComment = has(args, "newComment") ? args.get("newComment").getAsString() : null;
         boolean apply = args.has("apply") && !args.get("apply").isJsonNull() && args.get("apply").getAsBoolean();
         try {
             MetadataWriteGateway.ModifyAttrResult res =
-                    gateway.modifyAttribute(project, ownerFqn, name, newType, newSynonymRu, newComment, getStr(args, "kind"), MetadataFieldToolOptions.values(args), apply);
+                    gateway.modifyAttribute(project, ownerFqn, name, newType, newSynonymRu, newComment, ToolJson.getStr(args, "kind"), MetadataFieldToolOptions.values(args), apply);
             JsonObject o = new JsonObject();
             o.addProperty("ok", res.ok);
             o.addProperty("applied", res.applied);
@@ -145,25 +145,10 @@ public final class ModifyAttributeTool {
         }
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static JsonObject boolProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "boolean");
-        o.addProperty("description", desc);
-        return o;
-    }
 
     private static boolean has(JsonObject a, String k) {
         return a.has(k) && !a.get(k).isJsonNull();
     }
 
-    private static String getStr(JsonObject a, String k) {
-        return has(a, k) ? a.get(k).getAsString() : null;
-    }
 }

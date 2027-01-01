@@ -22,7 +22,7 @@ import io.github.keyfire.edtbridge.edt.InfobaseRegistrationGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** Register a server infobase in the running EDT's list. */
-public final class RegisterInfobaseTool {
+public final class RegisterInfobaseTool implements McpTool {
     private final InfobaseRegistrationGateway gateway = new InfobaseRegistrationGateway();
     public String name() { return "edt_register_infobase"; }
     public boolean isWrite() { return true; }

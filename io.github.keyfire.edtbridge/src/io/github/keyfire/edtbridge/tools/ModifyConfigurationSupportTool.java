@@ -24,9 +24,14 @@ import io.github.keyfire.edtbridge.edt.ConfigurationSupportGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** Change support rules for selected objects of one connected supplier. */
-public final class ModifyConfigurationSupportTool {
+public final class ModifyConfigurationSupportTool implements McpTool {
     public String name() {
         return "edt_modify_configuration_support";
+    }
+
+    @Override
+    public boolean isWrite() {
+        return true;
     }
 
     public JsonObject descriptor() {

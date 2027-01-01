@@ -13,7 +13,7 @@ import io.github.keyfire.edtbridge.edt.HtmlTemplateGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** Read the exact saved source of one data composition schema template through the live EDT model. */
-public final class ReadDcsTool {
+public final class ReadDcsTool implements McpTool {
     private final HtmlTemplateGateway gateway = new HtmlTemplateGateway();
     public String name() { return "edt_read_dcs"; }
     public boolean isWrite() { return false; }

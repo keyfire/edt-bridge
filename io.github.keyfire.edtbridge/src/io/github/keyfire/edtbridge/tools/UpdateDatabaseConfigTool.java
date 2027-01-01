@@ -30,7 +30,7 @@ import com.google.gson.JsonObject;
  * changes the configuration being edited, and a session goes on running the previous one until this
  * step happens.
  */
-public final class UpdateDatabaseConfigTool {
+public final class UpdateDatabaseConfigTool implements McpTool {
 
     private final DesignerAgentGateway gateway = new DesignerAgentGateway();
 
@@ -64,21 +64,21 @@ public final class UpdateDatabaseConfigTool {
                 + "nothing; true applies it.");
 
         JsonObject props = new JsonObject();
-        props.add("infobase", strProp("Infobase registered in EDT - name or uuid."));
-        props.add("extension", strProp("Apply one extension's database configuration instead of the "
+        props.add("infobase", ToolJson.strProp("Infobase registered in EDT - name or uuid."));
+        props.add("extension", ToolJson.strProp("Apply one extension's database configuration instead of the "
                 + "configuration itself. Optional."));
         props.add("sessionTermination", termination);
-        props.add("terminationMessage", strProp("Message shown to users whose sessions are ended "
+        props.add("terminationMessage", ToolJson.strProp("Message shown to users whose sessions are ended "
                 + "(with sessionTermination=force). Optional."));
-        props.add("infobaseUser", strProp("1C infobase user, e.g. Администратор. The agent "
+        props.add("infobaseUser", ToolJson.strProp("1C infobase user, e.g. Администратор. The agent "
                 + "authenticates AS THIS USER; leave empty for an infobase without users."));
-        props.add("infobasePassword", strProp("That user's password (optional). Never echoed back."));
-        props.add("platformVersion", strProp("Platform build for the configurator, e.g. "
+        props.add("infobasePassword", ToolJson.strProp("That user's password (optional). Never echoed back."));
+        props.add("platformVersion", ToolJson.strProp("Platform build for the configurator, e.g. "
                 + "8.5.1.1302. FOUR digits pin that exact build and nothing else is started - a "
                 + "configurator of another build is refused by the server (\"Несоответствие версий "
                 + "клиента и сервера\"), so pin the stand's own build. Three digits (8.5.1) mean "
                 + "the line: the newest installed build of it. Optional."));
-        props.add("answer", strProp("Which option to give when the platform stops and asks - the "
+        props.add("answer", ToolJson.strProp("Which option to give when the platform stops and asks - the "
                 + "value it offered (or the label). Left out, the question comes back in \"question\" "
                 + "with its options and NOTHING is answered: one option ends other users' sessions "
                 + "and another applies the change dynamically on live sessions, so the choice is "
@@ -127,15 +127,15 @@ public final class UpdateDatabaseConfigTool {
     public JsonObject call(JsonObject args) {
         try {
             DesignerAgentGateway.UpdateResult res = gateway.updateDatabaseConfiguration(
-                    getStr(args, "infobase"),
-                    getStr(args, "extension"),
-                    getStr(args, "sessionTermination"),
-                    getStr(args, "terminationMessage"),
-                    getStr(args, "infobaseUser"),
-                    getStr(args, "infobasePassword"),
-                    getStr(args, "platformVersion"),
-                    getStr(args, "answer"),
-                    getBool(args, "apply"));
+                    ToolJson.getStr(args, "infobase"),
+                    ToolJson.getStr(args, "extension"),
+                    ToolJson.getStr(args, "sessionTermination"),
+                    ToolJson.getStr(args, "terminationMessage"),
+                    ToolJson.getStr(args, "infobaseUser"),
+                    ToolJson.getStr(args, "infobasePassword"),
+                    ToolJson.getStr(args, "platformVersion"),
+                    ToolJson.getStr(args, "answer"),
+                    ToolJson.getBool(args, "apply"));
             JsonObject o = new JsonObject();
             o.addProperty("ok", res.ok);
             o.addProperty("applied", res.applied);
@@ -176,18 +176,6 @@ public final class UpdateDatabaseConfigTool {
         }
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 
-    private static boolean getBool(JsonObject a, String k) {
-        return a.has(k) && !a.get(k).isJsonNull() && a.get(k).getAsBoolean();
-    }
 }

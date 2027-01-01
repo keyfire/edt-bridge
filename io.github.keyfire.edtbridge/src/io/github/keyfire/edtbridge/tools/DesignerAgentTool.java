@@ -30,7 +30,7 @@ import com.google.gson.JsonObject;
  * configuration takes its time to open) and it holds a session on the server, so agents are kept
  * between calls and stopped explicitly - this tool is how a caller sees and ends them.
  */
-public final class DesignerAgentTool {
+public final class DesignerAgentTool implements McpTool {
 
     private final DesignerAgentGateway gateway = new DesignerAgentGateway();
 
@@ -73,14 +73,14 @@ public final class DesignerAgentTool {
         JsonObject props = new JsonObject();
         props.add("action", action);
         props.add("stopRunning", stopRunning);
-        props.add("infobase", strProp("Infobase registered in EDT - name or uuid. Required for start, "
+        props.add("infobase", ToolJson.strProp("Infobase registered in EDT - name or uuid. Required for start, "
                 + "stop and stop-edt."));
-        props.add("infobaseUser", strProp("1C infobase user the agent authenticates as, e.g. "
+        props.add("infobaseUser", ToolJson.strProp("1C infobase user the agent authenticates as, e.g. "
                 + "Администратор. Empty for an infobase without users. Bound to the agent AT START: "
                 + "an agent already running keeps the identity it was started with, and a call "
                 + "naming a different user is refused rather than served as somebody else."));
-        props.add("infobasePassword", strProp("That user's password (optional). Never echoed back."));
-        props.add("platformVersion", strProp("Platform build for the configurator, e.g. "
+        props.add("infobasePassword", ToolJson.strProp("That user's password (optional). Never echoed back."));
+        props.add("platformVersion", ToolJson.strProp("Platform build for the configurator, e.g. "
                 + "8.5.1.1302. FOUR digits pin that exact build and nothing else is started - a "
                 + "configurator of another build is refused by the server (\"Несоответствие версий "
                 + "клиента и сервера\"), so pin the stand's own build. Three digits (8.5.1) mean "
@@ -116,19 +116,19 @@ public final class DesignerAgentTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String action = getStr(args, "action");
-        String infobase = getStr(args, "infobase");
+        String action = ToolJson.getStr(args, "action");
+        String infobase = ToolJson.getStr(args, "infobase");
         try {
             DesignerAgentGateway.AgentResult res;
             if ("start".equalsIgnoreCase(action)) {
-                res = gateway.start(infobase, getStr(args, "infobaseUser"),
-                        getStr(args, "infobasePassword"), getStr(args, "platformVersion"));
+                res = gateway.start(infobase, ToolJson.getStr(args, "infobaseUser"),
+                        ToolJson.getStr(args, "infobasePassword"), ToolJson.getStr(args, "platformVersion"));
             } else if ("stop".equalsIgnoreCase(action)) {
                 res = gateway.stop(infobase);
             } else if ("stop-edt".equalsIgnoreCase(action)) {
                 res = gateway.stopEdt(infobase);
             } else if ("sweep".equalsIgnoreCase(action)) {
-                res = gateway.sweepLeftovers(getBool(args, "stopRunning"));
+                res = gateway.sweepLeftovers(ToolJson.getBool(args, "stopRunning"));
             } else {
                 res = gateway.list();
             }
@@ -192,18 +192,6 @@ public final class DesignerAgentTool {
         }
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 
-    private static boolean getBool(JsonObject a, String k) {
-        return a.has(k) && !a.get(k).isJsonNull() && a.get(k).getAsBoolean();
-    }
 }

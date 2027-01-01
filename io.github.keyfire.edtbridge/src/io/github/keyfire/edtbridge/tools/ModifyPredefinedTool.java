@@ -32,7 +32,7 @@ import com.google.gson.JsonObject;
  * default; apply=true writes and forces the owner's Predefined.xml export. Requires a configured
  * token; the caller must verify edt_support_status EDITABLE before apply.
  */
-public final class ModifyPredefinedTool {
+public final class ModifyPredefinedTool implements McpTool {
 
     private final PredefinedGateway gateway = new PredefinedGateway();
 
@@ -47,23 +47,23 @@ public final class ModifyPredefinedTool {
 
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("projectName", strProp("EDT project name"));
-        props.add("ownerFqn", strProp("Metadata owner FQN, e.g. Catalog.Items or "
+        props.add("projectName", ToolJson.strProp("EDT project name"));
+        props.add("ownerFqn", ToolJson.strProp("Metadata owner FQN, e.g. Catalog.Items or "
                 + "ChartOfCharacteristicTypes.Characteristics (Russian kind prefixes work too)"));
-        props.add("itemPath", strProp("Slash path of the item including its name, e.g. Группа/Подгруппа/Элемент, "
+        props.add("itemPath", ToolJson.strProp("Slash path of the item including its name, e.g. Группа/Подгруппа/Элемент, "
                 + "as returned by edt_predefined / edt_add_predefined. Segments match case-insensitively."));
-        props.add("newName", strProp("Optional new name (a valid 1C identifier); omit to keep the current one. "
+        props.add("newName", ToolJson.strProp("Optional new name (a valid 1C identifier); omit to keep the current one. "
                 + "Checked against siblings only."));
-        props.add("code", strProp("Optional new code; EDT normalizes it and checks tree-wide uniqueness "
+        props.add("code", ToolJson.strProp("Optional new code; EDT normalizes it and checks tree-wide uniqueness "
                 + "(the item's own code is not a conflict). Omit to keep the current one."));
-        props.add("description", strProp("Optional new description; omit to keep the current one"));
-        props.add("isFolder", boolProp("Optional folder flag change; omit to keep the current one. "
+        props.add("description", ToolJson.strProp("Optional new description; omit to keep the current one"));
+        props.add("isFolder", ToolJson.boolProp("Optional folder flag change; omit to keep the current one. "
                 + "true requires a folders-and-items hierarchy."));
-        props.add("type", strProp("ChartOfCharacteristicTypes items only: the new characteristic value type, "
+        props.add("type", ToolJson.strProp("ChartOfCharacteristicTypes items only: the new characteristic value type, "
                 + "e.g. Строка(10), Число(15,2), СправочникСсылка.Items; omit to keep the current one. Must be "
                 + "contained in the owner's characteristic type (an empty owner type accepts any); cannot be "
                 + "cleared; refused on folders and on items whose type EDT marks non-editable."));
-        props.add("apply", boolProp("false (default) = dry-run: validate + return the plan, write nothing. "
+        props.add("apply", ToolJson.boolProp("false (default) = dry-run: validate + return the plan, write nothing. "
                 + "true = perform the write (set the fields in place and serialize Predefined.xml). Verify "
                 + "edt_support_status EDITABLE first."));
 
@@ -100,9 +100,9 @@ public final class ModifyPredefinedTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String project = getStr(args, "projectName");
-        String ownerFqn = getStr(args, "ownerFqn");
-        String itemPath = getStr(args, "itemPath");
+        String project = ToolJson.getStr(args, "projectName");
+        String ownerFqn = ToolJson.getStr(args, "ownerFqn");
+        String itemPath = ToolJson.getStr(args, "itemPath");
         if (project == null || ownerFqn == null || itemPath == null) {
             return McpServer.toolError("projectName, ownerFqn and itemPath are required");
         }
@@ -111,8 +111,8 @@ public final class ModifyPredefinedTool {
         boolean apply = args.has("apply") && !args.get("apply").isJsonNull() && args.get("apply").getAsBoolean();
         try {
             PredefinedGateway.ModifyResult res = gateway.modifyPredefined(project, ownerFqn, itemPath,
-                    getStr(args, "newName"), getStr(args, "code"), getStr(args, "description"), isFolder,
-                    getStr(args, "type"), apply);
+                    ToolJson.getStr(args, "newName"), ToolJson.getStr(args, "code"), ToolJson.getStr(args, "description"), isFolder,
+                    ToolJson.getStr(args, "type"), apply);
             JsonObject o = new JsonObject();
             o.addProperty("ok", res.ok);
             o.addProperty("applied", res.applied);
@@ -140,21 +140,6 @@ public final class ModifyPredefinedTool {
         }
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static JsonObject boolProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "boolean");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 }

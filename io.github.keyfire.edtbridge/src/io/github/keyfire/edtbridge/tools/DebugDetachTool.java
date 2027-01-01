@@ -26,7 +26,7 @@ import com.google.gson.JsonObject;
  * MCP tool: edt_debug_detach - WRITE/SESSION (Phase 3). Terminates a debug session opened by
  * edt_debug_attach (frees the suspended infobase / avoids a lingering session). Token-gated.
  */
-public final class DebugDetachTool {
+public final class DebugDetachTool implements McpTool {
 
     private final DebugGateway gateway = new DebugGateway();
 
@@ -41,7 +41,7 @@ public final class DebugDetachTool {
 
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("sessionId", strProp("The debug session id returned by edt_debug_attach"));
+        props.add("sessionId", ToolJson.strProp("The debug session id returned by edt_debug_attach"));
 
         JsonArray req = new JsonArray();
         req.add("sessionId");
@@ -64,7 +64,7 @@ public final class DebugDetachTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String sessionId = getStr(args, "sessionId");
+        String sessionId = ToolJson.getStr(args, "sessionId");
         if (sessionId == null) {
             return McpServer.toolError("sessionId is required");
         }
@@ -81,14 +81,5 @@ public final class DebugDetachTool {
         }
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 }

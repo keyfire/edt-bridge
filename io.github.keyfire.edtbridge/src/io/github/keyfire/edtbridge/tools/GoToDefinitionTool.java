@@ -26,7 +26,7 @@ import com.google.gson.JsonObject;
  * MCP tool: edt_go_to_definition - resolve the definition of the BSL symbol at a position in a
  * module, using EDT's live semantic model (real cross-reference resolution, not text match).
  */
-public final class GoToDefinitionTool {
+public final class GoToDefinitionTool implements McpTool {
 
     private final BslGateway gateway = new BslGateway();
 
@@ -36,11 +36,11 @@ public final class GoToDefinitionTool {
 
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("projectName", strProp("EDT project name"));
-        props.add("modulePath", strProp("Module path, project-relative, e.g. src/CommonModules/ОбщегоНазначения/Module.bsl"));
-        props.add("line", intProp("1-based line of the position (use with column); ignored if offset is given"));
-        props.add("column", intProp("1-based column of the position (default 1)"));
-        props.add("offset", intProp("0-based character offset of the position (overrides line/column)"));
+        props.add("projectName", ToolJson.strProp("EDT project name"));
+        props.add("modulePath", ToolJson.strProp("Module path, project-relative, e.g. src/CommonModules/ОбщегоНазначения/Module.bsl"));
+        props.add("line", ToolJson.intProp("1-based line of the position (use with column); ignored if offset is given"));
+        props.add("column", ToolJson.intProp("1-based column of the position (default 1)"));
+        props.add("offset", ToolJson.intProp("0-based character offset of the position (overrides line/column)"));
 
         JsonArray req = new JsonArray();
         req.add("projectName");
@@ -66,8 +66,8 @@ public final class GoToDefinitionTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String project = getStr(args, "projectName");
-        String modulePath = getStr(args, "modulePath");
+        String project = ToolJson.getStr(args, "projectName");
+        String modulePath = ToolJson.getStr(args, "modulePath");
         if (project == null || modulePath == null) {
             return McpServer.toolError("projectName and modulePath are required");
         }
@@ -97,23 +97,8 @@ public final class GoToDefinitionTool {
         }
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static JsonObject intProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "integer");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 
     private static int getInt(JsonObject a, String k, int def) {
         if (a.has(k) && !a.get(k).isJsonNull()) {

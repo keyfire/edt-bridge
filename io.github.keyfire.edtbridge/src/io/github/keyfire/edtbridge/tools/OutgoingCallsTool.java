@@ -28,7 +28,7 @@ import com.google.gson.JsonObject;
  * call-site count, flagging calls through the ExtAPI layer (default prefix ПрограммныйИнтерфейсСервиса).
  * Resolve by fqn (CommonModule.X, a form FQN, or object+moduleType) or modulePath; optional method.
  */
-public final class OutgoingCallsTool {
+public final class OutgoingCallsTool implements McpTool {
 
     private final BslGateway gateway = new BslGateway();
 
@@ -38,14 +38,14 @@ public final class OutgoingCallsTool {
 
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("projectName", strProp("EDT project name"));
-        props.add("fqn", strProp("Module FQN: CommonModule.X, a form (DataProcessor.X.Form.Y / "
+        props.add("projectName", ToolJson.strProp("EDT project name"));
+        props.add("fqn", ToolJson.strProp("Module FQN: CommonModule.X, a form (DataProcessor.X.Form.Y / "
                 + "CommonForm.Y), or an object (Catalog.X) + moduleType. Omit if modulePath is given."));
-        props.add("moduleType", strProp("For object FQNs: ObjectModule / ManagerModule / ... Optional."));
-        props.add("method", strProp("Restrict the analysis to this procedure/function. Optional (default: "
+        props.add("moduleType", ToolJson.strProp("For object FQNs: ObjectModule / ManagerModule / ... Optional."));
+        props.add("method", ToolJson.strProp("Restrict the analysis to this procedure/function. Optional (default: "
                 + "the whole module)."));
-        props.add("modulePath", strProp("Workspace-relative .bsl path – an alternative to fqn. Optional."));
-        props.add("extApiPrefix", strProp("Module-name prefix treated as the ExtAPI layer for the extApi "
+        props.add("modulePath", ToolJson.strProp("Workspace-relative .bsl path – an alternative to fqn. Optional."));
+        props.add("extApiPrefix", ToolJson.strProp("Module-name prefix treated as the ExtAPI layer for the extApi "
                 + "flag (default: ПрограммныйИнтерфейсСервиса). Optional."));
 
         JsonArray req = new JsonArray();
@@ -74,15 +74,15 @@ public final class OutgoingCallsTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String project = getStr(args, "projectName");
+        String project = ToolJson.getStr(args, "projectName");
         if (project == null) {
             return McpServer.toolError("projectName is required");
         }
-        String fqn = getStr(args, "fqn");
-        String moduleType = getStr(args, "moduleType");
-        String method = getStr(args, "method");
-        String modulePath = getStr(args, "modulePath");
-        String extApiPrefix = getStr(args, "extApiPrefix");
+        String fqn = ToolJson.getStr(args, "fqn");
+        String moduleType = ToolJson.getStr(args, "moduleType");
+        String method = ToolJson.getStr(args, "method");
+        String modulePath = ToolJson.getStr(args, "modulePath");
+        String extApiPrefix = ToolJson.getStr(args, "extApiPrefix");
         if (fqn == null && modulePath == null) {
             return McpServer.toolError("provide fqn or modulePath");
         }
@@ -129,14 +129,5 @@ public final class OutgoingCallsTool {
         }
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 }

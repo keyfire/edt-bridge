@@ -29,7 +29,7 @@ import com.google.gson.JsonObject;
  * MCP tool: edt_project_errors - list EDT validation problems for a project (or all open
  * projects) from the live workspace. The M0 proof tool: plugin in EDT -> MCP -> EDT state.
  */
-public final class ProjectErrorsTool {
+public final class ProjectErrorsTool implements McpTool {
 
     /** How long a refresh waits for validation to settle before the markers are read. */
     private static final int REFRESH_WAIT_SECONDS = 120;
@@ -42,27 +42,32 @@ public final class ProjectErrorsTool {
         return "edt_project_errors";
     }
 
+    @Override
+    public JsonObject call(JsonObject args) {
+        return call(args, ToolSets.parse(null));
+    }
+
     /** MCP tool descriptor for tools/list. */
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("projectName", strProp("EDT project name; omit for all open projects"));
-        props.add("fqn", strProp("Narrow to one object: CommonModule.X, Catalog.Y, HTTPService.S, or a form "
+        props.add("projectName", ToolJson.strProp("EDT project name; omit for all open projects"));
+        props.add("fqn", ToolJson.strProp("Narrow to one object: CommonModule.X, Catalog.Y, HTTPService.S, or a form "
                 + "FQN. Matches the object's source path (and, for EDT-check markers, its name). Optional."));
-        props.add("modulePath", strProp("Narrow to one module by project-relative path, e.g. "
+        props.add("modulePath", ToolJson.strProp("Narrow to one module by project-relative path, e.g. "
                 + "src/CommonModules/X/Module.bsl, or a folder prefix. Includes EDT check markers traced to files; unresolved markers set complete=false and a hint. "
                 + "Optional."));
-        props.add("waitSeconds", intProp("Optional wait budget in seconds before reading markers. "
+        props.add("waitSeconds", ToolJson.intProp("Optional wait budget in seconds before reading markers. "
                 + "Without refresh or baseline: 0-600 (default 0); when > 0 and modelReady=false, waits for "
                 + "model and derived-data readiness in a single call instead of polling. "
                 + "With refresh=true or baseline: 1-600 (default 120), waiting for validation to settle. "
                 + "A timeout still returns the current markers with complete=false and diagnostics."));
-        props.add("baseline", strProp("Optional: save captures all matching problems, compare returns only "
+        props.add("baseline", ToolJson.strProp("Optional: save captures all matching problems, compare returns only "
                 + "new problems and resolvedProblems relative to baselineId. Snapshots last for this EDT session; "
                 + "project location and filters must match. Both operations refresh and wait for scoped validation to settle. Incomplete snapshots are refused."));
-        props.add("baselineId", strProp("Snapshot id returned by baseline=save; required for baseline=compare."));
-        props.add("severity", strProp("Keep these severities: ERROR, WARNING or INFO, one or several "
+        props.add("baselineId", ToolJson.strProp("Snapshot id returned by baseline=save; required for baseline=compare."));
+        props.add("severity", ToolJson.strProp("Keep these severities: ERROR, WARNING or INFO, one or several "
                 + "separated by commas (\"ERROR,WARNING\"), case-insensitive. A generated-code check wants both: EDT reports a call to a method nobody declares as a WARNING, so ERROR alone reads clean over broken code. Optional - omit for every severity."));
-        props.add("countOnly", boolProp("true = return only the counts (total, by severity, by source), no "
+        props.add("countOnly", ToolJson.boolProp("true = return only the counts (total, by severity, by source), no "
                 + "problem list – what a before/after baseline needs on a large configuration. The listed "
                 + "problems are what gets judged for staleness, so there is no staleCount here; the "
                 + "unsynchronized files are still named. Ordinary count-only reports have complete=false "
@@ -71,17 +76,17 @@ public final class ProjectErrorsTool {
                 + "refreshed.diagnostics) are left out unless something else made the counts partial: "
                 + "the model is not ready, EDT markers are untraced, files are unsynchronized or the "
                 + "refresh did not settle. Default false."));
-        props.add("details", boolProp("true = include the verbose readiness diagnostics "
+        props.add("details", ToolJson.boolProp("true = include the verbose readiness diagnostics "
                 + "(diagnostics, modelStatus, refreshed.diagnostics) even when the model is ready and "
                 + "nothing degraded the snapshot. Default false (omitted on clean snapshots to keep "
                 + "answers compact; still included automatically when degraded)."));
-        props.add("limit", intProp("Max problems in the returned list (default 1000); ignored when countOnly. "
+        props.add("limit", ToolJson.intProp("Max problems in the returned list (default 1000); ignored when countOnly. "
                 + "Excess sets truncated=true."));
-        props.add("brief", boolProp("true = plain text, one line per problem - severity, resource:line, "
+        props.add("brief", ToolJson.boolProp("true = plain text, one line per problem - severity, resource:line, "
                 + "message, [checkId], (stale) - under a one-line summary, instead of the full objects with "
                 + "extraInfo and locations: what the question \"are there errors in this object\" needs. "
                 + "Ignored when countOnly. Default false."));
-        props.add("refresh", boolProp("true = re-read the scope from disk, run an INCREMENTAL build, "
+        props.add("refresh", ToolJson.boolProp("true = re-read the scope from disk, run an INCREMENTAL build, "
                 + "and for a resolved fqn/modulePath request active checks for that exact BM top object. "
                 + "Waits for derived data and stable markers; unresolved or conflicting filters never "
                 + "become a whole-project check. Check settings are preserved. Without a narrowing only "
@@ -143,16 +148,16 @@ public final class ProjectErrorsTool {
 
     /** Execute the tool; returns an MCP tool result (content[] / isError). */
     public JsonObject call(JsonObject args, ToolSets.Selection toolset) {
-        String project = getStr(args, "projectName");
-        String fqn = getStr(args, "fqn");
-        String modulePath = getStr(args, "modulePath");
-        String severity = getStr(args, "severity");
-        boolean countOnly = getBool(args, "countOnly");
-        boolean details = getBool(args, "details");
-        boolean brief = getBool(args, "brief");
-        boolean refresh = getBool(args, "refresh");
-        String baselineMode = getStr(args, "baseline");
-        String baselineId = getStr(args, "baselineId");
+        String project = ToolJson.getStr(args, "projectName");
+        String fqn = ToolJson.getStr(args, "fqn");
+        String modulePath = ToolJson.getStr(args, "modulePath");
+        String severity = ToolJson.getStr(args, "severity");
+        boolean countOnly = ToolJson.getBool(args, "countOnly");
+        boolean details = ToolJson.getBool(args, "details");
+        boolean brief = ToolJson.getBool(args, "brief");
+        boolean refresh = ToolJson.getBool(args, "refresh");
+        String baselineMode = ToolJson.getStr(args, "baseline");
+        String baselineId = ToolJson.getStr(args, "baselineId");
         boolean needsRefresh = refresh || baselineMode != null;
         int waitSeconds;
         if (args.has("waitSeconds") && !args.get("waitSeconds").isJsonNull()) {
@@ -548,32 +553,8 @@ public final class ProjectErrorsTool {
                 .format(java.time.format.DateTimeFormatter.ISO_OFFSET_DATE_TIME);
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static JsonObject boolProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "boolean");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static JsonObject intProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "integer");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 
-    private static boolean getBool(JsonObject a, String k) {
-        return a.has(k) && !a.get(k).isJsonNull() && a.get(k).getAsBoolean();
-    }
 }

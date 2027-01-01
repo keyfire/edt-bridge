@@ -28,7 +28,7 @@ import com.google.gson.JsonObject;
  * id allocated by EDT's own form identifier service and the value type parsed by the same grammar
  * {@code edt_add_attribute} uses. Dry-run by default; additive, so no force.
  */
-public final class AddFormAttributeTool {
+public final class AddFormAttributeTool implements McpTool {
 
     static final String FILL_CHECKING = "Fill checking of the attribute or column: ShowError - the form's "
             + "fill check reports it while it is empty, DontCheck - it is not checked. The platform checks "

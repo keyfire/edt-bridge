@@ -27,7 +27,7 @@ import com.google.gson.JsonObject;
  * plus which open project is associated with which infobase – the discovery step before
  * edt_update_infobase.
  */
-public final class InfobasesTool {
+public final class InfobasesTool implements McpTool {
 
     private final PlatformGateway gateway = new PlatformGateway();
 

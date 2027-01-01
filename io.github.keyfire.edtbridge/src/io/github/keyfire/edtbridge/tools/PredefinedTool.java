@@ -26,7 +26,7 @@ import com.google.gson.JsonObject;
  * MCP tool: edt_predefined - read the predefined item tree of a metadata object
  * (Catalog, ChartOfCharacteristicTypes, ChartOfAccounts, ChartOfCalculationTypes).
  */
-public final class PredefinedTool {
+public final class PredefinedTool implements McpTool {
 
     private static final int DEFAULT_LIMIT = 200;
 
@@ -38,8 +38,8 @@ public final class PredefinedTool {
 
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("projectName", strProp("EDT project name"));
-        props.add("ownerFqn", strProp("Metadata owner FQN, e.g. Catalog.Items or "
+        props.add("projectName", ToolJson.strProp("EDT project name"));
+        props.add("ownerFqn", ToolJson.strProp("Metadata owner FQN, e.g. Catalog.Items or "
                 + "ChartOfCharacteristicTypes.Characteristics (Russian kind prefixes work too)"));
         JsonObject limit = new JsonObject();
         limit.addProperty("type", "integer");
@@ -77,8 +77,8 @@ public final class PredefinedTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String project = getStr(args, "projectName");
-        String ownerFqn = getStr(args, "ownerFqn");
+        String project = ToolJson.getStr(args, "projectName");
+        String ownerFqn = ToolJson.getStr(args, "ownerFqn");
         if (project == null || ownerFqn == null) {
             return McpServer.toolError("projectName and ownerFqn are required");
         }
@@ -146,14 +146,5 @@ public final class PredefinedTool {
         return o;
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 }

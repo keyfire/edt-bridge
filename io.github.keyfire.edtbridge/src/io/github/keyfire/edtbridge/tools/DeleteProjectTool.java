@@ -29,7 +29,7 @@ import com.google.gson.JsonObject;
  * ghost project that returns from the tree snapshot and keeps the name taken. Destructive:
  * dry-run by default and {@code force} required to apply.
  */
-public final class DeleteProjectTool {
+public final class DeleteProjectTool implements McpTool {
 
     private final ProjectGateway gateway = new ProjectGateway();
 
@@ -44,11 +44,11 @@ public final class DeleteProjectTool {
 
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("projectName", strProp("Project to remove from the workspace"));
-        props.add("deleteContent", boolProp("true = also erase the project's files from disk "
+        props.add("projectName", ToolJson.strProp("Project to remove from the workspace"));
+        props.add("deleteContent", ToolJson.boolProp("true = also erase the project's files from disk "
                 + "(irreversible). false (default) = unregister the project and keep the files."));
-        props.add("force", boolProp("Required for apply: deleting a project is irreversible."));
-        props.add("apply", boolProp("false (default) = dry-run: report what would be removed (location, "
+        props.add("force", ToolJson.boolProp("Required for apply: deleting a project is irreversible."));
+        props.add("apply", ToolJson.boolProp("false (default) = dry-run: report what would be removed (location, "
                 + "file count, whether it is a ghost) and delete nothing. true = perform the delete "
                 + "(force must also be true)."));
 
@@ -81,13 +81,13 @@ public final class DeleteProjectTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String project = getStr(args, "projectName");
+        String project = ToolJson.getStr(args, "projectName");
         if (project == null) {
             return McpServer.toolError("projectName is required");
         }
-        boolean deleteContent = getBool(args, "deleteContent");
-        boolean force = getBool(args, "force");
-        boolean apply = getBool(args, "apply");
+        boolean deleteContent = ToolJson.getBool(args, "deleteContent");
+        boolean force = ToolJson.getBool(args, "force");
+        boolean apply = ToolJson.getBool(args, "apply");
         try {
             ProjectGateway.DeleteProjectResult res =
                     gateway.deleteProject(project, deleteContent, force, apply);
@@ -120,25 +120,7 @@ public final class DeleteProjectTool {
         }
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static JsonObject boolProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "boolean");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 
-    private static boolean getBool(JsonObject a, String k) {
-        return a.has(k) && !a.get(k).isJsonNull() && a.get(k).getAsBoolean();
-    }
 }

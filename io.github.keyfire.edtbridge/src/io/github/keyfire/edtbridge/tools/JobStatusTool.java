@@ -30,7 +30,7 @@ import com.google.gson.JsonParser;
  * MCP tool: edt_job_status - the state of a job a call with {@code async=true} started, and its result
  * once it ends. Without a job id, the jobs this run of EDT keeps.
  */
-public final class JobStatusTool {
+public final class JobStatusTool implements McpTool {
 
     /** How long a status call waits for the job when the caller does not say. */
     static final int DEFAULT_WAIT_SECONDS = 30;

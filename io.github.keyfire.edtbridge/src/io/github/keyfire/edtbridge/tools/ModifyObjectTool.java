@@ -26,7 +26,7 @@ import io.github.keyfire.edtbridge.edt.MetadataSettingsGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** Typed metadata settings; object identity and arbitrary references cannot be changed here. */
-public final class ModifyObjectTool {
+public final class ModifyObjectTool implements McpTool {
     private static final List<String> ARRAY_PROPERTIES = List.of(
             "dataLockFields", "choiceParameters", "choiceParameterLinks",
             "usePurposes", "source", "content", "addContent", "removeContent",

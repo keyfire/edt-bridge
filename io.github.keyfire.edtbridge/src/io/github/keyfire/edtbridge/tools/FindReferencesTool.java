@@ -30,7 +30,7 @@ import com.google.gson.JsonObject;
  * MCP tool: edt_find_references - inbound references to a top-level metadata object
  * (who references it: metadata + BSL code) from the live BM cross-reference index.
  */
-public final class FindReferencesTool {
+public final class FindReferencesTool implements McpTool {
 
     private static final int DEFAULT_LIMIT = 200;
 
@@ -105,13 +105,13 @@ public final class FindReferencesTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String project = getStr(args, "projectName");
-        String fqn = getStr(args, "fqn");
+        String project = ToolJson.getStr(args, "projectName");
+        String fqn = ToolJson.getStr(args, "fqn");
         if (project == null || fqn == null) {
             return McpServer.toolError("projectName and fqn are required");
         }
-        String method = getStr(args, "method");
-        String moduleType = getStr(args, "moduleType");
+        String method = ToolJson.getStr(args, "method");
+        String moduleType = ToolJson.getStr(args, "moduleType");
         int limit = DEFAULT_LIMIT;
         if (args.has("limit") && !args.get("limit").isJsonNull()) {
             try {
@@ -202,7 +202,4 @@ public final class FindReferencesTool {
         }
     }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 }

@@ -84,7 +84,29 @@ final class ToolJson {
     }
 
     static boolean getBool(JsonObject a, String k) {
-        return a.has(k) && !a.get(k).isJsonNull() && a.get(k).getAsBoolean();
+        return getBool(a, k, false);
+    }
+
+    static boolean getBool(JsonObject a, String k, boolean def) {
+        if (a.has(k) && !a.get(k).isJsonNull()) {
+            try {
+                return a.get(k).getAsBoolean();
+            } catch (RuntimeException ignored) {
+                // keep default
+            }
+        }
+        return def;
+    }
+
+    static int getInt(JsonObject a, String k, int def) {
+        if (a.has(k) && !a.get(k).isJsonNull()) {
+            try {
+                return a.get(k).getAsInt();
+            } catch (RuntimeException ignored) {
+                // keep default
+            }
+        }
+        return def;
     }
 
     /** Tri-state read: {@code null} when the caller did not mention the flag at all. */

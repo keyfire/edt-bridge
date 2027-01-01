@@ -23,7 +23,7 @@ import io.github.keyfire.edtbridge.edt.ApplicationGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** Applications and targeted bridge-owned client sessions. */
-public final class ApplicationsTool {
+public final class ApplicationsTool implements McpTool {
     private final ApplicationGateway gateway = new ApplicationGateway();
     public String name() { return "edt_applications"; }
     public boolean isWrite(JsonObject args) { return !"list".equals(action(args)); }

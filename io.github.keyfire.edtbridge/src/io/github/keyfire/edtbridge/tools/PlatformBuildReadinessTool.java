@@ -25,7 +25,7 @@ import io.github.keyfire.edtbridge.edt.PlatformGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** MCP tool: explicit disk Designer readiness probe, token-gated. */
-public final class PlatformBuildReadinessTool {
+public final class PlatformBuildReadinessTool implements McpTool {
     private static final int DEFAULT_TIMEOUT_SECONDS = 30;
     private static final int MAX_TIMEOUT_SECONDS = 120;
     private final PlatformGateway gateway = new PlatformGateway();

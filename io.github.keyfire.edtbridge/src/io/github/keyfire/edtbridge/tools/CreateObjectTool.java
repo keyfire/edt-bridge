@@ -30,7 +30,7 @@ import com.google.gson.JsonObject;
  * by default. Adding an object is additive (non-breaking) → no force; still requires a
  * configured token, and the caller must verify edt_support_status EDITABLE before apply.
  */
-public final class CreateObjectTool {
+public final class CreateObjectTool implements McpTool {
 
     private final MetadataWriteGateway gateway = new MetadataWriteGateway();
 
@@ -45,17 +45,17 @@ public final class CreateObjectTool {
 
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("projectName", strProp("EDT project name"));
-        props.add("objectType", strProp("Object kind in Russian or the English metadata class name. Russian names: Справочник, Документ, Перечисление, "
+        props.add("projectName", ToolJson.strProp("EDT project name"));
+        props.add("objectType", ToolJson.strProp("Object kind in Russian or the English metadata class name. Russian names: Справочник, Документ, Перечисление, "
                 + "РегистрСведений, РегистрНакопления, РегистрБухгалтерии, РегистрРасчета, Отчет, Обработка, "
                 + "ПланВидовХарактеристик, ПланСчетов, ПланВидовРасчета, БизнесПроцесс, Задача, ПланОбмена, "
                 + "Константа, ОбщийМодуль, Роль, HTTPСервис, Подсистема, РегламентноеЗадание, "
                 + "ПодпискаНаСобытие, ФункциональнаяОпция, ОбщаяФорма, ОбщаяКоманда, ПакетXDTO"));
-        props.add("name", strProp("New object name (a valid 1C identifier, Cyrillic allowed). In an extension "
+        props.add("name", ToolJson.strProp("New object name (a valid 1C identifier, Cyrillic allowed). In an extension "
                 + "the extension's name prefix is added unless the name starts with it or skipPrefix=true is passed."));
-        props.add("synonymRu", strProp("Russian synonym. Optional."));
-        props.add("comment", strProp("Comment. Optional."));
-        props.add("skipPrefix", boolProp("false (default) = in an extension, prepend the extension's name prefix. "
+        props.add("synonymRu", ToolJson.strProp("Russian synonym. Optional."));
+        props.add("comment", ToolJson.strProp("Comment. Optional."));
+        props.add("skipPrefix", ToolJson.boolProp("false (default) = in an extension, prepend the extension's name prefix. "
                 + "true = keep name as passed without prepending the extension prefix."));
         JsonObject properties = new JsonObject(); properties.addProperty("type", "object");
         properties.addProperty("description", "Optional settings: rootURL for HTTPService, includeInCommandInterface "
@@ -64,7 +64,7 @@ public final class CreateObjectTool {
                 + "namespace for XDTOPackage, content for ExchangePlan, type/fillChecking/choiceParameters/choiceParameterLinks "
                 + "for Constant, or execution flags and returnValuesReuse for CommonModule.");
         props.add("properties", properties);
-        props.add("apply", boolProp("false (default) = dry-run: validate (type, name free, config feature) "
+        props.add("apply", ToolJson.boolProp("false (default) = dry-run: validate (type, name free, config feature) "
                 + "and return the plan, create nothing. true = create the object (factory + attach + link + "
                 + "serialize). Verify edt_support_status EDITABLE first."));
 
@@ -104,14 +104,14 @@ public final class CreateObjectTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String project = getStr(args, "projectName");
-        String objectType = getStr(args, "objectType");
-        String name = getStr(args, "name");
+        String project = ToolJson.getStr(args, "projectName");
+        String objectType = ToolJson.getStr(args, "objectType");
+        String name = ToolJson.getStr(args, "name");
         if (project == null || objectType == null || name == null) {
             return McpServer.toolError("projectName, objectType and name are required");
         }
-        String synonymRu = getStr(args, "synonymRu");
-        String comment = getStr(args, "comment");
+        String synonymRu = ToolJson.getStr(args, "synonymRu");
+        String comment = ToolJson.getStr(args, "comment");
         boolean skipPrefix = args.has("skipPrefix") && !args.get("skipPrefix").isJsonNull() && args.get("skipPrefix").getAsBoolean();
         boolean apply = args.has("apply") && !args.get("apply").isJsonNull() && args.get("apply").getAsBoolean();
         try {
@@ -177,21 +177,6 @@ public final class CreateObjectTool {
         }
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static JsonObject boolProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "boolean");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 }

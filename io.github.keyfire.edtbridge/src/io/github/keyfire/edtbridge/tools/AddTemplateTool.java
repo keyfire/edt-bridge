@@ -16,7 +16,7 @@ import io.github.keyfire.edtbridge.edt.TemplateWriteGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** MCP tool: edt_add_template - WRITE. Create a data composition schema template on an object. */
-public final class AddTemplateTool {
+public final class AddTemplateTool implements McpTool {
     private final TemplateWriteGateway gateway = new TemplateWriteGateway();
     public String name() { return "edt_add_template"; }
     public boolean isWrite() { return true; }

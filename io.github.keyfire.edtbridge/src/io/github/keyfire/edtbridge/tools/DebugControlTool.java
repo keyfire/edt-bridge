@@ -27,7 +27,7 @@ import com.google.gson.JsonObject;
  * session (opened by edt_debug_attach): suspend/resume the target, or step a suspended thread. Changes
  * runtime execution → token-gated.
  */
-public final class DebugControlTool {
+public final class DebugControlTool implements McpTool {
 
     private final DebugGateway gateway = new DebugGateway();
 
@@ -42,9 +42,9 @@ public final class DebugControlTool {
 
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("sessionId", strProp("The debug session id returned by edt_debug_attach"));
-        props.add("action", strProp("One of: suspend, resume, stepOver, stepInto, stepReturn"));
-        props.add("threadName", strProp("For step actions: which suspended thread (optional; default = the "
+        props.add("sessionId", ToolJson.strProp("The debug session id returned by edt_debug_attach"));
+        props.add("action", ToolJson.strProp("One of: suspend, resume, stepOver, stepInto, stepReturn"));
+        props.add("threadName", ToolJson.strProp("For step actions: which suspended thread (optional; default = the "
                 + "first suspended thread)"));
 
         JsonArray req = new JsonArray();
@@ -71,12 +71,12 @@ public final class DebugControlTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String sessionId = getStr(args, "sessionId");
-        String action = getStr(args, "action");
+        String sessionId = ToolJson.getStr(args, "sessionId");
+        String action = ToolJson.getStr(args, "action");
         if (sessionId == null || action == null) {
             return McpServer.toolError("sessionId and action are required");
         }
-        String threadName = getStr(args, "threadName");
+        String threadName = ToolJson.getStr(args, "threadName");
         try {
             DebugGateway.ControlResult res = gateway.controlDebug(sessionId, action, threadName);
             JsonObject o = new JsonObject();
@@ -92,14 +92,5 @@ public final class DebugControlTool {
         }
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 }

@@ -29,7 +29,7 @@ import io.github.keyfire.edtbridge.edt.RoleRightsGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** Set role rights, role-level flags, data access restrictions (RLS) and restriction templates. */
-public final class ModifyRoleRightsTool {
+public final class ModifyRoleRightsTool implements McpTool {
     public String name() { return "edt_modify_role_rights"; }
     public boolean isWrite() { return true; }
 

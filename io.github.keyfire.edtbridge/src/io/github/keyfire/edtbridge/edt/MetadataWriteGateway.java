@@ -259,6 +259,14 @@ public final class MetadataWriteGateway {
                         r.refResolved = allResolved;
                         r.refFqn = allResolved ? firstRef : unresolved;
                     }
+                    if (allResolved) {
+                        try {
+                            buildTypeDescription(tx, pt, GatewaySupport.projectVersion(p));
+                        } catch (RuntimeException badType) {
+                            r.typeValid = false;
+                            r.message = "type could not be built: " + GatewaySupport.describeCause(badType);
+                        }
+                    }
                 }
                 return null;
             }
@@ -619,6 +627,22 @@ public final class MetadataWriteGateway {
         } else if (r.templateInUse) {
             r.warning = "another url template already uses the template \"" + tmpl + "\"";
         }
+        final String handlerStubText = createHandler ? routeHandlerStub(handler) : null;
+        if (r.ok && createHandler) {
+            try {
+                BslGateway.AddMethodResult preview = new BslGateway().addMethod(projectName, serviceFqn, null, null,
+                        handlerStubText, "ОбработчикиСобытий", Boolean.FALSE, false);
+                r.modulePath = preview.modulePath;
+                if (!preview.ok) {
+                    r.warning = appendWarning(r.warning, "handler stub dry-run failed (route .mdo can still be "
+                            + "created, or fix the module first): "
+                            + (preview.message == null ? "unknown reason" : preview.message));
+                }
+            } catch (RuntimeException ex) {
+                r.warning = appendWarning(r.warning, "handler stub dry-run failed: "
+                        + GatewaySupport.describeCause(ex));
+            }
+        }
         // The construct EDT accepts but the platform refuses to load: an OWN url template on an
         // ADOPTED service, in extension compatibility mode 8.5.1 and below ("Добавление дочерних
         // объектов этого типа к заимствованным в расширениях недопустимо"). EDT validation stays
@@ -705,13 +729,8 @@ public final class MetadataWriteGateway {
 
         if (createHandler) {
             try {
-                String methodText = "Функция " + handler + "(Запрос)\n"
-                        + "\t// TODO: реализовать обработчик; вернуть HTTPСервисОтвет.\n"
-                        + "\tОтвет = Новый HTTPСервисОтвет(200);\n"
-                        + "\tВозврат Ответ;\n"
-                        + "КонецФункции";
                 BslGateway.AddMethodResult am = new BslGateway().addMethod(projectName, serviceFqn, null, null,
-                        methodText, "ОбработчикиСобытий", Boolean.FALSE, true);
+                        handlerStubText, "ОбработчикиСобытий", Boolean.FALSE, true);
                 if (am.applied) {
                     r.handlerWritten = true;
                     r.modulePath = am.modulePath;
@@ -725,6 +744,14 @@ public final class MetadataWriteGateway {
             }
         }
         return r;
+    }
+
+    private static String routeHandlerStub(String handler) {
+        return "Функция " + handler + "(Запрос)\n"
+                + "\t// TODO: реализовать обработчик; вернуть HTTPСервисОтвет.\n"
+                + "\tОтвет = Новый HTTPСервисОтвет(200);\n"
+                + "\tВозврат Ответ;\n"
+                + "КонецФункции";
     }
 
     /** Resolve an HTTP method name to the {@code httpMethod} enum literal of a service's method class,
@@ -1041,6 +1068,14 @@ public final class MetadataWriteGateway {
                                 break;
                             }
                             r.refResolved = Boolean.TRUE;
+                        }
+                    }
+                    if (r.refFqn == null || Boolean.TRUE.equals(r.refResolved)) {
+                        try {
+                            buildTypeDescription(tx, pt, GatewaySupport.projectVersion(p));
+                        } catch (RuntimeException badType) {
+                            r.typeValid = false;
+                            r.message = "type could not be built: " + GatewaySupport.describeCause(badType);
                         }
                     }
                 }
@@ -3735,7 +3770,8 @@ public final class MetadataWriteGateway {
             t.platformCode = "Date";
             t.dateFractions = s.equalsIgnoreCase("Дата") ? DateFractions.DATE
                     : s.equalsIgnoreCase("Время") ? DateFractions.TIME : DateFractions.DATE_TIME;
-            t.display = s.substring(0, 1).toUpperCase() + s.substring(1).toLowerCase();
+            t.display = t.dateFractions == DateFractions.DATE ? "Дата"
+                    : t.dateFractions == DateFractions.TIME ? "Время" : "ДатаВремя";
             return t;
         }
         if (s.equalsIgnoreCase("ХранилищеЗначения")) {

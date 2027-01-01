@@ -24,7 +24,7 @@ import io.github.keyfire.edtbridge.edt.BslRefactorGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** Replace one existing BSL method after an EDT syntax check and an optimistic source check. */
-public final class ReplaceMethodTool {
+public final class ReplaceMethodTool implements McpTool {
     private final BslRefactorGateway gateway = new BslRefactorGateway();
     public String name() { return "edt_replace_method"; }
     public boolean isWrite() { return true; }

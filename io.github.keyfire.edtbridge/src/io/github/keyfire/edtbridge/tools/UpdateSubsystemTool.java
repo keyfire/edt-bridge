@@ -24,7 +24,7 @@ import io.github.keyfire.edtbridge.edt.MetadataSettingsGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** Change subsystem membership without rewriting unrelated metadata references. */
-public final class UpdateSubsystemTool {
+public final class UpdateSubsystemTool implements McpTool {
     public String name() { return "edt_update_subsystem"; }
     public boolean isWrite() { return true; }
 

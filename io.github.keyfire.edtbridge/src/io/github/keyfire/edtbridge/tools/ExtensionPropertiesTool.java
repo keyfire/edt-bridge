@@ -32,7 +32,7 @@ import com.google.gson.JsonObject;
  * EDT decides - and both leave safe mode and dangerous-action protection ON, which an extension that
  * changes methods cannot run under. Reading is free; changing is token-gated and dry-run by default.
  */
-public final class ExtensionPropertiesTool {
+public final class ExtensionPropertiesTool implements McpTool {
 
     private final PlatformGateway gateway = new PlatformGateway();
     private final BslGateway bsl = new BslGateway();
@@ -50,36 +50,36 @@ public final class ExtensionPropertiesTool {
 
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("databasePath", strProp("File infobase directory (ibcmd --database-path). Use this "
+        props.add("databasePath", ToolJson.strProp("File infobase directory (ibcmd --database-path). Use this "
                 + "or the DBMS coordinates below."));
-        props.add("dbms", strProp("DBMS kind for a server infobase: MSSQLServer, PostgreSQL, IBMDB2, "
+        props.add("dbms", ToolJson.strProp("DBMS kind for a server infobase: MSSQLServer, PostgreSQL, IBMDB2, "
                 + "OracleDatabase"));
-        props.add("dbServer", strProp("DBMS server for a server infobase"));
-        props.add("dbName", strProp("Database name for a server infobase"));
-        props.add("dbUser", strProp("DBMS user"));
-        props.add("dbPassword", strProp("DBMS password"));
-        props.add("infobase", strProp("Name or uuid of an infobase REGISTERED IN EDT (as edt_infobases "
+        props.add("dbServer", ToolJson.strProp("DBMS server for a server infobase"));
+        props.add("dbName", ToolJson.strProp("Database name for a server infobase"));
+        props.add("dbUser", ToolJson.strProp("DBMS user"));
+        props.add("dbPassword", ToolJson.strProp("DBMS password"));
+        props.add("infobase", ToolJson.strProp("Name or uuid of an infobase REGISTERED IN EDT (as edt_infobases "
                 + "lists them), instead of spelling the address out. This routes through a configurator "
                 + "agent, which authenticates as the INFOBASE user - so a server infobase with users "
                 + "works too, and it is the way to reach one."));
-        props.add("infobaseUser", strProp("1C infobase user, e.g. Администратор. Required when the "
+        props.add("infobaseUser", ToolJson.strProp("1C infobase user, e.g. Администратор. Required when the "
                 + "infobase authenticates its users - this is the 1C account, not the DBMS one."));
-        props.add("infobasePassword", strProp("1C infobase password (optional). Never echoed back."));
-        props.add("name", strProp("Extension name as registered in the infobase; omit to list every "
+        props.add("infobasePassword", ToolJson.strProp("1C infobase password (optional). Never echoed back."));
+        props.add("name", ToolJson.strProp("Extension name as registered in the infobase; omit to list every "
                 + "extension. Required to change anything."));
-        props.add("safeMode", boolProp("Set safe mode. false for an extension that changes methods of "
+        props.add("safeMode", ToolJson.boolProp("Set safe mode. false for an extension that changes methods of "
                 + "the base configuration."));
-        props.add("unsafeActionProtection", boolProp("Set protection from dangerous actions. false for "
+        props.add("unsafeActionProtection", ToolJson.boolProp("Set protection from dangerous actions. false for "
                 + "an extension that changes methods of the base configuration."));
-        props.add("active", boolProp("Set whether the extension is active"));
-        props.add("projectName", strProp("Optional extension project in the workspace - when given, "
+        props.add("active", ToolJson.boolProp("Set whether the extension is active"));
+        props.add("projectName", ToolJson.strProp("Optional extension project in the workspace - when given, "
                 + "the result also says whether it changes methods, i.e. whether the two flags above "
                 + "have to be off."));
-        props.add("platform", strProp("Optional platform build for ibcmd (or, on the agent route, "
+        props.add("platform", ToolJson.strProp("Optional platform build for ibcmd (or, on the agent route, "
                 + "for the configurator), e.g. 8.5.1.1302. FOUR digits pin that exact build - which a "
                 + "server infobase requires, it refuses a client of another build; three digits "
                 + "(8.5.1) mean the line: the newest installed build of it."));
-        props.add("apply", boolProp("false (default) = report current properties and the planned "
+        props.add("apply", ToolJson.boolProp("false (default) = report current properties and the planned "
                 + "change. true = perform the update, then read the properties back."));
 
         JsonObject schema = new JsonObject();
@@ -118,9 +118,9 @@ public final class ExtensionPropertiesTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String projectName = getStr(args, "projectName");
+        String projectName = ToolJson.getStr(args, "projectName");
         boolean apply = getBool(args, "apply") != null && Boolean.TRUE.equals(getBool(args, "apply"));
-        String infobase = getStr(args, "infobase");
+        String infobase = ToolJson.getStr(args, "infobase");
         // An infobase EDT knows goes through the configurator agent: it authenticates as the INFOBASE
         // user, so a server infobase with users is reachable - which ibcmd's extension mode never is,
         // having no --user at all. Explicit addresses (databasePath / DBMS coordinates) stay on ibcmd.
@@ -129,13 +129,13 @@ public final class ExtensionPropertiesTool {
         }
         try {
             PlatformGateway.ExtensionPropertiesResult res = gateway.extensionProperties(
-                    getStr(args, "infobase"),
-                    getStr(args, "databasePath"), getStr(args, "dbms"), getStr(args, "dbServer"),
-                    getStr(args, "dbName"), getStr(args, "dbUser"), getStr(args, "dbPassword"),
-                    getStr(args, "infobaseUser"), getStr(args, "infobasePassword"),
-                    getStr(args, "name"), getBool(args, "safeMode"),
+                    ToolJson.getStr(args, "infobase"),
+                    ToolJson.getStr(args, "databasePath"), ToolJson.getStr(args, "dbms"), ToolJson.getStr(args, "dbServer"),
+                    ToolJson.getStr(args, "dbName"), ToolJson.getStr(args, "dbUser"), ToolJson.getStr(args, "dbPassword"),
+                    ToolJson.getStr(args, "infobaseUser"), ToolJson.getStr(args, "infobasePassword"),
+                    ToolJson.getStr(args, "name"), getBool(args, "safeMode"),
                     getBool(args, "unsafeActionProtection"), getBool(args, "active"),
-                    getStr(args, "platform"), apply);
+                    ToolJson.getStr(args, "platform"), apply);
 
             JsonObject o = new JsonObject();
             o.addProperty("ok", res.ok);
@@ -209,7 +209,7 @@ public final class ExtensionPropertiesTool {
 
     /** The same question asked through the configurator agent, which reaches an authenticating base. */
     private JsonObject viaAgent(JsonObject args, String infobase, String projectName, boolean apply) {
-        String name = getStr(args, "name");
+        String name = ToolJson.getStr(args, "name");
         Boolean active = getBool(args, "active");
         Boolean safeMode = getBool(args, "safeMode");
         Boolean unsafeActionProtection = getBool(args, "unsafeActionProtection");
@@ -217,10 +217,10 @@ public final class ExtensionPropertiesTool {
         try {
             DesignerAgentGateway.ExtensionsResult res = setting
                     ? agent.setExtensionProperties(infobase, name, active, safeMode,
-                            unsafeActionProtection, null, null, null, getStr(args, "infobaseUser"),
-                            getStr(args, "infobasePassword"), getStr(args, "platform"), apply)
-                    : agent.extensionProperties(infobase, name, getStr(args, "infobaseUser"),
-                            getStr(args, "infobasePassword"), getStr(args, "platform"));
+                            unsafeActionProtection, null, null, null, ToolJson.getStr(args, "infobaseUser"),
+                            ToolJson.getStr(args, "infobasePassword"), ToolJson.getStr(args, "platform"), apply)
+                    : agent.extensionProperties(infobase, name, ToolJson.getStr(args, "infobaseUser"),
+                            ToolJson.getStr(args, "infobasePassword"), ToolJson.getStr(args, "platform"));
 
             JsonObject o = new JsonObject();
             o.addProperty("ok", res.ok);
@@ -299,23 +299,8 @@ public final class ExtensionPropertiesTool {
         }
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static JsonObject boolProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "boolean");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 
     private static Boolean getBool(JsonObject a, String k) {
         return (a.has(k) && !a.get(k).isJsonNull()) ? Boolean.valueOf(a.get(k).getAsBoolean()) : null;

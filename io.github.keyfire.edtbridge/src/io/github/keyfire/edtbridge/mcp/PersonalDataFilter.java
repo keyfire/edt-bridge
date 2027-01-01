@@ -103,7 +103,21 @@ public final class PersonalDataFilter {
         if (!copy.has("content") || !copy.get("content").isJsonArray()) {
             return copy;
         }
-        for (JsonElement element : copy.getAsJsonArray("content")) {
+        JsonArray content = copy.getAsJsonArray("content");
+        if (copy.has("structuredContent") && copy.get("structuredContent").isJsonObject() && content.size() == 1
+                && content.get(0).isJsonObject() && content.get(0).getAsJsonObject().has("text")) {
+            JsonObject masked = mask(copy.getAsJsonObject("structuredContent"), filter, null).getAsJsonObject();
+            JsonObject marker = new JsonObject();
+            marker.addProperty("mode", filter.modeValue().name().toLowerCase(java.util.Locale.ROOT));
+            marker.addProperty("masked", filter.count());
+            masked.add("piiFilter", marker);
+            content.get(0).getAsJsonObject().addProperty(
+                    "text", new GsonBuilder().setPrettyPrinting().create().toJson(masked));
+            copy.add("structuredContent", masked);
+            return copy;
+        }
+        JsonObject firstMasked = null;
+        for (JsonElement element : content) {
             if (!element.isJsonObject() || !element.getAsJsonObject().has("text")) {
                 continue;
             }
@@ -117,11 +131,19 @@ public final class PersonalDataFilter {
                 marker.addProperty("masked", filter.count());
                 masked.add("piiFilter", marker);
                 item.addProperty("text", new GsonBuilder().setPrettyPrinting().create().toJson(masked));
+                if (firstMasked == null) {
+                    firstMasked = masked;
+                }
             } else {
                 item.addProperty("text", filter.text(text));
             }
         }
-        return McpServer.attachStructuredContent(copy);
+        if (firstMasked != null) {
+            copy.add("structuredContent", firstMasked);
+        } else {
+            copy.remove("structuredContent");
+        }
+        return copy;
     }
 
     private static JsonElement parse(String text) {

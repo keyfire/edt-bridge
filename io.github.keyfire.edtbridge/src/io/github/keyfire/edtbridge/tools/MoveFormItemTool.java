@@ -21,7 +21,7 @@ import io.github.keyfire.edtbridge.edt.FormWriteGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** Move an existing managed-form item through EDT's reference-aware movement service. */
-public final class MoveFormItemTool {
+public final class MoveFormItemTool implements McpTool {
     private final FormWriteGateway gateway = new FormWriteGateway();
     public String name() { return "edt_move_form_item"; }
     public boolean isWrite() { return true; }

@@ -26,7 +26,7 @@ import com.google.gson.JsonObject;
  * MCP tool {@code edt_copy_form}: copy a managed form, with its items, attributes, commands and module,
  * to another object of the same project - configuration or extension.
  */
-public final class CopyFormTool {
+public final class CopyFormTool implements McpTool {
 
     private final FormCopyGateway gateway = new FormCopyGateway();
 
@@ -41,18 +41,18 @@ public final class CopyFormTool {
 
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("projectName", strProp("EDT project name: the configuration or the extension that holds both "
+        props.add("projectName", ToolJson.strProp("EDT project name: the configuration or the extension that holds both "
                 + "the source form and the target object."));
-        props.add("sourceFormFqn", strProp("The form to copy, with an English type prefix: "
+        props.add("sourceFormFqn", ToolJson.strProp("The form to copy, with an English type prefix: "
                 + "<Type>.<Owner>.Form.<Name>, e.g. DataProcessor.ПодачаЗаявки.Form.Форма, or CommonForm.<Name>. "
                 + "A managed form; an adopted form of an extension is refused."));
-        props.add("targetOwnerFqn", strProp("The object that gets the copy, e.g. DataProcessor.Заявки, "
+        props.add("targetOwnerFqn", ToolJson.strProp("The object that gets the copy, e.g. DataProcessor.Заявки, "
                 + "Catalog.Контрагенты. It may be the source form's own object when the copy takes another name."));
-        props.add("name", strProp("Name of the copy (a valid 1C identifier). Optional - omitted keeps the source "
+        props.add("name", ToolJson.strProp("Name of the copy (a valid 1C identifier). Optional - omitted keeps the source "
                 + "form's name. In an extension, a form added to an adopted object gets the extension prefix."));
-        props.add("synonymRu", strProp("Russian synonym of the copy. Optional - omitted keeps the source "
+        props.add("synonymRu", ToolJson.strProp("Russian synonym of the copy. Optional - omitted keeps the source "
                 + "synonyms."));
-        props.add("apply", boolProp("false (default) = dry-run: validate, copy the content in memory and return "
+        props.add("apply", ToolJson.boolProp("false (default) = dry-run: validate, copy the content in memory and return "
                 + "the plan with the references that move to the target and the ones that keep pointing into "
                 + "the source object; nothing is written. true = write the copy (owner .mdo gains the form, "
                 + "Form.form and Module.bsl are written). Verify edt_support_status EDITABLE first."));
@@ -94,15 +94,15 @@ public final class CopyFormTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String project = getStr(args, "projectName");
-        String source = getStr(args, "sourceFormFqn");
-        String target = getStr(args, "targetOwnerFqn");
+        String project = ToolJson.getStr(args, "projectName");
+        String source = ToolJson.getStr(args, "sourceFormFqn");
+        String target = ToolJson.getStr(args, "targetOwnerFqn");
         if (project == null || source == null || target == null) {
             return McpServer.toolError("projectName, sourceFormFqn and targetOwnerFqn are required");
         }
         try {
-            FormCopyGateway.CopyFormResult res = gateway.copyForm(project, source, target, getStr(args, "name"),
-                    getStr(args, "synonymRu"), getBool(args, "apply"));
+            FormCopyGateway.CopyFormResult res = gateway.copyForm(project, source, target, ToolJson.getStr(args, "name"),
+                    ToolJson.getStr(args, "synonymRu"), ToolJson.getBool(args, "apply"));
             JsonObject o = new JsonObject();
             o.addProperty("ok", res.ok);
             o.addProperty("applied", res.applied);
@@ -138,25 +138,7 @@ public final class CopyFormTool {
         }
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static JsonObject boolProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "boolean");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 
-    private static boolean getBool(JsonObject a, String k) {
-        return a.has(k) && !a.get(k).isJsonNull() && a.get(k).getAsBoolean();
-    }
 }

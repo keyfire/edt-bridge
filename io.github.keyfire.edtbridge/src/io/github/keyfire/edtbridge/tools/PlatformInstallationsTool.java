@@ -29,7 +29,7 @@ import com.google.gson.JsonObject;
  * discoverPath scans a folder for installs EDT has not registered yet (probe only); register=true
  * adds them to EDT's list and is token-gated because it mutates EDT configuration.
  */
-public final class PlatformInstallationsTool {
+public final class PlatformInstallationsTool implements McpTool {
 
     private final PlatformGateway gateway = new PlatformGateway();
 

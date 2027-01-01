@@ -22,7 +22,7 @@ import io.github.keyfire.edtbridge.edt.HtmlTemplateGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 
 /** Remove one existing language page of an HTML_DOCUMENT template through EDT's live model. */
-public final class RemoveHtmlTemplateLanguageTool {
+public final class RemoveHtmlTemplateLanguageTool implements McpTool {
     private final HtmlTemplateGateway gateway = new HtmlTemplateGateway();
 
     public String name() { return "edt_remove_html_template_language"; }

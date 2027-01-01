@@ -31,7 +31,7 @@ import com.google.gson.JsonObject;
  * {@code Новый Структура("a,b")}; {@code partial} flags an incomplete result. An optional qualifier
  * filter scopes to one layer (e.g. ПрограммныйИнтерфейсСервиса for an ExtAPI wrapper).
  */
-public final class OutgoingStructuresTool {
+public final class OutgoingStructuresTool implements McpTool {
 
     private final BslGateway gateway = new BslGateway();
 
@@ -41,14 +41,14 @@ public final class OutgoingStructuresTool {
 
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("projectName", strProp("EDT project name"));
-        props.add("fqn", strProp("Module FQN: CommonModule.X, a form (DataProcessor.X.Form.Y / "
+        props.add("projectName", ToolJson.strProp("EDT project name"));
+        props.add("fqn", ToolJson.strProp("Module FQN: CommonModule.X, a form (DataProcessor.X.Form.Y / "
                 + "CommonForm.Y), or an object (Catalog.X) + moduleType. Omit if modulePath is given."));
-        props.add("moduleType", strProp("For object FQNs: ObjectModule / ManagerModule / ... Optional."));
-        props.add("method", strProp("Restrict the analysis to this procedure/function. Optional (default: "
+        props.add("moduleType", ToolJson.strProp("For object FQNs: ObjectModule / ManagerModule / ... Optional."));
+        props.add("method", ToolJson.strProp("Restrict the analysis to this procedure/function. Optional (default: "
                 + "the whole module)."));
-        props.add("modulePath", strProp("Workspace-relative .bsl path – an alternative to fqn. Optional."));
-        props.add("qualifier", strProp("Only report calls whose qualifier starts with this prefix – a module/"
+        props.add("modulePath", ToolJson.strProp("Workspace-relative .bsl path – an alternative to fqn. Optional."));
+        props.add("qualifier", ToolJson.strProp("Only report calls whose qualifier starts with this prefix – a module/"
                 + "object name (e.g. ПрограммныйИнтерфейсСервиса to scope to an ExtAPI layer, or ФоновыеЗадания). "
                 + "Omit = all qualified outgoing calls that pass a structure. Optional."));
 
@@ -83,15 +83,15 @@ public final class OutgoingStructuresTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String project = getStr(args, "projectName");
+        String project = ToolJson.getStr(args, "projectName");
         if (project == null) {
             return McpServer.toolError("projectName is required");
         }
-        String fqn = getStr(args, "fqn");
-        String moduleType = getStr(args, "moduleType");
-        String method = getStr(args, "method");
-        String modulePath = getStr(args, "modulePath");
-        String qualifier = getStr(args, "qualifier");
+        String fqn = ToolJson.getStr(args, "fqn");
+        String moduleType = ToolJson.getStr(args, "moduleType");
+        String method = ToolJson.getStr(args, "method");
+        String modulePath = ToolJson.getStr(args, "modulePath");
+        String qualifier = ToolJson.getStr(args, "qualifier");
         if (fqn == null && modulePath == null) {
             return McpServer.toolError("provide fqn or modulePath");
         }
@@ -145,14 +145,5 @@ public final class OutgoingStructuresTool {
         }
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 }

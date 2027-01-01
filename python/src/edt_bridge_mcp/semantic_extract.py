@@ -159,6 +159,54 @@ def _strip_line_comment(line: str) -> str:
     return line.rstrip()
 
 
+def build_bsl_indexed_item(
+    *,
+    project: str,
+    rel_path: str,
+    line: int,
+    call_prefix: str,
+    owner_fqn: str,
+    module_kind: str,
+    name: str,
+    signature: str,
+    directive: str,
+    visibility: str,
+    doc_lines: list[str] | None = None,
+    doc: str | None = None,
+) -> IndexedItem:
+    """Construct one BSL IndexedItem from parsed declaration metadata."""
+    if doc is None:
+        raw_lines = doc_lines or []
+        full_doc = "\n".join(raw_lines).strip()
+    else:
+        full_doc = doc.strip()
+        raw_lines = doc_lines if doc_lines is not None else full_doc.splitlines()
+    first_doc = next((c for c in raw_lines if c and not set(c) <= {"-", "=", "*"}), "")
+    deprecated = 1 if _DEPRECATED_RE.search(full_doc[:400]) else 0
+    call_path = f"{call_prefix}.{name}"
+    name_tokens = f"{split_camel(call_prefix)} {split_camel(name)}".strip()
+    embed_text = f"{call_path}\n{name_tokens}\n{signature}\n{full_doc[:_EMBED_DOC_LIMIT]}".strip()
+    return IndexedItem(
+        source="bsl",
+        project=project,
+        path=rel_path,
+        line=line,
+        call_path=call_path,
+        owner_fqn=owner_fqn,
+        module_kind=module_kind,
+        name=name,
+        name_tokens=name_tokens,
+        signature=signature,
+        directive=directive,
+        visibility=visibility,
+        deprecated=deprecated,
+        doc=full_doc[:_DOC_CHAR_LIMIT],
+        first_doc=first_doc[:_FIRST_DOC_LIMIT],
+        embed_text=embed_text,
+        content_hash=content_hash_for(embed_text),
+    )
+
+
 def extract_bsl_methods(
     root: Path,
     path: Path,
@@ -246,31 +294,18 @@ def extract_bsl_methods(
                 visibility = "private"
 
             doc_lines = comment_buf[-35:]
-            doc = "\n".join(doc_lines).strip()
-            first_doc = next((c for c in doc_lines if c and not set(c) <= {"-", "=", "*"}), "")
-            deprecated = 1 if _DEPRECATED_RE.search(doc[:400]) else 0
-            call_path = f"{call_prefix}.{name}"
-            name_tokens = f"{split_camel(call_prefix)} {split_camel(name)}".strip()
-            embed_text = f"{call_path}\n{name_tokens}\n{full_sig}\n{doc[:_EMBED_DOC_LIMIT]}".strip()
-
-            items.append(IndexedItem(
-                source="bsl",
+            items.append(build_bsl_indexed_item(
                 project=project,
-                path=rel_path,
+                rel_path=rel_path,
                 line=start_line,
-                call_path=call_path,
+                call_prefix=call_prefix,
                 owner_fqn=owner_fqn,
                 module_kind=module_kind,
                 name=name,
-                name_tokens=name_tokens,
                 signature=full_sig,
                 directive=" ".join(directive_buf),
                 visibility=visibility,
-                deprecated=deprecated,
-                doc=doc[:_DOC_CHAR_LIMIT],
-                first_doc=first_doc[:_FIRST_DOC_LIMIT],
-                embed_text=embed_text,
-                content_hash=content_hash_for(embed_text),
+                doc_lines=doc_lines,
             ))
             comment_buf.clear()
             directive_buf.clear()

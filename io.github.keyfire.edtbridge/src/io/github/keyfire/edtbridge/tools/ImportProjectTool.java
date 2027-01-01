@@ -23,7 +23,7 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 
 /** Registers an existing project or imports a configuration into a new EDT project. */
-public final class ImportProjectTool {
+public final class ImportProjectTool implements McpTool {
 
     private final ProjectGateway gateway = new ProjectGateway();
 

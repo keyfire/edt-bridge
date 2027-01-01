@@ -25,7 +25,7 @@ import com.google.gson.JsonObject;
  * on one of its items - the {@code handlers} entry in {@code Form.form} without which the platform
  * never calls the procedure. Dry-run by default; additive, so no force.
  */
-public final class AddFormHandlerTool {
+public final class AddFormHandlerTool implements McpTool {
 
     private final FormWriteGateway gateway = new FormWriteGateway();
 

@@ -1108,8 +1108,92 @@ def init_audit_tables(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_call_edges_kind ON call_edges(edge_kind)")
 
 
-def delete_audit_file(conn: sqlite3.Connection, file_key: str) -> None:
+def audit_methods_to_indexed_items(
+    methods: Sequence[AuditMethod],
+    *,
+    scope: str = "export_no_forms",
+) -> list[semantic_extract.IndexedItem]:
+    """Derive showcase IndexedItems from already-parsed AuditMethods without re-reading BSL."""
+    items: list[semantic_extract.IndexedItem] = []
+    for m in methods:
+        if scope == "export_no_forms" and m.module_kind == "FormModule":
+            continue
+        if scope in ("export_no_forms", "export") and not m.is_export:
+            continue
+        items.append(semantic_extract.build_bsl_indexed_item(
+            project=m.project,
+            rel_path=m.path,
+            line=m.start_line,
+            call_prefix=m.call_prefix,
+            owner_fqn=m.owner_fqn,
+            module_kind=m.module_kind,
+            name=m.name,
+            signature=m.signature,
+            directive=m.directive,
+            visibility=m.visibility,
+            doc=m.doc,
+        ))
+    return items
+
+
+def _fts_delete_audit_methods(conn: sqlite3.Connection, file_key: str) -> None:
+    conn.execute(
+        """
+        INSERT INTO audit_methods_fts(
+            audit_methods_fts, rowid, call_path, name_tokens, signature, doc, body
+        )
+        SELECT 'delete', id, call_path, name_tokens, signature, doc, body
+        FROM audit_methods WHERE file_key = ?
+        """,
+        (file_key,),
+    )
+
+
+def _fts_insert_audit_methods(conn: sqlite3.Connection, file_key: str) -> None:
+    conn.execute(
+        """
+        INSERT INTO audit_methods_fts(rowid, call_path, name_tokens, signature, doc, body)
+        SELECT id, call_path, name_tokens, signature, doc, body
+        FROM audit_methods WHERE file_key = ?
+        """,
+        (file_key,),
+    )
+
+
+def _fts_delete_metadata_objects(conn: sqlite3.Connection, file_key: str) -> None:
+    conn.execute(
+        """
+        INSERT INTO metadata_objects_fts(
+            metadata_objects_fts, rowid, fqn, name_tokens, synonym_ru, comment, summary_text
+        )
+        SELECT 'delete', id, fqn, name_tokens, synonym_ru, comment, summary_text
+        FROM metadata_objects WHERE file_key = ?
+        """,
+        (file_key,),
+    )
+
+
+def _fts_insert_metadata_objects(conn: sqlite3.Connection, file_key: str) -> None:
+    conn.execute(
+        """
+        INSERT INTO metadata_objects_fts(rowid, fqn, name_tokens, synonym_ru, comment, summary_text)
+        SELECT id, fqn, name_tokens, synonym_ru, comment, summary_text
+        FROM metadata_objects WHERE file_key = ?
+        """,
+        (file_key,),
+    )
+
+
+def delete_audit_file(
+    conn: sqlite3.Connection,
+    file_key: str,
+    *,
+    update_fts: bool = False,
+) -> None:
     """Remove all audit rows owned by one file_key."""
+    if update_fts:
+        _fts_delete_audit_methods(conn, file_key)
+        _fts_delete_metadata_objects(conn, file_key)
     conn.execute("DELETE FROM audit_methods WHERE file_key = ?", (file_key,))
     conn.execute("DELETE FROM metadata_members WHERE file_key = ?", (file_key,))
     conn.execute("DELETE FROM metadata_objects WHERE file_key = ?", (file_key,))
@@ -1144,8 +1228,12 @@ def upsert_audit_bsl(
     file_key: str,
     methods: Sequence[AuditMethod],
     edges: Sequence[AuditCallEdge],
+    *,
+    update_fts: bool = False,
 ) -> None:
     """Replace audit methods and raw BSL call edges for one .bsl file."""
+    if update_fts:
+        _fts_delete_audit_methods(conn, file_key)
     conn.execute("DELETE FROM audit_methods WHERE file_key = ?", (file_key,))
     conn.execute("DELETE FROM call_edges WHERE file_key = ?", (file_key,))
     if methods:
@@ -1167,6 +1255,8 @@ def upsert_audit_bsl(
                 for m in methods
             ],
         )
+        if update_fts:
+            _fts_insert_audit_methods(conn, file_key)
     _insert_call_edges(conn, file_key, edges)
 
 
@@ -1176,8 +1266,12 @@ def upsert_audit_mdo(
     obj: AuditMetadataObject | None,
     members: Sequence[AuditMetadataMember],
     edges: Sequence[AuditCallEdge],
+    *,
+    update_fts: bool = False,
 ) -> None:
     """Replace metadata object, members, and declarative edges for one .mdo file."""
+    if update_fts:
+        _fts_delete_metadata_objects(conn, file_key)
     conn.execute("DELETE FROM metadata_members WHERE file_key = ?", (file_key,))
     conn.execute("DELETE FROM metadata_objects WHERE file_key = ?", (file_key,))
     conn.execute("DELETE FROM call_edges WHERE file_key = ?", (file_key,))
@@ -1197,6 +1291,8 @@ def upsert_audit_mdo(
         ),
     )
     obj_id = int(cur.lastrowid)
+    if update_fts:
+        _fts_insert_metadata_objects(conn, file_key)
     if members:
         conn.executemany(
             """

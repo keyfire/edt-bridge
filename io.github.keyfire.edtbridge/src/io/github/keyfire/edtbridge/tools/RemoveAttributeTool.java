@@ -30,7 +30,7 @@ import com.google.gson.JsonObject;
  * blocked unless force=true. Dry-run by default (apply=false) reports the references and the plan.
  * Requires a configured token; the caller must verify edt_support_status EDITABLE before apply.
  */
-public final class RemoveAttributeTool {
+public final class RemoveAttributeTool implements McpTool {
 
     private final MetadataWriteGateway gateway = new MetadataWriteGateway();
 
@@ -45,12 +45,12 @@ public final class RemoveAttributeTool {
 
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("projectName", strProp("EDT project name"));
-        props.add("ownerFqn", strProp("Object to remove the attribute from, e.g. Catalog.Контрагенты"));
-        props.add("name", strProp("Attribute name to remove (Cyrillic)"));
-        props.add("apply", boolProp("false (default) = dry-run: report references + plan, remove nothing. "
+        props.add("projectName", ToolJson.strProp("EDT project name"));
+        props.add("ownerFqn", ToolJson.strProp("Object to remove the attribute from, e.g. Catalog.Контрагенты"));
+        props.add("name", ToolJson.strProp("Attribute name to remove (Cyrillic)"));
+        props.add("apply", ToolJson.boolProp("false (default) = dry-run: report references + plan, remove nothing. "
                 + "true = perform the removal (commit + serialize). Verify edt_support_status EDITABLE first."));
-        props.add("force", boolProp("false (default) = refuse if the attribute has inbound references. "
+        props.add("force", ToolJson.boolProp("false (default) = refuse if the attribute has inbound references. "
                 + "true = remove even if referenced (WILL break those references – last resort)."));
 
         JsonArray req = new JsonArray();
@@ -81,9 +81,9 @@ public final class RemoveAttributeTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String project = getStr(args, "projectName");
-        String ownerFqn = getStr(args, "ownerFqn");
-        String name = getStr(args, "name");
+        String project = ToolJson.getStr(args, "projectName");
+        String ownerFqn = ToolJson.getStr(args, "ownerFqn");
+        String name = ToolJson.getStr(args, "name");
         if (project == null || ownerFqn == null || name == null) {
             return McpServer.toolError("projectName, ownerFqn and name are required");
         }
@@ -132,21 +132,6 @@ public final class RemoveAttributeTool {
         }
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static JsonObject boolProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "boolean");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 }

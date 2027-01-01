@@ -33,7 +33,7 @@ import com.google.gson.JsonObject;
  * designer that was killed instead of shut down leaves that session behind. Every later attempt then
  * fails with a lock error that reads as if somebody else were configuring the base.
  */
-public final class InfobaseSessionsTool {
+public final class InfobaseSessionsTool implements McpTool {
 
     private final ClusterGateway gateway = new ClusterGateway();
 
@@ -64,25 +64,25 @@ public final class InfobaseSessionsTool {
         sessions.add("items", items);
 
         JsonObject props = new JsonObject();
-        props.add("server", strProp("Cluster host, optionally with a port (the 1C server, not the "
+        props.add("server", ToolJson.strProp("Cluster host, optionally with a port (the 1C server, not the "
                 + "DBMS one). Required."));
-        props.add("infobase", strProp("Infobase name IN THE CLUSTER - narrows the list to it. "
+        props.add("infobase", ToolJson.strProp("Infobase name IN THE CLUSTER - narrows the list to it. "
                 + "Optional."));
-        props.add("appId", strProp("Keep only sessions of this application: Designer, 1CV8C, "
+        props.add("appId", ToolJson.strProp("Keep only sessions of this application: Designer, 1CV8C, "
                 + "BackgroundJob, WebClient, ... Optional."));
         props.add("sessions", sessions);
-        props.add("clusterUser", strProp("Cluster administrator, when the cluster has one."));
-        props.add("clusterPassword", strProp("That administrator's password. Never echoed back."));
-        props.add("infobaseUser", strProp("Infobase administrator, when the infobase itself asks for "
+        props.add("clusterUser", ToolJson.strProp("Cluster administrator, when the cluster has one."));
+        props.add("clusterPassword", ToolJson.strProp("That administrator's password. Never echoed back."));
+        props.add("infobaseUser", ToolJson.strProp("Infobase administrator, when the infobase itself asks for "
                 + "one: a bare call then answers that the user lacks rights on the infobase."));
-        props.add("infobasePassword", strProp("That administrator's password. Never echoed back."));
-        props.add("reason", strProp("Message shown to the user whose session is ended."));
-        props.add("platformVersion", strProp("Platform build to pick rac from, e.g. 8.5.1.1302. "
+        props.add("infobasePassword", ToolJson.strProp("That administrator's password. Never echoed back."));
+        props.add("reason", ToolJson.strProp("Message shown to the user whose session is ended."));
+        props.add("platformVersion", ToolJson.strProp("Platform build to pick rac from, e.g. 8.5.1.1302. "
                 + "FOUR digits pin that exact build - rac talks to a ras of its own build; three "
                 + "digits (8.5.1) mean the line: the newest installed build of it. Optional."));
         props.add("action", action);
-        props.add("apply", boolProp("terminate: false (default) reports what would be ended."));
-        props.add("force", boolProp("terminate: required on top of apply - ending a session interrupts "
+        props.add("apply", ToolJson.boolProp("terminate: false (default) reports what would be ended."));
+        props.add("force", ToolJson.boolProp("terminate: required on top of apply - ending a session interrupts "
                 + "someone's work."));
 
         JsonArray required = new JsonArray();
@@ -122,19 +122,19 @@ public final class InfobaseSessionsTool {
 
     public JsonObject call(JsonObject args) {
         try {
-            String action = getStr(args, "action");
+            String action = ToolJson.getStr(args, "action");
             ClusterGateway.SessionsResult res;
             if ("terminate".equalsIgnoreCase(action)) {
-                res = gateway.terminate(getStr(args, "server"), getStr(args, "infobase"),
-                        getStr(args, "appId"), getList(args, "sessions"), getStr(args, "clusterUser"),
-                        getStr(args, "clusterPassword"), getStr(args, "infobaseUser"),
-                        getStr(args, "infobasePassword"), getStr(args, "platformVersion"),
-                        getStr(args, "reason"), getBool(args, "apply"), getBool(args, "force"));
+                res = gateway.terminate(ToolJson.getStr(args, "server"), ToolJson.getStr(args, "infobase"),
+                        ToolJson.getStr(args, "appId"), getList(args, "sessions"), ToolJson.getStr(args, "clusterUser"),
+                        ToolJson.getStr(args, "clusterPassword"), ToolJson.getStr(args, "infobaseUser"),
+                        ToolJson.getStr(args, "infobasePassword"), ToolJson.getStr(args, "platformVersion"),
+                        ToolJson.getStr(args, "reason"), ToolJson.getBool(args, "apply"), ToolJson.getBool(args, "force"));
             } else {
-                res = gateway.sessions(getStr(args, "server"), getStr(args, "infobase"),
-                        getStr(args, "appId"), getStr(args, "clusterUser"),
-                        getStr(args, "clusterPassword"), getStr(args, "infobaseUser"),
-                        getStr(args, "infobasePassword"), getStr(args, "platformVersion"));
+                res = gateway.sessions(ToolJson.getStr(args, "server"), ToolJson.getStr(args, "infobase"),
+                        ToolJson.getStr(args, "appId"), ToolJson.getStr(args, "clusterUser"),
+                        ToolJson.getStr(args, "clusterPassword"), ToolJson.getStr(args, "infobaseUser"),
+                        ToolJson.getStr(args, "infobasePassword"), ToolJson.getStr(args, "platformVersion"));
             }
 
             JsonObject o = new JsonObject();
@@ -189,27 +189,9 @@ public final class InfobaseSessionsTool {
         }
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static JsonObject boolProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "boolean");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 
-    private static boolean getBool(JsonObject a, String k) {
-        return a.has(k) && !a.get(k).isJsonNull() && a.get(k).getAsBoolean();
-    }
 
     private static List<String> getList(JsonObject a, String k) {
         List<String> values = new ArrayList<>();

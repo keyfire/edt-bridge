@@ -1233,6 +1233,195 @@ def composite_overlay_png(
         overlay_page.close()
 
 
+def collect_crop_targets(
+    boxes_list: list[dict[str, Any]],
+    explicit_targets: list[dict[str, Any]] | None = None,
+    *,
+    crop_to_items: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Collect frame/bounds rectangles used as crop targets for ``cropToItems``."""
+    if crop_to_items is None:
+        return []
+    if crop_to_items.get("items") is not None:
+        return list(explicit_targets or ())
+    out_rects: list[dict[str, Any]] = []
+    for entry in boxes_list:
+        if entry.get("frames"):
+            out_rects.extend(entry["frames"])
+        elif isinstance(entry.get("bounds"), dict):
+            out_rects.append(entry["bounds"])
+    return out_rects
+
+
+def apply_collapsed_overlay(
+    raw_png: bytes,
+    collapse_empty: dict[str, int],
+    *,
+    scale_factor: float,
+    measured: dict[str, Any] | None,
+    highlights: list[dict[str, Any]] | None,
+    crop_to_items: dict[str, Any] | None,
+    auto_number: bool,
+    callout_style: str,
+    callout_arrow: str,
+    callout_palette: str,
+    new_overlay_page: Callable[[int, int], Any],
+) -> dict[str, Any]:
+    """Collapse empty bands, lay out callouts, apply optional cropToItems, and composite overlays."""
+    has_measured = isinstance(measured, dict)
+    explicit_targets = (measured.get("cropTargets") or []) if has_measured else []
+    boxes_with_targets = list(measured.get("matched") or []) if has_measured else []
+    extra_count = len(explicit_targets)
+    for tr in explicit_targets:
+        boxes_with_targets.append({"bounds": tr, "_cropTarget": True})
+    collapsed = collapse_empty_png(
+        raw_png,
+        collapse_empty,
+        scale_factor=scale_factor,
+        boxes=boxes_with_targets,
+        obstacles=(measured.get("obstacles") if has_measured else []),
+    )
+    final_png = collapsed["pngBytes"]
+    remapped_all = collapsed["boxes"]
+    remapped_hi = remapped_all[:len(remapped_all) - extra_count] if extra_count else remapped_all
+    remapped_targets = (
+        [b["bounds"] for b in remapped_all[len(remapped_all) - extra_count:]] if extra_count else []
+    )
+    crop_targets = collect_crop_targets(
+        remapped_hi, remapped_targets, crop_to_items=crop_to_items,
+    )
+    focus_box = (
+        compute_crop_box(
+            collapsed["cssWidth"],
+            collapsed["cssHeight"],
+            crop_targets,
+            padding=crop_to_items["padding"],
+        )
+        if crop_targets and crop_to_items is not None
+        else None
+    )
+    planned: list[dict[str, Any]] = []
+    if highlights is not None and has_measured:
+        planned = layout_callouts(
+            collapsed["cssWidth"],
+            collapsed["cssHeight"],
+            remapped_hi,
+            obstacles=collapsed["obstacles"],
+            break_strips=collapsed["breakStrips"],
+            auto_number=auto_number,
+            callout_style=callout_style,
+            callout_arrow=callout_arrow,
+            callout_palette=callout_palette,
+            focus_bounds=focus_box,
+        )
+    out_css_w, out_css_h = collapsed["cssWidth"], collapsed["cssHeight"]
+    out_px_w, out_px_h = collapsed["width"], collapsed["height"]
+    crop_box: dict[str, int] | None = None
+    if crop_to_items is not None:
+        crop_box = compute_crop_box(
+            out_css_w,
+            out_css_h,
+            crop_targets,
+            planned,
+            padding=crop_to_items["padding"],
+        )
+        if crop_box is not None:
+            final_png, out_px_w, out_px_h = crop_png_rgb(
+                final_png, crop_box, scale_factor=scale_factor
+            )
+            out_css_w, out_css_h = crop_box["width"], crop_box["height"]
+            planned = shift_planned_items(planned, crop_box["x"], crop_box["y"])
+    if planned:
+        final_png = composite_overlay_png(
+            new_overlay_page,
+            final_png,
+            out_css_w,
+            out_css_h,
+            planned,
+        )
+    highlight_raw: dict[str, Any] | None = None
+    if highlights is not None and has_measured:
+        highlight_raw = {
+            "matched": build_matched_report(planned),
+            "missing": measured.get("missing") or [],
+            "otherPage": measured.get("otherPage") or [],
+        }
+    return {
+        "pngBytes": final_png,
+        "width": out_px_w,
+        "height": out_px_h,
+        "collapsedBands": collapsed["collapsedBands"],
+        "cropBox": crop_box,
+        "highlightRaw": highlight_raw,
+        "missingCropItems": (measured.get("missingCropItems") or []) if has_measured else [],
+    }
+
+
+def plan_live_overlay(
+    canvas_w: int,
+    canvas_h: int,
+    measured: dict[str, Any],
+    *,
+    highlights: list[dict[str, Any]] | None,
+    crop_to_items: dict[str, Any] | None,
+    auto_number: bool,
+    callout_style: str,
+    callout_arrow: str,
+    callout_palette: str,
+) -> tuple[list[dict[str, Any]], dict[str, int] | None, dict[str, Any] | None]:
+    """Compute live DOM overlay plan, optional crop box, and highlight report without collapsing."""
+    crop_targets = collect_crop_targets(
+        measured.get("matched") or [],
+        measured.get("cropTargets") or [],
+        crop_to_items=crop_to_items,
+    )
+    focus_box = (
+        compute_crop_box(
+            canvas_w,
+            canvas_h,
+            crop_targets,
+            padding=crop_to_items["padding"],
+        )
+        if crop_targets and crop_to_items is not None
+        else None
+    )
+    planned: list[dict[str, Any]] = []
+    if highlights is not None:
+        planned = layout_callouts(
+            canvas_w,
+            canvas_h,
+            measured.get("matched") or [],
+            obstacles=measured.get("obstacles") or [],
+            auto_number=auto_number,
+            callout_style=callout_style,
+            callout_arrow=callout_arrow,
+            callout_palette=callout_palette,
+            focus_bounds=focus_box,
+        )
+    crop_box: dict[str, int] | None = None
+    if crop_to_items is not None:
+        crop_box = compute_crop_box(
+            canvas_w,
+            canvas_h,
+            crop_targets,
+            planned,
+            padding=crop_to_items["padding"],
+        )
+    highlight_raw: dict[str, Any] | None = None
+    if highlights is not None:
+        reported = (
+            shift_planned_items(planned, crop_box["x"], crop_box["y"])
+            if crop_box is not None
+            else planned
+        )
+        highlight_raw = {
+            "matched": build_matched_report(reported),
+            "missing": measured.get("missing") or [],
+            "otherPage": measured.get("otherPage") or [],
+        }
+    return planned, crop_box, highlight_raw
+
+
 def summarize(raw: dict[str, Any] | None) -> tuple[dict[str, Any], list[str]]:
     """Build the ``highlights`` report block and any warnings from Chromium's overlay result."""
     raw = raw if isinstance(raw, dict) else {}

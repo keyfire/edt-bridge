@@ -29,7 +29,7 @@ import com.google.gson.JsonObject;
  * unzipping Picture.zip by hand. {@code variant} accepts an exact entry name, or "svg" (the vector
  * master) / "best" (svg else the largest PNG).
  */
-public final class PictureExportTool {
+public final class PictureExportTool implements McpTool {
 
     private final FormGateway gateway = new FormGateway();
 
@@ -39,9 +39,9 @@ public final class PictureExportTool {
 
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("projectName", strProp("EDT project name"));
-        props.add("fqn", strProp("CommonPicture FQN, e.g. CommonPicture.МояКартинка"));
-        props.add("variant", strProp("Which variant's bytes to return as base64: an exact entry name "
+        props.add("projectName", ToolJson.strProp("EDT project name"));
+        props.add("fqn", ToolJson.strProp("CommonPicture FQN, e.g. CommonPicture.МояКартинка"));
+        props.add("variant", ToolJson.strProp("Which variant's bytes to return as base64: an exact entry name "
                 + "(e.g. 400.png, l, <hash>.svg), or \"svg\" (the vector master) / \"best\" (svg else the "
                 + "largest PNG). Omit to list variants only (no base64). Optional."));
 
@@ -71,12 +71,12 @@ public final class PictureExportTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String project = getStr(args, "projectName");
-        String fqn = getStr(args, "fqn");
+        String project = ToolJson.getStr(args, "projectName");
+        String fqn = ToolJson.getStr(args, "fqn");
         if (project == null || fqn == null) {
             return McpServer.toolError("projectName and fqn are required");
         }
-        String variant = getStr(args, "variant");
+        String variant = ToolJson.getStr(args, "variant");
         try {
             FormGateway.PictureResult res = gateway.exportPicture(project, fqn, variant);
             JsonObject o = new JsonObject();
@@ -141,14 +141,5 @@ public final class PictureExportTool {
         return new GsonBuilder().setPrettyPrinting().create().toJson(o);
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 }

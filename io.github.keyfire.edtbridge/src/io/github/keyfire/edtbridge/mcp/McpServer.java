@@ -136,6 +136,7 @@ import io.github.keyfire.edtbridge.tools.ReplaceHtmlTemplateTool;
 import io.github.keyfire.edtbridge.tools.AddHtmlTemplateLanguageTool;
 import io.github.keyfire.edtbridge.tools.RemoveHtmlTemplateLanguageTool;
 import io.github.keyfire.edtbridge.tools.ApplicationsTool;
+import io.github.keyfire.edtbridge.tools.McpTool;
 import io.github.keyfire.edtbridge.tools.MetadataDetailsTool;
 import io.github.keyfire.edtbridge.tools.MetadataObjectsTool;
 import io.github.keyfire.edtbridge.tools.ProjectErrorsTool;
@@ -321,8 +322,8 @@ function el(tag,cls,txt){var e=document.createElement(tag);if(cls){e.className=c
 function renderStatus(){var g=document.getElementById('status');g.textContent='';if(!STATUS){g.appendChild(el('div','kv',t('loading')));return;}var s=STATUS;function kv(k,v,wide){var d=el('div','kv'+(wide?' wide':''));d.appendChild(el('div','k',k));d.appendChild(el('div','v',v));g.appendChild(d);}kv(t('server'),s.name+' '+s.version);kv(t('protocol'),s.protocolVersion);kv(t('endpoint'),'127.0.0.1:'+s.port+'/mcp');kv(t('token'),s.tokenRequired?t('required'):t('none'));kv(t('projects'),(s.openProjects&&s.openProjects.length)?s.openProjects.join(', '):t('noproj'),true);}
 function loadStatus(){fetch('/status').then(function(r){return r.json();}).then(function(s){STATUS=s;renderStatus();if(s.tokenRequired){var bar=document.getElementById('tokbar');bar.className='panel';bar.textContent='';bar.appendChild(el('span',null,t('needtok')));var inp=el('input','tok');inp.oninput=function(){TOKEN=inp.value.trim();clearTimeout(TOKTIMER);TOKTIMER=setTimeout(loadTools,400);};bar.appendChild(inp);}}).catch(function(e){STATUS=null;document.getElementById('status').textContent='status error: '+e;});}
 function template(td){var req=(td.inputSchema&&td.inputSchema.required)||[];var o={};req.forEach(function(k){o[k]='';});return JSON.stringify(o,null,2);}
-// Keep in sync with the token-gated write tools - anything missing here is shown as a read tool.
-var WRITE_TOOLS=['edt_add_attribute','edt_add_predefined','edt_modify_predefined','edt_replace_module_fragment','edt_add_template','edt_replace_dcs','edt_replace_html_template','edt_add_html_template_language','edt_remove_html_template_language','edt_add_form','edt_add_form_attribute','edt_add_form_parameter','edt_add_form_command','edt_add_form_handler','edt_add_form_item','edt_add_method','edt_add_route','edt_build_extension','edt_infobase_dump','edt_clean_project','edt_create_extension','edt_modify_extension','edt_create_external_object','edt_modify_external_object','edt_create_infobase','edt_create_object','edt_delete_method','edt_delete_object','edt_delete_project','edt_designer_agent','edt_dump_external_object','edt_modify_attribute','edt_modify_form_attribute','edt_modify_form_command','edt_modify_form_item','edt_register_platform','edt_platform_build_readiness','edt_remove_attribute','edt_remove_form_attribute','edt_remove_form_command','edt_remove_form_handler','edt_remove_form_item','edt_rename','edt_update_infobase','edt_modify_role_rights','edt_modify_command_interface','edt_modify_configuration_support'];
+// Generated from the registered McpTool instances in McpServer (never drifts from tool.isWrite()).
+var WRITE_TOOLS=__WRITE_TOOLS__;
 function groupOf(n,tl){if(n.indexOf('edt_debug_')===0||n==='edt_evaluate'){return 'debug';}if(WRITE_TOOLS.indexOf(n)>=0){return 'write';}
 // Fallback so a write tool nobody remembered to list still lands in the right group: every write
 // tool is dry-run by default, so it takes an "apply". Only edt_register_platform does not, hence the list.
@@ -346,114 +347,6 @@ applyI18n();loadStatus();loadTools();
     private final Gson gson = new GsonBuilder().disableHtmlEscaping().create();
     /** Argument names by tool, built on the first call - the descriptors do not change at run time. */
     private Map<String, Set<String>> declaredArguments;
-    private Set<String> writeTools;
-    private final ProjectErrorsTool projectErrors = new ProjectErrorsTool();
-    private final ProjectsTool projects = new ProjectsTool();
-    private final ModuleTextTool moduleText = new ModuleTextTool();
-    private final OutgoingCallsTool outgoingCalls = new OutgoingCallsTool();
-    private final PictureExportTool pictureExport = new PictureExportTool();
-    private final OutgoingStructuresTool outgoingStructures = new OutgoingStructuresTool();
-    private final MetadataDetailsTool metadataDetails = new MetadataDetailsTool();
-    private final FindReferencesTool findReferences = new FindReferencesTool();
-    private final MetadataObjectsTool metadataObjects = new MetadataObjectsTool();
-    private final ValidateQueryTool validateQuery = new ValidateQueryTool();
-    private final GoToDefinitionTool goToDefinition = new GoToDefinitionTool();
-    private final SymbolInfoTool symbolInfo = new SymbolInfoTool();
-    private final SupportStatusTool supportStatus = new SupportStatusTool();
-    private final FormIdentifiersTool formIdentifiers = new FormIdentifiersTool();
-    private final ApplyFixTool applyFix = new ApplyFixTool();
-    private final PropertyReferenceTool propertyReference = new PropertyReferenceTool();
-    private final ReadHtmlTemplateTool readHtmlTemplate = new ReadHtmlTemplateTool();
-    private final ReplaceHtmlTemplateTool replaceHtmlTemplate = new ReplaceHtmlTemplateTool();
-    private final AddHtmlTemplateLanguageTool addHtmlTemplateLanguage = new AddHtmlTemplateLanguageTool();
-    private final RemoveHtmlTemplateLanguageTool removeHtmlTemplateLanguage = new RemoveHtmlTemplateLanguageTool();
-    private final ReadDcsTool readDcs = new ReadDcsTool();
-    private final CompareConfigurationsTool compareConfigurations = new CompareConfigurationsTool();
-    private final ComparisonDetailsTool comparisonDetails = new ComparisonDetailsTool(compareConfigurations);
-    private final ReplaceDcsTool replaceDcs = new ReplaceDcsTool();
-    private final ModifyDcsTool modifyDcs = new ModifyDcsTool();
-    private final ReadSpreadsheetTool readSpreadsheet = new ReadSpreadsheetTool();
-    private final WriteSpreadsheetTool writeSpreadsheet = new WriteSpreadsheetTool();
-    private final SpreadsheetRenderTool spreadsheetRender = new SpreadsheetRenderTool();
-    private final AddTemplateTool addTemplate = new AddTemplateTool();
-    private final PredefinedTool predefined = new PredefinedTool();
-    private final AddPredefinedTool addPredefined = new AddPredefinedTool();
-    private final ModifyPredefinedTool modifyPredefined = new ModifyPredefinedTool();
-    private final ApplicationsTool applications = new ApplicationsTool();
-    private final FormStructureTool formStructure = new FormStructureTool();
-    private final FormRenderTool formRender = new FormRenderTool();
-    private final AddAttributeTool addAttribute = new AddAttributeTool();
-    private final AddRouteTool addRoute = new AddRouteTool();
-    private final AddFormTool addForm = new AddFormTool();
-    private final CopyFormTool copyForm = new CopyFormTool();
-    private final AddFormAttributeTool addFormAttribute = new AddFormAttributeTool();
-    private final AddFormParameterTool addFormParameter = new AddFormParameterTool();
-    private final ModifyFormAttributeTool modifyFormAttribute = new ModifyFormAttributeTool();
-    private final RemoveFormAttributeTool removeFormAttribute = new RemoveFormAttributeTool();
-    private final AddFormCommandTool addFormCommand = new AddFormCommandTool();
-    private final AddFormHandlerTool addFormHandler = new AddFormHandlerTool();
-    private final RemoveFormHandlerTool removeFormHandler = new RemoveFormHandlerTool();
-    private final ModifyFormCommandTool modifyFormCommand = new ModifyFormCommandTool();
-    private final RemoveFormCommandTool removeFormCommand = new RemoveFormCommandTool();
-    private final AddFormItemTool addFormItem = new AddFormItemTool();
-    private final ModifyFormItemTool modifyFormItem = new ModifyFormItemTool();
-    private final MoveFormItemTool moveFormItem = new MoveFormItemTool();
-    private final RemoveFormItemTool removeFormItem = new RemoveFormItemTool();
-    private final AddMethodTool addMethod = new AddMethodTool();
-    private final MoveMethodTool moveMethod = new MoveMethodTool();
-    private final ReplaceMethodTool replaceMethod = new ReplaceMethodTool();
-    private final ReplaceModuleFragmentTool replaceModuleFragment = new ReplaceModuleFragmentTool();
-    private final DeleteMethodTool deleteMethod = new DeleteMethodTool();
-    private final RemoveAttributeTool removeAttribute = new RemoveAttributeTool();
-    private final ModifyAttributeTool modifyAttribute = new ModifyAttributeTool();
-    private final RenameTool rename = new RenameTool();
-    private final CreateObjectTool createObject = new CreateObjectTool();
-    private final ModifyObjectTool modifyObject = new ModifyObjectTool();
-    private final ModifyExternalObjectTool modifyExternalObject = new ModifyExternalObjectTool();
-    private final ModifyExtensionTool modifyExtension = new ModifyExtensionTool();
-    private final UpdateSubsystemTool updateSubsystem = new UpdateSubsystemTool();
-    private final RoleRightsTool roleRights = new RoleRightsTool();
-    private final EnableConfigurationEditingTool enableConfigurationEditing = new EnableConfigurationEditingTool();
-    private final ConfigurationSupportTool configurationSupport = new ConfigurationSupportTool();
-    private final ModifyConfigurationSupportTool modifyConfigurationSupport = new ModifyConfigurationSupportTool();
-    private final ModifyRoleRightsTool modifyRoleRights = new ModifyRoleRightsTool();
-    private final CommandInterfaceTool commandInterface = new CommandInterfaceTool();
-    private final ModifyCommandInterfaceTool modifyCommandInterface = new ModifyCommandInterfaceTool();
-    private final CreateExtensionTool createExtension = new CreateExtensionTool();
-    private final CreateExternalObjectTool createExternalObject = new CreateExternalObjectTool();
-    private final ImportExternalObjectTool importExternalObject = new ImportExternalObjectTool();
-    private final DumpExternalObjectTool dumpExternalObject = new DumpExternalObjectTool();
-    private final InfobasesTool infobases = new InfobasesTool();
-    private final InfobaseConfigStateTool infobaseConfigState = new InfobaseConfigStateTool();
-    private final InfobaseDumpTool infobaseDump = new InfobaseDumpTool();
-    private final DesignerAgentTool designerAgent = new DesignerAgentTool();
-    private final CheckInfoTool checkInfo = new CheckInfoTool();
-    private final DeleteExtensionTool deleteExtension = new DeleteExtensionTool();
-    private final InfobaseSessionsTool infobaseSessions = new InfobaseSessionsTool();
-    private final InfobaseMaintenanceTool infobaseMaintenance = new InfobaseMaintenanceTool();
-    private final UpdateDatabaseConfigTool updateDatabaseConfig = new UpdateDatabaseConfigTool();
-    private final UpdateInfobaseTool updateInfobase = new UpdateInfobaseTool();
-    private final PlatformInstallationsTool platformInstallations = new PlatformInstallationsTool();
-    private final RegisterPlatformTool registerPlatform = new RegisterPlatformTool();
-    private final PlatformBuildReadinessTool platformBuildReadiness = new PlatformBuildReadinessTool();
-    private final CreateInfobaseTool createInfobase = new CreateInfobaseTool();
-    private final RegisterInfobaseTool registerInfobase = new RegisterInfobaseTool();
-    private final BuildExtensionTool buildExtension = new BuildExtensionTool();
-    private final ExtensionPropertiesTool extensionProperties = new ExtensionPropertiesTool();
-    private final PlatformHelpTool platformHelp = new PlatformHelpTool();
-    private final DeleteObjectTool deleteObject = new DeleteObjectTool();
-    private final DeleteProjectTool deleteProject = new DeleteProjectTool();
-    private final ImportProjectTool importProject = new ImportProjectTool();
-    private final CleanProjectTool cleanProject = new CleanProjectTool();
-    private final SearchModulesTool searchModules = new SearchModulesTool();
-    private final SearchQueriesTool searchQueries = new SearchQueriesTool();
-    private final AdoptObjectTool adoptObject = new AdoptObjectTool();
-    private final DebugAttachTool debugAttach = new DebugAttachTool();
-    private final DebugDetachTool debugDetach = new DebugDetachTool();
-    private final DebugInspectTool debugInspect = new DebugInspectTool();
-    private final DebugControlTool debugControl = new DebugControlTool();
-    private final DebugEvaluateTool debugEvaluate = new DebugEvaluateTool();
-    private final ToolHelpTool toolHelp = new ToolHelpTool();
     /**
      * Calls with async=true. Jobs run on threads of their own, so a long build no longer holds one of
      * the two MCP workers; the threads are daemons and outlive a restart of the server inside EDT, and
@@ -463,13 +356,148 @@ applyI18n();loadStatus();loadTools();
             Executors.newFixedThreadPool(2, namedDaemonThreadFactory("edt-bridge-job-")),
             System::currentTimeMillis,
             result -> result.has("isError") && result.get("isError").getAsBoolean());
+    private final ToolHelpTool toolHelp = new ToolHelpTool();
     private final JobStatusTool jobStatus = new JobStatusTool(jobs);
     private final CancelJobTool cancelJob = new CancelJobTool(jobs);
+    private final CleanProjectTool cleanProject = new CleanProjectTool();
+    private final Map<String, McpTool> tools = buildToolRegistry();
     private final ProjectGateway gateway = new ProjectGateway();
     private HttpServer http;
     private ExecutorService httpWorkers;
     private ThreadPoolExecutor mcpWorkers;
     private int port;
+
+    private Map<String, McpTool> buildToolRegistry() {
+        CompareConfigurationsTool compareConfigurations = new CompareConfigurationsTool();
+        java.util.List<McpTool> ordered = java.util.List.of(
+                new ProjectErrorsTool(),
+                new ProjectsTool(),
+                compareConfigurations,
+                new ComparisonDetailsTool(compareConfigurations),
+                new ModuleTextTool(),
+                new OutgoingCallsTool(),
+                new PictureExportTool(),
+                new OutgoingStructuresTool(),
+                new MetadataDetailsTool(),
+                new FindReferencesTool(),
+                new PredefinedTool(),
+                new AddPredefinedTool(),
+                new ModifyPredefinedTool(),
+                new MetadataObjectsTool(),
+                new ValidateQueryTool(),
+                new GoToDefinitionTool(),
+                new SymbolInfoTool(),
+                new SupportStatusTool(),
+                new FormIdentifiersTool(),
+                new ApplyFixTool(),
+                new PropertyReferenceTool(),
+                new ReadHtmlTemplateTool(),
+                new ReplaceHtmlTemplateTool(),
+                new AddHtmlTemplateLanguageTool(),
+                new RemoveHtmlTemplateLanguageTool(),
+                new AddTemplateTool(),
+                new ReadDcsTool(),
+                new ReplaceDcsTool(),
+                new ModifyDcsTool(),
+                new ReadSpreadsheetTool(),
+                new WriteSpreadsheetTool(),
+                new SpreadsheetRenderTool(),
+                new ApplicationsTool(),
+                new FormStructureTool(),
+                new FormRenderTool(),
+                new AddAttributeTool(),
+                new AddRouteTool(),
+                new InfobaseConfigStateTool(),
+                new InfobaseDumpTool(),
+                new DesignerAgentTool(),
+                new CheckInfoTool(),
+                new DeleteExtensionTool(),
+                new InfobaseSessionsTool(),
+                new InfobaseMaintenanceTool(),
+                new UpdateDatabaseConfigTool(),
+                new AddFormTool(),
+                new CopyFormTool(),
+                new AddFormAttributeTool(),
+                new AddFormParameterTool(),
+                new ModifyFormAttributeTool(),
+                new RemoveFormAttributeTool(),
+                new AddFormCommandTool(),
+                new AddFormHandlerTool(),
+                new RemoveFormHandlerTool(),
+                new ModifyFormCommandTool(),
+                new RemoveFormCommandTool(),
+                new AddFormItemTool(),
+                new ModifyFormItemTool(),
+                new MoveFormItemTool(),
+                new RemoveFormItemTool(),
+                new AddMethodTool(),
+                new MoveMethodTool(),
+                new ReplaceMethodTool(),
+                new ReplaceModuleFragmentTool(),
+                new DeleteMethodTool(),
+                new RemoveAttributeTool(),
+                new ModifyAttributeTool(),
+                new RenameTool(),
+                new CreateObjectTool(),
+                new ModifyObjectTool(),
+                new ModifyExternalObjectTool(),
+                new ModifyExtensionTool(),
+                new UpdateSubsystemTool(),
+                new RoleRightsTool(),
+                new ConfigurationSupportTool(),
+                new ModifyConfigurationSupportTool(),
+                new EnableConfigurationEditingTool(),
+                new ModifyRoleRightsTool(),
+                new CommandInterfaceTool(),
+                new ModifyCommandInterfaceTool(),
+                new CreateExtensionTool(),
+                new CreateExternalObjectTool(),
+                new ImportExternalObjectTool(),
+                new DumpExternalObjectTool(),
+                new InfobasesTool(),
+                new UpdateInfobaseTool(),
+                new PlatformInstallationsTool(),
+                new RegisterPlatformTool(),
+                new PlatformBuildReadinessTool(),
+                new CreateInfobaseTool(),
+                new RegisterInfobaseTool(),
+                new BuildExtensionTool(),
+                new ExtensionPropertiesTool(),
+                new PlatformHelpTool(),
+                new DeleteObjectTool(),
+                new DeleteProjectTool(),
+                new ImportProjectTool(),
+                cleanProject,
+                new SearchModulesTool(),
+                new SearchQueriesTool(),
+                new AdoptObjectTool(),
+                new DebugAttachTool(),
+                new DebugDetachTool(),
+                new DebugInspectTool(),
+                new DebugControlTool(),
+                new DebugEvaluateTool(),
+                jobStatus,
+                cancelJob,
+                toolHelp);
+        Map<String, McpTool> byName = new java.util.LinkedHashMap<>(ordered.size() * 2);
+        for (McpTool tool : ordered) {
+            McpTool duplicate = byName.put(tool.name(), tool);
+            if (duplicate != null) {
+                throw new IllegalStateException("duplicate MCP tool registration: " + tool.name());
+            }
+        }
+        return java.util.Collections.unmodifiableMap(byName);
+    }
+
+    private String landingPageHtml() {
+        JsonArray writeNames = new JsonArray();
+        for (McpTool tool : tools.values()) {
+            if (tool.isWrite()) {
+                writeNames.add(tool.name());
+            }
+        }
+        return LANDING_PAGE.replace("__WRITE_TOOLS__", gson.toJson(writeNames));
+    }
 
     private McpServer() {
     }
@@ -672,7 +700,7 @@ applyI18n();loadStatus();loadTools();
                 send(ex, 405, "{}");
                 return;
             }
-            byte[] b = LANDING_PAGE.getBytes(StandardCharsets.UTF_8);
+            byte[] b = landingPageHtml().getBytes(StandardCharsets.UTF_8);
             ex.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
             ex.sendResponseHeaders(200, b.length);
             try (OutputStream os = ex.getResponseBody()) {
@@ -935,137 +963,27 @@ applyI18n();loadStatus();loadTools();
     }
 
     private JsonObject toolsList() {
-        JsonArray tools = new JsonArray();
-        tools.add(projectErrors.descriptor());
-        tools.add(projects.descriptor());
-        tools.add(compareConfigurations.descriptor());
-        tools.add(comparisonDetails.descriptor());
-        tools.add(moduleText.descriptor());
-        tools.add(outgoingCalls.descriptor());
-        tools.add(pictureExport.descriptor());
-        tools.add(outgoingStructures.descriptor());
-        tools.add(metadataDetails.descriptor());
-        tools.add(findReferences.descriptor());
-        tools.add(predefined.descriptor());
-        tools.add(addPredefined.descriptor());
-        tools.add(modifyPredefined.descriptor());
-        tools.add(metadataObjects.descriptor());
-        tools.add(validateQuery.descriptor());
-        tools.add(goToDefinition.descriptor());
-        tools.add(symbolInfo.descriptor());
-        tools.add(supportStatus.descriptor());
-        tools.add(formIdentifiers.descriptor());
-        tools.add(applyFix.descriptor());
-        tools.add(propertyReference.descriptor());
-        tools.add(readHtmlTemplate.descriptor());
-        tools.add(replaceHtmlTemplate.descriptor());
-        tools.add(addHtmlTemplateLanguage.descriptor());
-        tools.add(removeHtmlTemplateLanguage.descriptor());
-        tools.add(addTemplate.descriptor());
-        tools.add(readDcs.descriptor());
-        tools.add(replaceDcs.descriptor());
-        tools.add(modifyDcs.descriptor());
-        tools.add(readSpreadsheet.descriptor());
-        tools.add(writeSpreadsheet.descriptor());
-        tools.add(spreadsheetRender.descriptor());
-        tools.add(applications.descriptor());
-        tools.add(formStructure.descriptor());
-        tools.add(formRender.descriptor());
-        tools.add(addAttribute.descriptor());
-        tools.add(addRoute.descriptor());
-        tools.add(infobaseConfigState.descriptor());
-        tools.add(infobaseDump.descriptor());
-        tools.add(designerAgent.descriptor());
-        tools.add(checkInfo.descriptor());
-        tools.add(deleteExtension.descriptor());
-        tools.add(infobaseSessions.descriptor());
-        tools.add(infobaseMaintenance.descriptor());
-        tools.add(updateDatabaseConfig.descriptor());
-        tools.add(addForm.descriptor());
-        tools.add(copyForm.descriptor());
-        tools.add(addFormAttribute.descriptor());
-        tools.add(addFormParameter.descriptor());
-        tools.add(modifyFormAttribute.descriptor());
-        tools.add(removeFormAttribute.descriptor());
-        tools.add(addFormCommand.descriptor());
-        tools.add(addFormHandler.descriptor());
-        tools.add(removeFormHandler.descriptor());
-        tools.add(modifyFormCommand.descriptor());
-        tools.add(removeFormCommand.descriptor());
-        tools.add(addFormItem.descriptor());
-        tools.add(modifyFormItem.descriptor());
-        tools.add(moveFormItem.descriptor());
-        tools.add(removeFormItem.descriptor());
-        tools.add(addMethod.descriptor());
-        tools.add(moveMethod.descriptor());
-        tools.add(replaceMethod.descriptor());
-        tools.add(replaceModuleFragment.descriptor());
-        tools.add(deleteMethod.descriptor());
-        tools.add(removeAttribute.descriptor());
-        tools.add(modifyAttribute.descriptor());
-        tools.add(rename.descriptor());
-        tools.add(createObject.descriptor());
-        tools.add(modifyObject.descriptor());
-        tools.add(modifyExternalObject.descriptor());
-        tools.add(modifyExtension.descriptor());
-        tools.add(updateSubsystem.descriptor());
-        tools.add(roleRights.descriptor());
-        tools.add(configurationSupport.descriptor());
-        tools.add(modifyConfigurationSupport.descriptor());
-        tools.add(enableConfigurationEditing.descriptor());
-        tools.add(modifyRoleRights.descriptor());
-        tools.add(commandInterface.descriptor());
-        tools.add(modifyCommandInterface.descriptor());
-        tools.add(createExtension.descriptor());
-        tools.add(createExternalObject.descriptor());
-        tools.add(importExternalObject.descriptor());
-        tools.add(dumpExternalObject.descriptor());
-        tools.add(infobases.descriptor());
-        tools.add(updateInfobase.descriptor());
-        tools.add(platformInstallations.descriptor());
-        tools.add(registerPlatform.descriptor());
-        tools.add(platformBuildReadiness.descriptor());
-        tools.add(createInfobase.descriptor());
-        tools.add(registerInfobase.descriptor());
-        tools.add(buildExtension.descriptor());
-        tools.add(extensionProperties.descriptor());
-        tools.add(platformHelp.descriptor());
-        tools.add(deleteObject.descriptor());
-        tools.add(deleteProject.descriptor());
-        tools.add(importProject.descriptor());
-        tools.add(cleanProject.descriptor());
-        tools.add(searchModules.descriptor());
-        tools.add(searchQueries.descriptor());
-        tools.add(adoptObject.descriptor());
-        tools.add(debugAttach.descriptor());
-        tools.add(debugDetach.descriptor());
-        tools.add(debugInspect.descriptor());
-        tools.add(debugControl.descriptor());
-        tools.add(debugEvaluate.descriptor());
-        tools.add(jobStatus.descriptor());
-        tools.add(cancelJob.descriptor());
-        tools.add(toolHelp.descriptor());
-        // A tool whose call may outlast a client's wait takes async=true and runs as a job.
-        for (JsonElement element : tools) {
-            JsonObject tool = element.getAsJsonObject();
-            if (JobTools.runsAsJob(tool.get("name").getAsString())) {
+        JsonArray list = new JsonArray();
+        for (McpTool registered : tools.values()) {
+            JsonObject tool = registered.descriptor();
+            String toolName = tool.get("name").getAsString();
+            // A tool whose call may outlast a client's wait takes async=true and runs as a job.
+            if (JobTools.runsAsJob(toolName)) {
                 JsonObject async = new JsonObject();
                 async.addProperty("type", "boolean");
                 async.addProperty("description", JobTools.ASYNC_DESCRIPTION);
                 tool.getAsJsonObject("inputSchema").getAsJsonObject("properties").add(JobTools.ASYNC, async);
             }
-        }
-        // Each descriptor says which tool sets contain the tool. The wrapper narrows by this field
-        // the lists it assembles on its own - the packaged catalog served while EDT is starting.
-        for (JsonElement element : tools) {
-            JsonObject tool = element.getAsJsonObject();
+            // Each descriptor says which tool sets contain the tool. The wrapper narrows by this field
+            // the lists it assembles on its own - the packaged catalog served while EDT is starting.
             JsonArray sets = new JsonArray();
-            ToolSets.containing(tool.get("name").getAsString()).forEach(sets::add);
+            ToolSets.containing(toolName).forEach(sets::add);
             tool.add("toolsets", sets);
             ToolArguments.describe(tool);
+            list.add(tool);
         }
         JsonObject r = new JsonObject();
-        r.add("tools", tools);
+        r.add("tools", list);
         return r;
     }
 
@@ -1234,392 +1152,26 @@ applyI18n();loadStatus();loadTools();
             return jobStatus.call(args);
         }
         if (cancelJob.name().equals(name)) {
-            JsonObject denied = writeTokenGate(cancelJob.isWrite(), name);
+            JsonObject denied = writeTokenGate(cancelJob.isWrite(args), name);
             return denied != null ? denied : cancelJob.call(args);
         }
-        if (declaredArguments().containsKey(name)) {
-            JsonObject notReady = serviceReadinessGate(name);
-            if (notReady != null) {
-                return notReady;
-            }
-        }
-        if (compareConfigurations.name().equals(name)) {
-            return compareConfigurations.call(args);
-        }
-        if (comparisonDetails.name().equals(name)) {
-            return comparisonDetails.call(args);
-        }
-        if (projectErrors.name().equals(name)) {
-            return projectErrors.call(args, toolset);
-        }
-        if (projects.name().equals(name)) {
-            return projects.call(args);
-        }
-        if (moduleText.name().equals(name)) {
-            return moduleText.call(args);
-        }
-        if (outgoingCalls.name().equals(name)) {
-            return outgoingCalls.call(args);
-        }
-        if (pictureExport.name().equals(name)) {
-            return pictureExport.call(args);
-        }
-        if (outgoingStructures.name().equals(name)) {
-            return outgoingStructures.call(args);
-        }
-        if (metadataDetails.name().equals(name)) {
-            return metadataDetails.call(args);
-        }
-        if (findReferences.name().equals(name)) {
-            return findReferences.call(args);
-        }
-        if (metadataObjects.name().equals(name)) {
-            return metadataObjects.call(args);
-        }
-        if (validateQuery.name().equals(name)) {
-            return validateQuery.call(args);
-        }
-        if (goToDefinition.name().equals(name)) {
-            return goToDefinition.call(args);
-        }
-        if (symbolInfo.name().equals(name)) {
-            return symbolInfo.call(args);
-        }
-        if (supportStatus.name().equals(name)) { return supportStatus.call(args); }
-        if (propertyReference.name().equals(name)) { return propertyReference.call(args); }
-        if (formIdentifiers.name().equals(name)) {
-            JsonObject denied = writeTokenGate(formIdentifiers.isWrite(args), name);
-            return denied != null ? denied : formIdentifiers.call(args);
-        }
-        if (applyFix.name().equals(name)) {
-            JsonObject denied = writeTokenGate(applyFix.isWrite(args), name);
-            return denied != null ? denied : applyFix.call(args);
-        }
-        if (readHtmlTemplate.name().equals(name)) return readHtmlTemplate.call(args);
-        if (readDcs.name().equals(name)) return readDcs.call(args);
-        if (replaceDcs.name().equals(name)) {
-            JsonObject denied = writeTokenGate(replaceDcs.isWrite(), name);
-            return denied != null ? denied : replaceDcs.call(args);
-        }
-        if (modifyDcs.name().equals(name)) {
-            JsonObject denied = writeTokenGate(modifyDcs.isWrite(args), name);
-            return denied != null ? denied : modifyDcs.call(args);
-        }
-        if (readSpreadsheet.name().equals(name)) return readSpreadsheet.call(args);
-        if (spreadsheetRender.name().equals(name)) return spreadsheetRender.call(args);
-        if (writeSpreadsheet.name().equals(name)) {
-            JsonObject denied = writeTokenGate(writeSpreadsheet.isWrite(args), name);
-            return denied != null ? denied : writeSpreadsheet.call(args);
-        }
-        if (addTemplate.name().equals(name)) {
-            JsonObject denied = writeTokenGate(addTemplate.isWrite(), name);
-            return denied != null ? denied : addTemplate.call(args);
-        }
-        if (predefined.name().equals(name)) return predefined.call(args);
-        if (addPredefined.name().equals(name)) {
-            JsonObject denied = writeTokenGate(addPredefined.isWrite(), name);
-            return denied != null ? denied : addPredefined.call(args);
-        }
-        if (modifyPredefined.name().equals(name)) {
-            JsonObject denied = writeTokenGate(modifyPredefined.isWrite(), name);
-            return denied != null ? denied : modifyPredefined.call(args);
-        }
-        if (replaceHtmlTemplate.name().equals(name)) {
-            JsonObject denied = writeTokenGate(replaceHtmlTemplate.isWrite(), name);
-            return denied != null ? denied : replaceHtmlTemplate.call(args);
-        }
-        if (addHtmlTemplateLanguage.name().equals(name)) {
-            JsonObject denied = writeTokenGate(addHtmlTemplateLanguage.isWrite(), name);
-            return denied != null ? denied : addHtmlTemplateLanguage.call(args);
-        }
-        if (removeHtmlTemplateLanguage.name().equals(name)) {
-            JsonObject denied = writeTokenGate(removeHtmlTemplateLanguage.isWrite(), name);
-            return denied != null ? denied : removeHtmlTemplateLanguage.call(args);
-        }
-        if (applications.name().equals(name)) {
-            JsonObject denied = writeTokenGate(applications.isWrite(args), name);
-            return denied != null ? denied : applications.call(args);
-        }
-        if (formStructure.name().equals(name)) {
-            return formStructure.call(args);
-        }
-        if (formRender.name().equals(name)) {
-            return formRender.call(args);
-        }
-        if (addAttribute.name().equals(name)) {
-            JsonObject denied = writeTokenGate(addAttribute.isWrite(), name);
-            return denied != null ? denied : addAttribute.call(args);
-        }
-        if (addRoute.name().equals(name)) {
-            JsonObject denied = writeTokenGate(addRoute.isWrite(), name);
-            return denied != null ? denied : addRoute.call(args);
-        }
-        if (infobaseConfigState.name().equals(name)) {
-            return infobaseConfigState.call(args);
-        }
-        if (designerAgent.name().equals(name)) {
-            JsonObject denied = writeTokenGate(designerAgent.isWrite(), name);
-            return denied != null ? denied : designerAgent.call(args);
-        }
-        if (checkInfo.name().equals(name)) {
-            return checkInfo.call(args);
-        }
-        if (deleteExtension.name().equals(name)) {
-            JsonObject denied = writeTokenGate(deleteExtension.isWrite(), name);
-            return denied != null ? denied : deleteExtension.call(args);
-        }
-        if (infobaseSessions.name().equals(name)) {
-            JsonObject denied = writeTokenGate(infobaseSessions.isWrite(), name);
-            return denied != null ? denied : infobaseSessions.call(args);
-        }
-        if (infobaseMaintenance.name().equals(name)) {
-            JsonObject denied = writeTokenGate(infobaseMaintenance.isWrite(), name);
-            return denied != null ? denied : infobaseMaintenance.call(args);
-        }
-        if (updateDatabaseConfig.name().equals(name)) {
-            JsonObject denied = writeTokenGate(updateDatabaseConfig.isWrite(), name);
-            return denied != null ? denied : updateDatabaseConfig.call(args);
-        }
-        if (infobaseDump.name().equals(name)) {
-            JsonObject denied = writeTokenGate(infobaseDump.isWrite(), name);
-            return denied != null ? denied : infobaseDump.call(args);
-        }
-        if (addForm.name().equals(name)) {
-            JsonObject denied = writeTokenGate(addForm.isWrite(), name);
-            return denied != null ? denied : addForm.call(args);
-        }
-        if (copyForm.name().equals(name)) {
-            JsonObject denied = writeTokenGate(copyForm.isWrite(), name);
-            return denied != null ? denied : copyForm.call(args);
-        }
-        if (addFormAttribute.name().equals(name)) {
-            JsonObject denied = writeTokenGate(addFormAttribute.isWrite(), name);
-            return denied != null ? denied : addFormAttribute.call(args);
-        }
-        if (addFormParameter.name().equals(name)) {
-            JsonObject denied = writeTokenGate(addFormParameter.isWrite(), name);
-            return denied != null ? denied : addFormParameter.call(args);
-        }
-        if (modifyFormAttribute.name().equals(name)) {
-            JsonObject denied = writeTokenGate(modifyFormAttribute.isWrite(), name);
-            return denied != null ? denied : modifyFormAttribute.call(args);
-        }
-        if (removeFormAttribute.name().equals(name)) {
-            JsonObject denied = writeTokenGate(removeFormAttribute.isWrite(), name);
-            return denied != null ? denied : removeFormAttribute.call(args);
-        }
-        if (addFormCommand.name().equals(name)) {
-            JsonObject denied = writeTokenGate(addFormCommand.isWrite(), name);
-            return denied != null ? denied : addFormCommand.call(args);
-        }
-        if (addFormHandler.name().equals(name)) {
-            JsonObject denied = writeTokenGate(addFormHandler.isWrite(), name);
-            return denied != null ? denied : addFormHandler.call(args);
-        }
-        if (removeFormHandler.name().equals(name)) {
-            JsonObject denied = writeTokenGate(removeFormHandler.isWrite(), name);
-            return denied != null ? denied : removeFormHandler.call(args);
-        }
-        if (modifyFormCommand.name().equals(name)) {
-            JsonObject denied = writeTokenGate(modifyFormCommand.isWrite(), name);
-            return denied != null ? denied : modifyFormCommand.call(args);
-        }
-        if (removeFormCommand.name().equals(name)) {
-            JsonObject denied = writeTokenGate(removeFormCommand.isWrite(), name);
-            return denied != null ? denied : removeFormCommand.call(args);
-        }
-        if (addFormItem.name().equals(name)) {
-            JsonObject denied = writeTokenGate(addFormItem.isWrite(), name);
-            return denied != null ? denied : addFormItem.call(args);
-        }
-        if (moveFormItem.name().equals(name)) {
-            JsonObject denied = writeTokenGate(moveFormItem.isWrite(), name);
-            return denied != null ? denied : moveFormItem.call(args);
-        }
-        if (modifyFormItem.name().equals(name)) {
-            JsonObject denied = writeTokenGate(modifyFormItem.isWrite(), name);
-            return denied != null ? denied : modifyFormItem.call(args);
-        }
-        if (removeFormItem.name().equals(name)) {
-            JsonObject denied = writeTokenGate(removeFormItem.isWrite(), name);
-            return denied != null ? denied : removeFormItem.call(args);
-        }
-        if (replaceModuleFragment.name().equals(name)) {
-            JsonObject denied = writeTokenGate(replaceModuleFragment.isWrite(), name);
-            return denied != null ? denied : replaceModuleFragment.call(args);
-        }
-        if (replaceMethod.name().equals(name)) {
-            JsonObject denied = writeTokenGate(replaceMethod.isWrite(), name);
-            return denied != null ? denied : replaceMethod.call(args);
-        }
-        if (moveMethod.name().equals(name)) {
-            JsonObject denied = writeTokenGate(moveMethod.isWrite(), name);
-            return denied != null ? denied : moveMethod.call(args);
-        }
-        if (addMethod.name().equals(name)) {
-            JsonObject denied = writeTokenGate(addMethod.isWrite(), name);
-            return denied != null ? denied : addMethod.call(args);
-        }
-        if (deleteMethod.name().equals(name)) {
-            JsonObject denied = writeTokenGate(deleteMethod.isWrite(), name);
-            return denied != null ? denied : deleteMethod.call(args);
-        }
-        if (removeAttribute.name().equals(name)) {
-            JsonObject denied = writeTokenGate(removeAttribute.isWrite(), name);
-            return denied != null ? denied : removeAttribute.call(args);
-        }
-        if (modifyAttribute.name().equals(name)) {
-            JsonObject denied = writeTokenGate(modifyAttribute.isWrite(), name);
-            return denied != null ? denied : modifyAttribute.call(args);
-        }
-        if (rename.name().equals(name)) {
-            JsonObject denied = writeTokenGate(rename.isWrite(), name);
-            return denied != null ? denied : rename.call(args);
-        }
-        if (roleRights.name().equals(name)) return roleRights.call(args);
-        if (configurationSupport.name().equals(name)) return configurationSupport.call(args);
-        if (enableConfigurationEditing.name().equals(name)) {
-            JsonObject denied = writeTokenGate(true, name);
-            return denied != null ? denied : enableConfigurationEditing.call(args);
-        }
-        if (modifyConfigurationSupport.name().equals(name)) {
-            JsonObject denied = writeTokenGate(true, name);
-            return denied != null ? denied : modifyConfigurationSupport.call(args);
-        }
-        if (commandInterface.name().equals(name)) return commandInterface.call(args);
-        if (modifyCommandInterface.name().equals(name)) {
-            JsonObject denied = writeTokenGate(modifyCommandInterface.isWrite(), name);
-            return denied != null ? denied : modifyCommandInterface.call(args);
-        }
-        if (modifyRoleRights.name().equals(name)) {
-            JsonObject denied = writeTokenGate(modifyRoleRights.isWrite(), name);
-            return denied != null ? denied : modifyRoleRights.call(args);
-        }
-        if (updateSubsystem.name().equals(name)) {
-            JsonObject denied = writeTokenGate(updateSubsystem.isWrite(), name);
-            return denied != null ? denied : updateSubsystem.call(args);
-        }
-        if (modifyObject.name().equals(name)) {
-            JsonObject denied = writeTokenGate(modifyObject.isWrite(), name);
-            return denied != null ? denied : modifyObject.call(args);
-        }
-        if (modifyExtension.name().equals(name)) {
-            JsonObject denied = writeTokenGate(modifyExtension.isWrite(), name);
-            return denied != null ? denied : modifyExtension.call(args);
-        }
-        if (modifyExternalObject.name().equals(name)) {
-            JsonObject denied = writeTokenGate(modifyExternalObject.isWrite(), name);
-            return denied != null ? denied : modifyExternalObject.call(args);
-        }
-        if (createObject.name().equals(name)) {
-            JsonObject denied = writeTokenGate(createObject.isWrite(), name);
-            return denied != null ? denied : createObject.call(args);
-        }
-        if (createExtension.name().equals(name)) {
-            JsonObject denied = writeTokenGate(createExtension.isWrite(), name);
-            return denied != null ? denied : createExtension.call(args);
-        }
-        if (importExternalObject.name().equals(name)) {
-            JsonObject denied = writeTokenGate(importExternalObject.isWrite(), name);
-            return denied != null ? denied : importExternalObject.call(args);
-        }
-        if (createExternalObject.name().equals(name)) {
-            JsonObject denied = writeTokenGate(createExternalObject.isWrite(), name);
-            return denied != null ? denied : createExternalObject.call(args);
-        }
-        if (dumpExternalObject.name().equals(name)) {
-            JsonObject denied = writeTokenGate(dumpExternalObject.isWrite(), name);
-            return denied != null ? denied : dumpExternalObject.call(args);
-        }
-        if (infobases.name().equals(name)) {
-            return infobases.call(args);
-        }
-        if (platformInstallations.name().equals(name)) {
-            return platformInstallations.call(args);
-        }
-        if (platformBuildReadiness.name().equals(name)) {
-            JsonObject denied = writeTokenGate(platformBuildReadiness.isWrite(), name);
-            return denied != null ? denied : platformBuildReadiness.call(args);
-        }
-        if (registerPlatform.name().equals(name)) {
-            JsonObject denied = writeTokenGate(registerPlatform.isWrite(), name);
-            return denied != null ? denied : registerPlatform.call(args);
-        }
-        if (registerInfobase.name().equals(name)) {
-            JsonObject denied = writeTokenGate(registerInfobase.isWrite(), name);
-            return denied != null ? denied : registerInfobase.call(args);
-        }
-        if (createInfobase.name().equals(name)) {
-            JsonObject denied = writeTokenGate(createInfobase.isWrite(), name);
-            return denied != null ? denied : createInfobase.call(args);
-        }
-        if (buildExtension.name().equals(name)) {
-            JsonObject denied = writeTokenGate(buildExtension.isWrite(), name);
-            return denied != null ? denied : buildExtension.call(args);
-        }
-        if (extensionProperties.name().equals(name)) {
-            JsonObject denied = writeTokenGate(extensionProperties.isWrite(), name);
-            return denied != null ? denied : extensionProperties.call(args);
-        }
-        if (platformHelp.name().equals(name)) {
-            return platformHelp.call(args);
-        }
-        if (updateInfobase.name().equals(name)) {
-            JsonObject denied = writeTokenGate(updateInfobase.isWrite(), name);
-            return denied != null ? denied : updateInfobase.call(args);
-        }
-        if (deleteObject.name().equals(name)) {
-            JsonObject denied = writeTokenGate(deleteObject.isWrite(), name);
-            return denied != null ? denied : deleteObject.call(args);
-        }
-        if (importProject.name().equals(name)) {
-            JsonObject denied = writeTokenGate(importProject.isWrite(), name);
-            return denied != null ? denied : importProject.call(args);
-        }
-        if (deleteProject.name().equals(name)) {
-            JsonObject denied = writeTokenGate(deleteProject.isWrite(), name);
-            return denied != null ? denied : deleteProject.call(args);
-        }
+        McpTool tool = tools.get(name);
+        if (tool == null) {
+            return toolError("unknown tool: " + name);
+        }
+        JsonObject notReady = serviceReadinessGate(name);
+        if (notReady != null) {
+            return notReady;
+        }
+        JsonObject denied = writeTokenGate(tool.isWrite(args), name);
+        if (denied != null) {
+            return denied;
+        }
+        JsonObject answer = tool.call(args, toolset);
         if (cleanProject.name().equals(name)) {
-            JsonObject denied = writeTokenGate(cleanProject.isWrite(), name);
-            if (denied != null) {
-                return denied;
-            }
-            JsonObject answer = cleanProject.call(args);
             annotateTexts(answer, toolset, "nextStep");
-            return answer;
         }
-        if (searchQueries.name().equals(name)) {
-            JsonObject denied = writeTokenGate(searchQueries.isWrite(), name);
-            return denied != null ? denied : searchQueries.call(args);
-        }
-        if (searchModules.name().equals(name)) {
-            return searchModules.call(args);
-        }
-        if (adoptObject.name().equals(name)) {
-            JsonObject denied = writeTokenGate(adoptObject.isWrite(), name);
-            return denied != null ? denied : adoptObject.call(args);
-        }
-        if (debugAttach.name().equals(name)) {
-            JsonObject denied = writeTokenGate(debugAttach.isWrite(), name);
-            return denied != null ? denied : debugAttach.call(args);
-        }
-        if (debugDetach.name().equals(name)) {
-            JsonObject denied = writeTokenGate(debugDetach.isWrite(), name);
-            return denied != null ? denied : debugDetach.call(args);
-        }
-        if (debugInspect.name().equals(name)) {
-            return debugInspect.call(args);
-        }
-        if (debugControl.name().equals(name)) {
-            JsonObject denied = writeTokenGate(debugControl.isWrite(), name);
-            return denied != null ? denied : debugControl.call(args);
-        }
-        if (debugEvaluate.name().equals(name)) {
-            JsonObject denied = writeTokenGate(debugEvaluate.isWrite(), name);
-            return denied != null ? denied : debugEvaluate.call(args);
-        }
-        return toolError("unknown tool: " + name);
+        return answer;
     }
 
     /**
@@ -1679,7 +1231,6 @@ applyI18n();loadStatus();loadTools();
     private synchronized Map<String, Set<String>> declaredArguments() {
         if (declaredArguments == null) {
             Map<String, Set<String>> byTool = new HashMap<>();
-            Set<String> writing = new HashSet<>();
             for (JsonElement element : toolsList().getAsJsonArray("tools")) {
                 JsonObject tool = element.getAsJsonObject();
                 JsonObject schema = tool.has("inputSchema") ? tool.getAsJsonObject("inputSchema") : null;
@@ -1688,20 +1239,10 @@ applyI18n();loadStatus();loadTools();
                         : new JsonObject();
                 String name = tool.get("name").getAsString();
                 byTool.put(name, new HashSet<>(props.keySet()));
-                if (tool.has("description") && tool.get("description").getAsString().stripLeading().startsWith("WRITE")) {
-                    writing.add(name);
-                }
             }
-            writeTools = writing;
             declaredArguments = byTool;
         }
         return declaredArguments;
-    }
-
-    /** Tools whose description is marked WRITE: they change the project they name. */
-    private synchronized Set<String> writeTools() {
-        declaredArguments();
-        return writeTools;
     }
 
     /** The write scope of this server, read on every call like the tool set. */
@@ -1718,7 +1259,8 @@ applyI18n();loadStatus();loadTools();
      */
     private JsonObject scopeGate(String name, JsonObject args) {
         WriteScope scope = scope();
-        if (!scope.active() || !declaredArguments().containsKey(name)) {
+        McpTool tool = tools.get(name);
+        if (!scope.active() || tool == null || !declaredArguments().containsKey(name)) {
             return null;
         }
         Map<String, String> values = new HashMap<>();
@@ -1727,7 +1269,8 @@ applyI18n();loadStatus();loadTools();
                 values.put(entry.getKey(), entry.getValue().getAsString());
             }
         }
-        String refusal = scope.refusal(name, writeTools().contains(name), declaredArguments().get(name), values);
+        boolean writeCall = tool.isWrite() || tool.isWrite(args);
+        String refusal = scope.refusal(name, writeCall, declaredArguments().get(name), values);
         return refusal == null ? null : toolError(refusal);
     }
 
@@ -1852,6 +1395,24 @@ applyI18n();loadStatus();loadTools();
     }
 
     // ---- MCP tool-result helpers (used by tools) ----
+
+    private static final Gson PRETTY_GSON = new GsonBuilder().setPrettyPrinting().create();
+
+    /**
+     * Build an MCP tool result directly from a {@link JsonObject}, setting {@code content[0].text}
+     * and {@code structuredContent} in one step without round-tripping through {@link JsonParser}.
+     */
+    public static JsonObject jsonResult(JsonObject payload) {
+        JsonObject content = new JsonObject();
+        content.addProperty("type", "text");
+        content.addProperty("text", PRETTY_GSON.toJson(payload));
+        JsonArray arr = new JsonArray();
+        arr.add(content);
+        JsonObject r = new JsonObject();
+        r.add("content", arr);
+        r.add("structuredContent", payload);
+        return r;
+    }
 
     public static JsonObject textResult(String text) {
         JsonObject content = new JsonObject();

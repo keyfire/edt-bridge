@@ -27,7 +27,7 @@ import com.google.gson.JsonObject;
  * EDT so EDT's own engine (dump / infobase update) can use it. Needed when EDT auto-detected only a
  * thin client for a version but a full (thick-client) install exists on disk. Token-gated.
  */
-public final class RegisterPlatformTool {
+public final class RegisterPlatformTool implements McpTool {
 
     private final PlatformGateway gateway = new PlatformGateway();
 
@@ -41,7 +41,7 @@ public final class RegisterPlatformTool {
 
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("target", strProp("What to register: omit or \"auto\" = every full (thick-client) "
+        props.add("target", ToolJson.strProp("What to register: omit or \"auto\" = every full (thick-client) "
                 + "install found on disk (best-first); \"prefer-full\" = also DROP thin builds that "
                 + "shadow a full one in the same version line (so EDT resolves the full install for "
                 + "dump/update) then refresh; a version like 8.5.1.1302; or an absolute path to a "
@@ -70,7 +70,7 @@ public final class RegisterPlatformTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String target = getStr(args, "target");
+        String target = ToolJson.getStr(args, "target");
         try {
             PlatformGateway.RegisterPlatformResult res = gateway.registerPlatform(target);
             JsonObject o = new JsonObject();
@@ -95,14 +95,5 @@ public final class RegisterPlatformTool {
         return a;
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 }

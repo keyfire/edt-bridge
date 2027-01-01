@@ -28,7 +28,7 @@ import com.google.gson.JsonObject;
  * configuration project, or adds the object to an existing external objects project
  * ({@code projectName}). Dry-run by default; token-gated.
  */
-public final class CreateExternalObjectTool {
+public final class CreateExternalObjectTool implements McpTool {
 
     private final MetadataWriteGateway gateway = new MetadataWriteGateway();
 
@@ -42,28 +42,28 @@ public final class CreateExternalObjectTool {
 
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("name", strProp("External object name – a valid identifier, Cyrillic allowed. Without "
+        props.add("name", ToolJson.strProp("External object name – a valid identifier, Cyrillic allowed. Without "
                 + "projectName it also names the new project."));
-        props.add("projectName", strProp("Existing external objects project to add the object to. The "
+        props.add("projectName", ToolJson.strProp("Existing external objects project to add the object to. The "
                 + "object gets the project's base configuration, platform version and script variant; "
                 + "the name must be free among the project's processors and reports. Optional – omit to "
                 + "create a new project."));
-        props.add("synonymRu", strProp("Russian synonym of the object. Optional."));
-        JsonObject kind = strProp("External object kind: processor (default) or report.");
+        props.add("synonymRu", ToolJson.strProp("Russian synonym of the object. Optional."));
+        JsonObject kind = ToolJson.strProp("External object kind: processor (default) or report.");
         JsonArray kinds = new JsonArray();
         kinds.add("processor");
         kinds.add("report");
         kind.add("enum", kinds);
         kind.addProperty("default", "processor");
         props.add("kind", kind);
-        props.add("baseProjectName", strProp("Configuration project the external object is developed for "
+        props.add("baseProjectName", ToolJson.strProp("Configuration project the external object is developed for "
                 + "(links its runtime version and types context). Optional – omit for standalone. With "
                 + "projectName the project already fixes it: omit it or repeat the project's own."));
-        props.add("scriptVariant", strProp("Built-in language variant: Russian or English. Optional, but "
+        props.add("scriptVariant", ToolJson.strProp("Built-in language variant: Russian or English. Optional, but "
                 + "EDT defaults a standalone project to English – which names generated members Object "
                 + "instead of Объект – so pass Russian for a Russian project. With projectName the "
                 + "project already fixes it: omit it or repeat the project's own."));
-        props.add("apply", boolProp("false (default) = dry-run: validate and return the plan. "
+        props.add("apply", ToolJson.boolProp("false (default) = dry-run: validate and return the plan. "
                 + "true = create the project, or add the object to projectName."));
 
         JsonArray req = new JsonArray();
@@ -101,18 +101,18 @@ public final class CreateExternalObjectTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String name = getStr(args, "name");
+        String name = ToolJson.getStr(args, "name");
         if (name == null) {
             return McpServer.toolError("name is required");
         }
-        String baseProjectName = getStr(args, "baseProjectName");
-        String scriptVariant = getStr(args, "scriptVariant");
-        String kind = getStr(args, "kind");
+        String baseProjectName = ToolJson.getStr(args, "baseProjectName");
+        String scriptVariant = ToolJson.getStr(args, "scriptVariant");
+        String kind = ToolJson.getStr(args, "kind");
         boolean apply = args.has("apply") && !args.get("apply").isJsonNull() && args.get("apply").getAsBoolean();
         try {
             MetadataWriteGateway.CreateExternalObjectResult res =
                     gateway.createExternalObject(name, baseProjectName, scriptVariant, kind,
-                            getStr(args, "projectName"), getStr(args, "synonymRu"), apply);
+                            ToolJson.getStr(args, "projectName"), ToolJson.getStr(args, "synonymRu"), apply);
             JsonObject o = new JsonObject();
             o.addProperty("ok", res.ok);
             o.addProperty("applied", res.applied);
@@ -162,21 +162,6 @@ public final class CreateExternalObjectTool {
         }
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static JsonObject boolProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "boolean");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 }

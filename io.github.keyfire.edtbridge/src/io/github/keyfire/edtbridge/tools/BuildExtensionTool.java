@@ -29,7 +29,7 @@ import com.google.gson.JsonObject;
  * designer XML in-process, then build the .cfe with a full on-disk 1C install (ibcmd) via a
  * throwaway temp infobase that is deleted afterwards. Token-gated.
  */
-public final class BuildExtensionTool {
+public final class BuildExtensionTool implements McpTool {
 
     private final PlatformGateway gateway = new PlatformGateway();
     private final BslGateway bsl = new BslGateway();
@@ -44,19 +44,19 @@ public final class BuildExtensionTool {
 
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("projectName", strProp("The configuration-extension project name in the workspace"));
-        props.add("outputPath", strProp("Absolute path of the .cfe file to write"));
-        props.add("extensionName", strProp("Extension name for ibcmd --extension; defaults to the "
+        props.add("projectName", ToolJson.strProp("The configuration-extension project name in the workspace"));
+        props.add("outputPath", ToolJson.strProp("Absolute path of the .cfe file to write"));
+        props.add("extensionName", ToolJson.strProp("Extension name for ibcmd --extension; defaults to the "
                 + "project's Configuration name"));
-        props.add("platform", strProp("Optional platform version to match the target base, e.g. 8.5.1 "
+        props.add("platform", ToolJson.strProp("Optional platform version to match the target base, e.g. 8.5.1 "
                 + "(picks an on-disk full install of that line that carries ibcmd); defaults to the "
                 + "project's version"));
-        props.add("infobase", strProp("File infobase that carries the base configuration, for the build "
+        props.add("infobase", ToolJson.strProp("File infobase that carries the base configuration, for the build "
                 + "to run in a copy of: its name or uuid in edt_infobases, or its absolute path (the "
                 + "directory, its 1Cv8.1CD, or File=\"<directory>\";). The infobase itself is neither "
                 + "opened nor changed. Optional - defaults to EDT_BRIDGE_DUMP_INFOBASE, otherwise a "
                 + "throwaway empty base."));
-        props.add("apply", boolProp("false (default) = dry-run: resolve the project, extension name and "
+        props.add("apply", ToolJson.boolProp("false (default) = dry-run: resolve the project, extension name and "
                 + "a usable on-disk ibcmd install. true = export and build the .cfe."));
 
         JsonArray req = new JsonArray();
@@ -96,18 +96,18 @@ public final class BuildExtensionTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String projectName = getStr(args, "projectName");
-        String outputPath = getStr(args, "outputPath");
+        String projectName = ToolJson.getStr(args, "projectName");
+        String outputPath = ToolJson.getStr(args, "outputPath");
         if (projectName == null || outputPath == null) {
             return McpServer.toolError("projectName and outputPath are required");
         }
-        String extensionName = getStr(args, "extensionName");
-        String platform = getStr(args, "platform");
+        String extensionName = ToolJson.getStr(args, "extensionName");
+        String platform = ToolJson.getStr(args, "platform");
         boolean apply = args.has("apply") && !args.get("apply").isJsonNull() && args.get("apply").getAsBoolean();
         try {
             PlatformGateway.BuildExtensionResult res =
                     gateway.buildExtension(projectName, extensionName, outputPath, platform,
-                            getStr(args, "infobase"), apply);
+                            ToolJson.getStr(args, "infobase"), apply);
             JsonObject o = new JsonObject();
             o.addProperty("ok", res.ok);
             o.addProperty("applied", res.applied);
@@ -146,21 +146,6 @@ public final class BuildExtensionTool {
         }
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static JsonObject boolProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "boolean");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 }

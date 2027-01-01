@@ -28,7 +28,7 @@ import com.google.gson.JsonObject;
  * (CommonModule.X, a form FQN like DataProcessor.X.Form.Y, or an object FQN + moduleType) or by an
  * explicit modulePath. Avoids reading .bsl from disk by hand.
  */
-public final class ModuleTextTool {
+public final class ModuleTextTool implements McpTool {
 
     private final BslGateway gateway = new BslGateway();
 
@@ -38,17 +38,17 @@ public final class ModuleTextTool {
 
     public JsonObject descriptor() {
         JsonObject props = new JsonObject();
-        props.add("projectName", strProp("EDT project name"));
-        props.add("fqn", strProp("Module FQN: CommonModule.X, a form (DataProcessor.X.Form.Y / "
+        props.add("projectName", ToolJson.strProp("EDT project name"));
+        props.add("fqn", ToolJson.strProp("Module FQN: CommonModule.X, a form (DataProcessor.X.Form.Y / "
                 + "CommonForm.Y), or an object (Catalog.X) – for objects also pass moduleType. Omit if "
                 + "modulePath is given."));
-        props.add("moduleType", strProp("For object FQNs: which module – ObjectModule / ManagerModule / "
+        props.add("moduleType", ToolJson.strProp("For object FQNs: which module – ObjectModule / ManagerModule / "
                 + "RecordSetModule / ValueManagerModule / CommandModule. Optional."));
-        props.add("method", strProp("Return only this procedure/function's source. Optional. The module's "
+        props.add("method", ToolJson.strProp("Return only this procedure/function's source. Optional. The module's "
                 + "catalogue is then left out unless includeMethods=true."));
-        props.add("modulePath", strProp("Workspace-relative .bsl path (e.g. src/CommonModules/X/Module.bsl) "
+        props.add("modulePath", ToolJson.strProp("Workspace-relative .bsl path (e.g. src/CommonModules/X/Module.bsl) "
                 + "– an alternative to fqn. Optional."));
-        props.add("includeMethods", boolProp("Also return the module's procedure/function catalogue with "
+        props.add("includeMethods", ToolJson.boolProp("Also return the module's procedure/function catalogue with "
                 + "signatures. Default: true for a whole-module read, false when method is given or a line range is requested."));
         props.add("startLine", ToolJson.intProp("First module line to return, starting at 1. Default 1. Omit when reading a method."));
         props.add("endLine", ToolJson.intProp("Last module line to return, inclusive. Default: end of the module. Omit when reading a method."));
@@ -85,14 +85,14 @@ public final class ModuleTextTool {
     }
 
     public JsonObject call(JsonObject args) {
-        String project = getStr(args, "projectName");
+        String project = ToolJson.getStr(args, "projectName");
         if (project == null) {
             return McpServer.toolError("projectName is required");
         }
-        String fqn = getStr(args, "fqn");
-        String moduleType = getStr(args, "moduleType");
-        String method = getStr(args, "method");
-        String modulePath = getStr(args, "modulePath");
+        String fqn = ToolJson.getStr(args, "fqn");
+        String moduleType = ToolJson.getStr(args, "moduleType");
+        String method = ToolJson.getStr(args, "method");
+        String modulePath = ToolJson.getStr(args, "modulePath");
         if (fqn == null && modulePath == null) {
             return McpServer.toolError("provide fqn or modulePath");
         }
@@ -200,21 +200,6 @@ public final class ModuleTextTool {
         throw new IllegalArgumentException(key + " must be a positive integer");
     }
 
-    private static JsonObject strProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "string");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static JsonObject boolProp(String desc) {
-        JsonObject o = new JsonObject();
-        o.addProperty("type", "boolean");
-        o.addProperty("description", desc);
-        return o;
-    }
 
-    private static String getStr(JsonObject a, String k) {
-        return (a.has(k) && !a.get(k).isJsonNull()) ? a.get(k).getAsString() : null;
-    }
 }

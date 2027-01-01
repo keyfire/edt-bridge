@@ -16,54 +16,23 @@ import threading
 import time
 
 
+if __package__:
+    from .os_process import (
+        kill_process_tree,
+        lock_first_byte,
+        lock_held,
+        unlock_first_byte,
+    )
+else:
+    from os_process import (
+        kill_process_tree,
+        lock_first_byte,
+        lock_held,
+        unlock_first_byte,
+    )
+
 OUTPUT_LIMIT = 16 * 1024
 DEFAULT_COMMAND_TIMEOUT = 600
-
-
-def lock_first_byte(handle) -> bool:
-    """Lock the first byte of an open file without waiting; False when another process holds it.
-
-    The operating system drops the lock with the process that holds it, however that ends."""
-    try:
-        if os.name == "nt":
-            import msvcrt
-
-            handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-
-            fcntl.lockf(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB, 1, 0)
-    except OSError:
-        return False
-    return True
-
-
-def unlock_first_byte(handle) -> None:
-    try:
-        if os.name == "nt":
-            import msvcrt
-
-            handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-        else:
-            import fcntl
-
-            fcntl.lockf(handle.fileno(), fcntl.LOCK_UN, 1, 0)
-    except OSError:
-        pass
-
-
-def lock_held(path: Path) -> bool:
-    """Whether another process holds the lock on ``path``. The probe lets go at once."""
-    try:
-        with open(path, "a+b", buffering=0) as handle:
-            if not lock_first_byte(handle):
-                return True
-            unlock_first_byte(handle)
-    except OSError:
-        pass
-    return False
 
 
 def supervise(command: list[str], state: Path, output: Path, lock: Path | None = None) -> int:
@@ -142,32 +111,6 @@ def supervise(command: list[str], state: Path, output: Path, lock: Path | None =
     finally:
         close_input()
         child.stdout.close()
-
-
-def kill_process_tree(pid: int) -> None:
-    """Terminate a process and all descendants spawned under its group/session."""
-    if pid <= 0:
-        return
-    if os.name == "nt":
-        try:
-            subprocess.run(
-                ["taskkill", "/PID", str(pid), "/T", "/F"],
-                capture_output=True, timeout=30, check=False, stdin=subprocess.DEVNULL,
-            )
-        except (OSError, subprocess.SubprocessError):
-            pass
-        return
-    for sig in (signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.killpg(pid, sig)
-        except ProcessLookupError:
-            return
-        except OSError:
-            with contextlib.suppress(OSError):
-                os.kill(pid, sig)
-            return
-        if sig == signal.SIGTERM:
-            time.sleep(0.5)
 
 
 def isolate_cli_temp(environment: dict[str, str], temp_dir: Path) -> dict[str, str]:

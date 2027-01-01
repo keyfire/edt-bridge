@@ -258,6 +258,26 @@ class FormItemEditingTest {
                 ()->FormItemEdits.applySettings(group,Map.of("groupDirection","Horizontal"),type->{},false));
         assertTrue(error.getMessage().contains("a usual group, a page or a column group"),error.getMessage());
     }
+
+    @Test void renameOwnChildrenAvoidsExistingNameCollisions() {
+        FormField field = FormFactory.eINSTANCE.createFormField();
+        field.setName("NewField");
+        ExtendedTooltip tooltip = FormFactory.eINSTANCE.createExtendedTooltip();
+        tooltip.setName("OldFieldExtendedTooltip");
+        field.setExtendedTooltip(tooltip);
+        ContextMenu menu = FormFactory.eINSTANCE.createContextMenu();
+        menu.setName("OldFieldContextMenu");
+        field.setContextMenu(menu);
+
+        Set<String> taken = new HashSet<>(Set.of("newfield", "newfieldextendedtooltip"));
+        List<String> renamed = new ArrayList<>();
+        FormWriteGateway.renameOwnChildren(field, "OldField", "NewField", taken, renamed);
+
+        assertEquals("NewFieldExtendedTooltip1", tooltip.getName());
+        assertEquals("NewFieldContextMenu", menu.getName());
+        assertEquals(Set.of("NewFieldExtendedTooltip1", "NewFieldContextMenu"), new HashSet<>(renamed));
+        assertTrue(taken.contains("newfieldextendedtooltip1"));
+    }
     private static FormGroup group(String name) {
         FormGroup group=FormFactory.eINSTANCE.createFormGroup(); group.setName(name);
         group.setType(ManagedFormGroupType.USUAL_GROUP); group.setExtInfo(FormFactory.eINSTANCE.createUsualGroupExtInfo()); return group;
