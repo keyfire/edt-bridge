@@ -366,7 +366,7 @@ def extract_failure_diagnostics(report: dict, steps: list | None = None) -> dict
         obs = last_inter.get("observations")
         completed_n = len(obs) if isinstance(obs, list) else 0
         diag["completedSteps"] = completed_n
-        src_steps = steps if isinstance(steps, list) else (
+        src_steps = step_list if isinstance(step_list, list) else (
             report.get("steps") if isinstance(report.get("steps"), list) else None
         )
 

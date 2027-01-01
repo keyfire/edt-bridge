@@ -542,7 +542,7 @@ def _manager_setup(monkeypatch, tmp_path, exports):
 
     def session(*session_args):
         sessions.append(session_args[5])
-        return {"ok": True, "status": "command_completed", "screenshot": "screenshot.png", "cleanupComplete": True}
+        return {"ok": True, "status": "scenario_completed", "screenshot": "screenshot.png", "cleanupComplete": True}
 
     monkeypatch.setattr(native_form, "_run_session", session)
     return args, managers, sessions
@@ -1021,17 +1021,16 @@ def test_a_data_processor_is_opened_by_the_launcher_only_for_named_scenarios(mon
 
 # EDT-TEST-21: a selector that matched several elements or none brings the candidates.
 @pytest.mark.parametrize("answer", [
-    {"status": "ambiguous_button", "stage": "button_lookup", "clickAttempted": False, "clickReturned": False,
+    {"status": "scenario_error", "stage": "click", "step": 1,
      "matchedButtons": [{"name": "FormGenerate", "title": "Generate", "visible": True, "enabled": True},
                         {"name": "Generate", "title": "Generate", "visible": True, "enabled": True}]},
-    {"status": "button_not_found", "stage": "button_lookup", "clickAttempted": False, "clickReturned": False,
+    {"status": "scenario_error", "stage": "click", "step": 1,
      "observedButtons": {"total": 1, "buttons": [{"name": "FormGenerate", "title": "Generate", "visible": True,
                                                    "enabled": True}]}},
 ])
 def test_a_button_selector_that_missed_brings_the_buttons(monkeypatch, tmp_path, answer):
     args = _fixture_args(tmp_path)
     args.output_dir.mkdir()
-    args.expect_message = "Done"
     monkeypatch.setattr(native_form, "_display", lambda *args: {})
     monkeypatch.setattr(native_form, "_owns_listener", lambda *args: True)
     monkeypatch.setattr(native_form, "_capture", lambda *args: {"screenshot": "screenshot.png"})
@@ -1047,10 +1046,9 @@ def test_a_button_selector_that_missed_brings_the_buttons(monkeypatch, tmp_path,
     monkeypatch.setattr(native_form, "_spawn", spawn)
     report = native_form._run_session(args, args.test_infobase, args.epf, args.output_dir,
                                       tmp_path / "session", tmp_path / "manager", {},
-                                      ["1cv8", "ENTERPRISE"], "Xvfb", time.monotonic() + 30, None)
+                                      ["1cv8", "ENTERPRISE"], "Xvfb", time.monotonic() + 30, _DONE_STEPS)
 
-    key = "matchedButtons" if answer["status"] == "ambiguous_button" else "observedButtons"
-    # A button check sends the limit of the lists too: without it the driver failed on the first list.
+    key = "matchedButtons" if "matchedButtons" in answer else "observedButtons"
     assert requests[0]["maxListed"] == native_scenario.MAX_LISTED
     assert report["status"] == answer["status"]
     assert report[key] == answer[key]

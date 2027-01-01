@@ -166,7 +166,7 @@ class Platform:
     def session(self, *session_args):
         manager_base = session_args[5]
         self.sessions.append((manager_base / "1Cv8.1CD").read_bytes())
-        return {"ok": True, "status": "command_completed", "screenshot": "screenshot.png", "cleanupComplete": True}
+        return {"ok": True, "status": "scenario_completed", "screenshot": "screenshot.png", "cleanupComplete": True}
 
     def setup_commands(self):
         """The platform processes of the setup: ibcmd create or export and the designer commands."""

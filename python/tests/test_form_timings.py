@@ -183,7 +183,7 @@ def test_the_copy_of_the_test_infobase_is_a_stage_of_the_tool(tmp_path):
     environ = {form_run.ENV_INFOBASE: str(infobase), form_run.ENV_PLATFORM: str(tmp_path / "bin")}
 
     def runner(args):
-        return {"ok": True, "status": "command_completed",
+        return {"ok": True, "status": "scenario_completed",
                 "timings": {"totalSeconds": 2.0, "stages": {"preparation": 2.0}, "phases": []}}
 
     # The stages are diagnostics: the answer brings them with details (EDT-OUT-03).

@@ -2,15 +2,11 @@
 
 from __future__ import annotations
 
-import contextlib
-import time
-from pathlib import Path
-
 from .. import highlights as form_highlights
 from ._hooks import facade_attr
-from .apache_pub import WebError, _milliseconds, wait_for_browser
+from .apache_pub import WebError, _milliseconds
 from .web_dom_runner import _FIELD, _SNAPSHOT, _TARGET_HELPERS_JS
-from .web_session import _freeze, unfreeze
+from .web_session import _freeze
 
 _FACADE = "edt_bridge_mcp.native_web"
 
@@ -686,7 +682,7 @@ def capture(page, output, flt, deadline, *, highlights=None, title="", crop_to_f
     warnings = []
     try:
         if freeze:
-            _freeze(page)
+            facade_attr(_FACADE, "_freeze", _freeze)(page)
         options = {"animations": "disabled", "caret": "hide", "timeout": _milliseconds(deadline)}
         if crop_to_form:
             # Reset horizontal scroll shifted by earlier input/focus steps so left-edge fields are

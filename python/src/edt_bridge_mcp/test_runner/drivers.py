@@ -151,10 +151,11 @@ def _owns_listener(process, port):
 
 
 def _wait_for_client(client, port, deadline):
+    _t = facade_attr(_FACADE, "time", time)
     while not facade_attr(_FACADE, "_owns_listener", _owns_listener)(client, port):
         if client.poll() is not None:
             raise _CheckError("startup_failed", "The test client exited before opening its listener.")
-        time.sleep(min(0.2, _seconds_left(deadline)))
+        _t.sleep(min(0.2, _seconds_left(deadline)))
 
 
 def _capture(stack, env, root, output, crop_to_form=False, collapse_empty=None):
@@ -168,7 +169,8 @@ def _capture(stack, env, root, output, crop_to_form=False, collapse_empty=None):
         command.extend(["--crop-to-form", "--meta", str(meta_file)])
     process = facade_attr(_FACADE, "_spawn", _spawn)(stack, command, env, log)
     try:
-        _require_exit(process, time.monotonic() + 3, "Could not capture the Xvfb display")
+        _t = facade_attr(_FACADE, "time", time)
+        _require_exit(process, _t.monotonic() + 3, "Could not capture the Xvfb display")
         with image.open("rb") as stream:
             if stream.read(8) != b"\x89PNG\r\n\x1a\n" or image.stat().st_size <= 8:
                 raise OSError("The screenshot is not a PNG image.")
@@ -693,7 +695,7 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
                        "result": str(result), "progress": str(progress)}
             if args.navigation_link:
                 payload["navigationLink"] = args.navigation_link
-            # The limits of what the driver reads and lists; a button check lists candidate buttons as well.
+            # The limits of what the driver reads and lists for scenario observations.
             payload.update(maxRows=native_scenario.MAX_ROWS,
                            maxColumns=native_scenario.MAX_COLUMNS, maxItems=native_scenario.MAX_ITEMS,
                            maxListed=native_scenario.MAX_LISTED)
@@ -1077,6 +1079,11 @@ class _ManagedSessionDriver:
             raise _CheckError("dependency_missing", "The check requires 1cv8, ibcmd, Xvfb and libX11.")
         report["stage"] = "client_environment"
         web_client = self.is_web
+        if web_client:
+            if getattr(args, "_web_filter", None) is None:
+                args._web_filter = pii.Filter()
+            if getattr(args, "_web_screenshots", None) is None:
+                args._web_screenshots = set()
         extensions = getattr(args, "_extensions", None)
         if extensions is None:
             ext_mod = facade_attr(_FACADE, "native_extensions", native_extensions)
@@ -1183,7 +1190,7 @@ class _ManagedSessionDriver:
                     failure = _platform_failure_status(report.get("interaction", {}).get("error", ""), platform_logs)
                     if failure:
                         report["status"] = failure
-                    _apply_event_log_diagnostics(report)
+                    facade_attr(_FACADE, "_apply_event_log_diagnostics", _apply_event_log_diagnostics)(report)
                 timeline.enter("cleanup")
         report["cleanupComplete"] = True
 
@@ -1209,20 +1216,21 @@ class ExternalWebDomDriver:
 
     def run(self, args, output: Path, report: dict, *, base: Path | None = None,
             external: Path | None = None) -> None:
-        _external_web_check(args, output, report)
+        facade_attr(_FACADE, "_external_web_check", _external_web_check)(args, output, report)
 
 
 def select_driver(args) -> SessionDriver:
     """Choose the concrete ``SessionDriver`` for ``args``."""
     if getattr(args, "web_url", None) is not None:
         return ExternalWebDomDriver()
-    if getattr(args, "_web_filter", None) is not None:
+    if bool(getattr(args, "web_client", False)) or getattr(args, "_web_filter", None) is not None:
         return WebTestManagerDriver()
     return ThinTestManagerDriver()
 
 
 def _native_check(args, base, external, output, report):
-    driver = WebTestManagerDriver() if getattr(args, "_web_filter", None) is not None else ThinTestManagerDriver()
+    is_web = bool(getattr(args, "web_client", False)) or getattr(args, "_web_filter", None) is not None
+    driver = WebTestManagerDriver() if is_web else ThinTestManagerDriver()
     driver.run(args, output, report, base=base, external=external)
 
 
@@ -1421,7 +1429,7 @@ def run(args):
                 if "eventLog" not in report:
                     read_log_fn = facade_attr(_FACADE, "_read_event_log", _read_event_log)
                     report["eventLog"] = read_log_fn(config.base, started)
-                _apply_event_log_diagnostics(report)
+                facade_attr(_FACADE, "_apply_event_log_diagnostics", _apply_event_log_diagnostics)(report)
     except (_CheckError, OSError, native_scenario.ScenarioError) as error:
         run_report.record_error(error, "io_error")
     except KeyboardInterrupt:
@@ -1439,7 +1447,10 @@ def run(args):
     if output is not None:
         try:
             # For CI: GitLab reads the JUnit file, Allure the results directory.
-            report["reports"] = native_reports.write_form_reports(report, output)
+            write_reports_fn = facade_attr(
+                "edt_bridge_mcp.native_reports", "write_form_reports", native_reports.write_form_reports
+            )
+            report["reports"] = write_reports_fn(report, output)
         except (OSError, ValueError) as error:
             report["reportsError"] = str(error)
         try:

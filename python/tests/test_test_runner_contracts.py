@@ -216,15 +216,26 @@ def test_web_dom_read_table_propagates_total_rows_and_tail_rows(monkeypatch):
 
 
 def test_legacy_check_button_and_legacy_phase_removed():
-    assert "Procedure CheckButton" not in BSL_TEXT
-    assert "CheckButton(" not in BSL_TEXT
-    assert '"command_completed"' not in BSL_TEXT
-    assert '"command_observed"' not in BSL_TEXT
+    for forbidden in (
+        "Procedure CheckButton",
+        "CheckButton(",
+        "Function CountMatches",
+        "CountMatches(",
+        '"command_completed"',
+        '"command_observed"',
+        '"message_not_found"',
+        "clickAttempted",
+        "clickReturned",
+        "Request.button",
+        "Request.expectedMessage",
+    ):
+        assert forbidden not in BSL_TEXT, f"Legacy symbol {forbidden!r} still in native_form_manager.bsl"
 
     drivers_src = (SRC_ROOT / "test_runner" / "drivers.py").read_text(encoding="utf-8")
     ci_src = (SRC_ROOT / "test_runner" / "ci_reports.py").read_text(encoding="utf-8")
     assert '"legacy"' not in drivers_src
     assert '"legacy"' not in ci_src
+    assert "expected_error_dialog_missing" in ci_reports.FAILURES
 
 
 def test_cli_keeps_deprecated_button_flag_for_docker_verify_image():
@@ -256,6 +267,78 @@ def test_desugar_button_scenario_produces_valid_scenarios():
         ],
     }
 
+    with pytest.raises(ValueError):
+        desugar_button_scenario("Run", "")
+    with pytest.raises(ValueError):
+        desugar_button_scenario("   ")
+    with pytest.raises(ValueError):
+        desugar_button_scenario(123)  # type: ignore[arg-type]
+
+
+def test_run_config_from_namespace_desugars_cli_button(monkeypatch, tmp_path):
+    monkeypatch.setattr(native_form.sys, "platform", "linux")
+    ib = tmp_path / "ib"
+    ib.mkdir()
+    (ib / "1Cv8.1CD").write_bytes(b"ib")
+    epf = tmp_path / "Demo.epf"
+    epf.write_bytes(b"epf")
+    parser = argparse.ArgumentParser(prog="edt-bridge-mcp test-form")
+    native_form.add_arguments(parser)
+    args = parser.parse_args([
+        "--platform-bin", str(tmp_path),
+        "--test-infobase", str(ib),
+        "--scope", "fixture",
+        "--epf", str(epf),
+        "--form", "ExternalDataProcessor.Demo.Form.Main",
+        "--button", "Run",
+        "--expect-message", "Saved",
+        "--output-dir", str(tmp_path / "out"),
+    ])
+    cfg = RunConfig.from_namespace(args)
+    assert cfg.driver_kind == "thin"
+    assert cfg.deprecated_button == "Run"
+    assert cfg.scenario == {
+        "version": 1,
+        "steps": [
+            {"action": "click", "button": "Run"},
+            {"action": "assert_messages", "text": "Saved", "count": 1},
+        ],
+    }
+
+
+def test_web_dom_assert_table_rejects_truncated_table_and_button_unavailable(monkeypatch):
+    class FakePage:
+        def __init__(self, op_reply):
+            self._op_reply = op_reply
+
+        def evaluate(self, script, payload=None):
+            if payload is None:
+                return True
+            op = payload.get("op")
+            if op == "messages":
+                return {"ok": True, "title": "Report", "messages": []}
+            return self._op_reply(op)
+
+    monkeypatch.setattr(native_web, "read_notifications", lambda *a, **kw: [])
+
+    # 1. Truncated assert_table must fail with scenario_error (matching BSL Truncate=False).
+    p_trunc = FakePage(lambda op: {
+        "ok": True, "title": "Report", "rows": [["A"]], "totalRows": 250, "totalColumns": 1, "truncated": True
+    })
+    res_trunc = web_dom_runner.execute_web_steps(
+        p_trunc, [{"action": "assert_table", "field": "Goods", "equals": [["A"]]}], "Report", time.monotonic() + 10
+    )
+    assert res_trunc["status"] == "scenario_error"
+    assert "observation limit" in res_trunc["error"]
+
+    # 2. Disabled button returns button_unavailable cleanly.
+    p_dis = FakePage(lambda op: {"ok": False, "status": "button_unavailable"})
+    res_dis = web_dom_runner.execute_web_steps(
+        p_dis, [{"action": "click", "button": "Post"}], "Report", time.monotonic() + 10
+    )
+    assert res_dis["status"] == "button_unavailable"
+    assert "unavailable" in res_dis["error"]
+
 
 # ---------------------------------------------------------------------------
 # 3. Package structure, typed RunConfig / RunReport, Drivers, Shims
@@ -266,11 +349,13 @@ def test_reexport_shims_and_driver_selection():
     assert native_report.write_launcher is launcher_epf.write_launcher
     assert native_report.launcher_form is launcher_epf.launcher_form
     assert native_reports.write_form_reports is ci_reports.write_form_reports
-    assert form_run.answer is DiagnosticReducer.reduce or callable(form_run.answer)
+    sample = {"ok": True, "status": "scenario_completed", "assertions": []}
+    assert form_run.answer(sample) == DiagnosticReducer.reduce(sample)
 
     assert isinstance(select_driver(SimpleNamespace(web_url="https://x.test/base")), ExternalWebDomDriver)
+    assert isinstance(select_driver(SimpleNamespace(web_url=None, web_client=True)), WebTestManagerDriver)
     assert isinstance(select_driver(SimpleNamespace(web_url=None, _web_filter=object())), WebTestManagerDriver)
-    assert isinstance(select_driver(SimpleNamespace(web_url=None, _web_filter=None)), ThinTestManagerDriver)
+    assert isinstance(select_driver(SimpleNamespace(web_url=None, web_client=False, _web_filter=None)), ThinTestManagerDriver)
     assert callable(InfobaseProvisioner.read_event_log)
 
 

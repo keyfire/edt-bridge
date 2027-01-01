@@ -887,10 +887,14 @@ def _validated_paths(args):
     # is still selected by its exact name. A button has no second selector, so it stays exact.
     if args.form_title is not None and (not args.form_title.strip("*? \t") or "\x00" in args.form_title):
         raise _CheckError("invalid_input", "Use a form title with text in it; * and ? are wildcards.")
-    if args.button is not None and (not args.button.strip() or any(c in args.button for c in "*?\x00")):
+    if args.button is not None and (not isinstance(args.button, str) or not args.button.strip() or any(c in args.button for c in "*?\x00")):
         raise _CheckError("invalid_input", "Use an exact, nonempty button selector.")
-    if args.scenario and args.expect_message:
+    if args.scenario and args.button is not None:
+        raise _CheckError("invalid_input", "Pass either --scenario or --button, not both.")
+    if args.scenario and args.expect_message is not None:
         raise _CheckError("invalid_input", "Use assert_messages inside a scenario instead of --expect-message.")
+    if args.expect_message is not None and (not isinstance(args.expect_message, str) or not args.expect_message.strip() or "\x00" in args.expect_message):
+        raise _CheckError("invalid_input", "Use a nonempty string for --expect-message.")
     if args.platform_bin is None:
         raise _CheckError("invalid_input", "--platform-bin is required unless --web-url is used.")
     if args.test_infobase is None:
@@ -918,8 +922,11 @@ def _validated_paths(args):
                 "invalid_input",
                 f"--print-form requires --form {PRINT_FORM_CANONICAL_FQN} (or ОбщаяФорма.ПечатьДокументов).",
             )
-    if args._assigned_command is not None and not external:
-        raise _CheckError("invalid_input", "--assigned-command requires --epf or --erf.")
+    if args._assigned_command is not None:
+        if not external:
+            raise _CheckError("invalid_input", "--assigned-command requires --epf or --erf.")
+        if args.button is not None:
+            raise _CheckError("invalid_input", "--assigned-command requires --scenario (button checks are not supported).")
     if external:
         external = external.resolve()
         extension, kind = (".epf", "ExternalDataProcessor") if args.epf else (".erf", "ExternalReport")
@@ -964,12 +971,18 @@ def desugar_button_scenario(button: str, expect_message: str | None = None) -> d
     When ``expect_message`` is provided, appends an ``assert_messages`` step (count=1).
     Otherwise appends ``read_form`` so the scenario still produces an explicit observation.
     """
+    if not isinstance(button, str) or not button.strip() or any(c in button for c in "*?\x00"):
+        raise ValueError("Use an exact, nonempty button selector.")
     steps: list[dict] = [{"action": "click", "button": button}]
-    if expect_message:
+    if expect_message is not None:
+        if not isinstance(expect_message, str) or not expect_message.strip() or "\x00" in expect_message:
+            raise ValueError("expectMessage must be a nonempty string.")
         steps.append({"action": "assert_messages", "text": expect_message, "count": 1})
     else:
         steps.append({"action": "read_form"})
-    return {"version": 1, "steps": steps}
+    scenario = {"version": 1, "steps": steps}
+    native_scenario.validate(scenario)
+    return scenario
 
 
 @dataclass(frozen=True)

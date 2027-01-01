@@ -944,6 +944,7 @@ def answer_question_dialog(page, expectation, deadline, *, wait_seconds=5.0):
         return {
             "ok": False, "status": "unexpected_dialog", "stage": "expected_question",
             "error": "An error dialog appeared instead of the expected question dialog.",
+            "expectedQuestion": dict(expectation),
             "dialog": described, "dialogClosed": False,
         }
 

@@ -689,52 +689,61 @@ _WEB_FORM_ACTION_JS = r"""
         const grid = document.getElementById("grid_" + target.prefix + name) || main;
         if (!grid) return null;
         const tState = {truncated: false};
+        const parseColIndex = (cell, pos) => {
+            const raw = cell.getAttribute("colindex");
+            if (raw !== null && raw.trim() !== "") {
+                const parsed = Number(raw);
+                if (Number.isInteger(parsed) && parsed >= 0) return parsed;
+            }
+            return pos;
+        };
         const indexed = cells => new Map([...cells].filter(shown).map(
-            (c, pos) => [Number(c.getAttribute("colindex") ?? pos), clampText(clean(c.innerText), tState)]));
+            (c, pos) => [parseColIndex(c, pos), clampText(clean(c.innerText), tState)]));
         const headCells = grid.querySelectorAll(".gridHead:not(.gridFoot) .gridBox");
         const bodyRows = [...grid.querySelectorAll(".gridBody .gridLine")].filter(shown);
         if (headCells.length || bodyRows.length) {
             const headers = indexed(headCells);
             const sample = bodyRows.slice(0, maxRows);
             const cells = sample.map(r => indexed(r.querySelectorAll(".gridBox")));
+            const rowTrunc = bodyRows.length > maxRows;
+            const tailCells = rowTrunc
+                ? bodyRows.slice(Math.max(maxRows, bodyRows.length - 5)).map(r => indexed(r.querySelectorAll(".gridBox")))
+                : [];
             const indexes = new Set(headers.keys());
             for (const row of cells) for (const k of row.keys()) indexes.add(k);
+            for (const row of tailCells) for (const k of row.keys()) indexes.add(k);
             const colIds = [...indexes].sort((a, b) => a - b).slice(0, maxColumns);
             const columns = colIds.map((idx, pos) => ({
                 name: `Column${pos + 1}`,
                 title: headers.get(idx) || `Column${pos + 1}`,
             }));
             const rows = cells.map(row => colIds.map(idx => row.get(idx) || ""));
-            const rowTrunc = bodyRows.length > maxRows;
-            let tailRows = [];
-            if (rowTrunc) {
-                const tailSlice = bodyRows.slice(Math.max(maxRows, bodyRows.length - 5));
-                tailRows = tailSlice.map(r => {
-                    const m = indexed(r.querySelectorAll(".gridBox"));
-                    return colIds.map(idx => m.get(idx) || "");
-                });
-            }
+            const tailRows = tailCells.map(m => colIds.map(idx => m.get(idx) || ""));
             return {columns, rows, totalRows: bodyRows.length, totalColumns: indexes.size,
                     tailRows,
                     truncated: tState.truncated || rowTrunc || indexes.size > maxColumns};
         }
         const trs = [...grid.querySelectorAll("tr")].filter(shown);
         if (trs.length) {
-            const rows = trs.slice(0, maxRows).map(tr =>
-                [...tr.querySelectorAll("th, td")].slice(0, maxColumns).map(td => clampText(clean(td.innerText), tState)));
-            const colCount = rows.reduce((m, r) => Math.max(m, r.length), 0);
-            const padded = rows.map(r => r.concat(Array(Math.max(0, colCount - r.length)).fill("")));
+            const headTrs = trs.slice(0, maxRows);
             const rowTrunc = trs.length > maxRows;
-            let tailRows = [];
-            if (rowTrunc) {
-                tailRows = trs.slice(Math.max(maxRows, trs.length - 5)).map(tr => {
-                    const r = [...tr.querySelectorAll("th, td")].slice(0, maxColumns).map(td => clampText(clean(td.innerText), tState));
-                    return r.concat(Array(Math.max(0, colCount - r.length)).fill(""));
-                });
+            const tailTrs = rowTrunc ? trs.slice(Math.max(maxRows, trs.length - 5)) : [];
+            const readTrRaw = tr => [...tr.querySelectorAll("th, td")];
+            let maxColsRaw = 0;
+            for (const tr of trs) {
+                const len = readTrRaw(tr).length;
+                if (len > maxColsRaw) maxColsRaw = len;
             }
-            return {columns: null, rows: padded, totalRows: trs.length, totalColumns: colCount,
+            const colCount = Math.min(maxColsRaw, maxColumns);
+            const formatTr = tr => {
+                const r = readTrRaw(tr).slice(0, colCount).map(td => clampText(clean(td.innerText), tState));
+                return r.concat(Array(Math.max(0, colCount - r.length)).fill(""));
+            };
+            const padded = headTrs.map(formatTr);
+            const tailRows = tailTrs.map(formatTr);
+            return {columns: null, rows: padded, totalRows: trs.length, totalColumns: maxColsRaw,
                     tailRows,
-                    truncated: tState.truncated || rowTrunc};
+                    truncated: tState.truncated || rowTrunc || maxColsRaw > maxColumns};
         }
         return {columns: [], rows: [], totalRows: 0, totalColumns: 0, truncated: false};
     };
@@ -793,6 +802,17 @@ _WEB_FORM_ACTION_JS = r"""
                     matchedButtons: matched.map(b => ({name: b.name, title: b.caption}))};
         }
         const node = matched[0].node;
+        const ownerMain = items.get(matched[0].name)?.[""];
+        const isDisabled = Boolean(
+            node.disabled
+            || node.getAttribute("aria-disabled") === "true"
+            || node.classList.contains("disabled")
+            || node.classList.contains("pressDisabled")
+            || (ownerMain && (ownerMain.classList.contains("disabled") || ownerMain.getAttribute("aria-disabled") === "true"))
+        );
+        if (isDisabled) {
+            return {ok: false, status: "button_unavailable"};
+        }
         if (!node.id) node.id = "edt_bridge_tmp_btn_" + Math.random().toString(36).slice(2);
         return {ok: true, id: node.id, title: target.title};
     }
@@ -831,7 +851,13 @@ _WEB_FORM_ACTION_JS = r"""
             if (!box) continue;
             if (main && main.classList.contains("grid")) {
                 const td = readTableData(name, parts);
-                tables.push({name: clampText(name, formState), title: titleText, columns: td.columns || [], rows: td.rows, truncated: td.truncated});
+                const colCount = td.rows.length ? td.rows[0].length : 0;
+                const synthCols = td.columns !== null
+                    ? td.columns
+                    : Array.from({length: colCount}, (_, idx) => ({name: `Column${idx + 1}`, title: `Column${idx + 1}`}));
+                const tblEntry = {name: clampText(name, formState), title: titleText, columns: synthCols, rows: td.rows, truncated: td.truncated};
+                if (td.tailRows && td.tailRows.length) tblEntry.tailRows = td.tailRows;
+                tables.push(tblEntry);
             } else if (input || (main && (main.classList.contains("field") || main.classList.contains("checkbox")
                        || main.classList.contains("switch") || main.classList.contains("staticText")
                        || main.classList.contains("frameTumbler") || main.classList.contains("frameRadio")))) {
@@ -1261,11 +1287,18 @@ def execute_web_steps(page, steps, form_title, deadline):
                     buttonName=step.get("button_name"),
                 )
                 if not res.get("ok"):
+                    btn_status = res.get("status", "button_not_found")
+                    btn_label = step.get("button") or step.get("button_name")
+                    btn_err = (
+                        f"Button {btn_label!r} is unavailable on form."
+                        if btn_status == "button_unavailable"
+                        else f"Button {btn_label!r} not found on form."
+                    )
                     out = {
-                        "status": res.get("status", "button_not_found"),
+                        "status": btn_status,
                         "stage": "step",
                         "step": index + 1,
-                        "error": f"Button {step.get('button') or step.get('button_name')!r} not found on form.",
+                        "error": btn_err,
                         "observedTitle": observed_title,
                         "observations": observations,
                     }
@@ -1277,12 +1310,23 @@ def execute_web_steps(page, steps, form_title, deadline):
                 page.locator(f"[id={json.dumps(res['id'], ensure_ascii=False)}]").click(timeout=min(10_000, _milliseconds(deadline)))
                 facade_attr(_FACADE, "wait_for_browser", wait_for_browser)(page, min(0.25, max(0.05, deadline - time.monotonic())), Error)
                 obs = {"action": "click", "completed": True}
-                if "expect_error_dialog" in step or "expect_warning" in step:
-                    dlg_res = _run_op("top_dialog")
-                    dialog = dlg_res.get("dialog") if dlg_res.get("ok") else None
-                    if dialog is None:
-                        with contextlib.suppress(Exception):
-                            dialog = facade_attr(_FACADE, "find_error_dialog", find_error_dialog)(page)
+                if step.get("expect_error_dialog") is not None or step.get("expect_warning") is not None:
+                    poll_end = min(deadline, time.monotonic() + 1.5)
+                    dialog = None
+                    while True:
+                        dlg_res = _run_op("top_dialog")
+                        dialog = dlg_res.get("dialog") if dlg_res.get("ok") else None
+                        if dialog is None:
+                            with contextlib.suppress(Exception):
+                                dialog = facade_attr(_FACADE, "find_error_dialog", find_error_dialog)(page)
+                        if dialog is not None or time.monotonic() >= poll_end:
+                            break
+                        if step.get("expect_warning") is not None:
+                            after_probe = _run_op("messages")
+                            after_msgs = list(after_probe.get("messages") or []) if after_probe.get("ok") else []
+                            if after_msgs != baseline_messages:
+                                break
+                        facade_attr(_FACADE, "wait_for_browser", wait_for_browser)(page, min(0.15, max(0.02, poll_end - time.monotonic())), Error)
                     if dialog is not None:
                         text = dialog.get("text") or dialog.get("title") or ""
                         page.keyboard.press("Escape")
@@ -1291,11 +1335,11 @@ def execute_web_steps(page, steps, form_title, deadline):
                             still_open = facade_attr(_FACADE, "find_error_dialog", find_error_dialog)(page)
                             if isinstance(still_open, dict):
                                 facade_attr(_FACADE, "dismiss_error_dialog", dismiss_error_dialog)(page, deadline)
-                        if "expect_error_dialog" in step:
+                        if step.get("expect_error_dialog") is not None:
                             obs.update(errorDialog=text, dialogClosed=True)
                         else:
                             obs.update(warningDialog=text, dialogClosed=True)
-                    elif "expect_error_dialog" in step:
+                    elif step.get("expect_error_dialog") is not None:
                         return _attach_notifs({
                             "status": "expected_error_dialog_missing",
                             "stage": "step",
@@ -1309,7 +1353,7 @@ def execute_web_steps(page, steps, form_title, deadline):
                         after_probe = _run_op("messages")
                         after_msgs = list(after_probe.get("messages") or []) if after_probe.get("ok") else []
                         obs["warningPanel"] = {"before": list(baseline_messages), "actual": after_msgs}
-                elif "expect_question" in step:
+                elif step.get("expect_question") is not None:
                     q_fn = facade_attr(_FACADE, "answer_question_dialog", answer_question_dialog)
                     q_res = q_fn(page, step["expect_question"], deadline)
                     if not q_res.get("ok"):
@@ -1321,7 +1365,7 @@ def execute_web_steps(page, steps, form_title, deadline):
                             "observedTitle": observed_title,
                             "observations": observations,
                         }
-                        for key in ("questionDialog", "expectedQuestion", "questionButtons", "dialog"):
+                        for key in ("questionDialog", "expectedQuestion", "questionButtons", "dialog", "dialogClosed"):
                             if key in q_res:
                                 out[key] = q_res[key]
                         return _attach_notifs(out)
@@ -1368,6 +1412,15 @@ def execute_web_steps(page, steps, form_title, deadline):
                         "step": index + 1,
                         "error": f"Table field {step['field']!r} not found on form.",
                         "observedFields": res.get("observedFields") or {},
+                        "observedTitle": observed_title,
+                        "observations": observations,
+                    })
+                if action == "assert_table" and bool(res.get("truncated")):
+                    return _attach_notifs({
+                        "status": "scenario_error",
+                        "stage": "step",
+                        "step": index + 1,
+                        "error": f"Table field {step['field']!r} exceeds the scenario observation limit.",
                         "observedTitle": observed_title,
                         "observations": observations,
                     })

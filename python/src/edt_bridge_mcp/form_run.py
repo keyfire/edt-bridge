@@ -508,6 +508,16 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
             return _refusal("invalid_input", "path must name an existing .epf or .erf file")
     if sum(value is not None for value in (button, steps, scenarios)) != 1:
         return _refusal("invalid_input", "pass one of button, steps and scenarios")
+    expect_message = arguments.get("expectMessage")
+    if button is not None:
+        if not isinstance(button, str) or not button.strip() or any(c in button for c in "*?\x00"):
+            return _refusal("invalid_input", "Use an exact, nonempty button selector.")
+        if expect_message is not None and (
+            not isinstance(expect_message, str) or not expect_message.strip() or "\x00" in expect_message
+        ):
+            return _refusal("invalid_input", "expectMessage must be a nonempty string")
+    elif expect_message is not None:
+        return _refusal("invalid_input", "Use assert_messages inside steps/scenarios instead of expectMessage")
     raw_print_form = arguments.get("printForm")
     scenario_has_print_form = isinstance(scenarios, list) and any(
         isinstance(item, dict) and "printForm" in item for item in scenarios

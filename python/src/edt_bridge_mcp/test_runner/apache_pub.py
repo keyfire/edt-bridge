@@ -124,9 +124,10 @@ def stage_launcher_files(web_root, external):
     folder = Path(web_root) / "launcher"
     folder.mkdir(mode=0o700, exist_ok=True)
     staged = folder / Path(external).name
-    fast_copyfile(external, staged)
+    facade_attr(_FACADE, "fast_copyfile", fast_copyfile)(external, staged)
+    allow_read = facade_attr(_FACADE, "allow_worker_read", allow_worker_read)
     for path in (folder, staged):
-        allow_worker_read(path)
+        allow_read(path)
     return folder, staged
 
 

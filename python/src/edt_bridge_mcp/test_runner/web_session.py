@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import json
 import os
 import secrets
 import tempfile
@@ -27,17 +26,14 @@ from .apache_pub import (
     client_url,
     external_stand_url,
     install_console_observer,
-    validate_external_url,
     wait_for_browser,
 )
 from .web_dialogs import (
     OPEN_STEP_MS,
     V85_MENU_STEP_MS,
     _answer_start_windows,
-    _dismiss_extension_prompt,
     _dismiss_known_start_dialogs,
     _find_button_by_captions,
-    _modal,
     _window_titles,
 )
 from .web_dom_runner import ensure_notification_observer, install_notification_observer
@@ -433,7 +429,8 @@ def start(stack, paths, platform, navigation_link, external, user, language, dea
         raise WebError("web_publication_failed", f"The temporary publication returned HTTP {status}.")
     test_port = _wait_test_port(
         process, test_ports, deadline,
-        owns_listener=owns_listener, pause=lambda seconds: wait_for_browser(page, seconds),
+        owns_listener=owns_listener,
+        pause=lambda seconds: facade_attr(_FACADE, "wait_for_browser", wait_for_browser)(page, seconds),
     )
     answered = []
     if external:
@@ -638,8 +635,9 @@ def navigate(page, navigation_link, deadline):
     from playwright.sync_api import Error
 
     try:
-        unfreeze(page)
-        _dismiss_known_start_dialogs(page, deadline, Error)
+        facade_attr(_FACADE, "unfreeze", unfreeze)(page)
+        dismiss_fn = facade_attr(_FACADE, "_dismiss_known_start_dialogs", _dismiss_known_start_dialogs)
+        dismiss_fn(page, deadline, Error)
         url_input = _open_goto_url_dialog(page, deadline, Error)
         if url_input is not None:
             timeout_ms = min(5_000, _milliseconds(deadline))
@@ -706,12 +704,12 @@ def navigate(page, navigation_link, deadline):
                         # Leave any raised 1C error/warning dialog open for the test manager's ReadClientError.
                         pass
             facade_attr(_FACADE, "wait_for_browser", wait_for_browser)(page, min(0.3, max(0.05, deadline - time.monotonic())), Error)
-            _dismiss_known_start_dialogs(page, deadline, Error)
+            dismiss_fn(page, deadline, Error)
             return
         fragment = quote(navigation_link, safe="/.:?=&")
         page.evaluate(_NAVIGATE_HASH_JS, fragment)
         facade_attr(_FACADE, "wait_for_browser", wait_for_browser)(page, min(0.3, max(0.05, deadline - time.monotonic())), Error)
-        _dismiss_known_start_dialogs(page, deadline, Error)
+        dismiss_fn(page, deadline, Error)
     except Error as error:
         raise WebError("navigation_failed", f"Chromium could not navigate to {navigation_link}.") from error
 
@@ -872,10 +870,11 @@ def connect_external(
         raise WebError("web_publication_failed", f"The external web stand returned HTTP {response.status}.")
 
     _authenticate_web_login(page, user, password, deadline, Error)
-    answered = _dismiss_known_start_dialogs(page, deadline, Error)
+    dismiss_fn = facade_attr(_FACADE, "_dismiss_known_start_dialogs", _dismiss_known_start_dialogs)
+    answered = dismiss_fn(page, deadline, Error)
     wait_until = min(deadline, time.monotonic() + 15.0)
     while not _has_open_form(page) and time.monotonic() < wait_until:
-        answered.extend(_dismiss_known_start_dialogs(page, deadline, Error))
+        answered.extend(dismiss_fn(page, deadline, Error))
         if _has_open_form(page):
             break
         facade_attr(_FACADE, "wait_for_browser", wait_for_browser)(page, min(0.25, max(0.05, wait_until - time.monotonic())), Error)

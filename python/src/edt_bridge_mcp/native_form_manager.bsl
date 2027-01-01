@@ -1574,6 +1574,11 @@ Function TryWebQuestionDialog(Application, ExpectedQuestion, Observation, Reques
         Report.Insert("dialog", WebResult.dialog);
     EndIf;
     If WebResult.Property("ok") And WebResult.ok = True Then
+        If Not WebResult.Property("questionDialog") Or Not WebResult.Property("questionAnswer") Then
+            Report.status = "driver_failed";
+            Report.Insert("error", NStr("en = 'The web client host returned an incomplete question dialog result.'; ru = 'Хост веб-клиента вернул неполный результат обработки окна вопроса.'"));
+            Return False;
+        EndIf;
         Observation.Insert("questionDialog", WebResult.questionDialog);
         If WebResult.Property("questionButtons") Then
             Observation.Insert("questionButtons", WebResult.questionButtons);
@@ -2304,16 +2309,6 @@ Function NormalizeFormName(Name)
         EndIf;
     EndIf;
     Return Lower(StrConcat(Parts, "."));
-EndFunction
-
-Function CountMatches(Messages, Expected)
-    Count = 0;
-    For Each Text In Messages Do
-        If Text = Expected Then
-            Count = Count + 1;
-        EndIf;
-    EndDo;
-    Return Count;
 EndFunction
 
 Function VisibleMessages(Window, Report, PresenceKey)

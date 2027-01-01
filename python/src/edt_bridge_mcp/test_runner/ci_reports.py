@@ -28,7 +28,8 @@ _NOT_XML = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 #: Statuses that say how the solution behaved; any other status of a failed phase is the environment's.
 FAILURES = frozenset({
     "assertion_failed", "message_baseline_not_empty", "scenario_error", "command_error",
-    "form_open_error", "unexpected_dialog", "form_not_found", "ambiguous_form",
+    "form_open_error", "unexpected_dialog", "expected_error_dialog_missing",
+    "form_not_found", "ambiguous_form",
     "button_not_found", "ambiguous_button", "button_unavailable", "form_not_default",
 })
 
