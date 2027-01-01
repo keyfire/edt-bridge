@@ -791,3 +791,51 @@ def test_cli_forwards_help_for_a_bridge_tool_with_its_arguments(monkeypatch, cap
     out = capsys.readouterr().out
     assert "no tool is named 'edt_open_gu'" in out
     assert "The wrapper serves tools with a close name: edt_open_gui." in out
+
+
+def test_annotate_advisory_does_not_mutate_structured_content_or_clobber_plain_text():
+    sel = toolsets.parse("processor")
+    unavailable = {"edt_clean_project"}
+
+    # 1. Defensive copy + multi-item content sync
+    shared_sc = {"ok": True, "hint": "Run edt_clean_project to rebuild."}
+    result = {
+        "content": [
+            {"type": "text", "text": json.dumps(shared_sc)},
+            {"type": "text", "text": "trailing note"},
+        ],
+        "structuredContent": shared_sc,
+    }
+    toolsets.annotate_advisory("edt_project_errors", result, sel, unavailable)
+    assert shared_sc["hint"] == "Run edt_clean_project to rebuild."
+    assert "outside the active tool set 'processor'" in result["structuredContent"]["hint"]
+    assert "outside the active tool set 'processor'" in json.loads(result["content"][0]["text"])["hint"]
+
+    # 2. Plain-text edt_project_errors paired with structuredContent must keep plain text
+    plain_text = (
+        "Demo: 0 problem(s) (ERROR 0, WARNING 0, INFO 0; eclipse 0, edt-check 0)\n"
+        "modelReady: true\n"
+        "hint: run edt_clean_project\n"
+    )
+    plain_result = {
+        "content": [{"type": "text", "text": plain_text}],
+        "structuredContent": {"hint": "edt_clean_project"},
+    }
+    toolsets.annotate_advisory("edt_project_errors", plain_result, sel, unavailable)
+    assert plain_result["content"][0]["text"].startswith("Demo: 0 problem(s)")
+    assert "outside the active tool set 'processor'" in plain_result["content"][0]["text"]
+
+    # 3. enhance_bridge_reply defensive copy + pop stale structuredContent on unknown-arg rewrite
+    err_reply = {
+        "result": {
+            "isError": True,
+            "content": [{
+                "type": "text",
+                "text": "edt_projects: unknown argument 'foo'. Arguments this tool takes: includeDetails",
+            }],
+            "structuredContent": {"stale": True},
+        }
+    }
+    server._enhance_bridge_reply("edt_projects", {"foo": 1}, err_reply)
+    assert "structuredContent" not in err_reply["result"]
+    assert "unknown argument 'foo'" in err_reply["result"]["content"][0]["text"]

@@ -113,11 +113,16 @@ public final class DesignerAgentGateway {
     /** Running agents, keyed by the infobase connection string they were started for. */
     private static final Map<String, Agent> AGENTS = new ConcurrentHashMap<>();
 
-    /** Per-connection locks serializing start/forget so concurrent callers never launch two 1cv8 processes. */
-    private static final Map<String, Object> CONNECTION_LOCKS = new ConcurrentHashMap<>();
+    /** Fixed stripe locks serializing start/forget per connection without unbounded map growth. */
+    private static final Object[] CONNECTION_LOCKS = new Object[64];
+    static {
+        for (int i = 0; i < CONNECTION_LOCKS.length; i++) {
+            CONNECTION_LOCKS[i] = new Object();
+        }
+    }
 
     private static Object connectionLock(String connection) {
-        return CONNECTION_LOCKS.computeIfAbsent(connection, ignored -> new Object());
+        return CONNECTION_LOCKS[Math.floorMod(connection.hashCode(), CONNECTION_LOCKS.length)];
     }
 
     /**
@@ -2183,7 +2188,7 @@ public final class DesignerAgentGateway {
         }
         Agent agent = AGENTS.get(connection);
         if (agent != null && (agent.process == null || !agent.process.isAlive())) {
-            AGENTS.remove(connection);
+            AGENTS.remove(connection, agent);
             return null;
         }
         return agent;

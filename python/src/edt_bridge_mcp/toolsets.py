@@ -17,6 +17,7 @@ repeated here, to tell a misspelled name from a known one; a test compares the t
 
 from __future__ import annotations
 
+import copy
 import difflib
 import json
 import os
@@ -308,12 +309,24 @@ def _annotate_project_text(text: str, selection: Selection, unavailable: set[str
     return text if marked == advice else text[:start] + marked + text[end:]
 
 
-def _result_payload(result: dict, content: object, *, use_structured: bool) -> tuple[dict | None, bool]:
-    """Read JSON payload from result.structuredContent when available, else parse content.text."""
-    if use_structured:
+def _is_json_text_block(content: object) -> bool:
+    if not isinstance(content, dict):
+        return False
+    item_type = content.get("type")
+    if item_type is not None and item_type != "text":
+        return False
+    text = content.get("text")
+    return isinstance(text, str) and text.lstrip().startswith("{")
+
+
+def _result_payload(result: dict, content: object, *, is_primary: bool) -> tuple[dict | None, bool]:
+    """Read a defensive copy of result.structuredContent for the primary JSON text block, else parse text."""
+    if not _is_json_text_block(content):
+        return None, False
+    if is_primary:
         sc = result.get("structuredContent")
         if isinstance(sc, dict):
-            return sc, True
+            return copy.deepcopy(sc), True
     parsed = _text_payload(content)
     return (parsed, False) if isinstance(parsed, dict) else (None, False)
 
@@ -323,9 +336,17 @@ def annotate_advisory(tool, result, selection: Selection, unavailable: set[str])
     if not (unavailable and isinstance(result, dict) and isinstance(result.get("content"), list)):
         return
     contents = result["content"]
-    use_structured = len(contents) == 1
+    primary_seen = False
     for content in contents:
-        payload, from_structured = _result_payload(result, content, use_structured=use_structured)
+        is_text_item = (
+            isinstance(content, dict)
+            and (content.get("type") is None or content.get("type") == "text")
+            and isinstance(content.get("text"), str)
+        )
+        is_primary = is_text_item and not primary_seen
+        if is_text_item:
+            primary_seen = True
+        payload, from_structured = _result_payload(result, content, is_primary=is_primary)
         if not isinstance(payload, dict):
             if tool == _PROJECT_ERRORS and isinstance(content, dict) and content.get("type") == "text":
                 text = content.get("text")
@@ -341,9 +362,8 @@ def annotate_advisory(tool, result, selection: Selection, unavailable: set[str])
                 marked = _annotate_project_text(body, selection, unavailable)
                 if marked != body:
                     payload["result"] = marked
-                    if isinstance(content, dict):
-                        content["text"] = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-                    if from_structured:
+                    content["text"] = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+                    if from_structured or (is_primary and isinstance(result.get("structuredContent"), dict)):
                         result["structuredContent"] = payload
                 continue
         field = _ADVISORY_FIELDS.get(source) if isinstance(source, str) else None
@@ -353,9 +373,8 @@ def annotate_advisory(tool, result, selection: Selection, unavailable: set[str])
         marked = _annotate(advice, selection, unavailable)
         if marked != advice:
             body[field] = marked
-            if isinstance(content, dict):
-                content["text"] = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-            if from_structured:
+            content["text"] = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+            if from_structured or (is_primary and isinstance(result.get("structuredContent"), dict)):
                 result["structuredContent"] = payload
 
 
@@ -375,7 +394,7 @@ def agree_with_selection(result: dict, selection: Selection, unavailable: set[st
     content = result.get("content") or []
     if not isinstance(content, list) or len(content) != 1:
         return result
-    payload, from_structured = _result_payload(result, content[0], use_structured=True)
+    payload, from_structured = _result_payload(result, content[0], is_primary=True)
     if not isinstance(payload, dict) or not isinstance(payload.get("name"), str):
         return result
     described = annotated_descriptor(payload, selection, unavailable or set())
@@ -383,7 +402,7 @@ def agree_with_selection(result: dict, selection: Selection, unavailable: set[st
         described = dict(described, available=False, note=selection.note(payload))
     if described != payload:
         content[0]["text"] = json.dumps(described, ensure_ascii=False, indent=2)
-        if from_structured:
+        if from_structured or isinstance(result.get("structuredContent"), dict):
             result["structuredContent"] = described
     return result
 

@@ -830,9 +830,11 @@ def build_index(
         files_unchanged = 0
         dirty = False
         audit_dirty = False
+        scan_cancelled = False
 
         for file_key, source, project, root, fpath in scanned:
             if cancel_check and cancel_check():
+                scan_cancelled = True
                 break
             seen_keys.add(file_key)
             try:
@@ -898,15 +900,22 @@ def build_index(
             files_updated += 1
             dirty = True
 
-        removed = [k for k in existing if k not in seen_keys]
-        if removed:
-            for key in removed:
-                _replace_file_items(conn, key, (), update_fts=items_incremental_fts)
-                conn.execute("DELETE FROM files WHERE file_key = ?", (key,))
-                if effective_audit:
-                    semantic_audit.delete_audit_file(conn, key, update_fts=audit_incremental_fts)
-                    audit_dirty = True
-            dirty = True
+        removed: list[str] = []
+        if scan_cancelled:
+            conn.rollback()
+            files_updated = 0
+            dirty = False
+            audit_dirty = False
+        else:
+            removed = [k for k in existing if k not in seen_keys]
+            if removed:
+                for key in removed:
+                    _replace_file_items(conn, key, (), update_fts=items_incremental_fts)
+                    conn.execute("DELETE FROM files WHERE file_key = ?", (key,))
+                    if effective_audit:
+                        semantic_audit.delete_audit_file(conn, key, update_fts=audit_incremental_fts)
+                        audit_dirty = True
+                dirty = True
 
         if effective_audit and audit_dirty:
             if on_stage:
@@ -960,7 +969,7 @@ def build_index(
         embedded_total = 0
         newly_embedded = 0
         cache_hits = 0
-        cancelled = bool(cancel_check and cancel_check())
+        cancelled = scan_cancelled or bool(cancel_check and cancel_check())
 
         if embed and provider is not None and not cancelled and total_items > 0:
             rows = conn.execute(

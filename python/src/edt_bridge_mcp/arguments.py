@@ -343,6 +343,9 @@ def enhance_bridge_reply(name: str | None, arguments: dict, reply: dict) -> None
     content = result.get("content")
     if not isinstance(content, list) or not content or not isinstance(content[0], dict):
         return
+    item_type = content[0].get("type")
+    if item_type is not None and item_type != "text":
+        return
     text = content[0].get("text")
     if not isinstance(text, str):
         return
@@ -357,10 +360,11 @@ def enhance_bridge_reply(name: str | None, arguments: dict, reply: dict) -> None
             unknown = [key for key in cleaned_args if key not in declared]
             if unknown:
                 content[0]["text"] = format_unknown_arguments(name, unknown, declared)
+                result.pop("structuredContent", None)
                 return
     if name == "edt_create_object":
         sc = result.get("structuredContent")
-        payload = sc if isinstance(sc, dict) else None
+        payload = dict(sc) if isinstance(sc, dict) else None
         if payload is None and '"unknown objectType:' in text and "(ScheduledJob)" not in text:
             try:
                 parsed = json.loads(text)

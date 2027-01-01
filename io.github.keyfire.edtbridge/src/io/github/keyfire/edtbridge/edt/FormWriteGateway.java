@@ -2070,6 +2070,7 @@ public final class FormWriteGateway {
         final String eventName = r.event;
         final String eventLabel = russian ? r.eventRu : r.event;
         final String owner = r.owner;
+        String beforeFormHash = FormFileSync.hashDiskFile(FormFileSync.resolveFormFile(model, formFqn));
         try {
             model.execute(new AbstractBmTask<Object>("edt-bridge.addFormHandler.apply") {
                 @Override
@@ -2122,7 +2123,8 @@ public final class FormWriteGateway {
         IDtProject dtProject = mm.getDtProject(model);
         boolean exported = dtProject != null && topFqn != null && mm.forceExport(dtProject, topFqn);
         List<String> requestedFqns = (topFqn != null && !topFqn.isBlank()) ? List.of(topFqn) : List.of();
-        String verifyError = awaitAndVerifyFormExport(p, model, formFqn, requestedFqns, null, List.of());
+        String verifyError = awaitAndVerifyFormExport(
+                p, model, formFqn, requestedFqns, beforeFormHash, List.of());
         FormValidationSupport.afterFormWrite(p, model, formFqn);
         r.applied = true;
         if (verifyError != null) {
@@ -2227,6 +2229,7 @@ public final class FormWriteGateway {
         final String owner = r.owner;
         final String targetHandler = r.handler;
         final ExtendedMethodCallType targetCallType = matchedCallType[0];
+        String beforeFormHash = FormFileSync.hashDiskFile(FormFileSync.resolveFormFile(model, formFqn));
         try {
             model.execute(new AbstractBmTask<Object>("edt-bridge.removeFormHandler.apply") {
                 @Override
@@ -2273,7 +2276,8 @@ public final class FormWriteGateway {
         IDtProject dtProject = mm.getDtProject(model);
         boolean exported = dtProject != null && topFqn != null && mm.forceExport(dtProject, topFqn);
         List<String> requestedFqns = (topFqn != null && !topFqn.isBlank()) ? List.of(topFqn) : List.of();
-        String verifyError = awaitAndVerifyFormExport(p, model, formFqn, requestedFqns, null, List.of());
+        String verifyError = awaitAndVerifyFormExport(
+                p, model, formFqn, requestedFqns, beforeFormHash, List.of());
         FormValidationSupport.afterFormWrite(p, model, formFqn);
         r.applied = true;
         String callTypeTag = r.callType == null ? "" : " (" + r.callType + ")";
@@ -3143,6 +3147,9 @@ public final class FormWriteGateway {
         }
         if (timedOut && beforeHash != null && afterHash != null && beforeHash.equals(afterHash)) {
             return "native EXP_O/EXP_B export timed out and Form.form on disk remained unchanged";
+        }
+        if (timedOut && (expectedTokens == null || expectedTokens.isEmpty()) && beforeHash == null) {
+            return "native EXP_O/EXP_B export timed out before disk persistence could be verified";
         }
         return null;
     }

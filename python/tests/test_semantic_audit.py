@@ -553,3 +553,28 @@ def test_audit_single_pass_bsl_and_incremental_fts_integrity(tmp_path, monkeypat
         it["callPath"]
         for it in semantic_audit.search_methods(db_path, "ОбновленныйКоэффициент")["items"]
     ] == ["Ценообразование.ВнутреннийРасчетЦены"]
+
+    # Cancelling mid-scan must roll back atomically without wiping unvisited files or corrupting FTS5
+    calls = 0
+
+    def _cancel_after_one() -> bool:
+        nonlocal calls
+        calls += 1
+        return calls >= 2
+
+    r_cancel = semantic_index.build_index(
+        target,
+        audit=True,
+        embed=False,
+        provider_status=pstatus,
+        cancel_check=_cancel_after_one,
+    )
+    assert r_cancel["cancelled"] is True
+    assert r_cancel["totalItems"] == r2["totalItems"]
+    conn = sqlite3.connect(str(db_path))
+    try:
+        conn.execute("INSERT INTO items_fts(items_fts) VALUES('integrity-check')")
+        conn.execute("INSERT INTO audit_methods_fts(audit_methods_fts) VALUES('integrity-check')")
+        conn.execute("INSERT INTO metadata_objects_fts(metadata_objects_fts) VALUES('integrity-check')")
+    finally:
+        conn.close()

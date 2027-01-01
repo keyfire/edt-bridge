@@ -402,6 +402,7 @@ def extract_audit_bsl(
 
             # Find matching EndProcedure / EndFunction
             end_idx = header_end_idx
+            unclosed = False
             k = header_end_idx + 1
             while k < total:
                 if _END_PROC_RE.match(lines[k]):
@@ -409,10 +410,12 @@ def extract_audit_bsl(
                     break
                 if semantic_extract._PROC_HEAD.match(lines[k]):
                     end_idx = k - 1
+                    unclosed = True
                     break
                 k += 1
             else:
                 end_idx = total - 1
+                unclosed = True
 
             name = m_proc.group("name")
             raw_kind = m_proc.group("kind").lower()
@@ -476,7 +479,7 @@ def extract_audit_bsl(
 
             comment_buf.clear()
             directive_buf.clear()
-            i = end_idx + 1
+            i = (header_end_idx + 1) if unclosed else (end_idx + 1)
             continue
 
         if mod_block_start is None:

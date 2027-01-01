@@ -1398,17 +1398,17 @@ public final class ProjectGateway {
             } catch (CoreException ignored) {
                 // description unavailable
             }
-            var model = mm == null ? null : mm.getModel(p);
-            if (!dtProject && model != null) {
-                dtProject = true;
-            }
-            if (!dtProject) {
-                continue;
-            }
-            if (model == null || model.isDisposed()) {
-                return false;
-            }
             try {
+                var model = mm == null ? null : mm.getModel(p);
+                if (!dtProject && model != null) {
+                    dtProject = true;
+                }
+                if (!dtProject) {
+                    continue;
+                }
+                if (model == null || model.isDisposed()) {
+                    return false;
+                }
                 if (mm.isLocked(p)) {
                     return false;
                 }

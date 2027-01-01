@@ -1069,6 +1069,7 @@ applyI18n();loadStatus();loadTools();
                     if (!advice.equals(marked)) {
                         body.addProperty(field, marked);
                         content.addProperty("text", body.toString());
+                        answer.remove("structuredContent");
                         attachStructuredContent(answer);
                     }
                 }
@@ -1433,6 +1434,9 @@ applyI18n();loadStatus();loadTools();
      */
     public static JsonObject attachStructuredContent(JsonObject result) {
         if (result == null || !result.has("content") || !result.get("content").isJsonArray()) {
+            return result;
+        }
+        if (result.has("structuredContent") && result.get("structuredContent").isJsonObject()) {
             return result;
         }
         String text = null;

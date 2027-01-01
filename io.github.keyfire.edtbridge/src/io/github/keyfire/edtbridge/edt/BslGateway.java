@@ -2787,6 +2787,10 @@ public final class BslGateway {
             if (mgr != null) {
                 org.eclipse.core.filebuffers.ITextFileBuffer buf = mgr.getTextFileBuffer(
                         file.getFullPath(), org.eclipse.core.filebuffers.LocationKind.IFILE);
+                if (buf == null && file.getLocation() != null) {
+                    buf = mgr.getTextFileBuffer(
+                            file.getLocation(), org.eclipse.core.filebuffers.LocationKind.LOCATION);
+                }
                 if (buf != null && buf.isDirty()) {
                     return "refused: module has unsaved editor changes; save the module editor before editing "
                             + file.getProjectRelativePath();

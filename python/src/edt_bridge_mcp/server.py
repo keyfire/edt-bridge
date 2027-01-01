@@ -1544,8 +1544,9 @@ class Backend:
         while it lives it keeps the dropins jar locked. Matched by command line - the same
         marker scripts/toggle-headless.ps1 uses - and by being the parent of THIS session's CLI.
         """
-        if self._headless_process is not None and self._headless_process.poll() is None:
-            return [self._headless_process.pid]
+        process = self._headless_process
+        if process is not None and process.poll() is None:
+            return [process.pid]
         if not _WINDOWS:
             found = []
             for process in self._edt_processes():
