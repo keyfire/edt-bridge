@@ -360,14 +360,6 @@ def request_failure(error: Exception) -> str:
     return str(error)
 
 
-def _timed_out(error: BaseException) -> bool:
-    """Whether a request ran out of time. urllib wraps a timeout while sending in URLError and
-    raises one while waiting for the answer as it is."""
-    if isinstance(error, urllib.error.URLError) and not isinstance(error, urllib.error.HTTPError):
-        error = error.reason
-    return isinstance(error, TimeoutError)
-
-
 #: What EDT writes to the workspace log when the bridge plugin cannot load. EDT itself starts all
 #: the same, so nothing exits: without reading the log, the wrapper only sees a silent port.
 _UNREADABLE_JAR = re.compile(r"FileNotFoundException: (\S[^\r\n]*?io\.github\.keyfire\.edtbridge_"
@@ -441,6 +433,7 @@ class Backend:
         self._start_lock = threading.Lock()
         self._starting = False
         self._headless_process = None
+        self._headless_dir: Path | None = None
         self._headless_state = None
         self._headless_output = None
         self._log_offset = None  # where the workspace log stood when this wrapper started EDT
@@ -1067,7 +1060,8 @@ class Backend:
                     return False, failure
             if not self._starting:
                 if not self.launched_alive():
-                    self._headless_process = self._headless_state = self._headless_output = None
+                    self._headless_process = None
+                    self._cleanup_headless_dir()
                     self._log_offset = None
                 ok, msg = self._launch_headless()
                 if not ok:
@@ -1546,8 +1540,10 @@ class Backend:
                 + (f" with {' '.join(options)}" if options else ""))
             if java is not None:
                 log(f"EDT needs a newer Java than the one on PATH - starting it with {java}")
+            folder: Path | None = None
             try:
                 folder = Path(tempfile.mkdtemp(prefix="edtbridge-headless-"))
+                self._headless_dir = folder
                 self._headless_state = folder / "state.json"
                 self._headless_output = folder / "output.log"
                 environment = headless.isolate_cli_temp(environment, folder / "tmp")
@@ -1572,10 +1568,20 @@ class Backend:
                     **popen_options,
                 )
             except OSError as exc:
+                self._cleanup_headless_dir()
                 return False, f"failed to launch 1cedtcli: {exc}"
             self._record_workspace_port(launch_port)
             self._wait_for_session(lock)
         return True, "launched"
+
+    def _cleanup_headless_dir(self) -> None:
+        """Remove this backend's temporary ``edtbridge-headless-*`` directory once no longer needed."""
+        folder = self._headless_dir
+        self._headless_dir = None
+        self._headless_state = None
+        self._headless_output = None
+        if folder is not None and folder.name.startswith("edtbridge-headless-"):
+            headless._remove_tree(folder, attempts=3, delay=0.1)
 
     # -- handing the workspace over to the GUI ---------------------------
 
@@ -1684,6 +1690,8 @@ class Backend:
             stopped = self.status() is None
             if stopped:
                 self._clear_workspace_port()
+                self._headless_process = None
+                self._cleanup_headless_dir()
             return stopped, []
         survivors = self.headless_pids()
         if not force:
@@ -1693,6 +1701,8 @@ class Backend:
             self._kill(pid)
         if self._wait(lambda: not self.headless_pids(), time.monotonic() + 10):
             self._clear_workspace_port()
+            self._headless_process = None
+            self._cleanup_headless_dir()
             return True, []
         return False, self.headless_pids()
 
@@ -1902,8 +1912,8 @@ LOCAL_TOOLS = [
     },
     form_run.DESCRIPTOR,
     unit_run.DESCRIPTOR,
-    # Shadows the bridge's own edt_form_render: the client look is drawn here, from the layout the
-    # bridge hands over, and engine "edt" is passed on to the bridge unchanged.
+    # Shadows the bridge's own edt_form_render: the client look is drawn here from the direct BM
+    # view model the bridge returns for engine "model".
     form_render.DESCRIPTOR,
     semantic_tools.SEARCH_DESCRIPTOR,
     semantic_tools.INDEX_DESCRIPTOR,

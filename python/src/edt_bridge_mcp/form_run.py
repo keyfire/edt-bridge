@@ -18,7 +18,6 @@ import difflib
 import json
 import os
 import re
-import shutil
 import tempfile
 import time
 from pathlib import Path
@@ -346,7 +345,11 @@ DESCRIPTOR = {
                                                                                  "toggle (webClient without path)"},
                                                    "printForm": {"description": "Optional per-scenario printForm "
                                                                                 "override ({command?, objects?} or true) "
-                                                                                "when testing a BSP external print form .epf"}},
+                                                                                "when testing a BSP external print form .epf"},
+                                                   "assignedCommand": {"description": "Optional per-scenario assignedCommand "
+                                                                                      "override ({command?, objects?} or true) "
+                                                                                      "when testing a BSP assignable command "
+                                                                                      "external data processor .epf"}},
                                     "required": ["name", "steps"], "additionalProperties": False},
                           "description": "Named scenarios played one after another in one start of the "
                                          "client, the form opened again before each next one, e.g. "

@@ -89,9 +89,11 @@ public final class PersonalData {
             "extension", "context", "name", "field", "button", "button_name", "file", "path", "key", "source",
             "event", "application", "severity", "time", "type", "framework", "piiFilter", "expression",
             "signature", "session", "infobase", "appId", "startedAt", "baseDir", "connectionString",
-            "clusterSessionId", "infobaseUuid", "uuid", "historyId", "testCaseId");
+            "clusterSessionId", "infobaseUuid", "uuid", "historyId", "testCaseId",
+            "display", "match", "closedBy", "questionAction", "compareAs");
     /** Keys whose values belong to the field a sibling {@code field}, {@code name} or {@code expression} names. */
-    public static final Set<String> VALUE_KEYS = Set.of("value", "presentation", "text", "actual", "expected", "equals");
+    public static final Set<String> VALUE_KEYS = Set.of(
+            "value", "presentation", "text", "actual", "expected", "equals", "numberEquals", "dateEquals");
     /** The sibling keys that name the field of a value, in the order they are asked. */
     public static final List<String> OWNER_KEYS = List.of("field", "name", "expression");
     /** Keys that are personal data by themselves: the user and the computer of a session or an event. */

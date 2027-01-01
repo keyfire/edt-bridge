@@ -80,11 +80,6 @@ public final class DebugGateway {
     /** Active debug sessions by id, so the control/inspect/evaluate tools can find the target later. */
     private static final Map<String, DebugSession> DEBUG_SESSIONS = new ConcurrentHashMap<>();
 
-    /** Look up a live debug session by id (for the follow-up debug tools). */
-    public static DebugSession debugSession(String id) {
-        return DEBUG_SESSIONS.get(id);
-    }
-
     /** Result of {@link #attachDebug}. */
     public static final class AttachResult {
         public boolean ok;

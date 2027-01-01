@@ -34,6 +34,8 @@ ENV_API_KEY = "EDT_BRIDGE_SEMANTIC_API_KEY"
 ENV_API_MODEL = "EDT_BRIDGE_SEMANTIC_MODEL"
 
 DEFAULT_DIMS = 256
+# Tuned for BSL code chunks (matches scripts/export-semantic-model.py and existing VectorCache entries;
+# documentation corpora in edt-bridge-plugin intentionally override max_len=256 when indexing prose).
 DEFAULT_MAX_LEN = 128
 DEFAULT_ONNX_MODEL_ID = "user2-1c-code-int8"
 DEFAULT_API_MODEL = "user2-1c-code"

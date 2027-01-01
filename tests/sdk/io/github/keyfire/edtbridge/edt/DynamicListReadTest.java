@@ -16,9 +16,14 @@
  */
 package io.github.keyfire.edtbridge.edt;
 import static org.junit.jupiter.api.Assertions.*;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import com._1c.g5.v8.dt.form.model.*;
+import com._1c.g5.v8.dt.mcore.*;
 import com._1c.g5.v8.dt.metadata.dbview.*;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import io.github.keyfire.edtbridge.tools.FormStructureTool;
 class DynamicListReadTest {
  @Test void readsOnlyTheExactAttributesDynamicListAndBoundsItsQuery() {
   assertDoesNotThrow(()->{
@@ -47,5 +52,52 @@ class DynamicListReadTest {
  }
  private static FormGateway.FormAttr read(FormAttribute attribute,int limit) {
   return FormGateway.attributeOf(attribute,limit);
+ }
+
+ @Test void dynamicListExtInfoFieldsRoundTripThroughFormStructure() {
+  FormAttribute list = FormFactory.eINSTANCE.createFormAttribute();
+  list.setName("Список");
+  DynamicListExtInfo info = FormFactory.eINSTANCE.createDynamicListExtInfo();
+  info.setCustomQuery(true);
+  list.setExtInfo(info);
+
+  TypeDescription numberType = McoreFactory.eINSTANCE.createTypeDescription();
+  Type numItem = McoreFactory.eINSTANCE.createType();
+  numItem.setName("Number");
+  numItem.setNameRu("Число");
+  numberType.getTypes().add(numItem);
+  NumberQualifiers nq = McoreFactory.eINSTANCE.createNumberQualifiers();
+  nq.setPrecision(10);
+  nq.setScale(2);
+  numberType.setNumberQualifiers(nq);
+
+  assertTrue(DynamicListSettingsEdits.ensureField(info, "CoveragePercent", "Процент обеспечения", numberType));
+  assertTrue(DynamicListSettingsEdits.ensureField(info, "StatusText", "Статус"));
+  assertTrue(DynamicListSettingsEdits.updateField(info, "CoveragePercent", "Обеспечение, %", true, null));
+
+  FormGateway.FormAttr readAttr = read(list, FormGateway.DEFAULT_QUERY_LIMIT);
+  assertNotNull(readAttr.dynamicList);
+  assertNotNull(readAttr.dynamicList.fields);
+  assertEquals(2, readAttr.dynamicList.fields.size());
+  assertEquals("CoveragePercent", readAttr.dynamicList.fields.get(0).name);
+  assertEquals("Обеспечение, %", readAttr.dynamicList.fields.get(0).title);
+  assertEquals("Число(10, 2)", readAttr.dynamicList.fields.get(0).valueType);
+  assertEquals("StatusText", readAttr.dynamicList.fields.get(1).name);
+  assertEquals("Статус", readAttr.dynamicList.fields.get(1).title);
+
+  FormGateway.FormDetails details = new FormGateway.FormDetails();
+  details.attributes = List.of(readAttr);
+  JsonArray json = FormStructureTool.attributesJson(details);
+  JsonObject dlJson = json.get(0).getAsJsonObject().getAsJsonObject("dynamicList");
+  JsonArray fieldsJson = dlJson.getAsJsonArray("fields");
+  assertEquals(2, fieldsJson.size());
+  assertEquals("CoveragePercent", fieldsJson.get(0).getAsJsonObject().get("name").getAsString());
+  assertEquals("Обеспечение, %", fieldsJson.get(0).getAsJsonObject().get("title").getAsString());
+  assertEquals("Число(10, 2)", fieldsJson.get(0).getAsJsonObject().get("valueType").getAsString());
+
+  assertTrue(DynamicListSettingsEdits.removeField(info, "CoveragePercent"));
+  FormGateway.FormAttr afterRemove = read(list, FormGateway.DEFAULT_QUERY_LIMIT);
+  assertEquals(1, afterRemove.dynamicList.fields.size());
+  assertEquals("StatusText", afterRemove.dynamicList.fields.get(0).name);
  }
 }

@@ -385,17 +385,16 @@ def test_taxi_uses_the_ldpi_image_from_a_named_picture_collection():
     assert picked == ["choice-100.png"]
 
 
-def test_engine_edt_is_passed_to_the_bridge_unchanged():
+def test_engine_edt_is_rejected_as_removed():
     calls = []
 
     def bridge(name, args):
         calls.append((name, args))
-        return reply({"ok": True, "pngPath": "x.png"})
+        return reply({"ok": True})
 
-    report = form_render.run({"projectName": "P", "formFqn": "CommonForm.F", "engine": "edt", "interface": "taxi",
-                              "page": "ignored"}, bridge)
-    assert report["pngPath"] == "x.png"
-    assert calls == [("edt_form_render", {"projectName": "P", "formFqn": "CommonForm.F", "variant": "TAXI"})]
+    with pytest.raises(form_render.RenderError, match='engine "edt".*removed.*engine "client"'):
+        form_render.run({"projectName": "P", "formFqn": "CommonForm.F", "engine": "edt", "interface": "taxi"}, bridge)
+    assert calls == []
 
 
 def test_engine_client_draws_the_model_and_names_what_is_missing(tmp_path, monkeypatch):
@@ -811,16 +810,17 @@ def test_direct_client_model_builder_has_no_native_renderer_or_swt_dependency():
         return re.sub(r"//.*", "", src)
 
     java_root = Path(__file__).resolve().parents[2] / "io.github.keyfire.edtbridge" / "src" / "io" / "github" / "keyfire" / "edtbridge"
-    forbidden = ("HippoLayoutService", "NativeRenderService", "FormNativeVisualizerLoader", "org.eclipse.swt")
-    for rel in ("core/FormClientLayout.java", "edt/DirectFormClientModel.java"):
+    forbidden = (
+        "HippoLayoutService",
+        "NativeRenderService",
+        "FormNativeVisualizerLoader",
+        "BufferedEdtRenderer",
+        "renderOnUi",
+        "RENDER_EXECUTOR",
+        "org.eclipse.swt",
+    )
+    for rel in ("core/FormClientLayout.java", "edt/DirectFormClientModel.java", "edt/FormGateway.java", "edt/FormClientView.java"):
         code = strip_comments((java_root / rel).read_text(encoding="utf-8"))
         for token in forbidden:
             assert token not in code, f"{rel} must not depend on {token}"
-    gateway = (java_root / "edt/FormGateway.java").read_text(encoding="utf-8")
-    method = strip_comments(
-        gateway.split("public RenderResult buildClientModel(", 1)[1]
-        .split("private static Display workbenchDisplayOrNull", 1)[0]
-    )
-    for token in ("HippoLayoutService", "NativeRenderService", "renderOnUi", "RENDER_EXECUTOR"):
-        assert token not in method, f"buildClientModel must not invoke {token}"
 

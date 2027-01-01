@@ -18,13 +18,20 @@ import json
 import os
 import shutil
 import tempfile
+import time
 from pathlib import Path
+
+from ._file_copy import fast_copyfile
 
 ENV_CACHE = "EDT_BRIDGE_TEST_CACHE"
 DATA_FILE = "1Cv8.1CD"
 MANIFEST = "manifest.json"
 #: Raised when the layout of an entry changes, so older entries are not read as current ones.
 LAYOUT = 1
+#: Files at or below this size are cheap to hash completely on every cache hit.
+_FULL_HASH_THRESHOLD = 1 << 20
+#: Git-style racy-clean guard (2 s): always verify SHA-256 when mtime is very recent.
+_RACY_CLEAN_NS = 2_000_000_000
 
 
 def _sha256(path: Path) -> str:
@@ -77,13 +84,21 @@ class Entry:
                 raise ValueError("the manifest is of another layout")
             if not isinstance(manifest.get("formatVersion"), str):
                 raise ValueError("the manifest has no configuration format version")
-            if data.stat().st_size != manifest.get("size") or _sha256(data) != manifest.get("sha256"):
+            stat = data.stat()
+            if stat.st_size != manifest.get("size"):
+                raise ValueError(f"{DATA_FILE} differs from the manifest")
+            mtime_matches = (
+                manifest.get("mtimeNs") == stat.st_mtime_ns
+                and stat.st_size > _FULL_HASH_THRESHOLD
+                and abs(time.time_ns() - stat.st_mtime_ns) >= _RACY_CLEAN_NS
+            )
+            if not mtime_matches and _sha256(data) != manifest.get("sha256"):
                 raise ValueError(f"{DATA_FILE} differs from the manifest")
         except (OSError, ValueError) as error:
             self.discard()
             return None, f"damaged: {error}"
         destination.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(data, destination / DATA_FILE)
+        fast_copyfile(data, destination / DATA_FILE)
         return manifest, None
 
     def put(self, infobase: Path, format_version: str) -> None:
@@ -94,8 +109,10 @@ class Entry:
         pending = Path(tempfile.mkdtemp(prefix=self.path.name + ".", suffix=".pending", dir=self.directory))
         try:
             data = pending / DATA_FILE
-            shutil.copyfile(infobase / DATA_FILE, data)
-            manifest = {"layout": LAYOUT, "sha256": _sha256(data), "size": data.stat().st_size,
+            fast_copyfile(infobase / DATA_FILE, data)
+            stat = data.stat()
+            manifest = {"layout": LAYOUT, "sha256": _sha256(data), "size": stat.st_size,
+                        "mtimeNs": stat.st_mtime_ns,
                         "formatVersion": format_version,
                         "created": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}
             (pending / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="")

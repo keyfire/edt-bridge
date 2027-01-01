@@ -28,6 +28,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from . import i18n, native_extensions, pii
+from ._file_copy import fast_copyfile
 from .native_form import (_START_FLAGS, _CheckError, _capture, _display, _is_regular_file, _log,
                           _platform_failure_status, _read_event_log, _record_error, _spawn)
 
@@ -269,7 +270,7 @@ def _unit_run(args, base, extensions, output, report):
         started = None
         try:
             enter("copy")
-            shutil.copyfile(base / DATA_FILE, copy / DATA_FILE)
+            fast_copyfile(base / DATA_FILE, copy / DATA_FILE)
             with contextlib.ExitStack() as stack:
                 enter("display")
                 env = _display(stack, xvfb, root / "display", deadline)

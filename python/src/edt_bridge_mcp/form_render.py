@@ -5,9 +5,6 @@ SWT or EDT's native form visualizer) and hands over the client view model. The w
 model as an HTML page in the look of the web client - "Version 8.5" or "Taxi", light or dark theme,
 any page of the form, sample data from the call - and takes a PNG of it with Chromium. Icons and
 fonts are the web client's own, read from the 1C:Enterprise platform installed here (client_assets.py).
-
-engine "edt" keeps the earlier behaviour: the bridge's picture of the EDT form editor, passed through
-unchanged.
 """
 from __future__ import annotations
 
@@ -23,7 +20,7 @@ from typing import Any, Callable
 from . import client_assets, form_view, highlights as form_highlights, toolsets
 
 NAME = "edt_form_render"
-ENGINES = ("client", "edt")
+ENGINES = ("client",)
 ENV_INTERFACE = form_view.ENV_INTERFACE
 
 DESCRIPTOR = {
@@ -48,8 +45,7 @@ DESCRIPTOR = {
         "Returns the PNG and HTML paths, the pages of the form, layout scroll/table metrics "
         "(formVerticalScroll, formHorizontalScroll, content and viewport sizes, per-table horizontalScroll "
         "and visibleRows), highlight match bounds and numbers when requested, collapsedBands when requested, "
-        "and warnings about anything left out. "
-        "engine \"edt\": EDT's form editor preview, as before (variant, density, ratio, width, height apply to it)."
+        "and warnings about anything left out."
     ),
     "descriptionRu": (
         "Нарисовать управляемую форму так, как ее показывает клиент 1С, и сохранить PNG. engine \"client\" "
@@ -71,8 +67,7 @@ DESCRIPTOR = {
         "Возвращает пути PNG и HTML, страницы формы, метрики раскладки и полос прокрутки (formVerticalScroll, "
         "formHorizontalScroll, размеры содержимого и видимой области, по каждой таблице horizontalScroll и "
         "visibleRows), сводку выделений с координатами и номерами (если заданы), collapsedBands (при сжатии "
-        "пустых областей) и предупреждения о том, что не нарисовано. "
-        "engine \"edt\": снимок редактора форм EDT, как раньше (параметры variant, density, ratio, width, height)."
+        "пустых областей) и предупреждения о том, что не нарисовано."
     ),
     "inputSchema": {
         "type": "object",
@@ -82,7 +77,7 @@ DESCRIPTOR = {
                         "description": "Form FQN, e.g. CommonForm.МояФорма, Catalog.Контрагенты.Form.ФормаЭлемента"},
             "fqn": {"type": "string", "description": "Alias for formFqn. Pass only one name."},
             "engine": {"type": "string", "enum": list(ENGINES),
-                       "description": "client (default): the look of the 1C client; edt: EDT's form editor preview"},
+                       "description": "client (default): draw the form in the look of the 1C client"},
             "interface": {"type": "string",
                           "description": "client engine: v85 (\"Version 8.5\") or taxi "
                                          "(default: EDT_BRIDGE_INTERFACE or v85)"},
@@ -120,26 +115,22 @@ DESCRIPTOR = {
             "cropToItems": form_highlights.crop_to_items_schema(allow_web_selectors=False),
             "collapseEmpty": form_highlights.collapse_empty_schema(),
             "density": {"type": "string",
-                        "description": "client engine: auto (default, the form's own scale variant), normal or "
-                                       "compact; edt engine: NORMAL or COMPACT"},
+                        "description": "auto (default, the form's own scale variant), normal or compact"},
             "scale": {"type": "integer",
-                      "description": "PNG scale in percent: client engine renders at it (default 150), edt "
-                                     "engine upscales its raster"},
+                      "description": "PNG scale in percent (default 150)"},
             "outPath": {"type": "string", "description": "Absolute PNG path (default: <tmp>/edt_form_<...>.png)"},
             "platformPath": {"type": "string",
-                             "description": "client engine: the bin directory of the 1C:Enterprise 8.5 platform to "
+                             "description": "the bin directory of the 1C:Enterprise 8.5 platform to "
                                             "read the web client icons and fonts from (default: the newest one "
                                             "installed; EDT_BRIDGE_PLATFORM)"},
             "variant": {"type": "string",
-                        "description": "edt engine: TAXI or VERSION8_5; also accepted for interface"},
-            "ratio": {"type": "integer", "description": "edt engine: interface common ratio in percent"},
-            "width": {"type": "integer", "description": "Window width in px before scaling; client default: "
-                                                        "fit the form (or derived from screen), edt default: 1280"},
-            "height": {"type": "integer", "description": "Height in px before scaling; client: window height "
-                                                         "(v85) or minimum height (taxi), edt: viewport height "
-                                                         "(default 800)"},
+                        "description": "Alias for interface (TAXI or VERSION8_5)"},
+            "width": {"type": "integer", "description": "Window width in px before scaling; default: "
+                                                        "fit the form (or derived from screen)"},
+            "height": {"type": "integer", "description": "Height in px before scaling: window height "
+                                                         "(v85) or minimum height (taxi)"},
             "screen": {"type": "string",
-                       "description": "client engine: desktop screen profile such as \"1920x1080\" (also "
+                       "description": "desktop screen profile such as \"1920x1080\" (also "
                                       "\"1920 x 1080\" or presets desktop/fhd, laptop/hd, wxga, sxga, wxga+, "
                                       "hd+, wuxga, qhd/2k, uhd/4k); subtracts the 1C main-window chrome "
                                       "to size the form window unless width/height override an axis"},
@@ -148,10 +139,6 @@ DESCRIPTOR = {
     },
     "toolsets": list(toolsets.KNOWN),
 }
-
-#: Arguments the bridge's own edt_form_render takes (engine "edt").
-_BRIDGE_ARGUMENTS = ("projectName", "formFqn", "fqn", "variant", "theme", "density", "ratio", "width", "height",
-                     "scale", "outPath")
 
 
 class RenderError(RuntimeError):
@@ -813,6 +800,11 @@ def shoot(html_path: Path, png_path: Path, scale: int, highlights: list[dict[str
 def run(arguments: dict, bridge: Callable[[str, dict], Any]) -> dict:
     """Draw the form. `bridge(name, args)` calls a bridge tool and returns its JSON-RPC reply."""
     engine = str(arguments.get("engine") or "client").lower()
+    if engine == "edt":
+        raise RenderError(
+            'engine "edt" (legacy EDT offscreen SWT renderer) has been removed; '
+            'use engine "client" (the default) or edt_test_form for live client screenshots'
+        )
     if engine not in ENGINES:
         raise RenderError(f"engine must be one of {', '.join(ENGINES)}")
     try:
@@ -838,30 +830,6 @@ def run(arguments: dict, bridge: Callable[[str, dict], Any]) -> dict:
         raise RenderError("cropToForm must be a boolean")
     crop_to_form = raw_crop is True
     default_interface = (os.environ.get(ENV_INTERFACE) or "").strip()
-    if engine == "edt":
-        if highlight_specs is not None:
-            raise RenderError("highlights are only supported with engine \"client\"")
-        if auto_number:
-            raise RenderError("autoNumber is only supported with engine \"client\"")
-        if callout_style != "compact":
-            raise RenderError("calloutStyle is only supported with engine \"client\"")
-        if callout_arrow != "auto":
-            raise RenderError("calloutArrow is only supported with engine \"client\"")
-        if callout_palette != "single":
-            raise RenderError("calloutPalette is only supported with engine \"client\"")
-        if crop_to_form:
-            raise RenderError("cropToForm is only supported with engine \"client\"")
-        if crop_to_items is not None:
-            raise RenderError("cropToItems is only supported with engine \"client\"")
-        if collapse_empty is not None:
-            raise RenderError("collapseEmpty is only supported with engine \"client\"")
-        if arguments.get("screen") is not None:
-            raise RenderError("screen is only supported with engine \"client\"")
-        forwarded = {k: v for k, v in arguments.items() if k in _BRIDGE_ARGUMENTS}
-        effective_interface = arguments.get("interface") or default_interface
-        if effective_interface and not forwarded.get("variant"):
-            forwarded["variant"] = "TAXI" if form_view.normalize_interface(effective_interface) == "taxi" else "VERSION8_5"
-        return _bridge_json(bridge(NAME, forwarded))
     fqn = arguments.get("formFqn") or arguments.get("fqn")
     project = arguments.get("projectName")
     if not project or not fqn:

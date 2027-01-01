@@ -105,11 +105,6 @@ final class FormFileSync {
         }
     }
 
-    static void clearRecordedExport(IFile file) {
-        String key = cacheKey(file);
-        if (key != null) LAST_EXPORTED_HASH.remove(key);
-    }
-
     /**
      * null when the form may be read for a write, also when there is no such form: the caller says
      * that in its own words. Otherwise why nothing is written.

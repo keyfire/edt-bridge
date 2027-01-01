@@ -418,10 +418,6 @@ public final class Jobs<R> {
             }
         }
 
-        boolean isCancelRequested() {
-            return cancelRequested;
-        }
-
         @Override
         public void stage(String text) {
             setStage(text);

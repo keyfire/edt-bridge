@@ -48,6 +48,25 @@ jobs:
         run: python -m pytest -q
         working-directory: python
 
+  test-extras:
+    # Exercise optional [web,semantic] tests (Playwright form rendering/callouts and numpy/ONNX
+    # semantic search) that the minimal .[test] matrix skips via importorskip.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install wrapper with [test,web,semantic] extras and Chromium
+        run: |
+          python -m pip install ".[test,web,semantic]"
+          python -m pip install "git+https://github.com/keyfire/docsguard@v0.10.0"
+          python -m playwright install --with-deps chromium
+        working-directory: python
+      - name: Run the full suite with extras
+        run: python -m pytest -q
+        working-directory: python
+
   package:
     # Catches a broken sdist/wheel before a tag does - the publish workflow builds the same way.
     runs-on: ubuntu-latest

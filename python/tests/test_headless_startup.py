@@ -497,3 +497,22 @@ def test_a_running_gui_names_why_its_bridge_is_down(launcher, monkeypatch):
     assert not ok and "EDT cannot read the plugin jar X (denied)" in message
     assert "restart that EDT" not in message
     assert processes == []
+
+
+def test_headless_temp_dir_is_cleaned_on_launch_error_and_stop(tmp_path, monkeypatch):
+    backend = server.Backend()
+    folder = tmp_path / "edtbridge-headless-abc123"
+    folder.mkdir()
+    (folder / "state.json").write_text("{}", encoding="utf-8")
+    (folder / "output.log").write_text("ok", encoding="utf-8")
+    backend._headless_dir = folder
+    backend._headless_state = folder / "state.json"
+    backend._headless_output = folder / "output.log"
+
+    backend._cleanup_headless_dir()
+
+    assert not folder.exists()
+    assert backend._headless_dir is None
+    assert backend._headless_state is None
+    assert backend._headless_output is None
+

@@ -29,7 +29,6 @@ import org.eclipse.core.filebuffers.LocationKind;
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.ResourcesPlugin;
-import org.eclipse.core.runtime.Platform;
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.xtext.nodemodel.util.NodeModelUtils;
 import org.eclipse.xtext.resource.IResourceFactory;
@@ -218,7 +217,8 @@ public final class QueryUsageGateway {
     }
 
     public Result references(String projectName, String fqn, int limit) {
-        Result result = scan(projectName, null, "all", limit, query -> tableReferences(query, fqn));
+        QlParserContext parsers = new QlParserContext();
+        Result result = scan(projectName, null, "all", limit, query -> tableReferences(parsers, query, fqn));
         result.coverage = COVERAGE + "; references contain QL FROM/JOIN table sources, including nested/virtual tables; "
                 + "VALUE/TYPE expressions and query assembly are outside this table-source scan";
         return result;
@@ -351,23 +351,50 @@ public final class QueryUsageGateway {
         }
     }
 
-    private List<Hit> tableReferences(Query query, String fqn) throws Exception {
-        return parseQuery(query.field().kind(), dcs -> tableReferences(query, fqn, dcs));
+    /** Reuses the QL and QlDcs Xtext injector/factory/resource-set across all queries in one scan. */
+    private static final class QlParserContext {
+        private XtextResourceSet qlSet;
+        private IResourceFactory qlFactory;
+        private XtextResourceSet dcsSet;
+        private IResourceFactory dcsFactory;
+
+        private void ensureLoaded(boolean dcs) throws Exception {
+            if (dcs ? dcsFactory != null : qlFactory != null) return;
+            String bundleName = dcs ? "com._1c.g5.v8.dt.ql.dcs.ui" : "com._1c.g5.v8.dt.ql.ui";
+            String activatorName = dcs ? "com._1c.g5.v8.dt.ql.dcs.ui.internal.QlDcsActivator"
+                    : "com._1c.g5.v8.dt.ql.ui.internal.QlActivator";
+            String language = dcs ? "com._1c.g5.v8.dt.ql.dcs.QlDcs" : "com._1c.g5.v8.dt.ql.Ql";
+            Injector injector = GatewaySupport.languageInjector(bundleName, activatorName, language);
+            if (injector == null) throw new IOException("EDT query language services are unavailable: " + bundleName);
+            XtextResourceSet set = injector.getInstance(XtextResourceSet.class);
+            IResourceFactory factory = injector.getInstance(IResourceFactory.class);
+            if (dcs) {
+                dcsSet = set;
+                dcsFactory = factory;
+            } else {
+                qlSet = set;
+                qlFactory = factory;
+            }
+        }
+
+        XtextResourceSet resourceSet(boolean dcs) throws Exception {
+            ensureLoaded(dcs);
+            return dcs ? dcsSet : qlSet;
+        }
+
+        IResourceFactory factory(boolean dcs) throws Exception {
+            ensureLoaded(dcs);
+            return dcs ? dcsFactory : qlFactory;
+        }
     }
 
-    private List<Hit> tableReferences(Query query, String fqn, boolean dcs) throws Exception {
-        String bundleName = dcs ? "com._1c.g5.v8.dt.ql.dcs.ui" : "com._1c.g5.v8.dt.ql.ui";
-        String activatorName = dcs ? "com._1c.g5.v8.dt.ql.dcs.ui.internal.QlDcsActivator"
-                : "com._1c.g5.v8.dt.ql.ui.internal.QlActivator";
-        String language = dcs ? "com._1c.g5.v8.dt.ql.dcs.QlDcs" : "com._1c.g5.v8.dt.ql.Ql";
-        var bundle = Platform.getBundle(bundleName);
-        if (bundle == null) throw new IOException("EDT query language services are unavailable: " + bundleName);
-        Class<?> activatorClass = bundle.loadClass(activatorName);
-        Object activator = activatorClass.getMethod("getInstance").invoke(null);
-        if (activator == null) throw new IOException("EDT query language is not active: " + bundleName);
-        Injector injector = (Injector) activatorClass.getMethod("getInjector", String.class).invoke(activator, language);
-        XtextResourceSet set = injector.getInstance(XtextResourceSet.class);
-        IResourceFactory factory = injector.getInstance(IResourceFactory.class);
+    private List<Hit> tableReferences(QlParserContext parsers, Query query, String fqn) throws Exception {
+        return parseQuery(query.field().kind(), dcs -> tableReferences(parsers, query, fqn, dcs));
+    }
+
+    private List<Hit> tableReferences(QlParserContext parsers, Query query, String fqn, boolean dcs) throws Exception {
+        XtextResourceSet set = parsers.resourceSet(dcs);
+        IResourceFactory factory = parsers.factory(dcs);
         XtextResource resource = (XtextResource) factory.createResource(URI.createURI("platform:/resource/"
                 + query.file().getProject().getName() + "/__edt_bridge_usage__." + (dcs ? "qldcs" : "ql")));
         set.getResources().add(resource);

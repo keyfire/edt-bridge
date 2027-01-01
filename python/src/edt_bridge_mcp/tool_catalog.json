@@ -1584,8 +1584,8 @@
     },
     {
       "name": "edt_form_structure",
-      "description": "Structure of a managed form from the live EDT model: the visual items tree (fields, groups, tables, buttons, decorations) with their data bindings, plus the form's attributes (with value types, the columns of value table and tree attributes, the columns a form adds to an attribute's tables, and bounded dynamic-list customQuery/mainTable/queryText/autoSaveUserSettings/useAlways/listSettings), commands, parameters and event handlers (form event -> BSL handler, with callType on extension handlers). Items also carry their static visible/enabled/readOnly (DESIGN values from .form – runtime BSL e.g. ПриСозданииНаСервере may override them), per-item event handlers (e.g. a table column's Selection/Выбор handler), a cellHyperlink flag, for input fields the password/choice-button design props (passwordMode / choiceButton / choiceButtonPicture – the reveal-eye secret idiom), and for buttons the wired command + representation/placement (command -> button). The form's declarative conditional appearance (УсловноеОформление: fields + filter + appearance) is returned in conditionalAppearance when present. Cleaner than parsing the serialized .form.",
-      "descriptionRu": "Структура управляемой формы из живой модели EDT: дерево элементов (поля, группы, таблицы, кнопки, декорации) с их привязками к данным, а также реквизиты формы (с типами значений, колонками таблиц и деревьев значений, колонками, которые форма добавляет к таблицам реквизита, и настройками динамических списков customQuery/mainTable/queryText/autoSaveUserSettings/useAlways/listSettings), команды, параметры и обработчики событий (событие формы -> процедура BSL, с полем callType у расширяющих обработчиков). У элементов также: обработчики уровня элемента (например, обработчик Выбор у колонки таблицы), флаг cellHyperlink, у полей ввода – design-свойства пароля/кнопки выбора (passwordMode / choiceButton / choiceButtonPicture – идиома \"глазика\" раскрытия секрета) и для кнопок – привязанная команда + представление/размещение (команда -> кнопка). Декларативное условное оформление (УсловноеОформление: поля + отбор + оформление) – в conditionalAppearance, если задано. Чище, чем разбор сериализованного файла .form.",
+      "description": "Structure of a managed form from the live EDT model: the visual items tree (fields, groups, tables, buttons, decorations) with their data bindings, plus the form's attributes (with value types, the columns of value table and tree attributes, the columns a form adds to an attribute's tables, and bounded dynamic-list customQuery/mainTable/queryText/autoSaveUserSettings/useAlways/fields/listSettings), commands, parameters and event handlers (form event -> BSL handler, with callType on extension handlers). Items also carry their static visible/enabled/readOnly (DESIGN values from .form – runtime BSL e.g. ПриСозданииНаСервере may override them), per-item event handlers (e.g. a table column's Selection/Выбор handler), a cellHyperlink flag, for input fields the password/choice-button design props (passwordMode / choiceButton / choiceButtonPicture – the reveal-eye secret idiom), and for buttons the wired command + representation/placement (command -> button). The form's declarative conditional appearance (УсловноеОформление: fields + filter + appearance) is returned in conditionalAppearance when present. Cleaner than parsing the serialized .form.",
+      "descriptionRu": "Структура управляемой формы из живой модели EDT: дерево элементов (поля, группы, таблицы, кнопки, декорации) с их привязками к данным, а также реквизиты формы (с типами значений, колонками таблиц и деревьев значений, колонками, которые форма добавляет к таблицам реквизита, и настройками динамических списков customQuery/mainTable/queryText/autoSaveUserSettings/useAlways/fields/listSettings), команды, параметры и обработчики событий (событие формы -> процедура BSL, с полем callType у расширяющих обработчиков). У элементов также: обработчики уровня элемента (например, обработчик Выбор у колонки таблицы), флаг cellHyperlink, у полей ввода – design-свойства пароля/кнопки выбора (passwordMode / choiceButton / choiceButtonPicture – идиома \"глазика\" раскрытия секрета) и для кнопок – привязанная команда + представление/размещение (команда -> кнопка). Декларативное условное оформление (УсловноеОформление: поля + отбор + оформление) – в conditionalAppearance, если задано. Чище, чем разбор сериализованного файла .form.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1662,8 +1662,8 @@
     },
     {
       "name": "edt_form_render",
-      "description": "Render a managed form to a PNG via EDT's native offscreen renderer (the form-editor WYSIWYG engine), in the chosen interface variant (TAXI 8.3 / VERSION8_5) and theme (LIGHT/DARK). Returns the saved PNG path + size. For visual review of form layout. engine \"model\" also returns the client view model; the edt-bridge-mcp wrapper serves this tool and draws the form in the look of the 1C client from it.",
-      "descriptionRu": "Отрендерить управляемую форму в PNG через нативный offscreen-рендерер EDT (движок WYSIWYG редактора форм), в выбранном варианте интерфейса (Такси 8.3 / Версия 8.5) и теме (светлая/тёмная). Возвращает путь к PNG и размер. Для визуальной оценки формы.",
+      "description": "Render a managed form in the look of the 1C client (TAXI 8.3 / VERSION8_5, LIGHT/DARK). engine \"client\" (default) is drawn by the edt-bridge-mcp wrapper from the direct BM client view model; engine \"model\" returns the raw client view model JSON directly from the bridge without SWT or a display server.",
+      "descriptionRu": "Отрендерить управляемую форму в оформлении клиента 1С (Такси 8.3 / Версия 8.5, светлая/темная тема). Режим engine \"client\" (по умолчанию) рисуется обвязкой edt-bridge-mcp по прямой модели формы; режим engine \"model\" возвращает саму JSON-модель напрямую из моста без SWT и дисплея.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1687,33 +1687,13 @@
             "type": "string",
             "description": "Theme: LIGHT (default) or DARK"
           },
-          "density": {
-            "type": "string",
-            "description": "Field density: NORMAL (default) or COMPACT – COMPACT matches EDT's compact editor mode (denser fields, larger relative font)"
-          },
-          "ratio": {
-            "type": "integer",
-            "description": "Interface common ratio in percent (default 100). Raise (e.g. 125/150) to enlarge the interface – text grows relative to fields, to match a Hi-DPI editor view."
-          },
-          "width": {
-            "type": "integer",
-            "description": "Viewport width px (default 1280)"
-          },
-          "height": {
-            "type": "integer",
-            "description": "Viewport height px (default 800)"
-          },
-          "scale": {
-            "type": "integer",
-            "description": "Upscale the finished PNG by this percent (>100; default 100 = native size). E.g. 150 to roughly match a 150% display. Raster upscale – the render itself is at 100%."
-          },
           "outPath": {
             "type": "string",
-            "description": "Absolute PNG output path (default: <tmp>/edt_form_<...>.png)"
+            "description": "Absolute PNG output path (used by the edt-bridge-mcp wrapper)"
           },
           "engine": {
             "type": "string",
-            "description": "edt (default here): EDT's form editor preview. model: return the client view model built directly from the BM form model without EDT's native renderer or display server, which the edt-bridge-mcp wrapper draws in the look of the 1C client. client: drawn by the wrapper only"
+            "description": "client (default): drawn by the edt-bridge-mcp wrapper in the look of the 1C client. model: return the client view model JSON built directly from the BM form model without SWT or a display server."
           }
         },
         "required": [

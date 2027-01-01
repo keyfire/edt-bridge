@@ -2497,6 +2497,9 @@ def test_bsl_driver_supports_table_input_expected_error_dialog_and_diagnostic_me
     # CloseExpectedErrorDialog supports both ErrorWindow and MessageBox with wait loop
     assert "CloseExpectedErrorDialog(Application, Target, ExpectedText, Observation, Request, Report)" in bsl
     assert "IsMessageBox(Candidate.FormName)" in bsl
+    # Poll loops yield via PausePoll instead of busy-spinning 100% CPU
+    assert "Procedure PausePoll(Application, RemainingMs" in bsl
+    assert bsl.count("PausePoll(Application,") >= 5
     # Diagnostic messages collected on UnexpectedDialog
     assert "CollectDiagnosticMessages(MessageWindow, Report);" in bsl
     # BSL typography hygiene on the driver file

@@ -118,6 +118,36 @@ def test_without_a_salt_the_pseudonyms_hold_for_the_whole_process():
     assert pii.Filter("pseudonym").text("a@b.ru") == pii.Filter("pseudonym").text("a@b.ru")
 
 
+def test_python_and_java_key_sets_stay_in_sync():
+    """TECHNICAL, VALUE_KEYS, OWNER_KEYS and WHOLE in PersonalData.java must match pii.py."""
+    import re
+
+    java_path = (
+        Path(__file__).resolve().parents[2]
+        / "io.github.keyfire.edtbridge"
+        / "src"
+        / "io"
+        / "github"
+        / "keyfire"
+        / "edtbridge"
+        / "core"
+        / "PersonalData.java"
+    )
+    src = java_path.read_text(encoding="utf-8")
+
+    def java_strings(const_name: str, factory: str) -> list[str]:
+        m = re.search(rf"\b{const_name}\s*=\s*{factory}\((.*?)\);", src, flags=re.S)
+        assert m, f"could not find {const_name} in PersonalData.java"
+        return re.findall(r'"([^"]+)"', m.group(1))
+
+    assert set(java_strings("TECHNICAL", "Set\\.of")) == set(pii._TECHNICAL)
+    assert set(java_strings("VALUE_KEYS", "Set\\.of")) == set(pii._VALUE_KEYS)
+    assert tuple(java_strings("OWNER_KEYS", "List\\.of")) == tuple(pii._OWNER_KEYS)
+    whole_tokens = java_strings("WHOLE", "Map\\.of")
+    assert dict(zip(whole_tokens[0::2], whole_tokens[1::2])) == pii._WHOLE
+
+
+
 def test_a_json_file_keeps_its_numbers_and_its_shape(tmp_path):
     # 1731489000009 passes the Luhn check: over the raw text it turned into [card] and broke the file.
     result = tmp_path / "a-result.json"

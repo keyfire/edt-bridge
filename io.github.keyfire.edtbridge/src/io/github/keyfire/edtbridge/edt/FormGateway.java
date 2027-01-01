@@ -16,13 +16,7 @@
  */
 package io.github.keyfire.edtbridge.edt;
 
-import java.lang.reflect.Constructor;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.function.Supplier;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -35,27 +29,12 @@ import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.IProgressMonitor;
-import org.eclipse.core.runtime.Platform;
 import org.eclipse.emf.common.util.EMap;
 import org.eclipse.emf.common.util.Enumerator;
 import org.eclipse.emf.ecore.EAttribute;
 import org.eclipse.emf.ecore.EObject;
 import org.eclipse.emf.ecore.EStructuralFeature;
 import org.eclipse.emf.ecore.resource.Resource;
-import org.eclipse.swt.SWT;
-import org.eclipse.swt.custom.ScrolledComposite;
-import org.eclipse.swt.events.MouseAdapter;
-import org.eclipse.swt.events.MouseListener;
-import org.eclipse.swt.graphics.Color;
-import org.eclipse.swt.graphics.GC;
-import org.eclipse.swt.graphics.Image;
-import org.eclipse.swt.graphics.ImageData;
-import org.eclipse.swt.graphics.ImageLoader;
-import org.eclipse.swt.widgets.Composite;
-import org.eclipse.swt.widgets.Display;
-import org.eclipse.swt.widgets.Shell;
-import org.eclipse.ui.PlatformUI;
-import org.osgi.framework.Bundle;
 import com._1c.g5.v8.bm.core.IBmObject;
 import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.bm.integration.AbstractBmTask;
@@ -97,52 +76,28 @@ import com._1c.g5.v8.dt.dcs.model.settings.FilterItem;
 import com._1c.g5.v8.dt.dcs.model.core.DataCompositionParameterValue;
 import com._1c.g5.v8.dt.dcs.model.core.DataCompositionField;
 import com._1c.g5.v8.dt.dcs.model.core.DataCompositionParameter;
-import com._1c.g5.v8.dt.form.layout.model.calculation.context.LFTargetPlatform;
-import com._1c.g5.v8.dt.form.layout.model.description.ClientInterfaceScale;
-import com._1c.g5.v8.dt.form.layout.model.description.ClientInterfaceTheme;
-import com._1c.g5.v8.dt.form.layout.model.description.ClientInterfaceVariant;
-import com._1c.g5.v8.dt.form.layout.model.platform.IPlatformVisualComputer;
-import com._1c.g5.v8.dt.form.layout.service.HippoLayoutService;
-import com._1c.g5.v8.dt.form.layout.service.IHippoLayModelSession;
-import com._1c.g5.v8.dt.form.layout.service.ILayoutRenderService;
-import com._1c.g5.v8.dt.form.layout.service.NativeRenderService;
-import com._1c.g5.v8.dt.form.layout.service.LayoutTransformationService;
-import com._1c.g5.v8.dt.form.layout.service.RenderServiceProvider;
-import com._1c.g5.v8.dt.form.layout.service.TransformatorServiceProvider;
+import com._1c.g5.v8.dt.dcs.model.schema.DataCompositionSchemaDataSetField;
+import com._1c.g5.v8.dt.dcs.model.schema.DataSetField;
 import com._1c.g5.v8.dt.form.mapping.cmi.FormCommandInterfaceMapping;
 import com._1c.g5.v8.dt.form.mapping.core.MappingController;
 import com._1c.g5.v8.dt.form.mapping.model.CommandInterfaceMapping;
-import com._1c.g5.v8.dt.form.presentation.theme.IThemeProjection;
 import com._1c.g5.v8.dt.mcore.Event;
 import com._1c.g5.v8.dt.metadata.common.FillChecking;
 import com._1c.g5.v8.dt.metadata.mdclass.AbstractForm;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicForm;
-import com._1c.g5.v8.dt.metadata.mdclass.CompatibilityMode;
 import com._1c.g5.v8.dt.metadata.mdclass.Configuration;
-import com._1c.g5.v8.dt.platform.version.Version;
 import com._1c.g5.v8.dt.mcore.Type;
 import com._1c.g5.v8.dt.mcore.TypeDescription;
 import com._1c.g5.v8.dt.metadata.mdclass.MdObject;
 import com._1c.g5.wiring.ServiceAccess;
 
 /**
- * Managed-form reads and rendering: the form's visual items tree + attributes/commands/parameters/
- * events (getFormStructure), object picture export (exportPicture) and off-screen form rendering to
- * PNG via EDT's Hippo layout services (renderForm). Split out of the original model gateway to keep that
- * file focused; behaviour is unchanged.
+ * Managed-form reads and client view model builder: the form's visual items tree + attributes/
+ * commands/parameters/events (getFormStructure), object picture export (exportPicture) and direct
+ * client view model export for {@code edt_form_render} (buildClientModel).
  */
 public final class FormGateway {
     public static final int DEFAULT_QUERY_LIMIT = 20000;
-    /**
-     * Dedicated single thread that owns the SWT Display used for form rendering – isolated from both
-     * the MCP HTTP thread and a GUI workbench's main UI thread, so {@code edt_form_render} works in
-     * either a headless CLI or a running GUI EDT without freezing the editor.
-     */
-    private static final ExecutorService RENDER_EXECUTOR = Executors.newSingleThreadExecutor(runnable -> {
-        Thread t = new Thread(runnable, "edt-bridge-render");
-        t.setDaemon(true);
-        return t;
-    });
 
     // ---- Managed form structure ------------------------------------------------------------
 
@@ -198,10 +153,11 @@ public final class FormGateway {
         public List<FormAttrAdditionalColumns> additionalColumns = new ArrayList<>();  // added to its tables
     }
 
-    /** A column of a form attribute: its own, or one the form adds to a table of the attribute. */
+    /** A column of a form attribute: its own, a DynamicList extInfo field, or one added to a table. */
     public static final class FormAttrColumn {
         public String name;
-        public String valueType;  // rendered TypeDescription
+        public String title;         // ru title when present (e.g. DynamicListExtInfo.fields)
+        public String valueType;     // rendered TypeDescription
         public String fillChecking;  // ShowError when the form checks the column, else absent
     }
 
@@ -220,6 +176,7 @@ public final class FormGateway {
         public boolean queryTextTruncated;
         public Boolean autoSaveUserSettings;
         public List<String> useAlways = new ArrayList<>();
+        public List<FormAttrColumn> fields;
         public Map<String, Object> listSettings;
     }
 
@@ -456,6 +413,25 @@ public final class FormGateway {
             for (AbstractDataPath path : attribute.getNotDefaultUseAlwaysAttributes()) {
                 if (path != null && path.getSegments() != null && !path.getSegments().isEmpty()) {
                     dynamic.useAlways.add(String.join(".", path.getSegments()));
+                }
+            }
+            for (DataSetField existing : info.getFields()) {
+                if (existing instanceof DataCompositionSchemaDataSetField field) {
+                    String fieldName = field.getDataPath() != null && !field.getDataPath().isBlank()
+                            ? field.getDataPath() : field.getField();
+                    if (fieldName == null || fieldName.isBlank()) {
+                        continue;
+                    }
+                    if (dynamic.fields == null) {
+                        dynamic.fields = new ArrayList<>();
+                    }
+                    FormAttrColumn col = new FormAttrColumn();
+                    col.name = fieldName;
+                    col.valueType = GatewaySupport.renderType(field.getValueType());
+                    if (field.getTitle() != null && field.getTitle().getLocalValue() != null) {
+                        col.title = ruOf(field.getTitle().getLocalValue().getContent());
+                    }
+                    dynamic.fields.add(col);
                 }
             }
             if (info.getListSettings() != null && !info.getListSettings().eIsProxy()) {
@@ -1199,7 +1175,7 @@ public final class FormGateway {
     }
 
     /** Russian entry of a localized string map (falls back to the first value); null-safe. */
-    private String ruOf(EMap<String, String> m) {
+    private static String ruOf(EMap<String, String> m) {
         if (m == null || m.isEmpty()) {
             return null;
         }
@@ -1217,131 +1193,26 @@ public final class FormGateway {
 
     // ---- Managed form rendering (EDT native offscreen render → PNG) ------------------------------
 
-    /** Result of {@link #renderForm}. */
+    /** Result of {@link #buildClientModel}. */
     public static final class RenderResult {
         public boolean ok;
         public String fqn;
         public String message;
-        public String pngPath;
-        public Integer width;
-        public Integer height;
         public String variant;
         public String theme;
         public RenderDiagnostics diagnostics;
-        /** The laid-out form model (HippoLayForm) as JSON, when asked for; null otherwise. */
+        /** The direct client view model as JSON. */
         public com.google.gson.JsonElement layModel;
     }
 
-    /** Observed state of the visual subsystem for the render attempt. */
+    /** Diagnostics for direct client view model export. */
     public static final class RenderDiagnostics {
         public final String runtime;
-        public final String swtPlatform = SWT.getPlatform();
-        public final boolean x11DisplayConfigured = hasDisplayVariable("DISPLAY");
-        public final boolean waylandDisplayConfigured = hasDisplayVariable("WAYLAND_DISPLAY");
-        public boolean displayInitialized;
-        public Boolean nativeRendererEnabled;
-        public Boolean bufferedRendererEnabled;
-        public String stage = "swt-display";
-
-        RenderDiagnostics(boolean gui) {
-            runtime = gui ? "gui" : "headless";
-        }
+        public String stage = "direct-model";
 
         RenderDiagnostics(String mode) {
             runtime = mode;
         }
-
-        private static boolean hasDisplayVariable(String name) {
-            String value = System.getenv(name);
-            return value != null && !value.isBlank();
-        }
-    }
-
-    /**
-     * Render a managed form to a PNG via EDT's native offscreen renderer (the engine behind the form
-     * editor's WYSIWYG preview): build an offscreen SWT scaffold, a desktop theme projection for the
-     * chosen interface variant (TAXI / VERSION8_5) + theme, then drive {@code HippoLayoutService
-     * .createHippoSession(...)} inside a read transaction and save {@code session.getFormImageData()}.
-     * Runs on the workbench Display thread in GUI EDT or a dedicated Display thread in headless EDT.
-     */
-    public RenderResult renderForm(String projectName, String fqn, String variantName, String themeName,
-            String densityName, int commonRatio, int width, int height, int scale, String outPath) {
-        return renderForm(projectName, fqn, variantName, themeName, densityName, commonRatio, width, height, scale,
-                outPath, false);
-    }
-
-    /**
-     * As above; when {@code layModel} is true (engine "model" / "client"), builds the client view
-     * model directly from the BM {@link Form} inside a read-only transaction without SWT, native
-     * visualizers, or {@code HippoLayoutService}.
-     */
-    public RenderResult renderForm(String projectName, String fqn, String variantName, String themeName,
-            String densityName, int commonRatio, int width, int height, int scale, String outPath,
-            boolean layModel) {
-        if (layModel) {
-            return buildClientModel(projectName, fqn, variantName, themeName);
-        }
-        RenderResult r = new RenderResult();
-        r.fqn = fqn;
-        IProject p = ResourcesPlugin.getWorkspace().getRoot().getProject(projectName);
-        if (!p.exists() || !p.isOpen()) {
-            r.message = "project not found or closed: " + projectName;
-            return r;
-        }
-        IBmModelManager mm = ServiceAccess.get(IBmModelManager.class);
-        if (mm == null) {
-            r.message = "BM model manager unavailable";
-            return r;
-        }
-        IBmModel model = mm.getModel(p);
-        if (model == null) {
-            r.message = "no BM model for project: " + projectName;
-            return r;
-        }
-        final ClientInterfaceVariant variant = parseVariant(variantName);
-        final ClientInterfaceTheme theme = parseTheme(themeName);
-        final ClientInterfaceScale density = parseScale(densityName);
-        final int ratio = commonRatio > 0 ? commonRatio : 100;
-        final int w = width > 0 ? width : 1280;
-        final int h = height > 0 ? height : 800;
-
-        final int zoom = scale;
-        // Where to run the render depends on the runtime. The native renderer's setWindows() disposes
-        // widgets it owns, and in a GUI EDT those belong to the workbench's main-thread Display – so
-        // the render MUST run on that thread (a private Display throws "Invalid thread access" inside
-        // setWindows). Headless CLI has no workbench Display, so there we own a private one on a
-        // dedicated single thread (created once, reused). Pick per runtime:
-        try {
-            Display workbenchDisplay = workbenchDisplayOrNull();
-            boolean gui = workbenchDisplay != null && !workbenchDisplay.isDisposed();
-            r.diagnostics = new RenderDiagnostics(gui);
-            if (gui) {
-                // GUI EDT: marshal onto the workbench UI thread. syncExec briefly blocks the editor
-                // for the render (~1-2 s) – the same thread EDT's own form preview uses.
-                final Display wd = workbenchDisplay;
-                wd.syncExec(() -> renderOnUi(r, wd, model, mm, fqn, variant, theme, density, ratio, w, h, zoom, outPath));
-            } else {
-                // Headless CLI: private Display on the dedicated render thread.
-                RENDER_EXECUTOR.submit(() -> {
-                    Display d = Display.findDisplay(Thread.currentThread());
-                    if (d == null) {
-                        d = new Display();
-                    }
-                    renderOnUi(r, d, model, mm, fqn, variant, theme, density, ratio, w, h, zoom, outPath);
-                    return null;
-                }).get();
-            }
-        } catch (Exception e) {
-            if (r.message == null) {
-                r.message = describeThrowable(e);
-                if (r.diagnostics != null && !r.diagnostics.displayInitialized
-                        && "headless".equals(r.diagnostics.runtime) && "gtk".equals(r.diagnostics.swtPlatform)) {
-                    r.message = "EDT could not initialize a graphical session. Start headless EDT with a working "
-                            + "X server such as Xvfb, or use the form preview in GUI EDT. " + r.message;
-                }
-            }
-        }
-        return r;
     }
 
     /**
@@ -1372,9 +1243,9 @@ public final class FormGateway {
             r.message = "no BM model for project: " + projectName;
             return r;
         }
-        final ClientInterfaceVariant variant = parseVariant(variantName);
-        final ClientInterfaceTheme theme = parseTheme(themeName);
-        final boolean v85 = variant == ClientInterfaceVariant.VERSION8_5;
+        final String variant = normalizeVariant(variantName);
+        final String theme = normalizeTheme(themeName);
+        final boolean v85 = "VERSION8_5".equals(variant);
         try {
             model.executeReadonlyTask(new AbstractBmTask<Object>("edt-bridge.clientFormModel") {
                 @Override
@@ -1405,7 +1276,7 @@ public final class FormGateway {
                     try {
                         CommandInterfaceMapping cmi = buildCmi(form, model, mm);
                         if (cmi != null) {
-                            o.add("commandInterface", new FormClientView(built.languageCode, v85, 4000).plain(cmi));
+                            o.add("commandInterface", new FormClientView(4000).plain(cmi));
                             o.add("navigation", navigationItems(tx, cmi, built.languageCode));
                         }
                     } catch (Throwable cmiError) {
@@ -1414,8 +1285,8 @@ public final class FormGateway {
                     o.addProperty("truncated", built.truncated);
                     r.layModel = o;
                     r.ok = true;
-                    r.variant = variant.getName();
-                    r.theme = theme.getName();
+                    r.variant = variant;
+                    r.theme = theme;
                     diagnostics.stage = "complete";
                     return null;
                 }
@@ -1426,204 +1297,6 @@ public final class FormGateway {
             }
         }
         return r;
-    }
-
-    /** The workbench's main-thread Display in a GUI EDT, or null when running headless (CLI). */
-    private static Display workbenchDisplayOrNull() {
-        try {
-            if (PlatformUI.isWorkbenchRunning()) {
-                return PlatformUI.getWorkbench().getDisplay();
-            }
-        } catch (Throwable ignore) {
-            // No workbench (headless) – fall through to null.
-        }
-        return null;
-    }
-
-    /** The whole render, on the SWT UI thread. Fills {@code r}; never throws. */
-    private void renderOnUi(RenderResult r, Display d, IBmModel model, IBmModelManager mm, String fqn,
-            ClientInterfaceVariant variant, ClientInterfaceTheme theme, ClientInterfaceScale scale,
-            int commonRatio, int w, int h, int zoom, String outPath) {
-        final boolean isDark = theme == ClientInterfaceTheme.ECIT_DARK;
-        final LFTargetPlatform targetPlatform = LFTargetPlatform.ELFT_THIN_THICK_CLIENT;
-        final Version version = Version.LATEST;
-
-        Shell shell = null;
-        ScrolledComposite scrolled = null;
-        Image scratch = null;
-        Image winImg = null;
-        GC gc = null;
-        IThemeProjection projection = null;
-        ILayoutRenderService renderService = null;
-        LayoutTransformationService transformator = null;
-        RenderDiagnostics diagnostics = r.diagnostics;
-        diagnostics.displayInitialized = true;
-        try {
-            diagnostics.stage = "renderer-settings";
-            diagnostics.nativeRendererEnabled = NativeRenderService.isNativeRender();
-            BufferedEdtRenderer bufferedApi = BufferedEdtRenderer.probe();
-            if (bufferedApi == null) {
-                diagnostics.bufferedRendererEnabled = false;
-                r.message = "EDT's buffered offscreen form renderer is not available in this EDT version "
-                        + "(removed in EDT 2027.1). Use engine=\"client\" (the default in edt-bridge-mcp) "
-                        + "or edt_test_form for live client screenshots.";
-                return;
-            }
-            diagnostics.bufferedRendererEnabled = bufferedApi.isBufferedRender();
-            if (!diagnostics.nativeRendererEnabled) {
-                r.message = "EDT's native form renderer is disabled. Start EDT with -DnativeFormLayoutRender=true.";
-                return;
-            }
-            if (!diagnostics.bufferedRendererEnabled) {
-                r.message = "EDT's buffered form renderer is disabled. "
-                        + "Start EDT with -DnativeFormBufferedLayoutRender=true to capture PNG files.";
-                return;
-            }
-            diagnostics.stage = "swt-window";
-            // 1) offscreen SWT scaffold (the native renderer casts only to Composite / ScrolledComposite)
-            shell = new Shell(d, SWT.NO_TRIM);
-            shell.setSize(w, h);
-            scrolled = new ScrolledComposite(shell, SWT.H_SCROLL | SWT.V_SCROLL);
-            scrolled.setBounds(0, 0, w, h);
-            Composite formComposite = new Composite(scrolled, SWT.NONE);
-            formComposite.setBounds(0, 0, w, h);
-            scrolled.setContent(formComposite);
-            // Realize the native window off-screen so the native renderer has a valid device context
-            // (it draws into the composite's OS handle; an unrealized/zero-state window has none).
-            shell.setLocation(-32000, -32000);
-            shell.open();
-            shell.setVisible(false);
-            formComposite.layout();
-            Color bg = d.getSystemColor(SWT.COLOR_WHITE);
-
-            // 2) theme projection for the chosen variant (HippoThemeTaxi lives in a non-exported
-            //    package → reflection). Compatibility mode comes from the configuration.
-            diagnostics.stage = "theme";
-            CompatibilityMode compat = readCompatibilityMode(model);
-            scratch = new Image(d, 1, 1);
-            gc = new GC(scratch);
-            projection = IThemeProjection.createDesktopProjection(gc);
-            setHippoTheme(projection, createHippoTheme(isDark, targetPlatform, variant, compat));
-            IPlatformVisualComputer pvc = projection.getPlatformVisualComputer();
-            pvc.setCommonRatio(commonRatio);
-
-            // 3) services + wire the offscreen windows. EDT's own composite doubles as the image
-            //    supplier + mouse listener, so a null supplier/listener trips SWT's null check –
-            //    pass a real backing image and a no-op listener.
-            diagnostics.stage = "renderer-services";
-            renderService = new RenderServiceProvider().get(version);
-            transformator = new TransformatorServiceProvider().get();
-            winImg = new Image(d, w, h);
-            final Image suppliedImg = winImg;
-            bufferedApi.setWindows(renderService, formComposite, bg, () -> suppliedImg, scrolled, new MouseAdapter() {
-            });
-
-            final ILayoutRenderService rs = renderService;
-            final LayoutTransformationService ts = transformator;
-            final IPlatformVisualComputer fpvc = pvc;
-            final BufferedEdtRenderer api = bufferedApi;
-            final ImageData[] out = {null};
-            final String[] err = {null};
-            // 4) drive the render in a read-WRITE transaction that is ROLLED BACK: the layout/render
-            //    pipeline mutates the form model (e.g. setVerticalScroll), so a read-only transaction
-            //    fails; executeAndRollback is what EDT's own WYSIWYG uses – changes never persist.
-            diagnostics.stage = "hippo-session";
-            model.executeAndRollback(new AbstractBmTask<Object>("edt-bridge.renderForm") {
-                @Override
-                public Object execute(IBmTransaction tx, IProgressMonitor monitor) {
-                    EObject mdForm = tx.getTopObjectByFqn(fqn);
-                    Form form = asFormContent(mdForm);
-                    if (form == null) {
-                        int idx = fqn.lastIndexOf(".Form.");
-                        if (idx > 0) {
-                            EObject owner = tx.getTopObjectByFqn(fqn.substring(0, idx));
-                            if (owner != null) {
-                                mdForm = findForm(owner, fqn.substring(idx + ".Form.".length()));
-                                form = asFormContent(mdForm);
-                            }
-                        }
-                    }
-                    if (form == null) {
-                        err[0] = "form not found / not a form: " + fqn;
-                        return null;
-                    }
-                    CommandInterfaceMapping cmi = buildCmi(form, model, mm);
-                    try {
-                        IHippoLayModelSession session = api.createHippoSession(
-                                tx, form, ts, rs, fpvc, cmi, variant, theme, targetPlatform, scale,
-                                w, h, version);
-                        try {
-                            out[0] = api.getFormImageData(session);
-                        } finally {
-                            session.dispose();
-                        }
-                    } catch (Throwable t) {
-                        err[0] = describeThrowable(t);
-                    }
-                    return null;
-                }
-            });
-            if (err[0] != null) {
-                r.message = err[0];
-                return;
-            }
-            if (out[0] == null) {
-                r.message = "EDT's native form renderer returned no image. See .metadata/.log in the EDT workspace "
-                        + "for form layout or visualizer startup errors and verify the graphical session. "
-                        + "Look for native worker crash reports (hs_err_pid*.log) in the EDT working directory. "
-                        + "Use the form preview in a working GUI EDT session. For an external data "
-                        + "processor, build its EPF and run edt-bridge-mcp test-form against an explicitly "
-                        + "selected test infobase to verify a form command.";
-                return;
-            }
-            diagnostics.stage = "png-output";
-            // The native render is fixed at 100% (device zoom crashes the native renderer headless),
-            // so scale > 100 raster-upscales the finished PNG to match a Hi-DPI screen.
-            ImageData img = out[0];
-            if (zoom > 100) {
-                img = img.scaledTo(Math.round(img.width * zoom / 100f), Math.round(img.height * zoom / 100f));
-            }
-            ImageLoader loader = new ImageLoader();
-            loader.data = new ImageData[] {img};
-            loader.save(outPath, SWT.IMAGE_PNG);
-            r.ok = true;
-            r.pngPath = outPath;
-            r.width = img.width;
-            r.height = img.height;
-            r.variant = variant.getName();
-            r.theme = theme.getName();
-            diagnostics.stage = "complete";
-        } catch (Throwable t) {
-            r.message = describeThrowable(t);
-        } finally {
-            disposeQuietly(gc);
-            disposeQuietly(scratch);
-            disposeQuietly(winImg);
-            try {
-                if (projection != null) {
-                    projection.dispose();
-                }
-            } catch (RuntimeException ignored) {
-                // best-effort
-            }
-            try {
-                if (transformator != null) {
-                    transformator.dispose();
-                }
-            } catch (RuntimeException ignored) {
-                // best-effort
-            }
-            try {
-                if (renderService != null) {
-                    renderService.dispose();
-                }
-            } catch (RuntimeException ignored) {
-                // best-effort
-            }
-            if (shell != null) {
-                shell.dispose();
-            }
-        }
     }
 
     /** Russian type names of command interface items and the English ones a top object FQN takes. */
@@ -1793,147 +1466,30 @@ public final class FormGateway {
         return controller.getMappingRoot(CommandInterfaceMapping.class);
     }
 
-    /** The configuration's compatibility mode (affects the rendered look); null if unavailable. */
-    private CompatibilityMode readCompatibilityMode(IBmModel model) {
-        try {
-            return model.executeReadonlyTask(new AbstractBmTask<CompatibilityMode>("edt-bridge.compatMode") {
-                @Override
-                public CompatibilityMode execute(IBmTransaction tx, IProgressMonitor monitor) {
-                    EObject o = tx.getTopObjectByFqn("Configuration");
-                    return (o instanceof Configuration) ? ((Configuration) o).getCompatibilityMode() : null;
-                }
-            });
-        } catch (RuntimeException e) {
-            return null;
-        }
-    }
-
-    /** Build a HippoThemeTaxi via reflection (its package theme.hippo is not exported). */
-    private Object createHippoTheme(boolean isDark, LFTargetPlatform target, ClientInterfaceVariant variant,
-            CompatibilityMode compat) throws Exception {
-        Bundle b = Platform.getBundle("com._1c.g5.v8.dt.form.presentation");
-        Class<?> cls = b.loadClass("com._1c.g5.v8.dt.form.presentation.theme.hippo.HippoThemeTaxi");
-        Constructor<?> ctor = cls.getConstructor(boolean.class, LFTargetPlatform.class,
-                ClientInterfaceVariant.class, CompatibilityMode.class);
-        return ctor.newInstance(isDark, target, variant, compat);
-    }
-
-    /** Reflectively call {@code IThemeProjection.setHippoTheme(AbstractHippoTheme)} (param non-exported). */
-    private void setHippoTheme(IThemeProjection projection, Object hippoTheme) throws Exception {
-        Bundle b = Platform.getBundle("com._1c.g5.v8.dt.form.presentation");
-        Class<?> abstractTheme = b.loadClass("com._1c.g5.v8.dt.form.presentation.theme.hippo.AbstractHippoTheme");
-        Method setter = IThemeProjection.class.getMethod("setHippoTheme", abstractTheme);
-        setter.invoke(projection, hippoTheme);
-    }
-
-    /**
-     * Reflective adapter for EDT 2026.2 and earlier offscreen buffered form rendering.
-     * EDT 2027.1 removed {@code NativeRenderEvent}, {@code NativeRenderService.isBufferedRender()},
-     * {@code ILayoutRenderService.setWindows(...)}, and {@code IHippoLayModelSession.getFormImageData()}.
-     * Probing these members lets one bundle compile and run cleanly on both EDT 2026.2 and 2027.1+.
-     */
-    private static final class BufferedEdtRenderer {
-        private final Method isBufferedRender;
-        private final Method setWindows;
-        private final Method buildUpdateEvent;
-        private final Method createHippoSession;
-        private final Method getFormImageData;
-
-        private BufferedEdtRenderer(Method isBufferedRender, Method setWindows, Method buildUpdateEvent,
-                Method createHippoSession, Method getFormImageData) {
-            this.isBufferedRender = isBufferedRender;
-            this.setWindows = setWindows;
-            this.buildUpdateEvent = buildUpdateEvent;
-            this.createHippoSession = createHippoSession;
-            this.getFormImageData = getFormImageData;
-        }
-
-        static BufferedEdtRenderer probe() {
-            try {
-                Method isBuffered = NativeRenderService.class.getMethod("isBufferedRender");
-                Method setWin = ILayoutRenderService.class.getMethod("setWindows",
-                        Composite.class, Color.class, Supplier.class, Composite.class, MouseListener.class);
-                Class<?> eventClass = Form.class.getClassLoader()
-                        .loadClass("com._1c.g5.v8.dt.form.model.NativeRenderEvent");
-                Method buildEvent = eventClass.getMethod("buildUpdateEvent");
-                Method createSession = HippoLayoutService.class.getMethod("createHippoSession",
-                        IBmTransaction.class, Form.class, LayoutTransformationService.class,
-                        ILayoutRenderService.class, IPlatformVisualComputer.class,
-                        CommandInterfaceMapping.class, ClientInterfaceVariant.class,
-                        ClientInterfaceTheme.class, LFTargetPlatform.class, ClientInterfaceScale.class,
-                        int.class, int.class, boolean.class, int.class, int.class, int.class, int.class,
-                        boolean.class, Version.class, eventClass, boolean.class);
-                Method getImage = IHippoLayModelSession.class.getMethod("getFormImageData");
-                return new BufferedEdtRenderer(isBuffered, setWin, buildEvent, createSession, getImage);
-            } catch (ReflectiveOperationException | LinkageError unavailable) {
-                return null;
-            }
-        }
-
-        boolean isBufferedRender() throws Throwable {
-            return Boolean.TRUE.equals(invoke(isBufferedRender, null));
-        }
-
-        void setWindows(ILayoutRenderService service, Composite formComposite, Color bg,
-                Supplier<Image> imageSupplier, Composite parentWindow, MouseListener listener) throws Throwable {
-            invoke(setWindows, service, formComposite, bg, imageSupplier, parentWindow, listener);
-        }
-
-        IHippoLayModelSession createHippoSession(IBmTransaction tx, Form form, LayoutTransformationService ts,
-                ILayoutRenderService rs, IPlatformVisualComputer pvc, CommandInterfaceMapping cmi,
-                ClientInterfaceVariant variant, ClientInterfaceTheme theme, LFTargetPlatform targetPlatform,
-                ClientInterfaceScale scale, int width, int height, Version version) throws Throwable {
-            Object event = invoke(buildUpdateEvent, null);
-            return (IHippoLayModelSession) invoke(createHippoSession, HippoLayoutService.INSTANCE,
-                    tx, form, ts, rs, pvc, cmi, variant, theme, targetPlatform, scale,
-                    width, height, false, 0, 0, 0, 0, false, version, event, false);
-        }
-
-        ImageData getFormImageData(IHippoLayModelSession session) throws Throwable {
-            return (ImageData) invoke(getFormImageData, session);
-        }
-
-        private static Object invoke(Method method, Object target, Object... args) throws Throwable {
-            try {
-                return method.invoke(target, args);
-            } catch (InvocationTargetException wrapped) {
-                throw wrapped.getCause() != null ? wrapped.getCause() : wrapped;
-            }
-        }
-    }
-
-    private ClientInterfaceVariant parseVariant(String name) {
+    private static String normalizeVariant(String name) {
         if (name != null) {
             String n = name.trim().toUpperCase().replace("-", "_").replace(".", "_").replace(" ", "_");
             if (n.equals("TAXI") || n.equals("TAXI8_3") || n.equals("V8_3")) {
-                return ClientInterfaceVariant.TAXI;
+                return "TAXI";
             }
             if (n.contains("8_5") || n.equals("VERSION8_5") || n.equals("V8_5")) {
-                return ClientInterfaceVariant.VERSION8_5;
+                return "VERSION8_5";
             }
             if (n.equals("TAXI_COMPACT")) {
-                return ClientInterfaceVariant.TAXI_COMPACT;
+                return "TAXI_COMPACT";
             }
         }
-        return ClientInterfaceVariant.VERSION8_5;
+        return "VERSION8_5";
     }
 
-    private ClientInterfaceTheme parseTheme(String name) {
+    private static String normalizeTheme(String name) {
         if (name != null && name.trim().toUpperCase().contains("DARK")) {
-            return ClientInterfaceTheme.ECIT_DARK;
+            return "ECIT_DARK";
         }
-        return ClientInterfaceTheme.ECIT_LIGHT;
+        return "ECIT_LIGHT";
     }
 
-    /** Interface density (field spacing): COMPACT matches EDT's compact editor mode; default NORMAL. */
-    private ClientInterfaceScale parseScale(String name) {
-        if (name != null && name.trim().toUpperCase().contains("COMPACT")) {
-            return ClientInterfaceScale.ECIS_COMPACT;
-        }
-        return ClientInterfaceScale.ECIS_NORMAL;
-    }
-
-    /** Class + message + top stack frames (and cause) – enough to locate a render-pipeline failure. */
+    /** Class + message + top stack frames (and cause) - enough to locate a render-pipeline failure. */
     private String describeThrowable(Throwable t) {
         StringBuilder sb = new StringBuilder(t.getClass().getName());
         if (t.getMessage() != null) {
@@ -1955,15 +1511,5 @@ public final class FormGateway {
             }
         }
         return sb.toString();
-    }
-
-    private void disposeQuietly(org.eclipse.swt.graphics.Resource res) {
-        try {
-            if (res != null && !res.isDisposed()) {
-                res.dispose();
-            }
-        } catch (RuntimeException ignored) {
-            // best-effort
-        }
     }
 }

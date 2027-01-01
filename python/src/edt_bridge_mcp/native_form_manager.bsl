@@ -432,7 +432,7 @@ Procedure RunNavigationScenarios(Application, Request, Report)
                 EndIf;
                 NavPayload = New Structure("index,navigationLink,form,closeOpenForms,keptTitles",
                     Index, NavLink, ScenarioReq.form, True, KeptTitles);
-                RequestHostAction(Request.checkpointDir, "navigate-" + String(Index), NavPayload, Request.waitSeconds);
+                RequestHostAction(Request.checkpointDir, "navigate-" + String(Index), NavPayload, Request.waitSeconds, Application);
             Except
                 Part.Insert("error", ОбработкаОшибок.ПодробноеПредставлениеОшибки(ИнформацияОбОшибке()));
                 Part.Insert("finished", True);
@@ -494,7 +494,7 @@ Procedure RunNavigationScenarios(Application, Request, Report)
             EndTry;
         EndIf;
         Try
-            RequestHostAction(Request.checkpointDir, "capture-" + String(Index), CapturePayload, Request.waitSeconds);
+            RequestHostAction(Request.checkpointDir, "capture-" + String(Index), CapturePayload, Request.waitSeconds, Application);
         Except
             Part.Insert("captureError", ОбработкаОшибок.ПодробноеПредставлениеОшибки(ИнформацияОбОшибке()));
         EndTry;
@@ -532,7 +532,20 @@ Function ScenarioTargetRequest(Request, Scenario)
     Return Copy;
 EndFunction
 
-Function RequestHostActionResult(CheckpointDir, ActionName, Payload, WaitSeconds)
+// Yield CPU between poll iterations without busy-spinning 100% of a core.
+// TestedApplication.FindObjects blocks inside the platform for WaitingTime seconds
+// and returns early if WaitName appears (or an empty array when it does not).
+Procedure PausePoll(Application, RemainingMs, WaitName = "__edt_bridge_poll_wait__")
+    If Application = Undefined Or RemainingMs <= 0 Then
+        Return;
+    EndIf;
+    Try
+        Application.FindObjects(Type("TestedForm"), , WaitName, 1);
+    Except
+    EndTry;
+EndProcedure
+
+Function RequestHostActionResult(CheckpointDir, ActionName, Payload, WaitSeconds, Application = Undefined)
     ReadyFile = CheckpointDir + "/" + ActionName + ".ready";
     DoneFile = CheckpointDir + "/" + ActionName + ".done";
     SaveReport(Payload, ReadyFile);
@@ -550,12 +563,13 @@ Function RequestHostActionResult(CheckpointDir, ActionName, Payload, WaitSeconds
             Reader.Close();
             Return Result;
         EndIf;
+        PausePoll(Application, Deadline - CurrentUniversalDateInMilliseconds());
     EndDo;
     Raise NStr("en = 'Timed out waiting for host web client action: '; ru = 'Истекло время ожидания действия веб-клиента хоста: '") + ActionName;
 EndFunction
 
-Procedure RequestHostAction(CheckpointDir, ActionName, Payload, WaitSeconds)
-    RequestHostActionResult(CheckpointDir, ActionName, Payload, WaitSeconds);
+Procedure RequestHostAction(CheckpointDir, ActionName, Payload, WaitSeconds, Application = Undefined)
+    RequestHostActionResult(CheckpointDir, ActionName, Payload, WaitSeconds, Application);
 EndProcedure
 
 Function SetActionTimeout(Application, Seconds)
@@ -771,6 +785,7 @@ Procedure WaitForNamedForm(Application, Request)
                 Return;
             EndIf;
         EndDo;
+        PausePoll(Application, Deadline - CurrentUniversalDateInMilliseconds());
     EndDo;
 EndProcedure
 
@@ -1374,6 +1389,7 @@ Function CloseExpectedErrorDialog(Application, Target, ExpectedText, Observation
         If Dialog <> Undefined Or CurrentUniversalDateInMilliseconds() >= Deadline Then
             Break;
         EndIf;
+        PausePoll(Application, Deadline - CurrentUniversalDateInMilliseconds(), "ErrorWindow");
     EndDo;
     If Dialog = Undefined Then
         Raise NStr("en = 'The expected native error dialog was not found.'; ru = 'Ожидаемый штатный диалог ошибки не найден.'");
@@ -1461,6 +1477,7 @@ Function ObserveExpectedWarning(Application, Target, MessageWindow, Before, Expe
             Report.Insert("warningPanel", New Structure("before,actual", Before, Messages));
             Return False;
         EndIf;
+        PausePoll(Application, Deadline - CurrentUniversalDateInMilliseconds());
     EndDo;
 EndFunction
 
@@ -1594,10 +1611,10 @@ Function FindQuestionButtons(Dialog, RequestedAnswer)
     Return Matched;
 EndFunction
 
-Function TryWebQuestionDialog(ExpectedQuestion, Observation, Request, Report)
+Function TryWebQuestionDialog(Application, ExpectedQuestion, Observation, Request, Report)
     ActionName = "question-" + Format(CurrentUniversalDateInMilliseconds(), "NG=") + "-" + Format(Report.step, "NG=");
     Payload = New Structure("expectQuestion", ExpectedQuestion);
-    WebResult = RequestHostActionResult(Request.webActionDir, ActionName, Payload, Request.waitSeconds);
+    WebResult = RequestHostActionResult(Request.webActionDir, ActionName, Payload, Request.waitSeconds, Application);
     If WebResult = Undefined Or TypeOf(WebResult) <> Type("Structure") Then
         Report.status = "driver_failed";
         Report.Insert("error", NStr("en = 'The web client host returned an invalid question dialog result.'; ru = 'Хост веб-клиента вернул некорректный результат обработки окна вопроса.'"));
@@ -1645,10 +1662,11 @@ Function AnswerExpectedQuestion(Application, Target, ExpectedQuestion, Observati
         If Dialog <> Undefined Or CurrentUniversalDateInMilliseconds() >= Deadline Then
             Break;
         EndIf;
+        PausePoll(Application, Deadline - CurrentUniversalDateInMilliseconds());
     EndDo;
     If Dialog = Undefined Then
         If Request.Property("webActionDir") Then
-            Return TryWebQuestionDialog(ExpectedQuestion, Observation, Request, Report);
+            Return TryWebQuestionDialog(Application, ExpectedQuestion, Observation, Request, Report);
         EndIf;
         Report.status = "assertion_failed";
         Report.Insert("error", NStr("en = 'The expected question dialog did not appear.'; ru = 'Ожидаемое окно вопроса не появилось.'"));

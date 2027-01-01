@@ -181,4 +181,24 @@ final class GatewaySupport {
         if (plugin == null) throw new java.io.IOException(bundleName + " is not active");
         return (com.google.inject.Injector) pluginClass.getMethod("getInjector").invoke(plugin);
     }
+
+    /**
+     * An Xtext language's Guice injector via its UI activator bundle class loader. The activator
+     * sits in an internal package, so callers stay reflection-only without a compile dependency on
+     * the UI bundle. Returns {@code null} when the bundle or its activator is inactive.
+     */
+    static com.google.inject.Injector languageInjector(String bundleId, String activatorClass, String language)
+            throws Exception {
+        org.osgi.framework.Bundle bundle = org.eclipse.core.runtime.Platform.getBundle(bundleId);
+        if (bundle == null) {
+            return null;
+        }
+        Class<?> activator = bundle.loadClass(activatorClass);
+        Object instance = activator.getMethod("getInstance").invoke(null);
+        if (instance == null) {
+            return null;
+        }
+        return (com.google.inject.Injector) activator.getMethod("getInjector", String.class)
+                .invoke(instance, language);
+    }
 }

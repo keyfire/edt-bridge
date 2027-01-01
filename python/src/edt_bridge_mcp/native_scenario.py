@@ -795,7 +795,7 @@ def _validate_scenarios(scenarios):
                 parts.append("missing " + ", ".join(missing))
             raise ScenarioError(
                 f"Scenario {index + 1} has invalid keys ({'; '.join(parts)}): required name and steps, "
-                "optional navigationLink, form, formTitle, screenshot, printForm."
+                "optional navigationLink, form, formTitle, screenshot, printForm, assignedCommand."
             )
         name = scenario["name"]
         if not _text(name) or not name.strip() or len(name) > MAX_NAME:

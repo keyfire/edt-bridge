@@ -88,6 +88,37 @@ def test_a_check_that_stores_second_keeps_the_first_entry(tmp_path):
     assert sorted(path.name for path in (tmp_path / "cache").iterdir()) == ["k1"]
 
 
+def test_large_aged_cache_hit_uses_stat_fast_path_and_fast_copyfile(tmp_path, monkeypatch):
+    import os
+
+    entry = native_cache.Entry(tmp_path / "cache", "k-fast")
+    payload = b"x" * (native_cache._FULL_HASH_THRESHOLD + 64)
+    entry.put(_infobase(tmp_path, payload), "2.21")
+
+    # Age the cached file beyond the racy-clean guard and sync manifest mtimeNs.
+    data = entry.path / native_cache.DATA_FILE
+    manifest_path = entry.path / native_cache.MANIFEST
+    old_ns = data.stat().st_mtime_ns - (native_cache._RACY_CLEAN_NS * 3)
+    os.utime(data, ns=(old_ns, old_ns))
+    manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest_data["mtimeNs"] = data.stat().st_mtime_ns
+    manifest_path.write_text(json.dumps(manifest_data), encoding="utf-8")
+
+    hash_calls = []
+    copies = []
+    real_copy = native_cache.fast_copyfile
+
+    monkeypatch.setattr(native_cache, "_sha256", lambda p: hash_calls.append(p) or "never")
+    monkeypatch.setattr(native_cache, "fast_copyfile", lambda s, d: (copies.append((s, d)), real_copy(s, d)))
+
+    found, reason = entry.take(tmp_path / "run-fast")
+
+    assert found is not None and reason is None
+    assert hash_calls == []
+    assert len(copies) == 1
+    assert (tmp_path / "run-fast" / native_cache.DATA_FILE).stat().st_size == len(payload)
+
+
 # -- the manager setup of a form check ---------------------------------------------------------------
 
 

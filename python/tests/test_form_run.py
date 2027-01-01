@@ -98,6 +98,14 @@ def test_the_schema_describes_every_kind_of_step():
     assert {"action", "field", "text", "button", "button_name", "expect_warning", "expect_error_dialog",
             "expect_question", "equals", "cell", "rows", "columns", "count"} <= set(step_item["properties"])
     assert "oneOf" not in step_item["properties"]["expect_question"]
+
+
+def test_scenarios_schema_matches_native_scenario_keys():
+    scenario_item = form_run.DESCRIPTOR["inputSchema"]["properties"]["scenarios"]["items"]
+    assert scenario_item["additionalProperties"] is False
+    assert set(scenario_item["properties"]) == set(native_scenario._SCENARIO_ALLOWED_KEYS)
+    assert set(scenario_item["required"]) == set(native_scenario._SCENARIO_REQUIRED_KEYS)
+    assert "assignedCommand" in scenario_item["properties"]
     for item in native_scenario.step_schemas():
         action = item["properties"]["action"]["const"]
         assert item["additionalProperties"] is False
@@ -261,7 +269,7 @@ def test_the_descriptor_offers_details():
 def test_a_bad_scenario_is_refused_before_the_infobase_is_copied(setup, monkeypatch, selection, words):
     _, artifact, environ = setup
     copies = []
-    monkeypatch.setattr(form_run.shutil, "copyfile", lambda *args: copies.append(args))
+    monkeypatch.setattr(form_run, "fast_copyfile", lambda *args: copies.append(args))
     report = form_run.run_tool({"path": str(artifact), "form": "ExternalDataProcessor.Check.Form.Form", **selection},
                                runner=lambda args: pytest.fail("no run for a refused scenario"), environ=environ)
     assert report["status"] == "invalid_input"
@@ -332,7 +340,7 @@ def test_interface_schema_validation_and_short_answer(setup, monkeypatch):
     assert prop["enum"] == ["taxi", "v85"]
 
     copies = []
-    monkeypatch.setattr(form_run.shutil, "copyfile", lambda *args: copies.append(args))
+    monkeypatch.setattr(form_run, "fast_copyfile", lambda *args: copies.append(args))
     bad = form_run.run_tool(
         {"path": str(artifact), "form": "ExternalDataProcessor.Check.Form.Form",
          "button": "Run", "interface": "classic"},

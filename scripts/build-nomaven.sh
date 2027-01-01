@@ -127,90 +127,13 @@ resolve_glob() {
   printf '%s' "$best"
 }
 
-need=(
-  org.eclipse.osgi
-  org.eclipse.equinox.common
-  org.eclipse.core.resources
-  org.eclipse.core.filebuffers
-  org.eclipse.text
-  org.eclipse.core.runtime
-  org.eclipse.core.jobs
-  org.eclipse.ui.workbench
-  org.eclipse.ui
-  org.eclipse.ui.ide
-  org.eclipse.jface
-  org.eclipse.core.commands
-  org.eclipse.equinox.preferences
-  org.osgi.service.prefs
-  com._1c.g5.v8.dt.htmldocument.model
-  com._1c.g5.v8.dt.moxel
-  com._1c.g5.v8.dt.ui
-  org.eclipse.ui.workbench.texteditor
-  org.eclipse.ui.forms
-  com.e1c.g5.v8.dt.check
-  com.e1c.g5.v8.dt.distribution
-  com.e1c.g5.v8.dt.distribution.model
-  com._1c.g5.v8.dt.common
-  org.eclipse.equinox.registry
-  com.google.gson
-  org.eclipse.emf.ecore
-  org.eclipse.emf.common
-  org.eclipse.xtext
-  org.eclipse.xtext.util
-  com.google.inject
-  com.google.guava
-  com._1c.g5.wiring
-  com.e1c.g5.dt.applications
-  com.e1c.g5.dt.applications.infobases
-  com._1c.g5.v8.dt.core
-  com._1c.g5.v8.dt.compare
-  com._1c.g5.v8.dt.compare.model
-  com._1c.g5.v8.dt.bsl.compare
-  org.eclipse.jgit
-  org.eclipse.egit.core
-  com._1c.g5.v8.dt.md
-  com._1c.g5.v8.dt.md.compare
-  com._1c.g5.v8.dt.metadata
-  com._1c.g5.v8.dt.metadata.extension
-  com._1c.g5.v8.dt.md.extension
-  com._1c.g5.v8.dt.mcore
-  com._1c.g5.v8.dt.bsl.model
-  com._1c.g5.v8.dt.bsl
-  com._1c.g5.v8.dt.bsl.bm.ui
-  com._1c.g5.v8.dt.form.model
-  com._1c.g5.v8.dt.form
-  com._1c.g5.v8.dt.form.layout
-  com._1c.g5.v8.dt.form.layout.model
-  com._1c.g5.v8.dt.form.presentation
-  com._1c.g5.v8.dt.dcs
-  com._1c.g5.v8.dt.dcs.model
-  com._1c.g5.v8.dt.rights
-  com._1c.g5.v8.dt.rights.model
-  com._1c.g5.v8.dt.xdto.model
-  com._1c.g5.v8.dt.cmi
-  com._1c.g5.v8.dt.cmi.model
-  com._1c.g5.v8.dt.ql.model
-  com._1c.g5.v8.dt.platform
-  com._1c.g5.v8.dt.export
-  org.eclipse.jface.text
-  org.eclipse.ltk.core.refactoring
-  org.eclipse.xtext.ui
-  com._1c.g5.v8.dt.import
-  com._1c.g5.v8.dt.xml
-  com._1c.g5.v8.dt.platform.services.core
-  com._1c.g5.v8.dt.platform.services.model
-  com._1c.g5.designer.ssh.client
-  com._1c.g5.v8.dt.validation
-  com._1c.g5.v8.dt.refactoring.core
-  com._1c.g5.v8.dt.md.refactoring
-  com._1c.g5.v8.derived
-  com._1c.g5.v8.bm.core
-  com._1c.g5.v8.bm.integration
-  org.eclipse.debug.core
-  com._1c.g5.v8.dt.debug.core
-  com._1c.g5.v8.dt.debug.model
-
-)
+bundles_file="$root/scripts/build-bundles.txt"
+need=()
+while IFS= read -r line; do
+  line="${line%$'\r'}"
+  case "$line" in ''|'#'*) continue ;; esac
+  need+=("$line")
+done < "$bundles_file"
 
 echo "Pool: $POOL"
 echo "Classpath bundles:"
@@ -239,6 +162,10 @@ cp "$bundle/plugin.xml" "$bin/"
 # The DS component descriptor (Service-Component in the manifest) must be inside the jar, or the
 # lazy bundle never activates headless and the MCP server never starts (mirrors build.properties).
 cp -R "$bundle/OSGI-INF" "$bin/"
+# icons/ holds the preference-page info image; include it in the jar (build.properties bin.includes).
+if [ -d "$bundle/icons" ]; then
+  cp -R "$bundle/icons" "$bin/"
+fi
 # SOURCE_DATE_EPOCH pins the stamp, as reproducible builds expect; otherwise it is the build time.
 if [ -n "${SOURCE_DATE_EPOCH:-}" ]; then
   ts="$(date -d "@$SOURCE_DATE_EPOCH" +%Y%m%d%H%M 2>/dev/null || date -r "$SOURCE_DATE_EPOCH" +%Y%m%d%H%M)"

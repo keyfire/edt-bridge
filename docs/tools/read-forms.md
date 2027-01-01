@@ -11,7 +11,7 @@ spreadsheet documents. Two of them render a form or a spreadsheet template to PN
 
 | Tool | What it returns |
 |------|-----------------|
-| `edt_form_structure` · `edt_form_render` · `edt_picture_export` | Return a managed form's structure, its image, and the content of a configuration picture. The structure includes `autoTitle` and a tree of fields, groups, tables, buttons, and decorations. Items include data bindings, static visible/enabled/readOnly, event handlers (with `callType` on extending handlers), input-field properties, command-to-button links, and conditional appearance. Form attributes, commands, parameters, and handlers are also returned, including `callType` on extending event and command handlers; an attribute lists its own columns in `columns` (a value table, a value tree) and the columns the form adds to its tables in `additionalColumns`, each group with the table's `tablePath`, every column with its name and value type; a command carries its caption in `title`, its tooltip in `toolTip`, and non-default `actionPurpose`, `associatedTable`, `currentRowUse` and `selectedRowsUse`. The form is drawn to PNG the way the 1C client shows it, in the "Version 8.5" or Taxi interface, light or dark theme, any page, with sample data; EDT's form editor preview is still available. For `CommonPicture`, the tool reads `Picture.zip` or a standalone `Picture.svg`. |
+| `edt_form_structure` · `edt_form_render` · `edt_picture_export` | Return a managed form's structure, its image, and the content of a configuration picture. The structure includes `autoTitle` and a tree of fields, groups, tables, buttons, and decorations. Items include data bindings, static visible/enabled/readOnly, event handlers (with `callType` on extending handlers), input-field properties, command-to-button links, and conditional appearance. Form attributes, commands, parameters, and handlers are also returned, including `callType` on extending event and command handlers; an attribute lists its own columns in `columns` (a value table, a value tree), dynamic-list fields in `dynamicList.fields`, and the columns the form adds to its tables in `additionalColumns`, each group with the table's `tablePath`, every column with its name and value type; a command carries its caption in `title`, its tooltip in `toolTip`, and non-default `actionPurpose`, `associatedTable`, `currentRowUse` and `selectedRowsUse`. The form is drawn to PNG the way the 1C client shows it, in the "Version 8.5" or Taxi interface, light or dark theme, any page, with sample data. For `CommonPicture`, the tool reads `Picture.zip` or a standalone `Picture.svg`. |
 | `edt_read_html_template` | Exact UTF-8 source and `sourceHash` for one existing common or nested HTML-template locale. Requires explicit `templateFqn` and `language`; returns available languages and the model-resolved file path. |
 | `edt_read_dcs` | Reads the exact source of a data composition schema template (`DataCompositionSchema`) or a DynamicList attribute's `ListSettings.dcss` (`Settings`, addressed as `<formFqn>.Attribute.<name>`) with the path and `sourceHash`. |
 | `edt_read_spreadsheet` | Reads a spreadsheet template - a print form layout - as column widths and named row areas of cells: `text`, `parameter` or `template`, with `bold`, `fontSize`, `align`, `border`, `colspan` and `wrap`. The answer is the input of `edt_write_spreadsheet`; `unsupported` names what the file also has and the description does not carry, such as pictures and colors. |
@@ -134,25 +134,10 @@ edt-bridge-mcp call edt_form_render --json-file $argumentsFile
 The command saves `product-form.png` and `product-form.html` in the temporary directory and
 returns their paths in `pngPath` and `htmlPath`.
 
-`engine="edt"` returns EDT's form editor preview on 1C:EDT 2026.2 and earlier; `variant`,
-`density`, `ratio`, `width` and `height` apply to it. It uses the native EDT buffered renderer for
-`TAXI` and `VERSION8_5`. Enable native rendering and buffered image capture with the JVM options
-`-DnativeFormLayoutRender=true` and `-DnativeFormBufferedLayoutRender=true`. 1C:EDT 2027.1 removed
-the buffered offscreen renderer, so on 2027.1 and newer use `engine="client"` (the default in
-`edt-bridge-mcp`) or `edt_test_form`. Headless EDT with GTK also needs a working graphical
-session, for example an X server provided by Xvfb.
-When passing extra JVM options to the GUI launcher `1cedt`, use `--launcher.appendVmargs`
-to preserve the arguments from the product INI file.
+The legacy `engine="edt"` offscreen SWT renderer (which 1C:EDT 2027.1 removed) has been
+decommissioned: use `engine="client"` (the default) for fast static layout previews without a
+display server, or `edt_test_form` for live client screenshots.
 
-Use `ok=true`, `pngPath` and a positive `fileBytes` to verify that the call produced an image.
-The result's `diagnostics` can report the SWT platform, display initialization, renderer settings
-and render stage. If EDT returns no image, see `.metadata/.log` in the EDT workspace or use the
-form preview in GUI EDT. Native worker crashes can also produce `hs_err_pid*.log` in the EDT
-working directory.
-
-With EDT 2026.2.2 and platform 8.5.1.1529, Windows headless EDT with SWT win32 produced PNGs
-for both variants. In the tested Linux GTK/Xvfb profile, both GUI and headless EDT reached a
-native SCom worker that crashed during initialization. That profile did not produce a preview.
 `edt-bridge-mcp test-form` runs the main form of a compiled EPF or ERF, or a document/catalog
 form selected by an internal navigation link, in an explicitly selected file test infobase.
 JSON scenarios check field presentations, spreadsheet contents, and message counts; `reopen`

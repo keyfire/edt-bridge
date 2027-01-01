@@ -67,7 +67,7 @@ public final class FormStructureTool {
                 "Structure of a managed form from the live EDT model: the visual items tree "
                 + "(fields, groups, tables, buttons, decorations) with their data bindings, plus the "
                 + "form's attributes (with value types, the columns of value table and tree attributes, the columns a form adds to an attribute's tables, "
-                + "and bounded dynamic-list customQuery/mainTable/queryText/autoSaveUserSettings/useAlways/listSettings), commands, parameters and event handlers "
+                + "and bounded dynamic-list customQuery/mainTable/queryText/autoSaveUserSettings/useAlways/fields/listSettings), commands, parameters and event handlers "
                 + "(form event -> BSL handler, with callType on extension handlers). Items also carry their static visible/enabled/readOnly "
                 + "(DESIGN values from .form – runtime BSL e.g. ПриСозданииНаСервере may override them), "
                 + "per-item event handlers (e.g. a table column's Selection/Выбор handler), a cellHyperlink "
@@ -80,7 +80,7 @@ public final class FormStructureTool {
                 "Структура управляемой формы из живой модели EDT: дерево элементов "
                 + "(поля, группы, таблицы, кнопки, декорации) с их привязками к данным, а также "
                 + "реквизиты формы (с типами значений, колонками таблиц и деревьев значений, колонками, которые форма добавляет к таблицам реквизита, "
-                + "и настройками динамических списков customQuery/mainTable/queryText/autoSaveUserSettings/useAlways/listSettings), команды, параметры и обработчики событий "
+                + "и настройками динамических списков customQuery/mainTable/queryText/autoSaveUserSettings/useAlways/fields/listSettings), команды, параметры и обработчики событий "
                 + "(событие формы -> процедура BSL, с полем callType у расширяющих обработчиков). У элементов также: обработчики уровня элемента "
                 + "(например, обработчик Выбор у колонки таблицы), флаг cellHyperlink, у полей ввода – "
                 + "design-свойства пароля/кнопки выбора (passwordMode / choiceButton / choiceButtonPicture – "
@@ -176,7 +176,7 @@ public final class FormStructureTool {
         }
     }
 
-    static JsonArray attributesJson(FormGateway.FormDetails d) {
+    public static JsonArray attributesJson(FormGateway.FormDetails d) {
         JsonArray arr = new JsonArray();
         for (FormGateway.FormAttr a : d.attributes) {
             JsonObject o = new JsonObject();

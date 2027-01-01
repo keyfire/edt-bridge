@@ -64,18 +64,6 @@ import org.eclipse.emf.ecore.EReference;
 import org.eclipse.emf.ecore.EStructuralFeature;
 import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.util.EcoreUtil;
-import org.eclipse.swt.SWT;
-import org.eclipse.swt.custom.ScrolledComposite;
-import org.eclipse.swt.events.MouseAdapter;
-import org.eclipse.swt.graphics.Color;
-import org.eclipse.swt.graphics.GC;
-import org.eclipse.swt.graphics.Image;
-import org.eclipse.swt.graphics.ImageData;
-import org.eclipse.swt.graphics.ImageLoader;
-import org.eclipse.swt.widgets.Composite;
-import org.eclipse.swt.widgets.Display;
-import org.eclipse.swt.widgets.Shell;
-import org.eclipse.ui.PlatformUI;
 import com._1c.g5.v8.dt.validation.marker.IMarkerManager;
 import com._1c.g5.v8.dt.validation.marker.Marker;
 import com._1c.g5.v8.dt.validation.marker.MarkerFilter;
@@ -173,21 +161,6 @@ import com._1c.g5.v8.dt.dcs.model.settings.FilterItem;
 import com._1c.g5.v8.dt.dcs.model.core.DataCompositionParameterValue;
 import com._1c.g5.v8.dt.dcs.model.core.DataCompositionField;
 import com._1c.g5.v8.dt.dcs.model.core.DataCompositionParameter;
-import com._1c.g5.v8.dt.form.layout.model.calculation.context.LFTargetPlatform;
-import com._1c.g5.v8.dt.form.layout.model.description.ClientInterfaceScale;
-import com._1c.g5.v8.dt.form.layout.model.description.ClientInterfaceTheme;
-import com._1c.g5.v8.dt.form.layout.model.description.ClientInterfaceVariant;
-import com._1c.g5.v8.dt.form.layout.model.platform.IPlatformVisualComputer;
-import com._1c.g5.v8.dt.form.layout.service.HippoLayoutService;
-import com._1c.g5.v8.dt.form.layout.service.IHippoLayModelSession;
-import com._1c.g5.v8.dt.form.layout.service.ILayoutRenderService;
-import com._1c.g5.v8.dt.form.layout.service.LayoutTransformationService;
-import com._1c.g5.v8.dt.form.layout.service.RenderServiceProvider;
-import com._1c.g5.v8.dt.form.layout.service.TransformatorServiceProvider;
-import com._1c.g5.v8.dt.form.mapping.cmi.FormCommandInterfaceMapping;
-import com._1c.g5.v8.dt.form.mapping.core.MappingController;
-import com._1c.g5.v8.dt.form.mapping.model.CommandInterfaceMapping;
-import com._1c.g5.v8.dt.form.presentation.theme.IThemeProjection;
 import com._1c.g5.v8.dt.mcore.Event;
 import com._1c.g5.v8.dt.mcore.NamedElement;
 import com._1c.g5.v8.dt.metadata.mdclass.AbstractForm;
@@ -323,16 +296,7 @@ public final class BslGateway {
      * against it (no Require-Bundle on the UI plugin); reflection stays contained in this adapter.
      */
     private Injector languageInjector(String bundleId, String activatorClass, String language) throws Exception {
-        Bundle bundle = Platform.getBundle(bundleId);
-        if (bundle == null) {
-            return null;
-        }
-        Class<?> ac = bundle.loadClass(activatorClass);
-        Object instance = ac.getMethod("getInstance").invoke(null);
-        if (instance == null) {
-            return null;
-        }
-        return (Injector) ac.getMethod("getInjector", String.class).invoke(instance, language);
+        return GatewaySupport.languageInjector(bundleId, activatorClass, language);
     }
 
     private Injector qlInjector() throws Exception {
@@ -1946,7 +1910,15 @@ public final class BslGateway {
         r.qualifier = qualifier;
         final int cap = limit > 0 ? limit : Integer.MAX_VALUE;
         final String methodLc = method.toLowerCase(java.util.Locale.ROOT);
+        final String qualifierLc = qualifier.toLowerCase(java.util.Locale.ROOT);
         try {
+            Injector injector = bslInjector();
+            if (injector == null) {
+                r.message = "BSL services unavailable (EDT BSL bundle not active)";
+                return r;
+            }
+            IResourceFactory factory = injector.getInstance(IResourceFactory.class);
+            XtextResourceSet resourceSet = injector.getInstance(XtextResourceSet.class);
             List<IFile> bslFiles = new ArrayList<>();
             collectBslFiles(p, bslFiles);
             int parsed = 0;
@@ -1958,9 +1930,10 @@ public final class BslGateway {
                 } catch (Exception ex) {
                     continue;
                 }
-                // Cheap prefilter: the method name must appear literally (BSL identifiers are
-                // case-insensitive) – otherwise this file cannot hold the call. Skip without parsing.
-                if (text.toLowerCase(java.util.Locale.ROOT).indexOf(methodLc) < 0) {
+                // Cheap prefilter: both qualifier and method name must appear literally (BSL
+                // identifiers are case-insensitive) - otherwise this file cannot hold X.Method(...).
+                String textLc = text.toLowerCase(java.util.Locale.ROOT);
+                if (textLc.indexOf(methodLc) < 0 || textLc.indexOf(qualifierLc) < 0) {
                     continue;
                 }
                 if (parsed >= METHODREF_PARSE_CAP) {
@@ -1968,54 +1941,64 @@ public final class BslGateway {
                     break;
                 }
                 parsed++;
-                BslContext ctx = loadBsl(projectName, relPath, -1, -1, 0);
-                if (ctx.error != null || ctx.resource == null) {
-                    continue;
-                }
-                Module module = null;
-                for (EObject e : ctx.resource.getContents()) {
-                    if (e instanceof Module) {
-                        module = (Module) e;
-                        break;
+                // Syntactic parse only (no EcoreUtil.resolveAll): this scan matches local AST
+                // DynamicFeatureAccess names and never dereferences cross-resource proxies.
+                URI uri = URI.createURI("platform:/resource/" + projectName + "/" + relPath);
+                XtextResource resource = (XtextResource) factory.createResource(uri);
+                resourceSet.getResources().add(resource);
+                try {
+                    resource.load(new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)),
+                            resourceSet.getLoadOptions());
+                    Module module = null;
+                    for (EObject e : resource.getContents()) {
+                        if (e instanceof Module) {
+                            module = (Module) e;
+                            break;
+                        }
                     }
-                }
-                if (module == null) {
-                    continue;
-                }
-                for (java.util.Iterator<EObject> it = module.eAllContents(); it.hasNext();) {
-                    EObject e = it.next();
-                    if (!(e instanceof com._1c.g5.v8.dt.bsl.model.Invocation)) {
+                    if (module == null) {
                         continue;
                     }
-                    com._1c.g5.v8.dt.bsl.model.FeatureAccess fa =
-                            ((com._1c.g5.v8.dt.bsl.model.Invocation) e).getMethodAccess();
-                    // Only qualified calls (X.Method) – skips same-named local procedures.
-                    if (!(fa instanceof com._1c.g5.v8.dt.bsl.model.DynamicFeatureAccess)) {
-                        continue;
+                    for (java.util.Iterator<EObject> it = module.eAllContents(); it.hasNext();) {
+                        EObject e = it.next();
+                        if (!(e instanceof com._1c.g5.v8.dt.bsl.model.Invocation)) {
+                            continue;
+                        }
+                        com._1c.g5.v8.dt.bsl.model.FeatureAccess fa =
+                                ((com._1c.g5.v8.dt.bsl.model.Invocation) e).getMethodAccess();
+                        // Only qualified calls (X.Method) - skips same-named local procedures.
+                        if (!(fa instanceof com._1c.g5.v8.dt.bsl.model.DynamicFeatureAccess)) {
+                            continue;
+                        }
+                        String name = fa.getName();
+                        if (name == null || !name.equalsIgnoreCase(method)) {
+                            continue;
+                        }
+                        EObject src = ((com._1c.g5.v8.dt.bsl.model.DynamicFeatureAccess) fa).getSource();
+                        String q = (src instanceof com._1c.g5.v8.dt.bsl.model.FeatureAccess)
+                                ? ((com._1c.g5.v8.dt.bsl.model.FeatureAccess) src).getName() : null;
+                        if (q == null || !q.equalsIgnoreCase(qualifier)) {
+                            continue;
+                        }
+                        r.total++;
+                        if (r.refs.size() >= cap) {
+                            r.truncated = true;
+                            continue; // keep counting total, stop collecting
+                        }
+                        MethodRef mr = new MethodRef();
+                        mr.modulePath = relPath;
+                        mr.module = pathToModuleLabel(relPath);
+                        mr.method = enclosingMethodName(e);
+                        ICompositeNode n = NodeModelUtils.getNode(e);
+                        mr.line = (n != null) ? n.getStartLine() : 0;
+                        mr.text = (n != null) ? oneLine(n.getText()) : null;
+                        r.refs.add(mr);
                     }
-                    String name = fa.getName();
-                    if (name == null || !name.equalsIgnoreCase(method)) {
-                        continue;
-                    }
-                    EObject src = ((com._1c.g5.v8.dt.bsl.model.DynamicFeatureAccess) fa).getSource();
-                    String q = (src instanceof com._1c.g5.v8.dt.bsl.model.FeatureAccess)
-                            ? ((com._1c.g5.v8.dt.bsl.model.FeatureAccess) src).getName() : null;
-                    if (q == null || !q.equalsIgnoreCase(qualifier)) {
-                        continue;
-                    }
-                    r.total++;
-                    if (r.refs.size() >= cap) {
-                        r.truncated = true;
-                        continue; // keep counting total, stop collecting
-                    }
-                    MethodRef mr = new MethodRef();
-                    mr.modulePath = relPath;
-                    mr.module = pathToModuleLabel(relPath);
-                    mr.method = enclosingMethodName(e);
-                    ICompositeNode n = NodeModelUtils.getNode(e);
-                    mr.line = (n != null) ? n.getStartLine() : 0;
-                    mr.text = (n != null) ? oneLine(n.getText()) : null;
-                    r.refs.add(mr);
+                } catch (Exception ignored) {
+                    // skip unparseable candidate module
+                } finally {
+                    resource.unload();
+                    resourceSet.getResources().remove(resource);
                 }
             }
             r.scannedModules = parsed;
@@ -2782,19 +2765,6 @@ public final class BslGateway {
                             ? "; " + r.filesWithUnsavedChanges + " read from unsaved editor buffers" : "");
         }
         return r;
-    }
-
-    /** Every {@code .bsl} under a project. */
-    private static void collectBslFiles(org.eclipse.core.resources.IContainer container,
-            List<org.eclipse.core.resources.IFile> out) throws CoreException {
-        for (org.eclipse.core.resources.IResource member : container.members()) {
-            if (member instanceof org.eclipse.core.resources.IContainer) {
-                collectBslFiles((org.eclipse.core.resources.IContainer) member, out);
-            } else if (member instanceof org.eclipse.core.resources.IFile
-                    && "bsl".equalsIgnoreCase(member.getFileExtension())) {
-                out.add((org.eclipse.core.resources.IFile) member);
-            }
-        }
     }
 
     /**
