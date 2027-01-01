@@ -21,8 +21,8 @@ def _form_check(monkeypatch, tmp_path, mode):
     shot.write_bytes(b"\x89PNG\r\n\x1a\nform")
 
     def session(*session_args):
-        return {"ok": True, "status": "command_completed", "screenshot": str(shot), "cleanupComplete": True,
-                "interaction": {"status": "command_completed", "messages": [f"Записан {PERSONAL}"],
+        return {"ok": True, "status": "scenario_completed", "screenshot": str(shot), "cleanupComplete": True,
+                "interaction": {"status": "scenario_observed", "messages": [f"Записан {PERSONAL}"],
                                 "observedTitle": "Сотрудник"}}
 
     monkeypatch.setattr(native_form, "_run_session", session)
@@ -40,12 +40,13 @@ def test_with_the_filter_off_the_form_check_answers_as_before(monkeypatch, tmp_p
 def test_the_form_check_masks_its_answer_its_files_and_keeps_its_verdict(monkeypatch, tmp_path):
     report, args, shot = _form_check(monkeypatch, tmp_path, "redact")
 
-    assert report["ok"] is True and report["status"] == "command_completed"
+    assert report["ok"] is True and report["status"] == "scenario_completed"
     assert report["interaction"]["messages"] == ["Записан Иванов Иван, [email], ИНН [inn]"]
+    assert report["phases"][0]["interaction"]["messages"] == ["Записан Иванов Иван, [email], ИНН [inn]"]
     # A picture of the form shows its data unmasked: it is not kept.
     assert "screenshot" not in report and report["screenshotWithheld"] is True
     assert not shot.exists()
-    assert report["piiFilter"] == {"mode": "redact", "masked": 2}
+    assert report["piiFilter"] == {"mode": "redact", "masked": 4}
     saved = json.loads((args.output_dir / "result.json").read_text(encoding="utf-8"))
     assert saved["interaction"]["messages"] == report["interaction"]["messages"]
     junit = (args.output_dir / "junit.xml").read_text(encoding="utf-8")

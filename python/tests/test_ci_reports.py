@@ -113,19 +113,58 @@ def test_a_check_that_stopped_in_the_setup_is_one_broken_test(tmp_path):
     assert [result["status"] for result in _allure(tmp_path)] == ["broken"]
 
 
-def test_a_button_check_is_named_by_its_click(tmp_path):
-    report = {"ok": True, "status": "command_completed", "phase": "legacy", "button": "Сообщить",
-              "form": "ExternalDataProcessor.A.Form.F", "epf": "/srv/a.epf",
-              "timings": {"totalSeconds": 20.0, "stages": {"preparation": 0.1, "phases": 19.9},
-                          "phases": [{"name": "legacy", "seconds": 19.9, "clientStart": 9.0, "manager": 10.9,
-                                      "driver": {"connect": 0.1, "formLookup": 0.5, "command": 1.0, "total": 1.6},
-                                      "managerStartup": 9.3}]}}
+def test_a_desugared_button_check_reports_under_steps_phase(tmp_path):
+    report = {
+        "ok": True,
+        "status": "scenario_completed",
+        "phase": "steps",
+        "button": "Сообщить",
+        "scenario": {
+            "version": 1,
+            "steps": [
+                {"action": "click", "button": "Сообщить"},
+                {"action": "assert_messages", "text": "Готово", "count": 1},
+            ],
+        },
+        "phases": [
+            {
+                "name": "steps",
+                "ok": True,
+                "status": "scenario_completed",
+                "assertions": [{"step": 2, "action": "assert_messages", "expected": 1, "actual": 1, "ok": True}],
+            }
+        ],
+        "form": "ExternalDataProcessor.A.Form.F",
+        "epf": "/srv/a.epf",
+        "timings": {
+            "totalSeconds": 20.0,
+            "stages": {"preparation": 0.1, "phases": 19.9},
+            "phases": [
+                {
+                    "name": "steps",
+                    "seconds": 19.9,
+                    "clientStart": 9.0,
+                    "manager": 10.9,
+                    "driver": {
+                        "connect": 0.1,
+                        "formLookup": 0.5,
+                        "steps": [
+                            {"step": 1, "action": "click", "seconds": 0.8},
+                            {"step": 2, "action": "assert_messages", "seconds": 0.2},
+                        ],
+                        "total": 1.6,
+                    },
+                    "managerStartup": 9.3,
+                }
+            ],
+        },
+    }
 
     native_reports.write_form_reports(report, tmp_path)
 
     case = _junit(tmp_path).find("testsuite/testcase")
-    assert case.get("name") == "click Сообщить" and case.find("failure") is None
-    assert "command" in [step["name"] for step in _allure(tmp_path)[0]["steps"]]
+    assert case.get("name") == "steps" and case.find("failure") is None
+    assert "step 1: click" in [step["name"] for step in _allure(tmp_path)[0]["steps"]]
 
 
 def test_a_timeout_breaks_the_phase_at_the_part_that_was_running(tmp_path):
@@ -150,7 +189,7 @@ def test_the_command_writes_the_reports_next_to_its_result(monkeypatch, tmp_path
 
     assert report["reports"] == {"junit": str(args.output_dir / "junit.xml"),
                                  "allure": str(args.output_dir / "allure-results")}
-    assert _junit(args.output_dir).find("testsuite/testcase").get("name") == "click Check"
+    assert _junit(args.output_dir).find("testsuite/testcase").get("name") == "steps"
     assert json.loads((args.output_dir / "result.json").read_text(encoding="utf-8"))["reports"] == report["reports"]
 
 

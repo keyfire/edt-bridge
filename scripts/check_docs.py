@@ -198,7 +198,7 @@ def registered_tools() -> set[str]:
     found = set()
     for path in JAVA_TOOLS.glob("*.java"):
         found.update(_TOOL_NAME.findall(path.read_text(encoding="utf-8")))
-    for path in WRAPPER.glob("*.py"):
+    for path in WRAPPER.rglob("*.py"):
         found.update(_LOCAL_TOOL.findall(path.read_text(encoding="utf-8")))
     return found
 
@@ -206,7 +206,7 @@ def registered_tools() -> set[str]:
 def env_variables() -> set[str]:
     """Every EDT_BRIDGE_ variable the code reads - on either side, however it is spelled."""
     found = set()
-    for folder, pattern in ((JAVA_TOOLS.parent, "**/*.java"), (WRAPPER, "*.py")):
+    for folder, pattern in ((JAVA_TOOLS.parent, "**/*.java"), (WRAPPER, "**/*.py")):
         for path in folder.glob(pattern):
             text = path.read_text(encoding="utf-8")
             found.update(_ENV_READ.findall(text))

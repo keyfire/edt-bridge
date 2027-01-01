@@ -96,12 +96,12 @@ MESSAGES = {
               "form is found by its --form name",
     },
     "test-form.button": {
-        "ru": "точный заголовок кнопки, выполняющей команду",
-        "en": "exact title of the button that invokes the command",
+        "ru": "устаревший сокращенный вариант: точный заголовок кнопки (преобразуется в сценарий steps с click)",
+        "en": "deprecated shorthand: exact title of the button to press (desugared into a steps scenario with click)",
     },
     "test-form.expect-message": {
-        "ru": "точное новое сообщение после команды для подтверждения результата",
-        "en": "exact new user message required to confirm the command result",
+        "ru": "устаревший параметр для --button: точное новое сообщение (преобразуется в шаг assert_messages)",
+        "en": "deprecated companion to --button: exact new user message (desugared into an assert_messages step)",
     },
     "test-form.user": {
         "ru": "имя пользователя тестовой базы или внешнего веб-стенда",

@@ -610,9 +610,9 @@ usage: edt-bridge-mcp test-form [-h] [--platform-bin PLATFORM_BIN] [--test-infob
 | `--form-parameters FORM_PARAMETERS` | JSON object of OpenForm parameters (e1cib/data/... strings are resolved to 1C references) |
 | `--form FORM` | fully qualified managed form name (FQN), e.g. Catalog.Items.Form.ItemForm, DataProcessor.Tool.Form.Form, CommonForm.Settings or ExternalReport.Sales.Form |
 | `--form-title FORM_TITLE` | window title of the form in the client; * and ? are wildcards. The window of an object form adds the object presentation to the title, so pass a pattern such as "Title*". Without it the form is found by its `--form` name |
-| `--button BUTTON` | exact title of the button that invokes the command |
+| `--button BUTTON` | deprecated shorthand: exact title of the button to press (desugared into a steps scenario with click) |
 | `--scenario SCENARIO` | JSON scenario containing inputs, commands and assertions of observed results |
-| `--expect-message EXPECT_MESSAGE` | exact new user message required to confirm the command result |
+| `--expect-message EXPECT_MESSAGE` | deprecated companion to `--button`: exact new user message (desugared into an assert_messages step) |
 | `--user USER` | user name for the test infobase or external web stand |
 | `--password-env VAR` | environment variable name holding the password for an external web stand (`--web-url`); the value is never printed |
 | `--extension NAME=PATH` | configuration extension (.cfe) to load into a copy of the test infobase before starting the client: its name in the project and the path of its .cfe; repeatable |
@@ -634,7 +634,7 @@ Run the check in an isolated Linux environment with `1cv8`, `ibcmd`, `Xvfb`, and
 
 A JSON scenario checks actual fields, spreadsheet cells, and fresh message counts. The `reopen` phase opens the same target in a new session to read its saved state. The command writes `result.json`, a screenshot of each phase when the client display is available, and the CI reports `junit.xml` and `allure-results/`. Unsafe action protection is configured by the test environment owner; the CLI does not change it.
 
-In the `--button` profile, success requires `--expect-message`; without it, `command_observed` returns exit code **2**. The time limit covers setup and all phases; process cleanup has a separate short deadline. See the [native form guide](/native-forms) for preparation, the scenario format, and examples.
+The `--button` (and `--expect-message`) flags are deprecated shorthands desugared into a standard `steps` scenario (`click` + `assert_messages` or `read_form`); prefer `--scenario` for new checks. The time limit covers setup and all phases; process cleanup has a separate short deadline. See the [native form guide](/native-forms) for preparation, the scenario format, and examples.
 
 ## `edt-bridge-mcp unit-tests`
 

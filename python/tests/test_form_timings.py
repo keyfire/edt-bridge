@@ -72,11 +72,16 @@ def test_marks_the_driver_did_not_leave_give_nothing(marks):
     assert native_form._driver_timings(marks) is None
 
 
+_TIMING_STEPS = [
+    {"action": "click", "button": "Check"},
+    {"action": "assert_messages", "text": "Done", "count": 1},
+]
+
+
 def _session(monkeypatch, tmp_path, clock, manager):
-    """A legacy button check whose client starts in 3 s and whose manager answers through `manager`."""
+    """A scenario check whose client starts in 3 s and whose manager answers through `manager`."""
     args = _fixture_args(tmp_path)
     args.output_dir.mkdir()
-    args.expect_message = "Done"
     monkeypatch.setattr(native_form, "_display", lambda *a: clock.sleep(1) or {})
     monkeypatch.setattr(native_form, "_owns_listener", lambda *a: True)
 
@@ -96,17 +101,23 @@ def _session(monkeypatch, tmp_path, clock, manager):
 
     monkeypatch.setattr(native_form, "_spawn", spawn)
     return native_form._run_session(args, args.test_infobase, args.epf, args.output_dir, tmp_path / "session",
-                                    tmp_path / "manager", {}, ["1cv8", "ENTERPRISE"], "Xvfb", clock.now + 60, None)
+                                    tmp_path / "manager", {}, ["1cv8", "ENTERPRISE"], "Xvfb", clock.now + 60,
+                                    _TIMING_STEPS)
 
 
 def test_a_phase_says_where_its_time_went(monkeypatch, tmp_path, clock):
     def manager(request):
         clock.sleep(7)
         Path(request["result"]).write_text(json.dumps({
-            "status": "command_completed", "stage": "after_observation", "clickAttempted": True,
-            "clickReturned": True, "messages": ["Done"],
+            "status": "scenario_observed",
+            "observations": [
+                {"action": "click", "completed": True},
+                {"action": "assert_messages", "before": [], "actual": ["Done"]},
+            ],
             "timingMarks": [{"name": "connect", "at": 1000}, {"name": "formLookup", "at": 2500},
-                            {"name": "command", "at": 3000}, {"name": "end", "at": 6000}]}), encoding="utf-8")
+                            {"name": "step", "step": 1, "action": "click", "at": 3000},
+                            {"name": "step", "step": 2, "action": "assert_messages", "at": 5000},
+                            {"name": "end", "at": 6000}]}), encoding="utf-8")
 
     report = _session(monkeypatch, tmp_path, clock, manager)
 
@@ -114,7 +125,10 @@ def test_a_phase_says_where_its_time_went(monkeypatch, tmp_path, clock):
     assert report["timings"] == {
         "seconds": 10.5, "clientStart": 3.0, "manager": 7.0, "screenshot": 0.5, "cleanup": 0.0,
         "managerStartup": 2.0,
-        "driver": {"connect": 1.5, "formLookup": 0.5, "command": 3.0, "total": 5.0}}
+        "driver": {"connect": 1.5, "formLookup": 0.5,
+                   "steps": [{"step": 1, "action": "click", "seconds": 2.0},
+                             {"step": 2, "action": "assert_messages", "seconds": 1.0}],
+                   "total": 5.0}}
     # The marks are the driver's working data, not part of what it observed.
     assert "timingMarks" not in report["interaction"]
 
@@ -143,7 +157,7 @@ def test_a_run_reports_its_stages_and_phases_and_they_add_up(monkeypatch, tmp_pa
     args.output_dir.rmdir()
 
     def session(*session_args):
-        return {"ok": True, "status": "command_completed", "screenshot": "screenshot.png", "cleanupComplete": True,
+        return {"ok": True, "status": "scenario_completed", "screenshot": "screenshot.png", "cleanupComplete": True,
                 "timings": {"seconds": 4.0, "clientStart": 4.0}}
 
     monkeypatch.setattr(native_form, "_run_session", session)
@@ -154,7 +168,7 @@ def test_a_run_reports_its_stages_and_phases_and_they_add_up(monkeypatch, tmp_pa
     assert set(timings["stages"]) == {"preparation", "managerDisplay", "managerInfobase", "targetMetadata",
                                       "phases", "cleanup", "eventLog"}
     assert sum(timings["stages"].values()) == pytest.approx(timings["totalSeconds"], abs=0.05)
-    assert timings["phases"] == [{"name": "legacy", "seconds": 4.0, "clientStart": 4.0}]
+    assert timings["phases"] == [{"name": "steps", "seconds": 4.0, "clientStart": 4.0}]
     # The failed first preparation of the manager infobase carries its own time.
     assert isinstance(report["setupRetries"][0]["seconds"], float)
     assert json.loads((args.output_dir / "result.json").read_text(encoding="utf-8"))["timings"] == timings

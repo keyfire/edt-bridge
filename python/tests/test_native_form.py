@@ -119,10 +119,19 @@ def test_wildcard_only_title_and_wildcard_button_are_rejected(monkeypatch, tmp_p
     assert not args.output_dir.exists()
 
 
+_DONE_STEPS = [
+    {"action": "click", "button": "Check"},
+    {"action": "assert_messages", "text": "Done", "count": 1},
+]
+_DONE_OBS = [
+    {"action": "click", "completed": True},
+    {"action": "assert_messages", "before": [], "actual": ["Done"]},
+]
+
+
 @pytest.mark.parametrize(("answer", "status"), [
-    ({"status": "command_completed", "stage": "after_observation", "clickAttempted": True,
-      "clickReturned": True, "messages": ["Done"], "observedTitle": "Order 7 dated 9/25/2026"},
-     "command_completed"),
+    ({"status": "scenario_observed", "observations": _DONE_OBS, "observedTitle": "Order 7 dated 9/25/2026"},
+     "scenario_completed"),
     ({"status": "form_not_found", "stage": "form_lookup", "observedForms": ["Document.Order.Form.Main"],
       "observedTitles": ["Order 8 dated 25.09.2026"]}, "form_not_found"),
     ({"status": "ambiguous_form", "stage": "form_lookup"}, "ambiguous_form"),
@@ -131,7 +140,6 @@ def test_title_pattern_reaches_the_test_manager_unchanged(monkeypatch, tmp_path,
     args = _fixture_args(tmp_path)
     args.output_dir.mkdir()
     args.form_title = "Order 7 dated *"
-    args.expect_message = "Done"
     monkeypatch.setattr(native_form, "_display", lambda *args: {})
     monkeypatch.setattr(native_form, "_owns_listener", lambda *args: True)
     monkeypatch.setattr(native_form, "_capture", lambda *args: {"screenshot": "screenshot.png"})
@@ -148,11 +156,11 @@ def test_title_pattern_reaches_the_test_manager_unchanged(monkeypatch, tmp_path,
     monkeypatch.setattr(native_form, "_spawn", spawn)
     report = native_form._run_session(args, args.test_infobase, args.epf, args.output_dir,
                                       tmp_path / "session", tmp_path / "manager", {},
-                                      ["1cv8", "ENTERPRISE"], "Xvfb", time.monotonic() + 5, None)
+                                      ["1cv8", "ENTERPRISE"], "Xvfb", time.monotonic() + 5, _DONE_STEPS)
 
     assert [request["formTitle"] for request in requests] == ["Order 7 dated *"]
     assert report["status"] == status
-    assert report["ok"] is (status == "command_completed")
+    assert report["ok"] is (status == "scenario_completed")
     assert report["interaction"] == answer
 
 
@@ -228,9 +236,9 @@ def test_a_client_whose_display_died_says_so(monkeypatch, tmp_path):
     ("first_result", "listener_still_owned", "response_time", "timeout", "expected_status", "attempts"),
     [
         ({"status": "driver_failed", "stage": "connect",
-          "error": "Cannot find a test client with matching version and ID."}, True, 0, 5, "command_completed", 2),
+          "error": "Cannot find a test client with matching version and ID."}, True, 0, 5, "scenario_completed", 2),
         ({"status": "driver_failed", "stage": "connect",
-          "error": "Cannot find a test client with matching version and ID."}, True, 35, 60, "command_completed", 2),
+          "error": "Cannot find a test client with matching version and ID."}, True, 35, 60, "scenario_completed", 2),
         ({"status": "driver_failed", "stage": "connect",
           "error": "Cannot find a test client with matching version and ID."}, True, 35, 36, "timeout", 1),
         ({"status": "driver_failed", "stage": "connect",
@@ -246,7 +254,6 @@ def test_retries_connection_without_repeating_form_actions(
         monkeypatch, tmp_path, first_result, listener_still_owned, response_time, timeout, expected_status, attempts):
     args = _fixture_args(tmp_path)
     args.output_dir.mkdir()
-    args.expect_message = "Done"
     monkeypatch.setattr(native_form, "_display", lambda *args: {})
     listener_states = iter((True, listener_still_owned))
     monkeypatch.setattr(native_form, "_owns_listener", lambda *args: next(listener_states))
@@ -259,8 +266,7 @@ def test_retries_connection_without_repeating_form_actions(
 
     monkeypatch.setattr(native_form, "time", SimpleNamespace(monotonic=lambda: now, sleep=advance))
     responses = iter(((first_result, response_time), ({
-        "status": "command_completed", "stage": "after_observation",
-        "clickAttempted": True, "clickReturned": True, "messages": ["Done"],
+        "status": "scenario_observed", "observations": _DONE_OBS,
     }, 0)))
 
     def spawn(_stack, argv, _env, _log):
@@ -276,10 +282,10 @@ def test_retries_connection_without_repeating_form_actions(
     monkeypatch.setattr(native_form, "_spawn", spawn)
     report = native_form._run_session(args, args.test_infobase, args.epf, args.output_dir,
                                       tmp_path / "session", tmp_path / "manager", {},
-                                      ["1cv8", "ENTERPRISE"], "Xvfb", now + timeout, None)
+                                      ["1cv8", "ENTERPRISE"], "Xvfb", now + timeout, _DONE_STEPS)
 
     assert report["status"] == expected_status
-    assert report["ok"] is (expected_status == "command_completed")
+    assert report["ok"] is (expected_status == "scenario_completed")
     assert report["connectAttempts"] == attempts
     # A failed Connect is kept apart with its seconds, so it does not read as a slow manager start.
     retried = first_result["stage"] == "connect" and expected_status not in ("access_denied", "license_unavailable")
@@ -1095,13 +1101,13 @@ def test_desktop_session_passes_interface_flag(monkeypatch, tmp_path, interface,
             request = json.loads(Path(next(arg[2:] for arg in argv if arg.startswith("/C")))
                                  .read_text(encoding="utf-8"))
             Path(request["result"]).write_text(json.dumps(
-                {"status": "command_completed", "clickReturned": True, "messages": ["Done"]}), encoding="utf-8")
+                {"status": "scenario_observed", "observations": _DONE_OBS}), encoding="utf-8")
         return SimpleNamespace(poll=lambda: None)
 
     monkeypatch.setattr(native_form, "_spawn", spawn)
     report = native_form._run_session(args, args.test_infobase, args.epf, args.output_dir,
                                       tmp_path / "session", tmp_path / "manager", {},
-                                      ["1cv8", "ENTERPRISE"], "Xvfb", time.monotonic() + 30, None)
+                                      ["1cv8", "ENTERPRISE"], "Xvfb", time.monotonic() + 30, _DONE_STEPS)
 
     assert report["ok"] is True
     assert len(client_argvs) == 1
@@ -1137,7 +1143,7 @@ def test_web_session_forwards_interface_to_native_web_start(monkeypatch, tmp_pat
             request = json.loads(Path(next(arg[2:] for arg in argv if arg.startswith("/C")))
                                  .read_text(encoding="utf-8"))
             Path(request["result"]).write_text(json.dumps(
-                {"status": "command_completed", "clickReturned": True, "messages": ["Done"]}), encoding="utf-8")
+                {"status": "scenario_observed", "observations": _DONE_OBS}), encoding="utf-8")
         return SimpleNamespace(poll=lambda: None)
 
     monkeypatch.setattr(native_web, "start", fake_start)
@@ -1147,7 +1153,7 @@ def test_web_session_forwards_interface_to_native_web_start(monkeypatch, tmp_pat
 
     report = native_form._run_session(args, args.test_infobase, args.epf, args.output_dir,
                                       tmp_path / "session", tmp_path / "manager", {},
-                                      ["1cv8", "ENTERPRISE"], "Xvfb", time.monotonic() + 30, None)
+                                      ["1cv8", "ENTERPRISE"], "Xvfb", time.monotonic() + 30, _DONE_STEPS)
 
     assert report["ok"] is True
     assert seen == [interface]
@@ -1546,7 +1552,7 @@ def test_web_and_xvfb_sessions_forward_custom_and_preset_display_sizes(monkeypat
         if "/TestManager" in argv:
             request = json.loads(Path(next(arg[2:] for arg in argv if arg.startswith("/C"))).read_text(encoding="utf-8"))
             Path(request["result"]).write_text(
-                json.dumps({"status": "command_completed", "clickReturned": True, "messages": ["Done"]}),
+                json.dumps({"status": "scenario_observed", "observations": _DONE_OBS}),
                 encoding="utf-8",
             )
         return SimpleNamespace(poll=lambda: None)
@@ -1559,7 +1565,6 @@ def test_web_and_xvfb_sessions_forward_custom_and_preset_display_sizes(monkeypat
     desktop_dir = tmp_path / "desktop"
     desktop_dir.mkdir()
     desktop_args = _fixture_args(desktop_dir)
-    desktop_args.expect_message = "Done"
     desktop_args.screen = "laptop"
     desktop_args.width = None
     desktop_args.height = None
@@ -1574,7 +1579,7 @@ def test_web_and_xvfb_sessions_forward_custom_and_preset_display_sizes(monkeypat
     desktop_report = native_form._run_session(
         desktop_args, desktop_args.test_infobase, desktop_args.epf, desktop_args.output_dir,
         tmp_path / "desktop-session", tmp_path / "desktop-manager", {},
-        ["1cv8", "ENTERPRISE"], "Xvfb", time.monotonic() + 30, None,
+        ["1cv8", "ENTERPRISE"], "Xvfb", time.monotonic() + 30, _DONE_STEPS,
     )
     assert desktop_report["ok"] is True
     assert xvfb_sizes == [(1366, 768)]
@@ -1584,7 +1589,6 @@ def test_web_and_xvfb_sessions_forward_custom_and_preset_display_sizes(monkeypat
     mobile_dir = tmp_path / "mobile"
     mobile_dir.mkdir()
     web_args = _fixture_args(mobile_dir)
-    web_args.expect_message = "Done"
     web_args.screen = None
     web_args.width = 390
     web_args.height = 844
@@ -1607,7 +1611,7 @@ def test_web_and_xvfb_sessions_forward_custom_and_preset_display_sizes(monkeypat
     web_report = native_form._run_session(
         web_args, web_args.test_infobase, web_args.epf, web_args.output_dir,
         tmp_path / "mobile-session", tmp_path / "mobile-manager", {},
-        ["1cv8", "ENTERPRISE"], "Xvfb", time.monotonic() + 30, None,
+        ["1cv8", "ENTERPRISE"], "Xvfb", time.monotonic() + 30, _DONE_STEPS,
     )
     assert web_report["ok"] is True
     assert seen_viewports == [(390, 844)]
@@ -1897,7 +1901,7 @@ def test_web_session_forwards_discovered_test_port_to_manager(monkeypatch, tmp_p
                                  .read_text(encoding="utf-8"))
             seen_ports.append(request["port"])
             Path(request["result"]).write_text(json.dumps(
-                {"status": "command_completed", "clickReturned": True, "messages": ["Done"]}), encoding="utf-8")
+                {"status": "scenario_observed", "observations": _DONE_OBS}), encoding="utf-8")
         return SimpleNamespace(poll=lambda: None)
 
     monkeypatch.setattr(native_web, "start", fake_start)
@@ -1908,7 +1912,7 @@ def test_web_session_forwards_discovered_test_port_to_manager(monkeypatch, tmp_p
     report = native_form._run_session(
         args, args.test_infobase, args.epf, args.output_dir,
         tmp_path / "session", tmp_path / "manager", {},
-        ["1cv8", "ENTERPRISE"], "Xvfb", time.monotonic() + 30, None,
+        ["1cv8", "ENTERPRISE"], "Xvfb", time.monotonic() + 30, _DONE_STEPS,
     )
     assert report["ok"] is True
     assert seen_ports == [1539]
@@ -1972,7 +1976,7 @@ def test_run_session_propagates_web_notifications_and_enriches_form_open_error_f
         if "/TestManager" in argv:
             req = json.loads(Path(next(arg[2:] for arg in argv if arg.startswith("/C"))).read_text(encoding="utf-8"))
             Path(req["result"]).write_text(
-                json.dumps({"status": "command_completed", "clickReturned": True, "messages": ["Done"]}),
+                json.dumps({"status": "scenario_observed", "observations": _DONE_OBS}),
                 encoding="utf-8",
             )
         return SimpleNamespace(poll=lambda: None)
@@ -1981,7 +1985,7 @@ def test_run_session_propagates_web_notifications_and_enriches_form_open_error_f
     ok_report = native_form._run_session(
         args, args.test_infobase, args.epf, args.output_dir,
         tmp_path / "session-ok", tmp_path / "manager", {},
-        ["1cv8", "ENTERPRISE"], "Xvfb", time.monotonic() + 30, None,
+        ["1cv8", "ENTERPRISE"], "Xvfb", time.monotonic() + 30, _DONE_STEPS,
     )
     assert ok_report["ok"] is True
     assert ok_report["notifications"] == [{"title": "Записано", "text": "Успешно"}]

@@ -13,12 +13,8 @@ Procedure OnStart()
 
     Report = New Structure("status,stage", "driver_failed", "connect");
     // The wrapper turns the marks into the seconds of each part: the connection, the form lookup,
-    // the command or each scenario step.
+    // or each scenario step.
     Report.Insert("timingMarks", New Array);
-    If Not Request.Property("steps") And Not Request.Property("scenarios") Then
-        Report.Insert("clickAttempted", False);
-        Report.Insert("clickReturned", False);
-    EndIf;
     Try
         RunCheck(Request, Report);
     Except
@@ -59,15 +55,15 @@ Procedure RunCheck(Request, Report)
     ElsIf Request.Property("steps") Then
         RunScenario(Application, Target, MessageWindow, Request, Request.steps, Report, Report);
     Else
-        CheckButton(Application, Target, MessageWindow, Request, Report);
+        Report.status = "invalid_input";
+        Report.Insert("error", NStr("en = 'Request must contain steps or scenarios.'; ru = 'Запрос должен содержать steps или scenarios.'"));
+        Return;
     EndIf;
     If Request.Property("webLayout") Then
         Target = EnsureLiveTarget(Application, Target, OriginalTarget);
     EndIf;
     If Request.Property("webLayout") And Target <> Undefined
-        And (Report.status = "scenario_observed" Or Report.status = "scenarios_observed"
-            Or Report.status = "command_observed" Or Report.status = "command_completed"
-            Or Report.status = "message_not_found") Then
+        And (Report.status = "scenario_observed" Or Report.status = "scenarios_observed") Then
         Try
             Snapshot = New Structure("fields,tables,spreadsheets,truncated", New Array, New Array, New Array, False);
             Snapshot.Insert("spreadsheetsTruncated", False);
@@ -100,58 +96,6 @@ Procedure AppendWebPanelMessages(Snapshot, MessageWindow, Limits, Report)
             PanelMessages.Add(Text);
         EndIf;
     EndDo;
-EndProcedure
-
-Procedure CheckButton(Application, Target, MessageWindow, Request, Report)
-    MarkTime(Report, "command");
-    Report.stage = "button_lookup";
-    Buttons = Target.FindObjects(Type("TestedFormButton"), Request.button);
-    If Buttons.Count() = 0 Then
-        Report.status = "button_not_found";
-        Report.Insert("observedButtons", ObservedButtons(Target, Request));
-        Return;
-    ElsIf Buttons.Count() > 1 Then
-        // The buttons that share the caption, by name: a scenario presses one of them by button_name.
-        Report.status = "ambiguous_button";
-        Report.Insert("matchedButtons", DescribeButtons(Buttons, Request));
-        Return;
-    EndIf;
-
-    Button = Buttons[0];
-    If Not Button.CurrentVisible() Or Not Button.CurrentEnable() Then
-        Report.status = "button_unavailable";
-        Return;
-    EndIf;
-    BeforeCount = 0;
-    If Request.expectedMessage <> "" Then
-        Report.stage = "before_observation";
-        BeforeCount = CountMatches(VisibleMessages(MessageWindow, Report, "beforeMessagePanel"), Request.expectedMessage);
-    EndIf;
-    Report.clickAttempted = True;
-    Report.status = "command_running";
-    Report.stage = "command";
-    SaveReport(Report, Request.progress);
-    Try
-        Button.Click();
-        Report.clickReturned = True;
-    Except
-        Report.Insert("error", ОбработкаОшибок.ПодробноеПредставлениеОшибки(ИнформацияОбОшибке()));
-    EndTry;
-    Report.status = "command_error";
-    If ReadClientError(Application, Report, "command_error") Or Not Report.clickReturned Then
-        Return;
-    EndIf;
-
-    Report.stage = "after_observation";
-    Messages = VisibleMessages(MessageWindow, Report, "afterMessagePanel");
-    Report.Insert("messages", Messages);
-    If Request.expectedMessage = "" Then
-        Report.status = "command_observed";
-    ElsIf CountMatches(Messages, Request.expectedMessage) <= BeforeCount Then
-        Report.status = "message_not_found";
-    Else
-        Report.status = "command_completed";
-    EndIf;
 EndProcedure
 
 // The requested form once it is shown, activated; Undefined when it is not found or not alone, with
@@ -1700,7 +1644,7 @@ Function AnswerExpectedQuestion(Application, Target, ExpectedQuestion, Observati
             EndTry;
         EndIf;
         If Not Closed And Request.Property("webActionDir") Then
-            Return TryWebQuestionDialog(ExpectedQuestion, Observation, Request, Report);
+            Return TryWebQuestionDialog(Application, ExpectedQuestion, Observation, Request, Report);
         EndIf;
         If Not Closed Then
             CloseButtons = FindQuestionButtons(Dialog, RequestedAnswer);

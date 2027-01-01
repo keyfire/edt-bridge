@@ -69,8 +69,9 @@ TEXT = {
             "сохраненного состояния. Команда записывает `result.json`, снимок каждой фазы, "
             "когда доступен экран клиента, и отчеты для CI `junit.xml` и `allure-results/`. Настройка защиты от опасных действий остается "
             "за владельцем тестового окружения; CLI ее не меняет.\n\n"
-            "В профиле `--button` успех требует `--expect-message`; без него результат "
-            "`command_observed` возвращает код **2**. Предел времени включает подготовку и "
+            "Флаг `--button` (и `--expect-message`) устарел и на входе преобразуется в стандартный "
+            "сценарий `steps` (`click` + `assert_messages` или `read_form`); для новых проверок используйте "
+            "`--scenario`. Предел времени включает подготовку и "
             "все фазы; завершение процессов имеет отдельный короткий срок. Подготовка, "
             "формат сценария и примеры приведены в [руководстве по проверке форм](/ru/native-forms)."
         ),
@@ -129,8 +130,9 @@ TEXT = {
             "The command writes `result.json`, a screenshot of each phase when the client "
             "display is available, and the CI reports `junit.xml` and `allure-results/`. Unsafe action protection is configured by the test environment "
             "owner; the CLI does not change it.\n\n"
-            "In the `--button` profile, success requires `--expect-message`; without it, "
-            "`command_observed` returns exit code **2**. The time limit covers setup and all "
+            "The `--button` (and `--expect-message`) flags are deprecated shorthands desugared into a "
+            "standard `steps` scenario (`click` + `assert_messages` or `read_form`); prefer `--scenario` "
+            "for new checks. The time limit covers setup and all "
             "phases; process cleanup has a separate short deadline. See the "
             "[native form guide](/native-forms) for preparation, the scenario format, and examples."
         ),
