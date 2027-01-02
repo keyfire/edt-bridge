@@ -32,6 +32,10 @@ _READS = {"read_form", "read_table"}
 _READ_ONLY = {"assert_field", "assert_cell", "assert_table", "assert_table_size"} | _READS
 MAX_ROWS = 200
 MAX_COLUMNS = 50
+#: Default read_table compaction: tables over 30 rows return first 20 + last 5 tailRows + totalRows + truncated=True.
+READ_TABLE_TRUNCATE_THRESHOLD = 30
+READ_TABLE_HEAD_ROWS = 20
+READ_TABLE_TAIL_ROWS = 5
 #: Fields, form tables and spreadsheet fields one read_form returns at most.
 MAX_ITEMS = 500
 #: Fields a selector that missed lists at most, the visible ones first.
@@ -57,7 +61,8 @@ _QUESTION_ALIAS_MAP = {
     for alias in aliases
 }
 #: What the test manager reports about a scenario that did not complete, carried into its result.
-_FAILURE_KEYS = ("stage", "step", "error", "observedFields", "matchedButtons", "observedButtons", "matchedFields",
+_FAILURE_KEYS = ("stage", "step", "error", "hint", "observedFields", "matchedButtons", "observedButtons", "matchedFields",
+                 "observedPages", "matchedPages", "matchedPage",
                  "dialog", "errorDialog", "expectedErrorDialog",
                  "warningDialog", "expectedWarning", "warningPanel",
                  "questionDialog", "expectedQuestion", "questionButtons",
@@ -131,6 +136,10 @@ _VALUES = {
                "the exact visible caption of the button (no * or ?)"),
     "button_name": ({"type": "string", "description": "Internal name of the button item"},
                     "the internal name of the button item (an identifier)"),
+    "name": ({"type": "string", "description": "Internal item name of a FormGroup/Page tab for select_page"},
+             "the internal name of a FormGroup/Page item (an identifier)"),
+    "title": ({"type": "string", "description": "Exact visible tab caption of a FormGroup/Page for select_page"},
+              "the exact visible caption of the page tab (no * or ?)"),
     "expect_error_dialog": (
         {
             "description": (
@@ -177,8 +186,21 @@ _VALUES = {
         },
         "an object with answer and either text or contains",
     ),
-    "text": ({"type": "string", "description": "Text to type; an empty string clears the field"},
+    "text": ({"type": "string", "description": "Text to type for input (empty string clears the field) or message text for assert_messages"},
              "a string of up to 4096 characters"),
+    "contains": ({"type": "string",
+                  "description": "Substring that must appear in the added message(s) for assert_messages (NBSP and line breaks normalized)"},
+                 "a nonempty string of up to 4096 characters"),
+    "match": ({"type": "string", "enum": ["exact", "contains"],
+               "description": "Match mode for assert_messages with text: \"exact\" (default) or \"contains\" (substring match, recommended for dynamically formatted messages)"},
+              'either "exact" or "contains"'),
+    "maxRows": ({"type": "integer", "minimum": 1, "maximum": MAX_ROWS,
+                 "description": (
+                     f"Optional row threshold/cap for read_table (default: tables with >{READ_TABLE_TRUNCATE_THRESHOLD} "
+                     f"rows return first {READ_TABLE_HEAD_ROWS} rows + last {READ_TABLE_TAIL_ROWS} in tailRows + "
+                     "totalRows + truncated=true)"
+                 )},
+                f"a whole number from 1 to {MAX_ROWS}"),
     "cell": ({"type": "string", "pattern": "^R[1-9][0-9]{0,5}C[1-9][0-9]{0,4}$",
               "description": "Spreadsheet cell address, e.g. R3C6"},
              "a cell address such as R3C6"),
@@ -244,16 +266,17 @@ _ASSERT_FIELD_EXPECT_KEYS = ("equals", "numberEquals", "dateEquals")
 _DESCRIPTIONS = {
     "input": "Type text into a field and move to the next item",
     "click": "Press a button by its caption (button) or item name (button_name)",
+    "select_page": "Switch to a FormGroup/Page tab by its internal item name (name) or visible tab caption (title)",
     "assert_field": "Compare the presentation of a field",
     "assert_cell": "Compare one cell of a spreadsheet field",
     "assert_table": "Compare a spreadsheet field or a form table with the expected rows",
     "assert_table_size": "Compare the populated size of a spreadsheet field, or the rows and visible columns of a "
                          "form table",
-    "assert_messages": "Count the messages with this text that the preceding click added to the message panel",
+    "assert_messages": "Count the messages matching text (exact or match=\"contains\") or contains that the preceding click added to the message panel",
     "read_form": "Return every visible field, form table and spreadsheet of the form",
-    "read_table": "Return one form table or spreadsheet field",
+    "read_table": "Return one form table or spreadsheet field (tables over 30 rows are compacted to first 20 + last 5 tailRows + totalRows + truncated=true unless maxRows is set)",
 }
-ACTIONS = ("input", "click", *(action for action in _KEYS if action != "input"))
+ACTIONS = ("input", "click", "select_page", *(action for action in _KEYS if action != "input"))
 #: A scenario of the shape the tool takes, for descriptions and refusals.
 EXAMPLE = ('[{"action": "input", "field": "Article", "text": "A-100"}, '
            '{"action": "click", "button": "Check"}, '
@@ -267,8 +290,14 @@ def _shapes(action):
     if action == "click":
         return ([{"action", "button"}, {"action", "button_name"}],
                 {"expect_error_dialog", "expect_warning", "expect_question"})
+    if action == "select_page":
+        return [{"action", "name"}, {"action", "title"}], set()
     if action == "assert_field":
         return [_KEYS["assert_field"]], {"compareAs"}
+    if action == "assert_messages":
+        return [{"action", "text", "count"}, {"action", "contains", "count"}], {"match"}
+    if action == "read_table":
+        return [_KEYS["read_table"]], {"maxRows"}
     return [_KEYS[action]], set()
 
 
@@ -278,8 +307,14 @@ def _shape_text(action):
     if action == "click":
         return ("action and either button or button_name, optionally expect_error_dialog, "
                 "expect_warning or expect_question")
+    if action == "select_page":
+        return "action and either name or title"
     if action == "assert_field":
         return "action, field and equals (with optional compareAs), or numberEquals / dateEquals"
+    if action == "assert_messages":
+        return "action, count, and either text (optionally match: exact|contains) or contains"
+    if action == "read_table":
+        return "action, field (optionally maxRows)"
     return ", ".join(["action"] + sorted(_KEYS[action] - {"action"}))
 
 
@@ -314,9 +349,13 @@ def flat_step_schema():
             "type": "string",
             "description": "Text to type for input (empty string clears the field) or message text for assert_messages",
         },
+        "contains": dict(_VALUES["contains"][0]),
+        "match": dict(_VALUES["match"][0]),
         "choose": dict(_VALUES["choose"][0]),
         "button": dict(_VALUES["button"][0]),
         "button_name": dict(_VALUES["button_name"][0]),
+        "name": dict(_VALUES["name"][0]),
+        "title": dict(_VALUES["title"][0]),
         "cell": dict(_VALUES["cell"][0]),
         "equals": {
             "description": "Expected value: string for assert_field/assert_cell (or number with compareAs=\"number\"), or 2D string array for assert_table",
@@ -326,6 +365,7 @@ def flat_step_schema():
         "dateEquals": dict(_VALUES["dateEquals"][0]),
         "rows": dict(_VALUES["rows"][0]),
         "columns": dict(_VALUES["columns"][0]),
+        "maxRows": dict(_VALUES["maxRows"][0]),
         "count": dict(_VALUES["count"][0]),
         "expect_error_dialog": dict(_VALUES["expect_error_dialog"][0]),
         "expect_warning": dict(_VALUES["expect_warning"][0]),
@@ -336,9 +376,12 @@ def flat_step_schema():
         "description": (
             "One scenario step. Required keys depend on action: input(field, text), "
             "click(button or button_name, optional expect_warning/expect_error_dialog/expect_question), "
-            "read_form(), read_table(field), assert_field(field, equals [optional compareAs] or numberEquals/dateEquals), "
+            "select_page(name or title), "
+            "read_form(), read_table(field, optional maxRows), "
+            "assert_field(field, equals [optional compareAs] or numberEquals/dateEquals), "
             "assert_cell(field, cell, equals), "
-            "assert_table(field, equals), assert_table_size(field, rows, columns), assert_messages(text, count)."
+            "assert_table(field, equals), assert_table_size(field, rows, columns), "
+            "assert_messages(text [optional match] or contains, count)."
         ),
         "properties": properties,
         "required": ["action"],
@@ -681,7 +724,7 @@ def _assert_field_problem(step: dict) -> str | None:
 
 def _step_problem(phase, action, step, has_click):
     """What is wrong with one step, in words that name the keys; None for a valid step."""
-    if action != "click" and action not in _KEYS:
+    if action not in ("click", "select_page") and action not in _KEYS:
         return f"unknown action; the actions are {', '.join(ACTIONS)}"
     if action == "assert_field":
         return _assert_field_problem(step)
@@ -698,6 +741,18 @@ def _step_problem(phase, action, step, has_click):
         elif action == "click":
             if not keys & {"button", "button_name"}:
                 parts.append("missing button or button_name")
+        elif action == "select_page" and {"name", "title"} <= keys:
+            parts.append("both name and title")
+        elif action == "select_page":
+            if not keys & {"name", "title"}:
+                parts.append("missing name or title")
+        elif action == "assert_messages":
+            if {"text", "contains"} <= keys:
+                parts.append("both text and contains")
+            elif not keys & {"text", "contains"}:
+                parts.append("missing text or contains")
+            if "count" not in keys:
+                parts.append("missing count")
         else:
             missing = sorted(alternatives[0] - keys)
             if missing:
@@ -717,10 +772,16 @@ def _step_problem(phase, action, step, has_click):
             if problem:
                 return problem
             continue
-        if key in ("field", "button", "button_name"):
-            valid = _text(value, selector=True) and (key == "button" or value.isidentifier())
+        if key in ("field", "button", "button_name", "name", "title"):
+            valid = _text(value, selector=True) and (key in ("button", "title") or value.isidentifier())
         elif key == "text":
             valid = _text(value)
+        elif key == "contains":
+            valid = _text(value) and bool(value)
+        elif key == "match":
+            valid = isinstance(value, str) and value in ("exact", "contains")
+        elif key == "maxRows":
+            valid = type(value) is int and 1 <= value <= MAX_ROWS
         elif key == "choose":
             valid = isinstance(value, bool)
         elif key == "equals":
@@ -743,7 +804,9 @@ def _step_problem(phase, action, step, has_click):
     if action == "assert_messages":
         if not has_click:
             return "assert_messages checks the messages of a click, and no click precedes it"
-        if not step["text"]:
+        if "contains" in step and step.get("match") == "exact":
+            return 'contains cannot be combined with match="exact"; use text for exact match'
+        if "text" in step and not step["text"]:
             return "text must name the message to count"
     return None
 
@@ -762,9 +825,10 @@ def _validate_steps(steps, phase, where):
         problem = _step_problem(phase, action, step, has_click)
         if problem:
             raise ScenarioError(f"Invalid {action!r} step {index + 1} in {where}: {problem}.")
-        if action in ("input", "click"):
+        if action in ("input", "click", "select_page"):
             assertion_after_action = False
-            has_click = action == "click"
+            if action in ("input", "click"):
+                has_click = action == "click"
         else:
             assertion_after_action = True
     if not assertion_after_action:
@@ -772,7 +836,7 @@ def _validate_steps(steps, phase, where):
 
 
 _SCENARIO_REQUIRED_KEYS = frozenset({"name", "steps"})
-_SCENARIO_OPTIONAL_KEYS = frozenset({"navigationLink", "form", "formTitle", "screenshot", "printForm", "assignedCommand"})
+_SCENARIO_OPTIONAL_KEYS = frozenset({"navigationLink", "form", "formTitle", "screenshot", "highlights", "printForm", "assignedCommand"})
 _SCENARIO_ALLOWED_KEYS = _SCENARIO_REQUIRED_KEYS | _SCENARIO_OPTIONAL_KEYS
 
 
@@ -795,7 +859,7 @@ def _validate_scenarios(scenarios):
                 parts.append("missing " + ", ".join(missing))
             raise ScenarioError(
                 f"Scenario {index + 1} has invalid keys ({'; '.join(parts)}): required name and steps, "
-                "optional navigationLink, form, formTitle, screenshot, printForm, assignedCommand."
+                "optional navigationLink, form, formTitle, screenshot, highlights, printForm, assignedCommand."
             )
         name = scenario["name"]
         if not _text(name) or not name.strip() or len(name) > MAX_NAME:
@@ -814,6 +878,8 @@ def _validate_scenarios(scenarios):
                 raise ScenarioError(f"Scenario {name!r}: formTitle must be a string with text in it; * and ? are wildcards.")
         if "screenshot" in scenario and not isinstance(scenario["screenshot"], bool):
             raise ScenarioError(f"Scenario {name!r}: screenshot must be a boolean.")
+        if "highlights" in scenario and not isinstance(scenario["highlights"], list):
+            raise ScenarioError(f"Scenario {name!r}: highlights must be an array of highlight entries.")
         if "printForm" in scenario:
             pf = scenario["printForm"]
             if pf is not True and not isinstance(pf, dict):
@@ -900,6 +966,36 @@ def _expected_warning(expected, observed):
     return actual, "dialog"
 
 
+def compact_read_table(
+    rows: list,
+    *,
+    total_rows: int | None = None,
+    tail_rows: list | None = None,
+    truncated: bool = False,
+    max_rows: int | None = None,
+) -> tuple[list, list | None, int | None, bool]:
+    """Compact large read_table payloads consistently across web and thin-client drivers.
+
+    Default policy: when rows exceed READ_TABLE_TRUNCATE_THRESHOLD (30), return the first
+    READ_TABLE_HEAD_ROWS (20) rows plus up to READ_TABLE_TAIL_ROWS (5) trailing rows in
+    tailRows, along with totalRows and truncated=True. When max_rows is explicitly set on
+    the step, rows above max_rows are cut to max_rows head rows plus up to 5 tail rows.
+    """
+    threshold = max_rows if max_rows is not None else READ_TABLE_TRUNCATE_THRESHOLD
+    head_limit = max_rows if max_rows is not None else READ_TABLE_HEAD_ROWS
+    if len(rows) > threshold:
+        out_rows = list(rows[:head_limit])
+        if tail_rows:
+            out_tail = list(tail_rows[-READ_TABLE_TAIL_ROWS:])
+        else:
+            tail_start = max(head_limit, len(rows) - READ_TABLE_TAIL_ROWS)
+            out_tail = list(rows[tail_start:])
+        out_total = total_rows if total_rows is not None else len(rows)
+        return out_rows, out_tail or None, out_total, True
+    out_tail = list(tail_rows) if tail_rows else None
+    return list(rows), out_tail, total_rows, bool(truncated)
+
+
 def evaluate(steps, observations):
     if not isinstance(observations, list) or len(observations) != len(steps):
         raise DriverResultError("The test manager did not observe every scenario step.")
@@ -921,6 +1017,14 @@ def evaluate(steps, observations):
                     total_rows is not None and (not isinstance(total_rows, int) or isinstance(total_rows, bool) or total_rows < 0)) or (
                     tail_rows is not None and not _table(tail_rows)):
                 raise DriverResultError(f"The test manager returned invalid data for step {index + 1}.")
+            if action == "read_table":
+                actual, tail_rows, total_rows, truncated = compact_read_table(
+                    actual,
+                    total_rows=total_rows,
+                    tail_rows=tail_rows,
+                    truncated=truncated,
+                    max_rows=step.get("maxRows"),
+                )
             read = {"step": index + 1, "action": action, "actual": actual}
             if action == "read_table":
                 read.update(field=step["field"], truncated=truncated)
@@ -932,7 +1036,7 @@ def evaluate(steps, observations):
                     read["tailRows"] = tail_rows
             reads.append(read)
             continue
-        if action in ("input", "click"):
+        if action in ("input", "click", "select_page"):
             if observed.get("completed") is not True:
                 raise DriverResultError("The test manager did not complete a scenario action.")
             if "expect_error_dialog" in step:
@@ -994,6 +1098,9 @@ def evaluate(steps, observations):
         valid = False
         baseline = panel = None
         compare_mode = None
+        msg_match_mode = None
+        msg_target = None
+        actual_messages = None
         if action == "assert_field":
             valid = _text(actual)
             compare_mode, expected = _resolve_assert_field_expectation(step)
@@ -1008,10 +1115,18 @@ def evaluate(steps, observations):
         elif action == "assert_messages":
             before = observed.get("before")
             valid = _message_list(actual) and _message_list(before)
+            msg_match_mode = "contains" if "contains" in step else step.get("match", "exact")
+            msg_target = step["contains"] if "contains" in step else step["text"]
             if valid:
-                baseline = before.count(step["text"])
+                if msg_match_mode == "contains":
+                    needle = _normalize_dialog_text(msg_target)
+                    matcher = lambda m: needle in _normalize_dialog_text(m)
+                else:
+                    matcher = lambda m: m == msg_target
+                baseline = sum(1 for m in before if matcher(m))
                 panel, added = _new_messages(before, actual)
-                actual = added.count(step["text"])
+                actual = sum(1 for m in added if matcher(m))
+                actual_messages = list(added)
             expected = step["count"]
         if not valid:
             raise DriverResultError(f"The test manager returned invalid data for step {index + 1}.")
@@ -1028,7 +1143,23 @@ def evaluate(steps, observations):
                 raise DriverResultError(f"The test manager returned invalid data for step {index + 1}.")
             assertion["columns"] = observed["columns"]
         if baseline is not None:
-            assertion.update(baselineCount=baseline, text=step["text"], panel=panel)
+            assertion.update(baselineCount=baseline, panel=panel)
+            if "contains" in step:
+                assertion["contains"] = msg_target
+                assertion["match"] = "contains"
+            else:
+                assertion["text"] = msg_target
+                if "match" in step:
+                    assertion["match"] = msg_match_mode
+            if not passed:
+                assertion["actualMessages"] = actual_messages
+                if msg_match_mode == "exact":
+                    assertion["hint"] = (
+                        "Message text did not match exactly. For dynamically formatted messages "
+                        "(e.g. via StrTemplate / СтрШаблон), use "
+                        '{"action": "assert_messages", "contains": "...", "count": 1} '
+                        'or add "match": "contains".'
+                    )
         assertions.append(assertion)
         if undecided:
             status = "message_baseline_not_empty"

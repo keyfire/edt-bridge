@@ -547,6 +547,27 @@ target => {
         });
     }
 
+    const clippedItems = [];
+    const seenClipped = new Set();
+    for (const host of document.querySelectorAll("[data-form-item]")) {
+        if (!isVisible(host)) continue;
+        const name = host.getAttribute("data-form-item");
+        if (!name || seenClipped.has(name)) continue;
+        const targets = host.querySelectorAll(".inp > .v, .deco");
+        for (const el of targets) {
+            if (!isVisible(el)) continue;
+            const sw = Math.round(el.scrollWidth);
+            const cw = Math.round(el.clientWidth);
+            if (cw > 0 && sw > cw + 2) {
+                const txt = String(el.innerText || "").replace(/\\s+/g, " ").trim().slice(0, 60);
+                clippedItems.push({name, scrollWidth: sw, clientWidth: cw, text: txt});
+                seenClipped.add(name);
+                break;
+            }
+        }
+        if (clippedItems.length >= 25) break;
+    }
+
     return {
         windowWidth: Math.round(winRect.width),
         windowHeight: Math.round(winRect.height),
@@ -557,6 +578,7 @@ target => {
         formVerticalScroll,
         formHorizontalScroll,
         tables,
+        clippedItems,
     };
 }
 """
@@ -858,6 +880,12 @@ def run(arguments: dict, bridge: Callable[[str, dict], Any]) -> dict:
             layout_report["screen"] = screen_label
             layout_report["screenWidth"] = screen_size[0]
             layout_report["screenHeight"] = screen_size[1]
+        for clipped in layout_report.get("clippedItems") or []:
+            if isinstance(clipped, dict) and clipped.get("name"):
+                warnings.append(
+                    f"clipped text in form item {clipped['name']}: content {clipped.get('scrollWidth')}px > "
+                    f"box {clipped.get('clientWidth')}px (widen field or set autoMaxWidth=false)"
+                )
         report["layout"] = layout_report
     if highlight_specs is not None:
         summary, highlight_warnings = form_highlights.summarize(highlight_report)

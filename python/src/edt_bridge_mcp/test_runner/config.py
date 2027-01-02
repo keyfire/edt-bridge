@@ -11,8 +11,13 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .. import form_view, i18n, native_extensions, native_scenario, native_web
+from .. import form_view, i18n, native_extensions, native_scenario
 from ._hooks import facade_attr
+from .apache_pub import (
+    DEFAULT_VIEWPORT as _DEFAULT_VIEWPORT,
+    INTERFACE_FLAGS as _WEB_INTERFACE_FLAGS,
+    validate_external_url as _validate_external_url,
+)
 
 _FACADE = "edt_bridge_mcp.native_form"
 
@@ -20,10 +25,10 @@ _FACADE = "edt_bridge_mcp.native_form"
 _SCOPES = ("empty", "fixture", "application")
 
 
-INTERFACE_FLAGS = {key: "/" + flag for key, flag in native_web.INTERFACE_FLAGS.items()}
+INTERFACE_FLAGS = {key: "/" + flag for key, flag in _WEB_INTERFACE_FLAGS.items()}
 
 
-DISPLAY_WIDTH, DISPLAY_HEIGHT = native_web.DEFAULT_VIEWPORT
+DISPLAY_WIDTH, DISPLAY_HEIGHT = _DEFAULT_VIEWPORT
 
 
 MIN_DISPLAY_SIZE = 240
@@ -808,7 +813,9 @@ def _validated_paths(args):
                 "pass --allow-external-stand (allowExternalStand=true).",
             )
         try:
-            args._web_url = native_web.validate_external_url(web_url)
+            args._web_url = facade_attr(
+                "edt_bridge_mcp.native_web", "validate_external_url", _validate_external_url
+            )(web_url)
         except ValueError as error:
             raise _CheckError("invalid_input", str(error)) from error
         if not 1 <= args.timeout <= 900:

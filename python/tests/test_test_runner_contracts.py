@@ -50,6 +50,7 @@ def test_step_matrix_parity_across_schema_bsl_and_web_dom():
     assert expected_actions == {
         "input",
         "click",
+        "select_page",
         "assert_field",
         "assert_cell",
         "assert_table",

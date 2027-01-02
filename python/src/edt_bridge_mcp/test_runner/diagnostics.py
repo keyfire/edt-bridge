@@ -27,9 +27,10 @@ _PRIORITY_KEYS = (
 )
 #: Compact metadata fields placed after diagnostics and before large payloads.
 _COMPACT_KEYS = (
+    "artifactSha256", "extensionArtifacts",
     "observedForms", "observedTitles", "defaultForm", "piiFilter", "clientType",
     "externalStand", "webUrl", "display", "interfaceRequested", "loadedExtensions",
-    "highlights", "screenshotMasked", "screenshotWithheld",
+    "highlights", "highlightsHint", "screenshotPath", "screenshots", "screenshotMasked", "screenshotWithheld",
     "screenshotCropped", "screenshotCrop", "collapsedBands", "omitted",
 )
 #: Large/verbose payloads always placed last so they never push error diagnostics past truncation limits.
@@ -151,6 +152,145 @@ def find_similar_controls(target: str, controls: list[tuple[str, str]]) -> list[
     return hits[:_MAX_SIMILAR_FIELDS]
 
 
+def _dialog_text_from_dict(dialog: dict | None) -> str:
+    """Extract the most informative human-readable dialog/error text from a dialog payload."""
+    if not isinstance(dialog, dict):
+        return ""
+    text = str(dialog.get("text") or "").strip()
+    detail = str(dialog.get("detail") or "").strip()
+    title = str(dialog.get("title") or "").strip()
+    message = str(dialog.get("message") or "").strip()
+    primary = text or message or title
+    if primary and detail and detail != primary:
+        return detail if detail.startswith(primary) else f"{primary}\n{detail}"
+    if primary or detail:
+        return primary or detail
+    decorations = dialog.get("decorations")
+    if isinstance(decorations, list):
+        parts = []
+        for entry in decorations:
+            if isinstance(entry, dict):
+                dt = str(entry.get("title") or "").strip()
+                dn = str(entry.get("name") or "").strip()
+                if dt and dt != dn and dt not in parts:
+                    parts.append(dt)
+        if parts:
+            return "\n".join(parts)
+    form_name = str(dialog.get("formName") or "").strip()
+    buttons = dialog.get("buttons")
+    if form_name and isinstance(buttons, list) and buttons:
+        return f"{form_name} ({', '.join(str(b) for b in buttons)})"
+    return form_name
+
+
+def _is_field_selector_error(status: str, error_text: str) -> bool:
+    low = (error_text or "").lower()
+    if status in ("field_not_found", "ambiguous_field"):
+        return True
+    return any(marker in low for marker in (
+        "селектор поля должен соответствовать ровно одному",
+        "field selector must match exactly one",
+        "селектор поля соответствует нескольким полям",
+        "field selector matches several fields",
+        "селектор таблицы должен соответствовать ровно одному",
+        "table selector must match exactly one",
+    ))
+
+
+def _append_available_fields_to_error(error_text: str, controls: list[tuple[str, str]]) -> str:
+    if not error_text or not controls:
+        return error_text
+    low = error_text.lower()
+    if "available fields:" in low or "доступные поля:" in low:
+        return error_text
+    names = [name for name, _ in controls[:_MAX_VISIBLE_FIELDS]]
+    suffix = ", ..." if len(controls) > _MAX_VISIBLE_FIELDS else ""
+    return f"{error_text.rstrip()} Available fields: {', '.join(names)}{suffix}."
+
+
+def _enrich_scenario_entries(report: dict) -> None:
+    """Ensure failed scenarios carry dialogText/error for unexpected_dialog and available fields on selector errors."""
+    scenarios = report.get("scenarios")
+    if not isinstance(scenarios, list):
+        return
+    for entry in scenarios:
+        if not isinstance(entry, dict) or entry.get("ok"):
+            continue
+        status = str(entry.get("status") or "")
+        dlg = entry.get("dialog") if isinstance(entry.get("dialog"), dict) else None
+        if dlg is not None:
+            dtext = _dialog_text_from_dict(dlg)
+            if dtext:
+                entry.setdefault("actualDialog", dlg)
+                entry.setdefault("dialogText", dtext)
+                if status == "unexpected_dialog" and not (isinstance(entry.get("error"), str) and entry["error"].strip()):
+                    kind = str(dlg.get("kind") or "modal")
+                    step_no = entry.get("step")
+                    prefix = f"Step {step_no}: " if isinstance(step_no, int) else ""
+                    entry["error"] = f"{prefix}unexpected {kind} dialog: {dtext!r}"
+        err = entry.get("error")
+        if isinstance(err, str) and _is_field_selector_error(status, err):
+            controls = collect_visible_controls(entry, None)
+            if controls:
+                entry["error"] = _append_available_fields_to_error(err, controls)
+                entry.setdefault("visibleFields", [name for name, _ in controls[:_MAX_VISIBLE_FIELDS]])
+
+
+def _deduplicate_report_notifications(payload: dict) -> None:
+    """Deduplicate notifications across report, scenarios and phases, removing identical nested copies."""
+    merged_top: list[dict] = []
+    if isinstance(payload.get("notifications"), list):
+        merged_top.extend(payload["notifications"])
+    interaction = payload.get("interaction")
+    if isinstance(interaction, dict) and isinstance(interaction.get("notifications"), list):
+        merged_top.extend(interaction["notifications"])
+        interaction = dict(interaction)
+        interaction.pop("notifications", None)
+        payload["interaction"] = interaction
+    if isinstance(payload.get("phases"), list):
+        cleaned_phases = []
+        for phase in payload["phases"]:
+            if not isinstance(phase, dict):
+                cleaned_phases.append(phase)
+                continue
+            p = dict(phase)
+            p_notifs: list[dict] = []
+            if isinstance(p.get("notifications"), list):
+                p_notifs.extend(p["notifications"])
+            p_inter = p.get("interaction")
+            if isinstance(p_inter, dict) and isinstance(p_inter.get("notifications"), list):
+                p_notifs.extend(p_inter["notifications"])
+                p_inter = dict(p_inter)
+                p_inter.pop("notifications", None)
+                p["interaction"] = p_inter
+            deduped_p = _deduplicate_notifications(p_notifs)
+            if deduped_p:
+                merged_top.extend(deduped_p)
+                p["notifications"] = deduped_p
+            else:
+                p.pop("notifications", None)
+            cleaned_phases.append(p)
+        payload["phases"] = cleaned_phases
+    if isinstance(payload.get("scenarios"), list):
+        for entry in payload["scenarios"]:
+            if isinstance(entry, dict) and isinstance(entry.get("notifications"), list):
+                deduped_s = _deduplicate_notifications(entry["notifications"])
+                if deduped_s:
+                    entry["notifications"] = deduped_s
+                else:
+                    entry.pop("notifications", None)
+    deduped_top = _deduplicate_notifications(merged_top)
+    if deduped_top:
+        payload["notifications"] = deduped_top
+        # If phases contains only redundant copies identical to top-level notifications, omit them from phases.
+        if isinstance(payload.get("phases"), list):
+            for p in payload["phases"]:
+                if isinstance(p, dict) and p.get("notifications") == deduped_top:
+                    p.pop("notifications", None)
+    elif "notifications" in payload:
+        payload.pop("notifications", None)
+
+
 def extract_failure_diagnostics(report: dict, steps: list | None = None) -> dict:
     """Derive concise top-level diagnostic fields when a run did not succeed."""
     if report.get("ok"):
@@ -189,38 +329,51 @@ def extract_failure_diagnostics(report: dict, steps: list | None = None) -> dict
         if action:
             failed_step["action"] = action
         if step_spec:
-            for key in ("field", "button", "button_name", "expect_warning", "expect_error_dialog"):
+            keys = ["field", "button", "button_name", "name", "title", "expect_warning", "expect_error_dialog"]
+            if action == "assert_messages":
+                keys.extend(["text", "contains", "match"])
+            for key in keys:
                 if key in step_spec and step_spec[key] is not None:
                     failed_step[key] = step_spec[key]
         elif interaction:
-            for key in ("field", "button", "button_name"):
+            for key in ("field", "button", "button_name", "name", "title"):
                 if key in interaction and interaction[key] is not None:
                     failed_step[key] = interaction[key]
         diag["failedStep"] = failed_step
+
+    # Propagate actionable hint reported by the driver (e.g. click on a FormGroup/Page tab).
+    for src in (report, interaction):
+        if isinstance(src, dict) and isinstance(src.get("hint"), str) and src["hint"].strip():
+            diag.setdefault("hint", src["hint"].strip())
+            break
 
     # 2. Dialog / warning diagnostics (unexpected_dialog, expect_warning, expect_question, expect_error_dialog).
     dialog = report.get("dialog") if isinstance(report.get("dialog"), dict) else None
     if dialog is None and interaction and isinstance(interaction.get("dialog"), dict):
         dialog = interaction["dialog"]
+    if dialog is None and isinstance(report.get("lastInteraction"), dict) and isinstance(report["lastInteraction"].get("dialog"), dict):
+        dialog = report["lastInteraction"]["dialog"]
     question_dialog = report.get("questionDialog")
     if question_dialog is None and interaction and "questionDialog" in interaction:
         question_dialog = interaction["questionDialog"]
 
     if dialog is not None:
         diag["actualDialog"] = dialog
-        dtext = dialog.get("text") or dialog.get("title")
-        if isinstance(dtext, str) and dtext:
+        dtext = _dialog_text_from_dict(dialog)
+        if dtext:
             diag["dialogText"] = dtext
             if "warning" in str(dialog.get("kind") or "").lower():
                 diag["warningText"] = dtext
     elif question_dialog is not None:
         if isinstance(question_dialog, dict):
             diag["actualDialog"] = question_dialog
-            qtext = question_dialog.get("text") or question_dialog.get("title")
-            if isinstance(qtext, str) and qtext:
+            qtext = _dialog_text_from_dict(question_dialog)
+            if qtext:
                 diag["dialogText"] = qtext
         elif isinstance(question_dialog, str) and question_dialog:
             diag["dialogText"] = question_dialog
+    elif isinstance(report.get("errorDialog"), str) and report["errorDialog"].strip():
+        diag["dialogText"] = report["errorDialog"].strip()
 
     if failed_assertion:
         a_action = failed_assertion.get("action")
@@ -250,6 +403,11 @@ def extract_failure_diagnostics(report: dict, steps: list | None = None) -> dict
         elif a_action == "expect_error_dialog" and isinstance(actual, str) and actual:
             diag.setdefault("dialogText", actual)
             diag.setdefault("actualDialog", {"kind": "error", "text": actual})
+        elif a_action == "assert_messages":
+            if isinstance(failed_assertion.get("actualMessages"), list):
+                diag["actualMessages"] = failed_assertion["actualMessages"]
+            if isinstance(failed_assertion.get("hint"), str) and failed_assertion["hint"].strip():
+                diag.setdefault("hint", failed_assertion["hint"].strip())
 
     # 3. Top-level error summary if not already set on report.
     error_text = report.get("error")
@@ -264,24 +422,38 @@ def extract_failure_diagnostics(report: dict, steps: list | None = None) -> dict
         elif failed_assertion:
             a_step = failed_assertion.get("step")
             a_act = failed_assertion.get("action") or "assertion"
-            diag["error"] = (
+            base_msg = (
                 f"Step {a_step} ({a_act}) failed: expected {failed_assertion.get('expected')!r}, "
                 f"actual {failed_assertion.get('actual')!r}"
             )
+            if a_act == "assert_messages":
+                act_msgs = failed_assertion.get("actualMessages")
+                if isinstance(act_msgs, list):
+                    base_msg += f"; actualMessages={act_msgs!r}"
+                msg_hint = failed_assertion.get("hint")
+                if isinstance(msg_hint, str) and msg_hint.strip():
+                    base_msg += f". {msg_hint.strip()}"
+            diag["error"] = base_msg
         elif isinstance(report.get("scenarios"), list):
             failed_scen = next((s for s in report["scenarios"] if isinstance(s, dict) and not s.get("ok")), None)
             if failed_scen:
-                scen_err = failed_scen.get("error") or failed_scen.get("status")
+                scen_dlg = failed_scen.get("dialog")
+                sd_text = _dialog_text_from_dict(scen_dlg) if isinstance(scen_dlg, dict) else ""
+                if isinstance(scen_dlg, dict):
+                    diag.setdefault("actualDialog", scen_dlg)
+                    if sd_text:
+                        diag.setdefault("dialogText", sd_text)
+                scen_err = failed_scen.get("error")
+                if not (isinstance(scen_err, str) and scen_err.strip()):
+                    if failed_scen.get("status") == "unexpected_dialog" and sd_text:
+                        kind = str((scen_dlg or {}).get("kind") or "modal")
+                        scen_err = f"unexpected {kind} dialog: {sd_text!r}"
+                    else:
+                        scen_err = failed_scen.get("status")
                 if scen_err:
                     diag["error"] = f"Scenario {failed_scen.get('name')!r} failed: {scen_err}"
                 if isinstance(failed_scen.get("hint"), str) and failed_scen["hint"].strip():
                     diag.setdefault("hint", failed_scen["hint"].strip())
-                scen_dlg = failed_scen.get("dialog")
-                if isinstance(scen_dlg, dict):
-                    diag.setdefault("actualDialog", scen_dlg)
-                    sd_text = scen_dlg.get("text") or scen_dlg.get("title")
-                    if isinstance(sd_text, str) and sd_text.strip():
-                        diag.setdefault("dialogText", sd_text.strip())
 
     # 3b. Actionable form_not_found diagnostics (especially for all-zero data refs).
     if status == "form_not_found":
@@ -350,15 +522,22 @@ def extract_failure_diagnostics(report: dict, steps: list | None = None) -> dict
         status in _FIELD_ERROR_STATUSES
         or stage in _FIELD_ERROR_STAGES
         or any(tok in effective_error.lower() for tok in ("not found", "не найден", "скрыт", "hidden", "invisible"))
+        or _is_field_selector_error(status, effective_error)
     )
     if looks_like_lookup_failure and status not in ("assertion_failed", "unexpected_dialog", "command_error"):
         controls = collect_visible_controls(report, interaction)
+        if not controls and isinstance(report.get("scenarios"), list):
+            failed_scen = next((s for s in report["scenarios"] if isinstance(s, dict) and not s.get("ok")), None)
+            if failed_scen:
+                controls = collect_visible_controls(failed_scen, None)
         if controls:
             if isinstance(target_name, str) and target_name.strip():
                 similar = find_similar_controls(target_name, controls)
                 if similar:
                     diag["similarFields"] = similar
             diag["visibleFields"] = [name for name, _ in controls[:_MAX_VISIBLE_FIELDS]]
+            if _is_field_selector_error(status, effective_error):
+                diag["error"] = _append_available_fields_to_error(effective_error, controls)
 
     # 3c. Progress diagnostics on timeout/interrupted runs (from manager-progress.json).
     last_inter = report.get("lastInteraction")
@@ -495,16 +674,19 @@ class DiagnosticReducer:
             merged = dict(report)
             if isinstance(merged.get("scenarios"), list):
                 merged["scenarios"] = [dict(item) if isinstance(item, dict) else item for item in merged["scenarios"]]
+            _enrich_scenario_entries(merged)
             promote_web_messages(merged)
             for key, value in diag.items():
                 if key in ("error", "eventLogErrors"):
                     merged[key] = value
                 else:
                     merged.setdefault(key, value)
+            _deduplicate_report_notifications(merged)
             return order_report_keys(merged)
         short = {key: report[key] for key in _ANSWER_KEYS if key in report}
         if isinstance(short.get("scenarios"), list):
             short["scenarios"] = [dict(item) if isinstance(item, dict) else item for item in short["scenarios"]]
+        _enrich_scenario_entries(short)
         for key, value in diag.items():
             if key in ("error", "eventLogErrors"):
                 short[key] = value
@@ -522,10 +704,11 @@ class DiagnosticReducer:
                     short["notifications"] = notifs
             if not report.get("ok"):
                 kept = {key: value for key, value in interaction.items()
-                        if key not in ("observedForm", "observedTitle", "timingMarks", "scenarios")}
+                        if key not in ("observedForm", "observedTitle", "timingMarks", "scenarios", "notifications")}
                 if kept:
                     short["interaction"] = kept
         promote_web_messages(short)
+        _deduplicate_report_notifications(short)
         log = report.get("eventLog")
         if isinstance(log, dict) and (log.get("errors") or log.get("read") is False):
             short["eventLog"] = log

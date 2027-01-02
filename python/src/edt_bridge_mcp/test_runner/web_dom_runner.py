@@ -8,9 +8,15 @@ import re
 import time
 
 from .. import native_scenario
-from ._hooks import facade_attr
+from ._hooks import facade_attr, playwright_error_type
 from .apache_pub import WebError, _milliseconds, wait_for_browser
-from .web_dialogs import answer_question_dialog, dismiss_error_dialog, find_error_dialog, _window_titles
+from .web_dialogs import (
+    _dismiss_extension_prompt_if_present,
+    _window_titles,
+    answer_question_dialog,
+    dismiss_error_dialog,
+    find_error_dialog,
+)
 
 _FACADE = "edt_bridge_mcp.native_web"
 
@@ -601,12 +607,20 @@ def form_text(raw, flt, *, sheets=(), table_columns=None, clips=None):
 
 
 def read_form(page, flt, title, *, sheets=(), table_columns=None, panel_messages=(), panel_truncated=False,
-              freeze=True):
+              freeze=True, deadline=None, answered_windows=None, dismiss_extension_prompt=True):
     """The form in front, or the one titled `title`, as text; see form_text."""
-    from playwright.sync_api import Error
+    Error = playwright_error_type()
 
     from .web_capture import _SHEET_CLIPS
     from .web_session import _freeze
+
+    if dismiss_extension_prompt:
+        with contextlib.suppress(Exception):
+            dismissed = facade_attr(
+                _FACADE, "_dismiss_extension_prompt_if_present", _dismiss_extension_prompt_if_present
+            )(page, deadline if deadline is not None else (time.monotonic() + 5.0), Error)
+            if dismissed and isinstance(answered_windows, list):
+                answered_windows.extend(dismissed)
 
     try:
         if freeze:
@@ -636,18 +650,40 @@ def read_form(page, flt, title, *, sheets=(), table_columns=None, panel_messages
 
 
 _WEB_FORM_ACTION_JS = r"""
-({title: wanted, op, field, button, buttonName, cell, maxRows, maxColumns, maxItems}) => {
+({title: wanted, op, field, button, buttonName, pageName, pageTitle, cell, maxRows, maxColumns, maxItems}) => {
 """ + _TARGET_HELPERS_JS + r"""
     const found = findTarget(wanted);
     if (!found) return {ok: false, status: "form_not_found", titles: []};
     const {target, forms} = found;
-    const {items} = collectElements(target);
+    const {items, pages} = collectElements(target);
     const panel = document.getElementById((target.floating ? target.floating.id.slice(0, -3) : "") + "messageCell");
     const readMessages = () => shown(panel)
         ? [...panel.querySelectorAll(".gridBody .gridLine")].filter(shown).map(n => clean(n.innerText)).filter(Boolean)
         : [];
     const selected = node => Boolean(node) && (node.classList.contains("select") || node.classList.contains("checked")
-                                               || node.getAttribute("aria-checked") === "true");
+                                               || node.getAttribute("aria-checked") === "true"
+                                               || node.getAttribute("aria-selected") === "true");
+    const readPageTitle = (name, header) => {
+        const label = header.querySelector("[data-content]");
+        const raw = (label ? label.dataset.content : "")
+            || (header.dataset ? header.dataset.title : "")
+            || header.getAttribute("title")
+            || header.innerText
+            || name;
+        return clean(raw);
+    };
+    const collectPages = () => {
+        const out = [];
+        const seen = new Set();
+        for (const [name, header] of pages) {
+            if (!header || seen.has(header)) continue;
+            seen.add(header);
+            const title = readPageTitle(name, header);
+            const content = document.getElementById(target.prefix + name + "_div");
+            out.push({name, title, node: header, visible: shown(header) || shown(content), current: selected(header) || shown(content)});
+        }
+        return out;
+    };
     const observedFields = () => {
         const out = {};
         for (const [name, parts] of items) {
@@ -794,8 +830,19 @@ _WEB_FORM_ACTION_JS = r"""
             ? allButtons.filter(b => b.name === buttonName)
             : allButtons.filter(b => b.caption === button);
         if (matched.length === 0) {
-            return {ok: false, status: "button_not_found",
-                    observedButtons: allButtons.map(b => ({name: b.name, title: b.caption}))};
+            const allPages = collectPages();
+            const pageHit = buttonName
+                ? allPages.find(p => p.name === buttonName || p.name.toLowerCase() === String(buttonName).toLowerCase())
+                : allPages.find(p => p.title === button || p.name === button);
+            const res = {
+                ok: false,
+                status: "button_not_found",
+                observedButtons: allButtons.map(b => ({name: b.name, title: b.caption})),
+            };
+            if (pageHit) {
+                res.matchedPage = {name: pageHit.name, title: pageHit.title};
+            }
+            return res;
         }
         if (matched.length > 1) {
             return {ok: false, status: "ambiguous_button",
@@ -815,6 +862,33 @@ _WEB_FORM_ACTION_JS = r"""
         }
         if (!node.id) node.id = "edt_bridge_tmp_btn_" + Math.random().toString(36).slice(2);
         return {ok: true, id: node.id, title: target.title};
+    }
+    if (op === "locate_page") {
+        const allPages = collectPages();
+        let matched = pageName
+            ? allPages.filter(p => p.name === pageName)
+            : allPages.filter(p => p.title === pageTitle);
+        if (matched.length === 0 && pageName) {
+            const lower = String(pageName).toLowerCase();
+            matched = allPages.filter(p => p.name.toLowerCase() === lower);
+        }
+        if (matched.length === 0) {
+            return {
+                ok: false,
+                status: "page_not_found",
+                observedPages: allPages.map(p => ({name: p.name, title: p.title, current: p.current})),
+            };
+        }
+        if (matched.length > 1) {
+            return {
+                ok: false,
+                status: "ambiguous_page",
+                matchedPages: matched.map(p => ({name: p.name, title: p.title})),
+            };
+        }
+        const chosen = matched[0];
+        if (!chosen.node.id) chosen.node.id = "edt_bridge_tmp_page_" + Math.random().toString(36).slice(2);
+        return {ok: true, id: chosen.node.id, name: chosen.name, pageTitle: chosen.title, title: target.title};
     }
     if (op === "read_field") {
         const parts = items.get(field);
@@ -939,15 +1013,31 @@ _NOTIFICATION_OBSERVER_JS = r"""
         ".messageBox", ".msgBox", "[role=dialog]", "[role=alertdialog]",
         "#notificationsPanel", "#historyPanel", "#favoritesPanel", "#openedPanel",
         "#sidebar", "#openbar", "#captionbar",
+        ".submenu", "[id$=_submenu]", "[id^=popup_]", "[id^=allActions]",
+        "[role=menu]", "[role=menubar]", "[role=menuitem]", "[role=listbox]", "[role=tooltip]",
+        ".cloudMenu", ".popupMenu", ".contextMenu", ".menuPopup",
+        ".selectList", ".dropDownList", ".dropdown", ".tooltip", ".hintWindow", ".balloonJump",
+    ].join(", ");
+    const MENU_OR_POPUP_SEL = [
+        ".submenu", ".submenuItem", ".menuItem", ".cloudMenu", ".popupMenu", ".contextMenu", ".menuPopup",
+        "[role=menu]", "[role=menubar]", "[role=menuitem]", "[role=option]", "[role=listbox]",
+        ".selectList", ".selectListItem", ".dropDownList", ".dropDownItem",
+        "[id$=_submenu]", "[id*=_sub_]", "[id^=popup_]", "[id^=allActions]",
     ].join(", ");
     const CARD_SEL = [
         "#notificationArea .notification",
+        "#notificationArea > div",
         ".notification",
+        ".notificationCard",
+        ".notificationItem",
+        ".notificationPopup",
         "#notification",
         ".userNotification",
         ".notificationWindow",
         "[id^=\"notification_\"]",
         ".toast",
+        ".toastItem",
+        ".toastNotification",
         "[data-notification]",
         "[data-role=notification]",
         "[role=alert]:not([role=alertdialog])",
@@ -955,9 +1045,24 @@ _NOTIFICATION_OBSERVER_JS = r"""
         ".cloud:not(.balloonJump)",
         ".balloon",
     ].join(", ");
-    const TITLE_SEL = ".notificationTitle, .notificationCaption, .toastTitle, .balloonTitle, .cloudTitle, [data-role=notification-title]";
+    const CLOUD_TOAST_MARKER_SEL = [
+        ".notification", ".notificationCard", ".notificationItem", ".notificationPopup",
+        ".userNotification", ".notificationWindow", ".toast", ".toastItem", ".toastNotification",
+        "[data-notification]", "[data-role=notification]", "[role=status]", "[role=alert]:not([role=alertdialog])",
+    ].join(", ");
+    const CLOUD_TOAST_INNER_SEL = [
+        ".cloudTitle", ".cloudHeader", ".cloudText",
+        ".notificationTitle", ".notificationHeader", ".notificationBody", ".notificationText", ".notificationMessage",
+        ".toastTitle", ".toastHeader", ".toastBody", ".toastText", ".toastMessage",
+    ].join(", ");
+    const TITLE_SEL = [
+        ".notificationTitle", ".notificationHeader", ".notificationCaption",
+        ".toastTitle", ".toastHeader", ".balloonTitle", ".cloudTitle", ".cloudHeader",
+        "[data-role=notification-title]",
+    ].join(", ");
     const BODY_SEL = [
-        ".notificationBody", ".notificationText", ".notificationLink", ".toastBody", ".toastText",
+        ".notificationBody", ".notificationText", ".notificationMessage", ".notificationLink",
+        ".toastBody", ".toastText", ".toastMessage",
         ".balloonMessage", ".balloonText", ".cloudText", "[data-role=notification-text]",
     ].join(", ");
     const SKIP_SEL = [
@@ -971,6 +1076,9 @@ _NOTIFICATION_OBSERVER_JS = r"""
     const isToastCard = el => {
         if (!el || el.nodeType !== 1 || el.id === "notificationArea") return false;
         if (el.closest(EXCLUDED_SEL)) return false;
+        if (el.matches(MENU_OR_POPUP_SEL) || el.querySelector(MENU_OR_POPUP_SEL)) {
+            return false;
+        }
         if (el.classList.contains("balloon")) {
             if (el.classList.contains("panelsBackRed") || el.querySelector(".balloonJump, .balloonCorner")) {
                 return false;
@@ -981,6 +1089,21 @@ _NOTIFICATION_OBSERVER_JS = r"""
             } catch (e) {
                 return false;
             }
+        }
+        if (el.classList.contains("cloud")) {
+            if (el.style && el.style.display === "none") return false;
+            try {
+                if (getComputedStyle(el).display === "none") return false;
+            } catch (e) {
+                return false;
+            }
+            // In 1C Web Client (especially Version 8.5), submenus and dropdown popups are rendered
+            // as floating .cloud divs attached directly to document.body. Accept .cloud only when
+            // it explicitly represents a toast/notification card and not a command/submenu popup.
+            if (el.querySelector("a.press, .press, [role=menuitem], [role=option]")) return false;
+            const insideArea = Boolean(el.closest("#notificationArea"));
+            const hasMarker = el.matches(CLOUD_TOAST_MARKER_SEL) || Boolean(el.querySelector(CLOUD_TOAST_INNER_SEL));
+            if (!insideArea && !hasMarker) return false;
         }
         const outer = el.parentElement ? el.parentElement.closest(CARD_SEL) : null;
         if (outer && outer.id !== "notificationArea" && !outer.closest(EXCLUDED_SEL)) {
@@ -1199,12 +1322,13 @@ def read_notifications(page, flt=None, *, clear: bool = False) -> list[dict]:
 
 def execute_web_steps(page, steps, form_title, deadline):
     """Execute bounded native_scenario steps directly against the 1C web client DOM via Playwright."""
-    from playwright.sync_api import Error
+    Error = playwright_error_type()
 
 
     observations = []
     observed_title = form_title or ""
     baseline_messages = []
+    answered_windows = []
 
     def _run_op(op, **extra):
         payload = {
@@ -1217,13 +1341,24 @@ def execute_web_steps(page, steps, form_title, deadline):
         }
         return page.evaluate(_WEB_FORM_ACTION_JS, payload)
 
+    def _dismiss_ext_prompt():
+        with contextlib.suppress(Exception):
+            dismissed = facade_attr(
+                _FACADE, "_dismiss_extension_prompt_if_present", _dismiss_extension_prompt_if_present
+            )(page, deadline, Error)
+            if dismissed:
+                answered_windows.extend(dismissed)
+
     def _attach_notifs(payload: dict) -> dict:
         notifs = facade_attr(_FACADE, "read_notifications", read_notifications)(page, clear=False)
         if notifs:
             payload["notifications"] = notifs
+        if answered_windows:
+            payload["answeredWindows"] = list(answered_windows)
         return payload
 
     ensure_notification_observer(page)
+    _dismiss_ext_prompt()
     try:
         probe = _run_op("messages")
         if not probe.get("ok"):
@@ -1289,11 +1424,19 @@ def execute_web_steps(page, steps, form_title, deadline):
                 if not res.get("ok"):
                     btn_status = res.get("status", "button_not_found")
                     btn_label = step.get("button") or step.get("button_name")
-                    btn_err = (
-                        f"Button {btn_label!r} is unavailable on form."
-                        if btn_status == "button_unavailable"
-                        else f"Button {btn_label!r} not found on form."
-                    )
+                    matched_page = res.get("matchedPage") if isinstance(res.get("matchedPage"), dict) else None
+                    if matched_page is not None:
+                        p_name = matched_page.get("name") or ""
+                        p_title = matched_page.get("title") or ""
+                        btn_err = (
+                            f"Element {btn_label!r} is a FormGroup/Page tab "
+                            f"(name={p_name!r}, title={p_title!r}), not a button. "
+                            "Use action 'select_page' to switch pages."
+                        )
+                    elif btn_status == "button_unavailable":
+                        btn_err = f"Button {btn_label!r} is unavailable on form."
+                    else:
+                        btn_err = f"Button {btn_label!r} not found on form."
                     out = {
                         "status": btn_status,
                         "stage": "step",
@@ -1302,6 +1445,12 @@ def execute_web_steps(page, steps, form_title, deadline):
                         "observedTitle": observed_title,
                         "observations": observations,
                     }
+                    if matched_page is not None:
+                        out["matchedPage"] = matched_page
+                        out["hint"] = (
+                            f'Use {{"action": "select_page", "name": {json.dumps(matched_page["name"], ensure_ascii=False)}}} '
+                            f'(or "title": {json.dumps(matched_page["title"], ensure_ascii=False)}) to switch to this FormGroup/Page tab.'
+                        )
                     if "observedButtons" in res:
                         out["observedButtons"] = res["observedButtons"]
                     if "matchedButtons" in res:
@@ -1310,6 +1459,12 @@ def execute_web_steps(page, steps, form_title, deadline):
                 page.locator(f"[id={json.dumps(res['id'], ensure_ascii=False)}]").click(timeout=min(10_000, _milliseconds(deadline)))
                 facade_attr(_FACADE, "wait_for_browser", wait_for_browser)(page, min(0.25, max(0.05, deadline - time.monotonic())), Error)
                 obs = {"action": "click", "completed": True}
+                if (
+                    step.get("expect_error_dialog") is None
+                    and step.get("expect_warning") is None
+                    and step.get("expect_question") is None
+                ):
+                    _dismiss_ext_prompt()
                 if step.get("expect_error_dialog") is not None or step.get("expect_warning") is not None:
                     poll_end = min(deadline, time.monotonic() + 1.5)
                     dialog = None
@@ -1377,6 +1532,33 @@ def execute_web_steps(page, steps, form_title, deadline):
                         dialogClosed=bool(q_res.get("dialogClosed", True)),
                     )
                 observations.append(obs)
+            elif action == "select_page":
+                res = _run_op(
+                    "locate_page",
+                    pageName=step.get("name"),
+                    pageTitle=step.get("title"),
+                )
+                if not res.get("ok"):
+                    page_status = res.get("status", "page_not_found")
+                    page_label = step.get("name") or step.get("title")
+                    out = {
+                        "status": page_status,
+                        "stage": "step",
+                        "step": index + 1,
+                        "error": f"Page {page_label!r} not found on form."
+                        if page_status == "page_not_found"
+                        else f"Page selector {page_label!r} matched multiple pages on form.",
+                        "observedTitle": observed_title,
+                        "observations": observations,
+                    }
+                    if "observedPages" in res:
+                        out["observedPages"] = res["observedPages"]
+                    if "matchedPages" in res:
+                        out["matchedPages"] = res["matchedPages"]
+                    return _attach_notifs(out)
+                page.locator(f"[id={json.dumps(res['id'], ensure_ascii=False)}]").click(timeout=min(10_000, _milliseconds(deadline)))
+                facade_attr(_FACADE, "wait_for_browser", wait_for_browser)(page, min(0.15, max(0.02, deadline - time.monotonic())), Error)
+                observations.append({"action": "select_page", "completed": True})
             elif action == "assert_field":
                 res = _run_op("read_field", field=step["field"])
                 if not res.get("ok"):
@@ -1428,10 +1610,22 @@ def execute_web_steps(page, steps, form_title, deadline):
                 if res.get("columns") is not None:
                     entry["columns"] = res["columns"]
                 if action == "read_table":
-                    if isinstance(res.get("totalRows"), int) and not isinstance(res.get("totalRows"), bool):
-                        entry["totalRows"] = res["totalRows"]
-                    if isinstance(res.get("tailRows"), list) and res["tailRows"]:
-                        entry["tailRows"] = res["tailRows"]
+                    raw_total = res.get("totalRows")
+                    total_rows = raw_total if isinstance(raw_total, int) and not isinstance(raw_total, bool) else None
+                    raw_tail = res.get("tailRows") if isinstance(res.get("tailRows"), list) and res["tailRows"] else None
+                    rows_out, tail_out, total_out, trunc_out = native_scenario.compact_read_table(
+                        entry["actual"],
+                        total_rows=total_rows,
+                        tail_rows=raw_tail,
+                        truncated=entry["truncated"],
+                        max_rows=step.get("maxRows"),
+                    )
+                    entry["actual"] = rows_out
+                    entry["truncated"] = trunc_out
+                    if total_out is not None:
+                        entry["totalRows"] = total_out
+                    if tail_out:
+                        entry["tailRows"] = tail_out
                 observations.append(entry)
             elif action == "assert_table_size":
                 res = _run_op("read_table", field=step["field"])
@@ -1458,6 +1652,7 @@ def execute_web_steps(page, steps, form_title, deadline):
                     "actual": after_msgs,
                 })
             elif action == "read_form":
+                _dismiss_ext_prompt()
                 res = _run_op("read_form")
                 if not res.get("ok"):
                     return _attach_notifs({

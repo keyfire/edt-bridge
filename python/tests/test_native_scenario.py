@@ -525,7 +525,8 @@ def test_a_scenario_built_from_the_schema_passes_the_check():
     steps = []
     for schema in native_scenario.step_schemas():
         action = schema["properties"]["action"]["const"]
-        sample = {"field": "Goods", "button": "Fill", "button_name": "FillButton", "text": "Done",
+        sample = {"field": "Goods", "button": "Fill", "button_name": "FillButton",
+                  "name": "PageMain", "title": "Main", "text": "Done", "contains": "Done",
                   "cell": "R1C1", "rows": 1, "columns": 1, "count": 0, "expect_error_dialog": "Error"}
         step = {"action": action}
         for key in schema["required"]:

@@ -258,12 +258,31 @@ def normalize_bridge_arguments(
     arguments = strip_client_metadata_arguments(
         name, arguments, declared=declared, default_tools=default_tools,
     )
-    if name == "edt_support_status" and "fqn" in arguments:
-        if "objectFqn" in arguments:
-            return arguments, "edt_support_status: pass only one of 'objectFqn' and 'fqn'"
-        normalized = dict(arguments)
-        normalized["objectFqn"] = normalized.pop("fqn")
-        return normalized, None
+    if name == "edt_support_status":
+        aliases = (("fqn", "objectFqn"), ("project", "projectName"))
+        if any(alias in arguments for alias, _ in aliases):
+            normalized = dict(arguments)
+            for alias, canonical in aliases:
+                if alias in normalized:
+                    if canonical in normalized:
+                        return arguments, f"edt_support_status: pass only one of '{canonical}' and '{alias}'"
+                    normalized[canonical] = normalized.pop(alias)
+            return normalized, None
+    if name == "edt_property_reference":
+        aliases = (
+            ("project", "projectName"),
+            ("objectFqn", "fqn"),
+            ("itemName", "item"),
+            ("commandName", "command"),
+        )
+        if any(alias in arguments for alias, _ in aliases):
+            normalized = dict(arguments)
+            for alias, canonical in aliases:
+                if alias in normalized:
+                    if canonical in normalized:
+                        return arguments, f"edt_property_reference: pass only one of '{canonical}' and '{alias}'"
+                    normalized[canonical] = normalized.pop(alias)
+            return normalized, None
     if name == "edt_metadata_objects":
         aliases = (
             ("project", "projectName"),

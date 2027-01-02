@@ -14,10 +14,13 @@ from __future__ import annotations
 import argparse
 import base64
 import datetime
+import hashlib
 import json
 import os
+import re
 import tempfile
 import time
+import uuid
 from pathlib import Path
 
 from . import (form_view, highlights as form_highlights, jobs, native_extensions,
@@ -56,14 +59,18 @@ DESCRIPTOR = {
         "Run the main form of a built .epf or .erf in a fresh copy of the configured test infobase "
         "(EDT_BRIDGE_TEST_INFOBASE, platform EDT_BRIDGE_TEST_PLATFORM) through the platform's native "
         "test client, on Linux with Xvfb. Either press one command (button) and get the messages and "
-        "any error, or play a scenario (steps: input, click, assert_messages, assert_field, "
+        "any error, or play a scenario (steps: input, click, select_page, assert_messages, assert_field, "
         "assert_cell, assert_table, assert_table_size, read_form, read_table; the last action must "
-        "be followed by an assertion or a read). A click step may also include expect_error_dialog, "
+        "be followed by an assertion or a read). select_page switches a FormGroup/Page tab by name or title. "
+        "A click step may also include expect_error_dialog, "
         "expect_warning, or expect_question ({text or contains, answer: Yes/No/OK/Cancel/custom caption "
         "or close}; verifies the question text before answering and stops without clicking on mismatch). "
         "read_form returns every visible field, form table "
-        "and spreadsheet of the form in reads; assert_table and read_table take a form table too. "
-        "assert_messages counts the messages with its text that the preceding click added, so a "
+        "and spreadsheet of the form in reads; assert_table and read_table take a form table too "
+        "(read_table compacts tables over 30 rows to first 20 + last 5 tailRows + totalRows + truncated=true "
+        "unless maxRows is set). "
+        "assert_messages counts the messages matching text (exact or match=\"contains\") or contains that the "
+        "preceding click added, so a "
         "repeated click is checked with count 1 again. A field selector that matches no field or "
         "several answers with observedFields, the fields of the open form by name and title. The "
         "answer carries status, the observed messages, the error dialog and the "
@@ -124,14 +131,17 @@ DESCRIPTOR = {
         "Запустить основную форму собранного .epf или .erf в свежей копии тестовой базы "
         "(EDT_BRIDGE_TEST_INFOBASE, платформа EDT_BRIDGE_TEST_PLATFORM) штатным тестовым клиентом "
         "платформы, на Linux с Xvfb. Либо нажать одну команду (button) и получить сообщения и ошибку, "
-        "либо проиграть сценарий (steps: input, click, assert_messages, assert_field, assert_cell, "
+        "либо проиграть сценарий (steps: input, click, select_page, assert_messages, assert_field, assert_cell, "
         "assert_table, assert_table_size, read_form, read_table; после последнего действия нужна "
-        "проверка или чтение). Шаг click принимает необязательные expect_error_dialog, expect_warning "
+        "проверка или чтение). Шаг select_page переключает вкладку FormGroup/Page по name или title. "
+        "Шаг click принимает необязательные expect_error_dialog, expect_warning "
         "или expect_question ({text или contains, answer: Да/Нет/ОК/Отмена/произвольный заголовок "
         "кнопки или close для закрытия окна}; текст вопроса сверяется до выбора ответа, при "
         "несовпадении сценарий останавливается без нажатия). read_form возвращает в reads все видимые поля, таблицы формы и "
-        "табличные документы формы; assert_table и read_table принимают и таблицу формы. "
-        "assert_messages считает сообщения со своим текстом, которые добавило предыдущее нажатие, "
+        "табличные документы формы; assert_table и read_table принимают и таблицу формы "
+        "(при >30 строках read_table возвращает первые 20 + последние 5 в tailRows + totalRows + truncated=true, "
+        "порог можно переопределить параметром maxRows). "
+        "assert_messages считает сообщения с text (exact или match=\"contains\") или contains, которые добавило предыдущее нажатие, "
         "поэтому повторное нажатие снова проверяется с count 1. Селектор поля, не нашедший ровно "
         "одно поле, отвечает с observedFields: поля открытой формы с именем и заголовком. Ответ "
         "содержит статус, сообщения, окно ошибки и текст исключения - то, чего не видит статическая проверка, "
@@ -281,6 +291,11 @@ DESCRIPTOR = {
                            "description": "With webClient: return the screenshot as an image (default true; "
                                           "blurred when EDT_BRIDGE_PII is enabled). Pass false for a model "
                                           "without vision"},
+            "screenshotScenario": {"type": "string",
+                                   "description": "With webClient=true and scenarios: capture screenshot (and apply "
+                                                  "top-level highlights if given) ONLY for the named scenario, "
+                                                  "skipping screenshots on the other scenarios unless individually "
+                                                  "overridden with screenshot=true"},
             "cropToForm": {"type": "boolean",
                            "description": "Crop the screenshot to the active form area without client chrome "
                                           "and Xvfb margins (default false). Keeps EDT_BRIDGE_PII masking and "
@@ -315,7 +330,9 @@ DESCRIPTOR = {
                                               "Pass with webClient=true, form (FQN, e.g. "
                                               "Catalog.<Name>.Form.<FormName>) and steps or scenarios"},
             "form": {"type": "string",
-                     "description": "Required fully qualified managed form name (FQN; RU/EN kinds accepted): "
+                     "description": "Fully qualified managed form name (FQN; RU/EN kinds accepted). Required at top "
+                                    "level unless every scenario in scenarios specifies its own form (or omitted for "
+                                    "printForm / .epf / .erf where inferred): "
                                     "for path use ExternalDataProcessor.<Name>.Form.<FormName>, "
                                     "ExternalReport.<Name>.Form.<FormName>, ExternalReport.<Name>.Form, or "
                                     "CommonForm.ПечатьДокументов (with printForm for a BSP external print form .epf); "
@@ -360,6 +377,12 @@ DESCRIPTOR = {
                                                    "screenshot": {"type": "boolean",
                                                                   "description": "Optional per-scenario screenshot "
                                                                                  "toggle (webClient without path)"},
+                                                   "highlights": form_highlights.schema(
+                                                       "Optional per-scenario highlights (webClient=true); "
+                                                       "implicitly enables screenshot for this scenario unless "
+                                                       "screenshot=false.",
+                                                       allow_web_selectors=True,
+                                                   ),
                                                    "printForm": {"description": "Optional per-scenario printForm "
                                                                                 "override ({command?, objects?} or true) "
                                                                                 "when testing a BSP external print form .epf"},
@@ -387,7 +410,7 @@ DESCRIPTOR = {
                                        "they come only when the run did not reach a verdict (default false)"},
             "async": {"type": "boolean", "description": jobs.ASYNC_DESCRIPTION},
         },
-        "required": ["form"],
+        "required": [],
     },
     # The tool sets that carry it (EDT_BRIDGE_TOOLSET): the jobs that build an .epf, .erf or .cfe.
     "toolsets": ["processor", "report", "extension"],
@@ -396,6 +419,45 @@ DESCRIPTOR = {
 
 def _refusal(status: str, message: str) -> dict:
     return {"ok": False, "status": status, "error": message}
+
+
+def _file_sha256(file_path: Path) -> str | None:
+    """Return the lowercase hex SHA-256 digest of ``file_path``, or None if unreadable."""
+    digest = hashlib.sha256()
+    try:
+        with file_path.open("rb") as handle:
+            while True:
+                chunk = handle.read(65536)
+                if not chunk:
+                    break
+                digest.update(chunk)
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
+def _collect_artifact_hashes(
+    has_path: bool,
+    path: Path,
+    extension_specs: list[str],
+) -> tuple[str | None, list[dict[str, str]]]:
+    """Compute SHA-256 hashes of the launched external object (.epf/.erf) and/or extensions (.cfe)."""
+    ext_artifacts: list[dict[str, str]] = []
+    for spec in extension_specs or ():
+        name, _, raw_ext_path = spec.partition("=")
+        if not raw_ext_path:
+            continue
+        ext_sha = _file_sha256(Path(raw_ext_path))
+        if ext_sha:
+            ext_artifacts.append({"name": name, "sha256": ext_sha})
+    if has_path:
+        return _file_sha256(path), ext_artifacts
+    if len(ext_artifacts) == 1:
+        return ext_artifacts[0]["sha256"], ext_artifacts
+    if len(ext_artifacts) > 1:
+        combined = "\n".join(f"{item['name']}={item['sha256']}" for item in ext_artifacts)
+        return hashlib.sha256(combined.encode("utf-8")).hexdigest(), ext_artifacts
+    return None, ext_artifacts
 
 
 def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_stage=None) -> dict:
@@ -552,15 +614,23 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
     raw_form = arguments.get("form")
     if has_print_form and (raw_form is None or (isinstance(raw_form, str) and not raw_form.strip())):
         raw_form = native_form.PRINT_FORM_CANONICAL_FQN
-    try:
-        native_form.validate_form_fqn(
-            raw_form,
-            external_suffix=suffix if has_path else None,
-            print_form=has_print_form,
-            assigned_command=has_assigned_cmd,
-        )
-    except ValueError as error:
-        return _refusal("invalid_input", str(error))
+    per_scenario_forms = (
+        not has_path
+        and isinstance(scenarios, list)
+        and len(scenarios) > 0
+        and all(isinstance(item, dict) and isinstance(item.get("form"), str) and item["form"].strip()
+                for item in scenarios)
+    )
+    if not (per_scenario_forms and (raw_form is None or (isinstance(raw_form, str) and not raw_form.strip()))):
+        try:
+            native_form.validate_form_fqn(
+                raw_form,
+                external_suffix=suffix if has_path else None,
+                print_form=has_print_form,
+                assigned_command=has_assigned_cmd,
+            )
+        except ValueError as error:
+            return _refusal("invalid_input", str(error))
     form_fqn = raw_form.strip() if isinstance(raw_form, str) and raw_form.strip() else None
     if navigation_link is not None:
         try:
@@ -617,6 +687,8 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
             except native_form._CheckError as error:
                 return _refusal("invalid_input", str(error))
             content = {"version": 1, "scenarios": resolved_scenarios}
+            if form_fqn is None and resolved_scenarios:
+                form_fqn = resolved_scenarios[0].get("form")
             if navigation_link is None:
                 navigation_link = resolved_scenarios[0].get("navigationLink")
     try:
@@ -633,6 +705,25 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
     raw_screenshot = arguments.get("screenshot")
     if raw_screenshot is not None and not isinstance(raw_screenshot, bool):
         return _refusal("invalid_input", "screenshot must be a boolean")
+    raw_screenshot_scenario = arguments.get("screenshotScenario")
+    screenshot_scenario = None
+    if raw_screenshot_scenario is not None:
+        if not isinstance(raw_screenshot_scenario, str) or not raw_screenshot_scenario.strip():
+            return _refusal("invalid_input", "screenshotScenario must be a nonempty scenario name string")
+        if not web_client:
+            return _refusal("invalid_input", "screenshotScenario requires webClient=true")
+        if scenarios is None:
+            return _refusal("invalid_input", "screenshotScenario requires scenarios")
+        if raw_screenshot is False:
+            return _refusal("invalid_input", "screenshotScenario requires screenshot (do not pass screenshot=false)")
+        screenshot_scenario = raw_screenshot_scenario.strip()
+        known_names = [item["name"] for item in (content or {}).get("scenarios", []) if isinstance(item, dict)]
+        if screenshot_scenario not in known_names:
+            return _refusal(
+                "invalid_input",
+                f"screenshotScenario {screenshot_scenario!r} does not match any scenario; "
+                f"available: {', '.join(known_names)}",
+            )
     raw_crop = arguments.get("cropToForm")
     if raw_crop is not None and not isinstance(raw_crop, bool):
         return _refusal("invalid_input", "cropToForm must be a boolean")
@@ -679,6 +770,40 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
             return _refusal("invalid_input", "calloutStyle, calloutArrow and calloutPalette require screenshot (do not pass screenshot=false)")
     if collapse_empty is not None and raw_screenshot is False:
         return _refusal("invalid_input", "collapseEmpty requires screenshot (do not pass screenshot=false)")
+    if scenarios is not None and isinstance(content, dict) and isinstance(content.get("scenarios"), list):
+        updated_scenarios = []
+        for entry in content["scenarios"]:
+            entry = dict(entry)
+            if "highlights" in entry:
+                if not web_client:
+                    return _refusal(
+                        "invalid_input",
+                        f"Scenario {entry['name']!r}: highlights requires webClient=true",
+                    )
+                if entry.get("screenshot") is False:
+                    return _refusal(
+                        "invalid_input",
+                        f"Scenario {entry['name']!r}: highlights cannot be combined with screenshot=false",
+                    )
+                if raw_screenshot is False and entry.get("screenshot") is not True:
+                    return _refusal(
+                        "invalid_input",
+                        f"Scenario {entry['name']!r}: highlights requires screenshot (do not pass screenshot=false)",
+                    )
+                try:
+                    entry["highlights"] = form_highlights.normalize(
+                        entry["highlights"],
+                        allow_web_selectors=True,
+                        palette=callout_palette,
+                    )
+                except form_highlights.HighlightError as error:
+                    return _refusal("invalid_input", f"Scenario {entry['name']!r}: {error}")
+                if "screenshot" not in entry:
+                    entry["screenshot"] = True
+            if screenshot_scenario is not None and "screenshot" not in entry:
+                entry["screenshot"] = (entry.get("name") == screenshot_scenario)
+            updated_scenarios.append(entry)
+        content["scenarios"] = updated_scenarios
     with tempfile.TemporaryDirectory(prefix="edt-bridge-form-run-") as temporary:
         root = Path(temporary)
         copy = root / "infobase"
@@ -722,6 +847,7 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
             extension=extension_specs, _infobase_is_copy=(not web_client) or in_place,
             output_dir=root / "output", timeout=timeout, _on_stage=on_stage,
             web_screenshot=arguments.get("screenshot") is not False,
+            screenshot_scenario=screenshot_scenario,
             web_highlights=highlight_specs,
             web_auto_number=auto_number,
             web_callout_style=callout_style,
@@ -730,8 +856,13 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
             crop_to_form=crop_to_form,
             crop_to_items=crop_to_items,
             collapse_empty=collapse_empty)
+        artifact_sha256, extension_artifacts = _collect_artifact_hashes(has_path, path, extension_specs)
         run_started = datetime.datetime.now()
         report = runner(args)
+        if artifact_sha256:
+            report.setdefault("artifactSha256", artifact_sha256)
+        if extension_artifacts:
+            report.setdefault("extensionArtifacts", extension_artifacts)
         if not report.get("ok") and "eventLog" not in report and not external_stand:
             for cand_ib in (
                 Path(report["testInfobase"]) if isinstance(report.get("testInfobase"), str) else None,
@@ -750,15 +881,39 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
         output_root = args.output_dir.resolve()
 
         allow_client_shot = web_client or (raw_screenshot is True)
+        run_shot_id = uuid.uuid4().hex[:10]
+        saved_by_source: dict[Path, str] = {}
 
-        def _attach_screenshot_data(target_dict, allow_shot):
+        def _persist_screenshot(src: Path, raw_bytes: bytes, suffix: str = "") -> str | None:
+            existing = saved_by_source.get(src)
+            if existing is not None:
+                return existing
+            safe_suffix = re.sub(r"[^A-Za-z0-9._-]+", "_", suffix).strip("_")
+            filename = (
+                f"edt_test_form_{run_shot_id}_{safe_suffix}.png"
+                if safe_suffix else f"edt_test_form_{run_shot_id}.png"
+            )
+            dest = Path(tempfile.gettempdir()) / filename
+            try:
+                dest.write_bytes(raw_bytes)
+            except OSError:
+                return None
+            saved = str(dest)
+            saved_by_source[src] = saved
+            return saved
+
+        def _attach_screenshot_data(target_dict, allow_shot, *, suffix: str = ""):
             if (allow_client_shot and allow_shot and not target_dict.get("screenshotWithheld")
                     and (not pii_active or target_dict.get("screenshotMasked") is True)
                     and isinstance(target_dict.get("screenshot"), str)):
                 screenshot = Path(target_dict["screenshot"]).resolve()
                 if screenshot.is_relative_to(output_root):
                     try:
-                        target_dict["screenshotData"] = base64.b64encode(screenshot.read_bytes()).decode("ascii")
+                        raw_bytes = screenshot.read_bytes()
+                        target_dict["screenshotData"] = base64.b64encode(raw_bytes).decode("ascii")
+                        saved_path = _persist_screenshot(screenshot, raw_bytes, suffix=suffix)
+                        if saved_path:
+                            target_dict["screenshotPath"] = saved_path
                     except OSError:
                         target_dict["screenshotWithheld"] = True
 
@@ -768,12 +923,20 @@ def run_tool(arguments: dict, *, runner=native_form.run, environ=os.environ, on_
                 item["name"]: item for item in (content or {}).get("scenarios", [])
                 if isinstance(item, dict) and isinstance(item.get("name"), str)
             }
-            for entry in report["scenarios"]:
+            scenario_screenshots = []
+            for idx, entry in enumerate(report["scenarios"]):
                 if isinstance(entry, dict):
                     src_item = input_by_name.get(entry.get("name"), {})
                     allow_item_shot = src_item.get("screenshot", arguments.get("screenshot") is not False)
-                    _attach_screenshot_data(entry, allow_item_shot)
+                    label = entry.get("name") if isinstance(entry.get("name"), str) else f"scenario_{idx + 1}"
+                    _attach_screenshot_data(entry, allow_item_shot, suffix=f"s{idx + 1}_{label[:24]}")
+                    if isinstance(entry.get("screenshotPath"), str):
+                        scenario_screenshots.append({"scenario": label, "path": entry["screenshotPath"]})
                     entry.pop("screenshot", None)
+            if scenario_screenshots:
+                report["screenshots"] = scenario_screenshots
+                if "screenshotPath" not in report:
+                    report["screenshotPath"] = scenario_screenshots[-1]["path"]
         if web_client:
             for phase in report.get("phases", []):
                 phase.pop("screenshot", None)

@@ -110,8 +110,7 @@ def test_scenarios_schema_matches_native_scenario_keys():
         action = item["properties"]["action"]["const"]
         assert item["additionalProperties"] is False
         assert set(item["required"]) <= set(item["properties"])
-        if action != "click":
-            assert set(item["required"]) == native_scenario._KEYS[action]
+        assert any(set(item["required"]) == req for req in native_scenario._shapes(action)[0])
 
 
 def test_named_scenarios_become_a_scenario_file(setup):

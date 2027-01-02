@@ -15,7 +15,7 @@ from pathlib import Path
 from urllib.parse import quote, urlencode, urlsplit, urlunsplit
 
 from .._file_copy import fast_copyfile
-from ._hooks import facade_attr
+from ._hooks import facade_attr, playwright_error_type
 
 _FACADE = "edt_bridge_mcp.native_web"
 
@@ -212,7 +212,7 @@ def _accepting(port):
 
 def wait_for_browser(page, seconds, failure=None):
     if failure is None:
-        from playwright.sync_api import Error as failure
+        failure = playwright_error_type()
     try:
         # Sync Playwright dispatches request interception callbacks only while its event loop runs.
         page.wait_for_timeout(max(1, int(seconds * 1000)))

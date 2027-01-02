@@ -14,3 +14,16 @@ def facade_attr(module_name: str, attr: str, default: T) -> T:
     if mod is None:
         return default
     return getattr(mod, attr, default)
+
+
+class _PlaywrightUnavailableError(Exception):
+    """Sentinel exception type used when optional playwright is not installed."""
+
+
+def playwright_error_type() -> type[Exception]:
+    """Return ``playwright.sync_api.Error`` when installed, otherwise a never-raised sentinel."""
+    try:
+        from playwright.sync_api import Error
+        return Error
+    except ImportError:
+        return _PlaywrightUnavailableError

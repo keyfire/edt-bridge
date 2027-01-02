@@ -6,7 +6,7 @@ import contextlib
 import time
 
 from .. import native_scenario
-from ._hooks import facade_attr
+from ._hooks import facade_attr, playwright_error_type
 from .apache_pub import (
     WebError,
     _milliseconds,
@@ -66,16 +66,26 @@ BPO_WORKPLACE_ANSWERS = (
 #: Floating browser-extension install prompts that the 1C web client may open automatically on large configs.
 EXTENSION_PROMPT_TITLES = (
     "установка расширения",
+    "установке расширения",
     "подключение расширения",
+    "вопрособустановкерасширения",
+    "расширение работы с файлами",
+    "расширения работы с файлами",
     "install extension",
     "extension installation",
+    "file system extension",
+)
+EXTENSION_PROMPT_UNIQUE_BUTTONS = (
+    "Продолжить без установки",
+    "Continue without installing",
 )
 
 
 EXTENSION_PROMPT_ANSWERS = (
+    "Продолжить без установки",
+    "Continue without installing",
     "Отмена",
     "Закрыть",
-    "Продолжить без установки",
     "Создать рабочее место без установки компоненты",
     "Cancel",
     "Close",
@@ -224,7 +234,7 @@ def _click_moved_infobase_confirm(page, deadline, failure):
 def _extension_prompt_title(titles):
     for title in titles or ():
         low = title.casefold()
-        if any(low.startswith(prefix) for prefix in EXTENSION_PROMPT_TITLES):
+        if any(marker in low for marker in EXTENSION_PROMPT_TITLES):
             return title
     return None
 
@@ -233,12 +243,47 @@ def _is_extension_prompt(titles):
     return _extension_prompt_title(titles) is not None
 
 
+def _find_extension_prompt_dom_title(page):
+    """Detect a 1C extension-install dialog by its form name or unique dismiss button when window title differs."""
+    if not hasattr(page, "get_by_title") or not hasattr(page, "locator"):
+        return None
+    unique_btn = _find_button_by_captions(page, EXTENSION_PROMPT_UNIQUE_BUTTONS)
+    if unique_btn is not None:
+        titles = _window_titles(page)
+        return titles[0] if titles else "ВопросОбУстановкеРасширения1СПредприятия"
+    evaluate = getattr(page, "evaluate", None)
+    if callable(evaluate):
+        try:
+            detected = evaluate(
+                r"""() => {
+                    const el = document.querySelector(
+                        '[id*="ВопросОбУстановкеРасширения"], [id*="QuestionAboutInstalling1CEnterpriseExtension"]'
+                    );
+                    if (!el || !el.getClientRects().length) return "";
+                    if (getComputedStyle(el).visibility !== "visible") return "";
+                    return el.getAttribute("title") || "ВопросОбУстановкеРасширения1СПредприятия";
+                }"""
+            )
+            if isinstance(detected, str) and detected.strip():
+                return detected.strip()
+        except Exception:  # noqa: BLE001
+            pass
+    return None
+
+
 def _dismiss_extension_prompt(page, titles, deadline, failure):
     """Dismiss the web-client browser-extension install prompt without treating it as a blocking form."""
     matched = _extension_prompt_title(titles)
+    by_unique_button = False
+    if matched is None:
+        matched = _find_extension_prompt_dom_title(page)
+        by_unique_button = matched is not None
     if matched is None:
         return []
-    button = _find_button_by_captions(page, EXTENSION_PROMPT_ANSWERS)
+    captions = EXTENSION_PROMPT_ANSWERS if not by_unique_button else (
+        EXTENSION_PROMPT_UNIQUE_BUTTONS + EXTENSION_PROMPT_ANSWERS
+    )
+    button = _find_button_by_captions(page, captions)
     try:
         if button is not None:
             first = getattr(button, "first", button)
@@ -246,13 +291,21 @@ def _dismiss_extension_prompt(page, titles, deadline, failure):
             if not callable(vis) or vis():
                 first.click(timeout=min(3_000, _milliseconds(deadline)))
                 facade_attr(_FACADE, "wait_for_browser", wait_for_browser)(page, 0.4, failure)
-                if not _is_extension_prompt(_window_titles(page)):
+                if not _is_extension_prompt(_window_titles(page)) and _find_extension_prompt_dom_title(page) is None:
                     return [matched]
         page.keyboard.press("Escape")
         facade_attr(_FACADE, "wait_for_browser", wait_for_browser)(page, 0.4, failure)
         return [matched]
     except failure:
         return []
+
+
+def _dismiss_extension_prompt_if_present(page, deadline, failure):
+    """Fast best-effort check for a late-appearing 1C extension-install prompt; no-op when absent."""
+    if not hasattr(page, "get_by_title") or not hasattr(page, "locator"):
+        return []
+    titles = _window_titles(page)
+    return _dismiss_extension_prompt(page, titles, deadline, failure)
 
 
 def dismiss_extension_prompts(page, deadline):
@@ -264,7 +317,7 @@ def dismiss_known_start_dialogs(page, deadline):
     """Public best-effort dismissal of known platform/SSL/BPO start prompts on a live web client page."""
     if not hasattr(page, "get_by_title") or not hasattr(page, "locator"):
         return []
-    from playwright.sync_api import Error
+    Error = playwright_error_type()
 
     return facade_attr(_FACADE, "_dismiss_known_start_dialogs", _dismiss_known_start_dialogs)(page, deadline, Error)
 
@@ -911,7 +964,7 @@ def answer_question_dialog(page, expectation, deadline, *, wait_seconds=5.0):
     substring ``contains``), this stops without clicking any button or closing the dialog so the
     underlying form stays untouched and the mismatch is reported with the actual text and buttons.
     """
-    from playwright.sync_api import Error
+    Error = playwright_error_type()
 
     wait_end = min(deadline, time.monotonic() + max(0.1, float(wait_seconds)))
     found = None
@@ -1046,11 +1099,10 @@ def _dismiss_known_start_dialogs(page, deadline, failure):
     answered = []
     for _ in range(5):
         titles = _window_titles(page)
-        if _is_extension_prompt(titles):
-            dismissed = _dismiss_extension_prompt(page, titles, deadline, failure)
-            if dismissed:
-                answered.extend(dismissed)
-                continue
+        dismissed = _dismiss_extension_prompt(page, titles, deadline, failure)
+        if dismissed:
+            answered.extend(dismissed)
+            continue
         bpo = _dismiss_bpo_workplace_dialog(page, titles, deadline, failure)
         if bpo:
             answered.extend(bpo)

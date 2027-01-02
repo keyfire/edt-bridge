@@ -11,7 +11,7 @@ import weakref
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
-from ._hooks import facade_attr
+from ._hooks import facade_attr, playwright_error_type
 from .apache_pub import (
     DEFAULT_VIEWPORT,
     ENV_HTTPD,
@@ -548,7 +548,7 @@ def close_open_forms(page, deadline, *, kept_titles=(), discard_changes=True):
     answering save-changes prompts when `discard_changes=True`) clears them before `Shift+F11`
     navigation so the next scenario opens its target form cleanly.
     """
-    from playwright.sync_api import Error
+    Error = playwright_error_type()
 
     closed = []
     if not hasattr(page, "evaluate") or not hasattr(page, "locator"):
@@ -632,7 +632,7 @@ def navigate(page, navigation_link, deadline):
     uses the built-in Shift+F11 'Go to URL' dialog (CurrentUrlContent / GotoUrl) and falls back
     to URL hash assignment only when the dialog does not appear.
     """
-    from playwright.sync_api import Error
+    Error = playwright_error_type()
 
     try:
         facade_attr(_FACADE, "unfreeze", unfreeze)(page)

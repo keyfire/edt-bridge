@@ -436,8 +436,8 @@
     },
     {
       "name": "edt_metadata_details",
-      "description": "Details of a top-level metadata object from the live EDT model: core properties (type, name, uuid, comment, synonym) plus its structure grouped by feature (attributes, tabularSections, forms, commands, templates, dimensions, resources, enumValues, ...), with each attribute's value type, use (ForItem, ForFolder or ForFolderAndItem on hierarchical catalog/chart attributes and tabular sections), and functionalOptions (name, optional location and parameters) on the object and any member controlled by a functional option. Catalog properties include hierarchical and hierarchyType; ScheduledJob properties include use, methodName, predefined, key, restartCountOnFailure and restartIntervalOnFailure, including model defaults; property values are strings.",
-      "descriptionRu": "Детали объекта метаданных верхнего уровня из живой модели EDT: основные свойства (тип, имя, uuid, комментарий, синоним) и структура по группам (реквизиты, табличные части, формы, команды, макеты, измерения, ресурсы, значения перечисления, ...), с типом значения каждого реквизита, свойством use (ForItem, ForFolder или ForFolderAndItem у реквизитов и табличных частей иерархических справочников и планов видов характеристик) и привязанными functionalOptions (имя, необязательные хранилище location и параметры parameters) на самом объекте и любом его элементе, входящем в состав функциональной опции. Для Catalog в properties возвращаются hierarchical и hierarchyType; для ScheduledJob – use, methodName, predefined, key, restartCountOnFailure и restartIntervalOnFailure, включая значения модели по умолчанию; значения свойств строковые.",
+      "description": "Details of a top-level metadata object from the live EDT model: core properties (type, name, uuid, comment, synonym) plus its structure grouped by feature (attributes, tabularSections, forms, commands, templates, dimensions, resources, enumValues, ...), with each attribute's value type, use (ForItem, ForFolder or ForFolderAndItem on hierarchical catalog/chart attributes and tabular sections), and functionalOptions (name, optional location and parameters) on the object and any member controlled by a functional option. Catalog properties include hierarchical and hierarchyType; AccumulationRegister properties include registerType (\"Balance\" by default or \"Turnovers\"); ScheduledJob properties include use, methodName, predefined, key, restartCountOnFailure and restartIntervalOnFailure, including model defaults; property values are strings.",
+      "descriptionRu": "Детали объекта метаданных верхнего уровня из живой модели EDT: основные свойства (тип, имя, uuid, комментарий, синоним) и структура по группам (реквизиты, табличные части, формы, команды, макеты, измерения, ресурсы, значения перечисления, ...), с типом значения каждого реквизита, свойством use (ForItem, ForFolder или ForFolderAndItem у реквизитов и табличных частей иерархических справочников и планов видов характеристик) и привязанными functionalOptions (имя, необязательные хранилище location и параметры parameters) на самом объекте и любом его элементе, входящем в состав функциональной опции. Для Catalog в properties возвращаются hierarchical и hierarchyType; для AccumulationRegister – registerType (\"Balance\" по умолчанию или \"Turnovers\"); для ScheduledJob – use, methodName, predefined, key, restartCountOnFailure и restartIntervalOnFailure, включая значения модели по умолчанию; значения свойств строковые.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1260,7 +1260,7 @@
           },
           "text": {
             "type": "string",
-            "description": "Complete designer XML of the schema (root DataCompositionSchema) or of DynamicList ListSettings.dcss (root Settings), taken literally. Start from edt_read_dcs and edit it."
+            "description": "Complete designer XML of the schema (root DataCompositionSchema) or of DynamicList ListSettings.dcss (root Settings), taken literally (raw & inside <query>...</query> such as &Period is auto-escaped to &amp; before parsing). Start from edt_read_dcs and edit it."
           },
           "expectedHash": {
             "type": "string",
@@ -1302,16 +1302,17 @@
           },
           "edits": {
             "type": "array",
-            "description": "Changes, applied in order. addField: dataSet, dataPath, optional field (defaults to dataPath) and titleRu - adds a field to a data set. addParameter: name, optional titleRu and type - String(N), Number(D,F), Date, DateTime, Boolean or StandardPeriod (Russian names accepted; default String). addTotalField: dataPath, expression (e.g. Сумма(Остаток)) - adds a schema resource (<totalField>). setQuery: dataSet, query - the whole new query text of a query data set. replaceFragment: fragment, replacement, optional replaceAll (default false) - an exact piece of the schema text, as edt_read_dcs returns it, replaced; refused when it matches no place or several unless replaceAll=true. setField: dataSet, dataPath, titleRu and/or format (a format string such as ЧДЦ=2 or ДФ=dd.MM.yyyy) - sets the title or the format of a field. removeField: dataSet, dataPath. removeTotalField: dataPath. addGrouping: optional variant, fields (grouping fields; empty = detailed records), optional parentGroup, includeDetails (default false), replaceStructure (default false). setSelection: optional variant, fields (e.g. [\"Auto\"] or field names). setOrder: optional variant, fields (e.g. [\"Сумма Убыв\", \"Номенклатура Возр\"] or [\"Auto\"]). setOutputParameter: optional variant, name (e.g. Заголовок, ВыводитьЗаголовок, ВыводитьПараметрыДанных), value, optional valueType (LocalString, OutputType, Boolean, String). A duplicate field, parameter or totalField is refused.",
+            "description": "Changes, applied in order. addField: dataSet, dataPath, optional field (defaults to dataPath) and titleRu - adds a field to a data set. addParameter: name, optional titleRu, type - String(N), Number(D,F), Date, DateTime, Boolean or StandardPeriod (Russian names accepted; default String), optional defaultValue (or value), useRestriction (boolean, default false), expression, availableAsField (boolean) and use (Auto|Always or boolean). addCalculatedField: dataPath, expression, optional titleRu, format, minWidth - adds a calculated field (<calculatedField>) with optional appearance (Формат, МинимальнаяШирина). addTotalField: dataPath, expression (e.g. Сумма(Остаток)) - adds a schema resource (<totalField>). setQuery: dataSet, query - the whole new query text of a query data set. replaceFragment: fragment, replacement, optional replaceAll (default false) - an exact piece of the schema text, as edt_read_dcs returns it, replaced; refused when it matches no place or several unless replaceAll=true. setField: dataSet (omit to target a calculatedField), dataPath, titleRu, format (e.g. ЧДЦ=2 or ДФ=dd.MM.yyyy) and/or minWidth (integer, МинимальнаяШирина) - sets the title or appearance of a field. removeField: dataSet, dataPath. removeTotalField: dataPath. addGrouping: optional variant, fields (grouping fields; empty = detailed records), optional parentGroup, includeDetails (default false), replaceStructure (default false). setSelection: optional variant, fields (e.g. [\"Auto\"] or field names). setOrder: optional variant, fields (e.g. [\"Сумма Убыв\", \"Номенклатура Возр\"] or [\"Auto\"]). setOutputParameter: optional variant, name (e.g. Заголовок, ВыводитьЗаголовок, ВыводитьПараметрыДанных, АвтоПозицияРесурсов, РасположениеПолейГруппировок, РасположениеРеквизитов, РасположениеИтогов, РасположениеРесурсов, ФиксацияСлева, ФиксацияСверху), value, optional valueType (auto-typed for known DCS enums or explicit LocalString, OutputType, Boolean, Number, String, or qualified xsi:type). addQuickFilter: optional variant, field (or dataPath), optional comparison (Equal, InList, InHierarchy, Contains, Filled, NotFilled, etc., Russian aliases accepted; default Equal), optional value, valueType, use (boolean), titleRu, viewMode (QuickAccess|Normal|Inaccessible; default QuickAccess), userSettingID. setDataParameter: optional variant, name (e.g. Период), optional value, valueType (String, Number, Boolean, Date, DateTime, StandardPeriod), use (default true), viewMode or userSettingAppearance (QuickAccess|Normal|Inaccessible; auto-generates UUID userSettingID for QuickAccess/Normal when omitted), userSettingID. Pass multiple changes in one edits array to apply them atomically with a single expectedHash. A duplicate field, calculatedField, parameter or totalField is refused.",
             "items": {
               "type": "object",
               "properties": {
                 "action": {
                   "type": "string",
-                  "description": "addField, addParameter, addTotalField, setQuery, replaceFragment, setField, removeField, removeTotalField, addGrouping, setSelection, setOrder, setOutputParameter",
+                  "description": "addField, addParameter, addCalculatedField, addTotalField, setQuery, replaceFragment, setField, removeField, removeTotalField, addGrouping, setSelection, setOrder, setOutputParameter, addQuickFilter, setDataParameter",
                   "enum": [
                     "addField",
                     "addParameter",
+                    "addCalculatedField",
                     "addTotalField",
                     "setQuery",
                     "replaceFragment",
@@ -1321,7 +1322,9 @@
                     "addGrouping",
                     "setSelection",
                     "setOrder",
-                    "setOutputParameter"
+                    "setOutputParameter",
+                    "addQuickFilter",
+                    "setDataParameter"
                   ]
                 },
                 "dataSet": {
@@ -1376,13 +1379,61 @@
                   "type": "string",
                   "description": "parentGroup"
                 },
-                "value": {
-                  "type": "string",
-                  "description": "value"
-                },
                 "valueType": {
                   "type": "string",
                   "description": "valueType"
+                },
+                "comparison": {
+                  "type": "string",
+                  "description": "comparison"
+                },
+                "viewMode": {
+                  "type": "string",
+                  "description": "viewMode"
+                },
+                "userSettingAppearance": {
+                  "type": "string",
+                  "description": "userSettingAppearance"
+                },
+                "userSettingID": {
+                  "type": "string",
+                  "description": "userSettingID"
+                },
+                "value": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ],
+                  "description": "Parameter or filter value (string, number or boolean)."
+                },
+                "defaultValue": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ],
+                  "description": "For addParameter: default parameter value (alias of value)."
+                },
+                "useRestriction": {
+                  "type": "boolean",
+                  "description": "For addParameter: restrict user access to the parameter (<useRestriction>, default false)."
+                },
+                "use": {
+                  "type": [
+                    "boolean",
+                    "string"
+                  ],
+                  "description": "For addQuickFilter / setDataParameter: boolean enable/disable; for addParameter: Auto or Always (or boolean true=Always, false=Auto)."
+                },
+                "availableAsField": {
+                  "type": "boolean",
+                  "description": "For addParameter: whether the parameter is available as a field (<availableAsField>)."
+                },
+                "minWidth": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "For setField / addCalculatedField: appearance minimum width (МинимальнаяШирина)."
                 },
                 "fields": {
                   "type": "array",
@@ -1490,11 +1541,11 @@
           },
           "expectedHash": {
             "type": "string",
-            "description": "sourceHash of the dry-run. Required for apply."
+            "description": "sourceHash of edt_read_spreadsheet or the dry-run. Required when overwriting a non-empty template; may be omitted when apply=true writes to an empty template."
           },
           "apply": {
             "type": "boolean",
-            "description": "false (default): build the file and show the change and sourceHash. true: write; requires expectedHash and a configured token."
+            "description": "false (default): build the file and show the change and sourceHash. true: write (requires a configured token; expectedHash is required for non-empty templates, optional on a newly created empty template)."
           }
         },
         "required": [
@@ -1510,8 +1561,8 @@
     },
     {
       "name": "edt_spreadsheet_render",
-      "description": "READ: draw a SPREADSHEET_DOCUMENT template to a PNG the way the template editor shows it: column widths, cell text, <Parameter> for a parameter, bold, alignment, borders, merged cells and the names of the row areas on the left. Returns the PNG path, size, and an inline MCP image block (unless includeImage=false); unsupported names what the picture leaves out (pictures, colors, drawings). Needs no platform and no display.",
-      "descriptionRu": "ЧТЕНИЕ: нарисовать макет SPREADSHEET_DOCUMENT в PNG так, как его показывает редактор макетов: ширины колонок, текст ячеек, <Параметр> для параметра, жирность, выравнивание, рамки, объединения и имена областей строк слева. Возвращает путь к PNG, размер и встроенный блок изображения MCP (если не задан includeImage=false); unsupported называет то, чего на картинке нет (картинки, цвета, рисунки). Платформа и экран не нужны.",
+      "description": "READ: draw a SPREADSHEET_DOCUMENT template to a PNG the way the template editor shows it: column widths, cell text, <Parameter> for a parameter, bold, alignment, borders, merged cells and the names of the row areas on the left. Returns the PNG path, size, an inline MCP image block (unless includeImage=false), and warnings for clipped/overflowing cell text or narrow columns; unsupported names what the picture leaves out (pictures, colors, drawings). Needs no platform and no display.",
+      "descriptionRu": "ЧТЕНИЕ: нарисовать макет SPREADSHEET_DOCUMENT в PNG так, как его показывает редактор макетов: ширины колонок, текст ячеек, <Параметр> для параметра, жирность, выравнивание, рамки, объединения и имена областей строк слева. Возвращает путь к PNG, размер, встроенный блок изображения MCP (если не задан includeImage=false) и warnings об обрезанном/переполненном тексте ячеек или узких колонках; unsupported называет то, чего на картинке нет (картинки, цвета, рисунки). Платформа и экран не нужны.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2350,7 +2401,7 @@
           },
           "defaultForm": {
             "type": "boolean",
-            "description": "Also make it the owner's default form. Optional, default false."
+            "description": "Also make it the owner's default form. Optional: defaults to true automatically when creating the first form of an ExternalDataProcessor or ExternalReport whose defaultForm is empty; otherwise defaults to false."
           },
           "columnCount": {
             "type": "integer",
@@ -2929,7 +2980,7 @@
           },
           "callType": {
             "type": "string",
-            "description": "Extension call type for an adopted form or adopted item in a configuration extension: Before, After, Instead (alias Override / Around) or ChangeAndValidate, plus Russian aliases Перед, После, Вместо, ИзменениеИКонтроль. Optional - refused on regular forms and extension-owned items."
+            "description": "Extension call type for an adopted form or adopted item in a configuration extension: Before, After, Instead (alias Override / Around) or ChangeAndValidate, plus Russian aliases Перед, После, Вместо, ИзменениеИКонтроль. Optional - refused on regular non-extension forms; on extension-owned items of an adopted form, softly ignored with a warning so a regular handler is registered."
           },
           "createHandler": {
             "type": "boolean",
@@ -3210,8 +3261,8 @@
     },
     {
       "name": "edt_add_form_item",
-      "description": "WRITE (Phase 2): add a visual item to a managed form - field, table, button, group or decoration - through EDT's own IFormItemManagementService, the service the form editor itself calls. Naming, ids, a field's actual type and a table's auto-filled columns are decided by EDT, not assembled here. A table bound to a value-table attribute gets its columns filled in. Use decorationType to create a Label or Picture. index/beforeItem/afterItem select an exclusive insertion position. Typed group/field/table/button options (including passwordMode, choiceParameters, choiceParameterLinks, editMode, showInHeader, showInFooter, autoCommandBarAutoFill, showRoot, toolTipRu and scalar choiceList) are validated before writing. Dry-run by default. Additive - no force - but requires a token.",
-      "descriptionRu": "ЗАПИСЬ (Phase 2): добавить элемент управляемой формы – поле, таблицу, кнопку, группу или декорацию – через штатный IFormItemManagementService, который вызывает редактор форм. Имена, идентификаторы, фактический вид поля и автозаполнение колонок таблицы определяет EDT. Таблица, связанная с реквизитом типа ТаблицаЗначений, получает колонки автоматически. decorationType задает вид декорации Label или Picture. index/beforeItem/afterItem задают одно место вставки. Свойства групп, полей, таблиц и кнопок (включая passwordMode, choiceParameters, choiceParameterLinks, editMode, showInHeader, showInFooter, autoCommandBarAutoFill, showRoot, toolTipRu и choiceList) проверяются до записи. По умолчанию пробный запуск. Аддитивно – force не нужен – но требует токен.",
+      "description": "WRITE (Phase 2): add one visual item (kind) or a batch of items (items: [...]) to a managed form - field, table, button, group or decoration - through EDT's own IFormItemManagementService, the service the form editor itself calls. Batch mode adds all items in one transaction and a single Form.form serialization. Naming, ids, a field's actual type and a table's auto-filled columns are decided by EDT, not assembled here. A table bound to a value-table attribute gets its columns filled in. Use decorationType to create a Label or Picture. index/beforeItem/afterItem select an exclusive insertion position. Typed group/field/table/button options (including titleLocation, readOnly, passwordMode, choiceParameters, choiceParameterLinks, editMode, showInHeader, showInFooter, autoCommandBarAutoFill, showRoot, toolTipRu and scalar choiceList) are validated before writing; picture is rejected on kind=button (use edt_add_form_command/edt_modify_form_command), tableAutoWidth is rejected on non-field items, and autoMaxWidth is supported ONLY on InputField and LabelField (not on FormGroup or CheckBox/CheckBoxField). If a batch fails on apply, the entire batch is rolled back (batchRolledBack=true). Dry-run by default. Additive - no force - but requires a token.",
+      "descriptionRu": "ЗАПИСЬ (Phase 2): добавить один элемент (kind) или пакет элементов (items: [...]) управляемой формы – поле, таблицу, кнопку, группу или декорацию – через штатный IFormItemManagementService, который вызывает редактор форм. Пакетный режим добавляет все элементы в одной транзакции и за одну сериализацию Form.form. Имена, идентификаторы, фактический вид поля и автозаполнение колонок таблицы определяет EDT. Таблица, связанная с реквизитом типа ТаблицаЗначений, получает колонки автоматически. decorationType задает вид декорации Label или Picture. index/beforeItem/afterItem задают одно место вставки. Свойства групп, полей, таблиц и кнопок (включая titleLocation, readOnly, passwordMode, choiceParameters, choiceParameterLinks, editMode, showInHeader, showInFooter, autoCommandBarAutoFill, showRoot, toolTipRu и choiceList) проверяются до записи; picture отклоняется для kind=button (задается на команде через edt_add_form_command/edt_modify_form_command), tableAutoWidth – для не-field элементов, а autoMaxWidth поддерживается ТОЛЬКО для InputField и LabelField (не для FormGroup и не для CheckBox/CheckBoxField). При ошибке записи пакета весь пакет откатывается (batchRolledBack=true). По умолчанию пробный запуск. Аддитивно – force не нужен – но требует токен.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3233,7 +3284,7 @@
           },
           "parent": {
             "type": "string",
-            "description": "Container item to place it in (a group or table). Optional - omitted puts it at the form root."
+            "description": "Container item to place it in (a group or table, including one created earlier in the same items batch). Optional - omitted puts it at the form root."
           },
           "dataPath": {
             "type": "string",
@@ -3245,7 +3296,7 @@
           },
           "groupType": {
             "type": "string",
-            "description": "Group kind: usual group, page, pages, command bar, button group, column group, popup (Russian names accepted). Optional, defaults to a usual group."
+            "description": "Group kind: UsualGroup (default), Page (inside Pages), Pages, CommandBar (button bar on form or inside UsualGroup), ButtonGroup (inside CommandBar only), ColumnGroup (inside Table only), Popup (inside CommandBar only). Russian names accepted. To place buttons on a form or inside a UsualGroup, use CommandBar (not ButtonGroup)."
           },
           "decorationType": {
             "type": "string",
@@ -3336,7 +3387,7 @@
           },
           "autoMaxWidth": {
             "type": "boolean",
-            "description": "Use the field's automatic maximum width. Set false to allow stretching past that limit. Optional; InputField or LabelField."
+            "description": "Use the field's automatic maximum width. Set false to allow stretching past that limit. Optional; supported ONLY on InputField and LabelField (NOT on FormGroup or CheckBox/CheckBoxField)."
           },
           "format": {
             "type": "string",
@@ -3362,7 +3413,7 @@
           },
           "tableAutoWidth": {
             "type": "string",
-            "description": "Automatic column width mode in a table (autoWidthInTable): Auto, ByData, None or ByDataAndTitle. Optional; form field only.",
+            "description": "Automatic column width mode in a table (autoWidthInTable): Auto, ByData, None or ByDataAndTitle. Optional; kind=field (table column) only, NOT kind=table.",
             "enum": [
               "Auto",
               "ByData",
@@ -3434,7 +3485,7 @@
           },
           "picture": {
             "type": "string",
-            "description": "Picture of a picture decoration or embedded picture of an InputField: StdPicture.<Name> of the platform, CommonPicture.<Name> of the configuration or БиблиотекаКартинок.<Name>; an empty string removes it. Optional."
+            "description": "Picture of a picture decoration or embedded picture of an InputField: StdPicture.<Name> of the platform, CommonPicture.<Name> of the configuration or БиблиотекаКартинок.<Name>; an empty string removes it. Optional. NOT supported on kind=button (a button's picture is controlled by its FormCommand via edt_add_form_command or edt_modify_form_command)."
           },
           "pictureColor": {
             "type": "string",
@@ -3620,9 +3671,418 @@
               ]
             }
           },
+          "items": {
+            "type": "array",
+            "description": "Batch mode: add multiple items in order in a single transaction and one Form.form serialization (max 50 items; later items may reference a parent group/table added earlier in the same batch). Each entry accepts the same fields as a single item (kind, name, parent, dataPath, command, groupType, decorationType, titleRu, position and typed options such as titleLocation, readOnly, width, autoMaxWidth, etc.). Pass either kind (single item) or items (batch), not both.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "description": "What to add: field, table, button, group or decoration"
+                },
+                "name": {
+                  "type": "string",
+                  "description": "Item name. Optional - omitted lets EDT pick a unique one."
+                },
+                "parent": {
+                  "type": "string",
+                  "description": "Container item to place it in (a group or table, including one created earlier in the same items batch). Optional - omitted puts it at the form root."
+                },
+                "dataPath": {
+                  "type": "string",
+                  "description": "What a field or table binds to: a form attribute, attribute.column for a table column (e.g. ДатаКурсов or Курсы.Курс), a property of an attribute's value (e.g. Период.ДатаНачала of a СтандартныйПериод attribute, stored as Период.StartDate), or Items.<Table>.CurrentData.<Field> / Элементы.<Таблица>.ТекущиеДанные.<Поле> for master-detail fields bound to a table's current row. Required for field and table."
+                },
+                "command": {
+                  "type": "string",
+                  "description": "Form command a button runs. Required for button."
+                },
+                "groupType": {
+                  "type": "string",
+                  "description": "Group kind: UsualGroup (default), Page (inside Pages), Pages, CommandBar (button bar on form or inside UsualGroup), ButtonGroup (inside CommandBar only), ColumnGroup (inside Table only), Popup (inside CommandBar only). Russian names accepted. To place buttons on a form or inside a UsualGroup, use CommandBar (not ButtonGroup)."
+                },
+                "decorationType": {
+                  "type": "string",
+                  "description": "Decoration type. Optional for kind=decoration. Defaults to Picture where allowed by the container.",
+                  "enum": [
+                    "Label",
+                    "Picture"
+                  ]
+                },
+                "titleRu": {
+                  "type": "string",
+                  "description": "Russian title. Optional."
+                },
+                "index": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Zero-based sibling index after excluding the moved item. Exclusive with beforeItem/afterItem."
+                },
+                "beforeItem": {
+                  "type": "string",
+                  "description": "Insert before this direct sibling in the destination. Exclusive with index/afterItem."
+                },
+                "afterItem": {
+                  "type": "string",
+                  "description": "Insert after this direct sibling in the destination. Exclusive with index/beforeItem."
+                },
+                "groupDirection": {
+                  "type": "string",
+                  "description": "Child layout: Auto, Horizontal, Vertical, HorizontalIfPossible, AlwaysHorizontal or AutoScreenTypeSensitive for a page or usual group; Horizontal, Vertical or InCell for a column group. Optional."
+                },
+                "group": {
+                  "type": "string",
+                  "description": "Alias of groupDirection. Do not combine the two names."
+                },
+                "scrollOnCompress": {
+                  "type": "boolean",
+                  "description": "Allow scrolling in a page or usual group when compressed. Optional."
+                },
+                "representation": {
+                  "type": "string",
+                  "description": "Representation enum supported by the current group or button, e.g. None/WeakSeparation/StrongSeparation for a usual group. Optional."
+                },
+                "showTitle": {
+                  "type": "boolean",
+                  "description": "Show the title of a usual group or a column group. Optional."
+                },
+                "united": {
+                  "type": "boolean",
+                  "description": "Keep usual-group children united. Optional."
+                },
+                "titleLocation": {
+                  "type": "string",
+                  "description": "Field title location (Auto/Left/Right/Top/Bottom/None), or usual-group child title location. The value must exist in the target EDT enum. Optional."
+                },
+                "maxHeight": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Maximum input-field height; disables autoMaxHeight. Requires InputField. Optional."
+                },
+                "verticalStretch": {
+                  "type": "boolean",
+                  "description": "Vertical stretch of a field, group or table, where supported. Optional."
+                },
+                "fieldType": {
+                  "type": "string",
+                  "description": "Field kind. EDT initializes the matching ext-info. Optional.",
+                  "enum": [
+                    "InputField",
+                    "LabelField",
+                    "RadioButtonField",
+                    "CheckBoxField",
+                    "HTMLDocumentField"
+                  ]
+                },
+                "width": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Design-time width in average characters (typical 10-40, NOT pixels) of a field (including CheckBoxField/RadioButtonField itemWidth/itemHeight) or table. Optional; must exist on the target item."
+                },
+                "height": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Design-time height in lines/rows (NOT pixels) of a field (including CheckBoxField/RadioButtonField itemWidth/itemHeight) or table. Optional; must exist on the target item."
+                },
+                "horizontalStretch": {
+                  "type": "boolean",
+                  "description": "Horizontal stretch of a field, group or table, where supported. Optional."
+                },
+                "autoMaxWidth": {
+                  "type": "boolean",
+                  "description": "Use the field's automatic maximum width. Set false to allow stretching past that limit. Optional; supported ONLY on InputField and LabelField (NOT on FormGroup or CheckBox/CheckBoxField)."
+                },
+                "format": {
+                  "type": "string",
+                  "description": "Russian display format for an input field or label field. An empty string clears the Russian value. Optional."
+                },
+                "editFormat": {
+                  "type": "string",
+                  "description": "Russian editing format for an input field. An empty string clears the Russian value. Optional."
+                },
+                "hyperlink": {
+                  "type": "boolean",
+                  "description": "Display as a hyperlink. Optional; LabelField, PictureField or decoration."
+                },
+                "checkBoxType": {
+                  "type": "string",
+                  "description": "Check-box control presentation: Auto, CheckBox, Tumbler or Switcher. Optional; CheckBoxField only.",
+                  "enum": [
+                    "Auto",
+                    "CheckBox",
+                    "Tumbler",
+                    "Switcher"
+                  ]
+                },
+                "tableAutoWidth": {
+                  "type": "string",
+                  "description": "Automatic column width mode in a table (autoWidthInTable): Auto, ByData, None or ByDataAndTitle. Optional; kind=field (table column) only, NOT kind=table.",
+                  "enum": [
+                    "Auto",
+                    "ByData",
+                    "None",
+                    "ByDataAndTitle"
+                  ]
+                },
+                "choiceButton": {
+                  "type": "boolean",
+                  "description": "Show the input field's choice button. Optional."
+                },
+                "clearButton": {
+                  "type": "boolean",
+                  "description": "Show the input field's clear button. Optional."
+                },
+                "textEdit": {
+                  "type": "boolean",
+                  "description": "Allow typing in an input field. Optional."
+                },
+                "listChoiceMode": {
+                  "type": "boolean",
+                  "description": "Restrict an input field to its choice list. Optional."
+                },
+                "multiLine": {
+                  "type": "boolean",
+                  "description": "Multi-line input field; give it a height of 2 or more lines as well. Optional; InputField only."
+                },
+                "wrap": {
+                  "type": "boolean",
+                  "description": "Wrap the text of an input field to its width. Optional; InputField only."
+                },
+                "passwordMode": {
+                  "type": "boolean",
+                  "description": "Mask input characters as a password. Optional; InputField or LabelField."
+                },
+                "editMode": {
+                  "type": "string",
+                  "description": "Table column edit mode: Directly, Enter, EnterOnInput or Auto. Optional; form field only.",
+                  "enum": [
+                    "Directly",
+                    "Enter",
+                    "EnterOnInput",
+                    "Auto"
+                  ]
+                },
+                "showInHeader": {
+                  "type": "boolean",
+                  "description": "Show a table column or column group in the table header. Optional; form field or column group."
+                },
+                "showInFooter": {
+                  "type": "boolean",
+                  "description": "Show a table column in the table footer. Optional; form field only."
+                },
+                "autoFill": {
+                  "type": "boolean",
+                  "description": "Autofill standard commands in an AutoCommandBar (form or table command bar). Optional; AutoCommandBar only."
+                },
+                "autoCommandBarAutoFill": {
+                  "type": "boolean",
+                  "description": "Autofill standard commands in a table's autoCommandBar. Optional; table only."
+                },
+                "showRoot": {
+                  "type": "boolean",
+                  "description": "Show root folder in a hierarchical dynamic-list table. Optional; DynamicList table only."
+                },
+                "toolTipRu": {
+                  "type": "string",
+                  "description": "Russian tooltip text (toolTip, or extendedTooltip title on buttons and groups); an empty string clears the Russian value. Optional."
+                },
+                "picture": {
+                  "type": "string",
+                  "description": "Picture of a picture decoration or embedded picture of an InputField: StdPicture.<Name> of the platform, CommonPicture.<Name> of the configuration or БиблиотекаКартинок.<Name>; an empty string removes it. Optional. NOT supported on kind=button (a button's picture is controlled by its FormCommand via edt_add_form_command or edt_modify_form_command)."
+                },
+                "pictureColor": {
+                  "type": "string",
+                  "description": "Picture color of a picture decoration or picture field: #RRGGBB, rgb(r, g, b), Auto, StyleColor.<Name>, StyleItem.<Name>, WebColor.<Name> or WindowsColor.<Name>; an empty string clears it. Optional."
+                },
+                "backgroundDisplay": {
+                  "type": "string",
+                  "description": "Picture background display mode (backgroundShowMode): Auto, DontShow, ShowAndIncreaseSize or ShowAndDontIncreaseSize. Optional; picture decoration or picture field only.",
+                  "enum": [
+                    "Auto",
+                    "DontShow",
+                    "ShowAndIncreaseSize",
+                    "ShowAndDontIncreaseSize"
+                  ]
+                },
+                "choiceFoldersAndItems": {
+                  "type": "string",
+                  "description": "What an input field bound to a hierarchical reference lets the user choose: Auto, Items, Folders or FoldersAndItems. Optional; InputField only.",
+                  "enum": [
+                    "Auto",
+                    "Items",
+                    "Folders",
+                    "FoldersAndItems"
+                  ]
+                },
+                "readOnly": {
+                  "type": "boolean",
+                  "description": "Read-only field, table or table column. Optional."
+                },
+                "changeRowSet": {
+                  "type": "boolean",
+                  "description": "Allow adding and deleting table rows. Optional; table only."
+                },
+                "autoInsertNewRow": {
+                  "type": "boolean",
+                  "description": "Automatically insert a new table row. Optional; table only."
+                },
+                "changeRowOrder": {
+                  "type": "boolean",
+                  "description": "Allow changing table row order. Optional; table only."
+                },
+                "selectionMode": {
+                  "type": "string",
+                  "description": "Table row selection mode: SingleRow or MultiRow. Optional; table only.",
+                  "enum": [
+                    "SingleRow",
+                    "MultiRow"
+                  ]
+                },
+                "initialTreeView": {
+                  "type": "string",
+                  "description": "Initial expansion of a tree table: NoExpand, ExpandTopLevel or ExpandAllLevels. Optional; table only.",
+                  "enum": [
+                    "NoExpand",
+                    "ExpandTopLevel",
+                    "ExpandAllLevels"
+                  ]
+                },
+                "initialRowActivation": {
+                  "type": "string",
+                  "description": "Initial row activation of a table: Auto, Activate or NoActivate. Optional; table only.",
+                  "enum": [
+                    "Auto",
+                    "Activate",
+                    "NoActivate"
+                  ]
+                },
+                "cellHyperlinksRepresentation": {
+                  "type": "string",
+                  "description": "Table cell hyperlinks representation: Auto, AutoForSingle, ForAll or DontShow. Optional; table only.",
+                  "enum": [
+                    "Auto",
+                    "AutoForSingle",
+                    "ForAll",
+                    "DontShow"
+                  ]
+                },
+                "header": {
+                  "type": "boolean",
+                  "description": "Show the table column header row. Optional; table only."
+                },
+                "showCommandBar": {
+                  "type": [
+                    "boolean",
+                    "string"
+                  ],
+                  "description": "Table command bar visibility: true, false or \"Auto\". Optional; table only."
+                },
+                "showAsCard": {
+                  "type": "boolean",
+                  "description": "Display a usual group or button as a card in the Version 8.5 interface. Optional; usual group or button only."
+                },
+                "defaultButton": {
+                  "type": "boolean",
+                  "description": "Mark as the form's default button. Optional; button only (including buttons in autoCommandBar)."
+                },
+                "buttonImportance": {
+                  "type": "string",
+                  "description": "Button importance: Main, Normal or Supplementary. In the Version 8.5 interface, the first visible button of a command bar without buttonImportance=\"Normal\" (and without defaultButton=true) may be highlighted as the main (yellow) button - pass Normal explicitly for ordinary buttons. Optional; button only (including buttons in autoCommandBar).",
+                  "enum": [
+                    "Main",
+                    "Normal",
+                    "Supplementary"
+                  ]
+                },
+                "choiceList": {
+                  "type": "array",
+                  "description": "Replace the InputField/RadioButtonField choice list. Entries have a scalar string/number/boolean value and optional titleRu. Enum/reference/object values are not supported. An empty array clears the list.",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "value": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean"
+                        ]
+                      },
+                      "titleRu": {
+                        "type": "string",
+                        "description": "Russian choice presentation. Optional."
+                      }
+                    },
+                    "required": [
+                      "value"
+                    ]
+                  }
+                },
+                "choiceParameters": {
+                  "type": "array",
+                  "description": "Replace InputField choiceParameters. Entries have {name, value} where value is a scalar string/number/boolean or an array of scalars. An empty array clears the list. Optional; InputField only.",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "description": "Choice parameter name, e.g. Отбор.ПометкаУдаления."
+                      },
+                      "value": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean",
+                          "array"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "value"
+                    ]
+                  }
+                },
+                "choiceParameterLinks": {
+                  "type": "array",
+                  "description": "Replace InputField choiceParameterLinks. Entries have {name, dataPath, changeMode?} where changeMode is Clear (default) or DontChange. An empty array clears the list. Optional; InputField only.",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "description": "Choice parameter name, e.g. Отбор.Владелец."
+                      },
+                      "dataPath": {
+                        "type": "string",
+                        "description": "Bound form data path, e.g. Объект.Контрагент."
+                      },
+                      "changeMode": {
+                        "type": "string",
+                        "description": "Linked value change mode: Clear (default) or DontChange. Optional.",
+                        "enum": [
+                          "Clear",
+                          "DontChange"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "dataPath"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            }
+          },
           "apply": {
             "type": "boolean",
-            "description": "false (default) = dry-run: validate (form resolves, parent exists, name free, data path and command resolve) and return the plan, add nothing. true = add the item and serialize Form.form."
+            "description": "false (default) = dry-run: validate (form resolves, parent exists, name free, data path and command resolve) and return the plan, add nothing. true = add the item(s) and serialize Form.form."
           },
           "fqn": {
             "type": "string",
@@ -3630,8 +4090,7 @@
           }
         },
         "required": [
-          "projectName",
-          "kind"
+          "projectName"
         ],
         "allOf": [
           {
@@ -3658,8 +4117,8 @@
     },
     {
       "name": "edt_modify_form_item",
-      "description": "WRITE (Phase 2): rename a form item or change its title, visibility, enabled state or typed group/field/table/button/command-bar options (including passwordMode, choiceParameters, choiceParameterLinks, editMode, showInHeader, showInFooter, width on CheckBoxField, autoFill on AutoCommandBar, autoCommandBarAutoFill and showRoot on tables, toolTipRu, defaultButton and buttonImportance on buttons). Except for the name these are the DESIGN values stored in Form.form - runtime BSL (ПриСозданииНаСервере and friends) can still override them. Dry-run by default; pass at least one of newName/titleRu/visible/enabled or a typed option. Supports fieldType and scalar choiceList replacement. Requires a configured token.",
-      "descriptionRu": "ЗАПИСЬ (Phase 2): переименовать элемент формы или изменить его заголовок, видимость, доступность или типизированные свойства группы, поля, таблицы, кнопки или командной панели (включая passwordMode, choiceParameters, choiceParameterLinks, editMode, showInHeader, showInFooter, width у CheckBoxField, autoFill у AutoCommandBar, autoCommandBarAutoFill и showRoot у таблиц, toolTipRu, defaultButton и buttonImportance у кнопок). Кроме имени это ПРОЕКТНЫЕ значения, хранящиеся в Form.form – код (ПриСозданииНаСервере и подобные) может переопределить их во время выполнения. По умолчанию пробный запуск; задать нужно хотя бы одно из newName / titleRu / visible / enabled или типизированное свойство. Доступны fieldType и замена choiceList. Требует токен.",
+      "description": "WRITE (Phase 2): rename a form item or change its title, visibility, enabled state or typed group/field/table/button/command-bar options (including titleLocation, readOnly, passwordMode, choiceParameters, choiceParameterLinks, editMode, showInHeader, showInFooter, width on CheckBoxField, autoFill on AutoCommandBar, autoCommandBarAutoFill and showRoot on tables, toolTipRu, defaultButton and buttonImportance on buttons; also accepts a wrapped properties: {...} object merged with flat arguments, where explicit top-level fields take precedence). Except for the name these are the DESIGN values stored in Form.form - runtime BSL (ПриСозданииНаСервере and friends) can still override them. Dry-run by default; pass at least one of newName/titleRu/visible/enabled or a typed option. Supports fieldType and scalar choiceList replacement. Requires a configured token.",
+      "descriptionRu": "ЗАПИСЬ (Phase 2): переименовать элемент формы или изменить его заголовок, видимость, доступность или типизированные свойства группы, поля, таблицы, кнопки или командной панели (включая titleLocation, readOnly, passwordMode, choiceParameters, choiceParameterLinks, editMode, showInHeader, showInFooter, width у CheckBoxField, autoFill у AutoCommandBar, autoCommandBarAutoFill и showRoot у таблиц, toolTipRu, defaultButton и buttonImportance у кнопок; поддерживается также обернутый объект properties: {...}, ключи которого сливаются с плоскими параметрами с приоритетом явных плоских полей). Кроме имени это ПРОЕКТНЫЕ значения, хранящиеся в Form.form – код (ПриСозданииНаСервере и подобные) может переопределить их во время выполнения. По умолчанию пробный запуск; задать нужно хотя бы одно из newName / titleRu / visible / enabled или типизированное свойство. Доступны fieldType и замена choiceList. Требует токен.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3755,7 +4214,7 @@
           },
           "autoMaxWidth": {
             "type": "boolean",
-            "description": "Use the field's automatic maximum width. Set false to allow stretching past that limit. Optional; InputField or LabelField."
+            "description": "Use the field's automatic maximum width. Set false to allow stretching past that limit. Optional; supported ONLY on InputField and LabelField (NOT on FormGroup or CheckBox/CheckBoxField)."
           },
           "format": {
             "type": "string",
@@ -3781,7 +4240,7 @@
           },
           "tableAutoWidth": {
             "type": "string",
-            "description": "Automatic column width mode in a table (autoWidthInTable): Auto, ByData, None or ByDataAndTitle. Optional; form field only.",
+            "description": "Automatic column width mode in a table (autoWidthInTable): Auto, ByData, None or ByDataAndTitle. Optional; kind=field (table column) only, NOT kind=table.",
             "enum": [
               "Auto",
               "ByData",
@@ -3853,7 +4312,7 @@
           },
           "picture": {
             "type": "string",
-            "description": "Picture of a picture decoration or embedded picture of an InputField: StdPicture.<Name> of the platform, CommonPicture.<Name> of the configuration or БиблиотекаКартинок.<Name>; an empty string removes it. Optional."
+            "description": "Picture of a picture decoration or embedded picture of an InputField: StdPicture.<Name> of the platform, CommonPicture.<Name> of the configuration or БиблиотекаКартинок.<Name>; an empty string removes it. Optional. NOT supported on kind=button (a button's picture is controlled by its FormCommand via edt_add_form_command or edt_modify_form_command)."
           },
           "pictureColor": {
             "type": "string",
@@ -4038,6 +4497,10 @@
                 "dataPath"
               ]
             }
+          },
+          "properties": {
+            "type": "object",
+            "description": "Optional wrapper object containing flat modification fields (titleRu, visible, enabled, newName, titleLocation, readOnly, width, etc.). Keys from properties are merged into the top-level parameters; explicit top-level keys take precedence."
           },
           "apply": {
             "type": "boolean",
@@ -6138,8 +6601,8 @@
     },
     {
       "name": "edt_adopt_object",
-      "description": "WRITE (Phase 2): adopt an object of the base configuration into an extension project - the step that has to happen before the extension can intercept anything on that object, and the one that completes edt_create_extension. Runs EDT's own IModelObjectAdopter, so the adopted copy gets the correct objectBelonging, the link back to the base object's uuid and the per-property control block, and is attached to the extension's configuration - none of which is safe to hand-write. Dry-run by default; additive, so no force, but a configured token is required.",
-      "descriptionRu": "ЗАПИСЬ (Phase 2): заимствовать объект базовой конфигурации в проект расширения - шаг, без которого расширение не может ничего перехватить у этого объекта, и который достраивает edt_create_extension. Работает штатный IModelObjectAdopter EDT, поэтому заимствованная копия получает верный objectBelonging, ссылку на uuid базового объекта и блок пофайловых флагов управления свойствами, и привязывается к конфигурации расширения - писать это руками небезопасно. По умолчанию dry-run; аддитивно, force не нужен, но нужен токен.",
+      "description": "WRITE (Phase 2): adopt an object of the base configuration into an extension project - the step that has to happen before the extension can intercept anything on that object, and the one that completes edt_create_extension. Runs EDT's own IModelObjectAdopter, so the adopted copy gets the correct objectBelonging, the link back to the base object's uuid and the per-property control block, and is attached to the extension's configuration - none of which is safe to hand-write. Standard attributes (Date/Дата, Number/Номер, Description/Наименование, Code/Код, Posted/Проведен, DeletionMark/ПометкаУдаления, IsFolder/ЭтоГруппа, Parent/Родитель, Owner/Владелец, Ref/Ссылка) are inherited automatically when the parent object is adopted and must not be adopted separately. Dry-run by default; additive, so no force, but a configured token is required.",
+      "descriptionRu": "ЗАПИСЬ (Phase 2): заимствовать объект базовой конфигурации в проект расширения - шаг, без которого расширение не может ничего перехватить у этого объекта, и который достраивает edt_create_extension. Работает штатный IModelObjectAdopter EDT, поэтому заимствованная копия получает верный objectBelonging, ссылку на uuid базового объекта и блок пофайловых флагов управления свойствами, и привязывается к конфигурации расширения - писать это руками небезопасно. Стандартные реквизиты (Дата/Date, Номер/Number, Наименование/Description, Код/Code, Проведен/Posted, ПометкаУдаления/DeletionMark, ЭтоГруппа/IsFolder, Родитель/Parent, Владелец/Owner, Ссылка/Ref) наследуются автоматически с родительским объектом и отдельно не заимствуются. По умолчанию dry-run; аддитивно, force не нужен, но нужен токен.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -6149,11 +6612,11 @@
           },
           "fqn": {
             "type": "string",
-            "description": "Object of the BASE configuration to adopt, with an English type prefix, e.g. Catalog.Контрагенты, CommonModule.ОбщегоНазначения, HTTPService.Api, Document.Заказ, Language.English, or a member of one by kind and name: Document.Заказ.Form.ФормаДокумента (the form comes with its form model, so its module can intercept handlers), Document.Заказ.Attribute.ДатаОтгрузки, Document.Заказ.TabularSection.Товары"
+            "description": "Object of the BASE configuration to adopt, with an English type prefix, e.g. Catalog.Контрагенты, CommonModule.ОбщегоНазначения, HTTPService.Api, Document.Заказ, Language.English, or a member of one by kind and name: Document.Заказ.Form.ФормаДокумента (the form comes with its form model, so its module can intercept handlers), Document.Заказ.Attribute.ДатаОтгрузки, Document.Заказ.TabularSection.Товары. Do NOT pass standard attributes (Date/Дата, Number/Номер, Description/Наименование, Code/Код, Posted/Проведен, DeletionMark/ПометкаУдаления, IsFolder/ЭтоГруппа, Parent/Родитель, Owner/Владелец, Ref/Ссылка) - they are inherited automatically with the parent object."
           },
           "extendModule": {
             "type": "boolean",
-            "description": "true sets the adopted object's module extension control to Extended and creates an empty extension module file when absent. Works for CommonModule, HTTPService, WebService, Catalog, Document, InformationRegister, AccumulationRegister, AccountingRegister, CalculationRegister, DataProcessor, Report, Constant, ExchangePlan, BusinessProcess, Task, ChartOfCharacteristicTypes, ChartOfAccounts, ChartOfCalculationTypes, Enum, DocumentJournal and CommonCommand. Optional, default false."
+            "description": "true sets the adopted object's module extension control to Extended and creates an empty extension module file when absent. Works ONLY for top-level metadata objects (CommonModule, HTTPService, WebService, Catalog, Document, registers, DataProcessor, Report, Constant, ExchangePlan, BusinessProcess, Task, charts, Enum, DocumentJournal and CommonCommand). NOT allowed for nested forms (*.Form.*): adopting a form already creates its extension form module ready for &Перед/&После/&Вместо handlers. Optional, default false."
           },
           "moduleType": {
             "type": "string",

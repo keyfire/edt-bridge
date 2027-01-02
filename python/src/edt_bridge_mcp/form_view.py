@@ -685,6 +685,11 @@ class Rendered:
     warnings: list = field(default_factory=list)
 
 
+_KNOWN_DATA_KEYS = frozenset({
+    "title", "values", "tables", "pageTitles", "hidden", "shown", "disabled", "statuses", "messages",
+})
+
+
 class SampleData:
     """Example values the caller passes in `data`: field values, table rows, title, visibility."""
 
@@ -700,7 +705,9 @@ class SampleData:
         statuses = raw.get("statuses")
         self.statuses = [s for s in statuses if isinstance(s, dict) and s.get("text")] if isinstance(statuses, list) else []
         self.messages = [m for m in raw.get("messages") or [] if isinstance(m, dict) and (m.get("text") or m.get("title"))]
+        self.unknown_keys = sorted(str(k) for k in raw if k not in _KNOWN_DATA_KEYS)
         self.used: set[str] = set()
+        self.used_page_titles: set[str] = set()
 
     def value(self, keys: list) -> Any:
         for key in keys:
@@ -857,10 +864,20 @@ class FormHtml:
         if self.unknown:
             self.warnings.append("not drawn (no look for these EDT element kinds yet): "
                                  + ", ".join(sorted(self.unknown)))
+        if self.data and self.data.unknown_keys:
+            self.warnings.append(
+                "unrecognized top-level data key(s) ignored: " + ", ".join(self.data.unknown_keys)
+                + " (supported keys: title, values, tables, pageTitles, hidden, shown, disabled, statuses, messages; "
+                + "put field values under data.values and table rows under data.tables)"
+            )
         unused = sorted(set(self.data.values) | set(self.data.tables)) if self.data else []
         unused = [k for k in unused if k not in self.data.used and not k.startswith("$")]
         if unused:
             self.warnings.append("data keys that match no element of the drawn page: " + ", ".join(unused))
+        if self.data and self.data.page_titles:
+            unused_pages = sorted(k for k in self.data.page_titles if k not in self.data.used_page_titles)
+            if unused_pages:
+                self.warnings.append("data.pageTitles keys that match no page of the form: " + ", ".join(unused_pages))
         lost = [str(m.get("group")) for i, m in enumerate(self.data.messages) if i not in self.notes_drawn]
         if lost:
             self.warnings.append("messages whose group is not on the drawn page: " + ", ".join(lost))
@@ -1288,6 +1305,8 @@ class FormHtml:
             on = page_name == chosen
             if show_tabs:
                 title = self.data.page_titles.get(page_name)
+                if title is not None:
+                    self.data.used_page_titles.add(page_name)
                 original = str(p.get("title") or page_name)
                 count = 0 if isinstance(title, str) else self.rows_on_page(p)
                 label = title if isinstance(title, str) else original
@@ -1601,6 +1620,17 @@ class FormHtml:
         except (TypeError, ValueError):
             pass
         width = self.char_px(eff_width)
+        if lines == 1 and n.get("autoMaxWidth") is True and text:
+            cap_chars = n.get("maxWidth") or eff_width
+            try:
+                cap_val = int(cap_chars)
+            except (TypeError, ValueError):
+                cap_val = int(eff_width)
+            if cap_val > 0 and len(text) > cap_val:
+                self.warnings.append(
+                    f"field {item_name(n)}: clipped/overflow risk - text ({len(text)} chars) exceeds "
+                    f"autoMaxWidth cap (~{cap_val} chars); set autoMaxWidth=false or widen field"
+                )
         style = ""
         if lines > 1:
             classes.append("multi")
@@ -1777,6 +1807,19 @@ class FormHtml:
         font = n.get("font") if isinstance(n.get("font"), dict) else {}
         if font.get("bold"):
             style += "font-family:var(--font-medium);"
+        if n.get("autoMaxWidth") is True and isinstance(text, str) and text:
+            default_cap = 40 if self.v85 else 20
+            cap_chars = n.get("maxWidth") or n.get("width") or default_cap
+            try:
+                cap_val = int(cap_chars)
+            except (TypeError, ValueError):
+                cap_val = default_cap
+            if cap_val > 0 and len(text) > cap_val:
+                label_name = item or item_name(n)
+                self.warnings.append(
+                    f"field {label_name}: clipped/overflow risk - text ({len(text)} chars) exceeds "
+                    f"autoMaxWidth cap (~{cap_val} chars); set autoMaxWidth=false or widen field"
+                )
         return f'<div class="deco{link}"{tag} style="{style}">{esc(text)}</div>'
 
     def image(self, n: dict, *, item: str | None = None) -> str:

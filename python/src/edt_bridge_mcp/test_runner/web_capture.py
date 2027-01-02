@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
+
 from .. import highlights as form_highlights
-from ._hooks import facade_attr
+from ._hooks import facade_attr, playwright_error_type
 from .apache_pub import WebError, _milliseconds
+from .web_dialogs import _dismiss_extension_prompt_if_present
 from .web_dom_runner import _FIELD, _SNAPSHOT, _TARGET_HELPERS_JS
 from .web_session import _freeze
 
@@ -226,6 +229,23 @@ _WEB_RESOLVE_HELPERS_JS = r"""
                 && r.right > clipX && r.left < clipX + clipW
                 && r.bottom > clipY && r.top < clipY + clipH;
         };
+        const unionVisibleRect = container => {
+            if (!container || !container.querySelectorAll) return null;
+            let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+            let foundAny = false;
+            for (const child of container.querySelectorAll("*")) {
+                if (!shown(child)) continue;
+                const r = child.getBoundingClientRect();
+                if (r.width <= 0 || r.height <= 0) continue;
+                left = Math.min(left, r.left);
+                top = Math.min(top, r.top);
+                right = Math.max(right, r.right);
+                bottom = Math.max(bottom, r.bottom);
+                foundAny = true;
+            }
+            if (!foundAny || right <= left || bottom <= top) return null;
+            return {left, top, right, bottom, width: right - left, height: bottom - top};
+        };
         const resolveByName = name => {
             if (pages.has(name)) {
                 const header = pages.get(name);
@@ -238,7 +258,11 @@ _WEB_RESOLVE_HELPERS_JS = r"""
             if (parts) {
                 const main = parts[""] || parts["#text"] || parts["#image"];
                 const input = parts["_i0"];
-                let box = [main, parts["_div"], parts["#text_div"], parts["#image_div"], input].find(shown);
+                const candidates = [main, parts["_div"], parts["_container"], parts["#text_div"], parts["#image_div"], input];
+                for (const extra of Object.values(parts)) {
+                    if (!candidates.includes(extra)) candidates.push(extra);
+                }
+                let box = candidates.find(shown);
                 if (main && main.classList.contains("grid")) {
                     const grid = document.getElementById("grid_" + target.prefix + name);
                     if (shown(grid)) box = grid;
@@ -246,9 +270,39 @@ _WEB_RESOLVE_HELPERS_JS = r"""
                 if (box && box.getBoundingClientRect().width && box.getBoundingClientRect().height) {
                     return {box, onOtherPage: false};
                 }
-                const probe = parts["_div"] || main || parts["#text_div"] || parts["#image_div"] || input;
+                // Collapsed/display:contents group wrappers (e.g. UsualGroup) may have 0x0 own box
+                // while enclosing visible child controls.
+                for (const container of [parts["_div"], parts["_container"], main]) {
+                    if (!container) continue;
+                    if (hiddenPageDivs.some(div => div.contains(container))) continue;
+                    const rect = unionVisibleRect(container);
+                    if (rect) return {box: container, rect, onOtherPage: false};
+                }
+                const probe = parts["_div"] || parts["_container"] || main || parts["#text_div"] || parts["#image_div"] || input;
                 const onOtherPage = Boolean(probe && hiddenPageDivs.some(div => div.contains(probe)));
                 return {box: null, onOtherPage};
+            }
+            // Fallback for group containers (UsualGroup, CommandBar, etc.) whose DOM id uses a
+            // suffix not in `part` or lives directly under target.area / command bar areas.
+            const directIds = [
+                target.prefix + name,
+                target.prefix + name + "_div",
+                target.prefix + name + "_container",
+                target.prefix + name + "_group",
+                target.prefix + name + "_frame",
+            ];
+            for (const directId of directIds) {
+                const node = document.getElementById(directId);
+                if (!node) continue;
+                if (hiddenPageDivs.some(div => div.contains(node))) {
+                    return {box: null, onOtherPage: true};
+                }
+                if (shown(node)) {
+                    const r = node.getBoundingClientRect();
+                    if (r.width > 0 && r.height > 0) return {box: node, onOtherPage: false};
+                }
+                const rect = unionVisibleRect(node);
+                if (rect) return {box: node, rect, onOtherPage: false};
             }
             const msgMatch = /^(?:\$?message):(\d+)$/.exec(name);
             if (msgMatch) {
@@ -463,7 +517,7 @@ _WEB_RESOLVE_HELPERS_JS = r"""
                         if (res.onOtherPage) otherPage.push(label);
                         continue;
                     }
-                    const r = res.box.getBoundingClientRect();
+                    const r = res.rect || res.box.getBoundingClientRect();
                     foundLabels.push(label);
                     left = Math.min(left, r.left);
                     top = Math.min(top, r.top);
@@ -496,7 +550,7 @@ _WEB_RESOLVE_HELPERS_JS = r"""
                 if (resolved.onOtherPage) otherPage.push(label);
                 continue;
             }
-            const rawRect = resolved.box.getBoundingClientRect();
+            const rawRect = resolved.rect || resolved.box.getBoundingClientRect();
             const bounds = toBounds(rawRect, pad);
             if (!bounds) {
                 missing.push(label);
@@ -582,7 +636,7 @@ _MEASURE_HIGHLIGHTS_WEB = r"""
                 missingCropItems.push(label);
                 continue;
             }
-            const r = res.box.getBoundingClientRect();
+            const r = res.rect || res.box.getBoundingClientRect();
             const left = Math.max(clipX, r.left);
             const top = Math.max(clipY, r.top);
             const right = Math.min(clipX + clipW, r.right);
@@ -663,7 +717,8 @@ def _normalize_clip(raw):
 
 def capture(page, output, flt, deadline, *, highlights=None, title="", crop_to_form=False,
             crop_to_items=None, auto_number=False, callout_style="compact",
-            callout_arrow="auto", callout_palette="single", collapse_empty=None, freeze=True):
+            callout_arrow="auto", callout_palette="single", collapse_empty=None, freeze=True,
+            dismiss_extension_prompt=True):
     """Save the Chromium capture: with the field masks applied when the personal data filter is on.
 
     When ``crop_to_form`` is true, clips the capture to the active form container in the DOM while
@@ -673,13 +728,19 @@ def capture(page, output, flt, deadline, *, highlights=None, title="", crop_to_f
     is enabled, collapses tall homogeneous empty vertical bands with a double wavy break line and
     recalculates highlight and obstacle coordinates before drawing frames, arrows and callouts.
     """
-    from playwright.sync_api import Error
+    Error = playwright_error_type()
 
     highlight_raw = None
     collapsed_bands = None
     clip = None
     items_crop_box = None
     warnings = []
+    dismissed_windows = []
+    if dismiss_extension_prompt:
+        with contextlib.suppress(Exception):
+            dismissed_windows = facade_attr(
+                _FACADE, "_dismiss_extension_prompt_if_present", _dismiss_extension_prompt_if_present
+            )(page, deadline, Error)
     try:
         if freeze:
             facade_attr(_FACADE, "_freeze", _freeze)(page)
@@ -808,7 +869,15 @@ def capture(page, output, flt, deadline, *, highlights=None, title="", crop_to_f
     if highlights is not None:
         summary, highlight_warnings = form_highlights.summarize(highlight_raw)
         result["highlights"] = summary
+        if summary.get("missing"):
+            result["highlightsHint"] = (
+                "Some items were not found in the web client DOM; UsualGroup containers often have no "
+                "DOM wrapper in the 1C web client - highlight leaf fields/buttons or pass "
+                "{\"items\": [\"Field1\", \"Field2\"]} instead"
+            )
         warnings.extend(highlight_warnings)
+    if dismissed_windows:
+        result["answeredWindows"] = dismissed_windows
     if warnings:
         result["warnings"] = warnings
     return result

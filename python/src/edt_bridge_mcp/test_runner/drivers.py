@@ -406,14 +406,14 @@ def _apply_event_log_diagnostics(report):
 
 def _capture_web_state(page, args, output, target_title, web_observations, layout_error, target_form,
                        ok, screenshot_required, deadline, timeline=None, *, preserve_dialog=False,
-                       freeze=True):
+                       freeze=True, highlights_override=None, use_global_highlights=True):
     """Read webForm and optionally capture screenshot for the current browser page state."""
     state = {}
     if not preserve_dialog:
         with contextlib.suppress(Exception):
             dismissed = native_web.dismiss_known_start_dialogs(page, deadline)
             if dismissed:
-                state["answeredWindows"] = dismissed
+                state.setdefault("answeredWindows", []).extend(dismissed)
     notifications = native_web.read_notifications(page, args._web_filter, clear=True)
     if notifications:
         state["notifications"] = notifications
@@ -421,12 +421,30 @@ def _capture_web_state(page, args, output, target_title, web_observations, layou
         timeline.enter("formText")
     try:
         columns = {item["name"]: item["columns"] for item in web_observations.get("tables", [])}
-        web_form = state["webForm"] = native_web.read_form(
-            page, args._web_filter, target_title,
-            sheets=web_observations.get("spreadsheets", ()), table_columns=columns,
+        read_answered = []
+        read_kwargs = dict(
+            sheets=web_observations.get("spreadsheets", ()),
+            table_columns=columns,
             panel_messages=web_observations.get("panelMessages", ()),
             panel_truncated=web_observations.get("panelTruncated", False),
-            freeze=freeze)
+            freeze=freeze,
+        )
+        try:
+            web_form = state["webForm"] = native_web.read_form(
+                page, args._web_filter, target_title,
+                deadline=deadline,
+                answered_windows=read_answered,
+                dismiss_extension_prompt=not preserve_dialog,
+                **read_kwargs,
+            )
+        except TypeError as exc:
+            if "unexpected keyword argument" not in str(exc):
+                raise
+            web_form = state["webForm"] = native_web.read_form(
+                page, args._web_filter, target_title, **read_kwargs,
+            )
+        if read_answered:
+            state.setdefault("answeredWindows", []).extend(read_answered)
         if web_observations.get("spreadsheetsTruncated"):
             web_form["spreadsheetsTruncated"] = True
         if layout_error:
@@ -453,7 +471,12 @@ def _capture_web_state(page, args, output, target_title, web_observations, layou
         try:
             crop_to_form = bool(getattr(args, "crop_to_form", False))
             crop_to_items = getattr(args, "crop_to_items", None)
-            web_highlights = getattr(args, "web_highlights", None)
+            if highlights_override is not None:
+                web_highlights = highlights_override
+            elif use_global_highlights:
+                web_highlights = getattr(args, "web_highlights", None)
+            else:
+                web_highlights = None
             web_auto_number = bool(getattr(args, "web_auto_number", False))
             web_callout_style = getattr(args, "web_callout_style", "compact") or "compact"
             web_callout_arrow = getattr(args, "web_callout_arrow", "auto") or "auto"
@@ -497,6 +520,9 @@ def _capture_web_state(page, args, output, target_title, web_observations, layou
             capture_warnings = capture.pop("warnings", None)
             if capture_warnings:
                 state.setdefault("warnings", []).extend(capture_warnings)
+            capture_answered = capture.pop("answeredWindows", None)
+            if capture_answered:
+                state.setdefault("answeredWindows", []).extend(capture_answered)
             state.update(capture)
         except (native_web.WebError, OSError) as error:
             state["screenshotError"] = str(error)
@@ -521,7 +547,10 @@ def _service_web_checkpoints(checkpoint_dir, page, args, output, scenarios, per_
         if stem.startswith("capture-"):
             index = int(stem.split("-", 1)[1])
             scenario = scenarios[index]
-            want_shot = scenario.get("screenshot", screenshot_required)
+            shot_target = getattr(args, "screenshot_scenario", None)
+            default_shot = (scenario.get("name") == shot_target) if shot_target else screenshot_required
+            want_shot = scenario.get("screenshot", default_shot)
+            use_global_hi = (not shot_target) or (scenario.get("name") == shot_target)
             scenario_out = output / f"scenario-{index + 1}"
             scenario_out.mkdir(exist_ok=True)
             web_obs = payload.get("webLayout") if isinstance(payload.get("webLayout"), dict) else {}
@@ -536,6 +565,8 @@ def _service_web_checkpoints(checkpoint_dir, page, args, output, scenarios, per_
                 bool(payload.get("webLayoutError")), target_form, ok, want_shot, deadline,
                 preserve_dialog=bool(not ok and (payload.get("dialog") or payload.get("expectedQuestion"))),
                 freeze=False,
+                highlights_override=scenario.get("highlights"),
+                use_global_highlights=use_global_hi,
             )
             per_scenario_web[index] = state
             _write_done_marker(done_path, {"ok": True})
@@ -567,17 +598,19 @@ def _service_web_question_actions(web_action_dir, page, deadline):
         _write_done_marker(done_path, result)
 
 
-def _merge_scenario_web_states(report, per_scenario_web):
+def _merge_scenario_web_states(report, per_scenario_web, *, screenshot_scenario=None):
     if not per_scenario_web or not isinstance(report.get("scenarios"), list):
         return
     last_web_form = None
     last_shot_state = None
+    preferred_shot_state = None
     for index, entry in enumerate(report["scenarios"]):
         state = per_scenario_web.get(index)
         if not state:
             continue
         for key in ("webForm", "webFormError", "screenshot", "screenshotMasked", "screenshotWithheld",
-                    "screenshotError", "screenshotCropped", "screenshotCrop", "collapsedBands", "highlights"):
+                    "screenshotError", "screenshotCropped", "screenshotCrop", "collapsedBands", "highlights",
+                    "highlightsHint"):
             if key in state:
                 entry[key] = state[key]
         if state.get("warnings"):
@@ -597,17 +630,21 @@ def _merge_scenario_web_states(report, per_scenario_web):
             last_web_form = state
         if any(k in state for k in ("screenshot", "screenshotWithheld", "screenshotError")):
             last_shot_state = state
+            if screenshot_scenario and entry.get("name") == screenshot_scenario:
+                preferred_shot_state = state
     if last_web_form is not None:
         for key in ("webForm", "webFormError"):
             if key in last_web_form:
                 report[key] = last_web_form[key]
         if last_web_form.get("warnings"):
             report.setdefault("warnings", []).extend(last_web_form["warnings"])
-    if last_shot_state is not None:
+    chosen_shot_state = preferred_shot_state or last_shot_state
+    if chosen_shot_state is not None:
         for key in ("screenshot", "screenshotMasked", "screenshotWithheld", "screenshotError",
-                    "screenshotCropped", "screenshotCrop", "collapsedBands", "highlights"):
-            if key in last_shot_state:
-                report[key] = last_shot_state[key]
+                    "screenshotCropped", "screenshotCrop", "collapsedBands", "highlights",
+                    "highlightsHint"):
+            if key in chosen_shot_state:
+                report[key] = chosen_shot_state[key]
 
 
 def _run_session(args, base, external, output, root, manager_base, manager_env, enterprise,
@@ -935,7 +972,9 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
                     # The form was not reached: no scenario ran, and the status of the run says why.
                     report["scenarios"] = native_scenario.scenario_results(
                         scenarios, [], stopped=f"The form was not reached: {data['status']}.")
-                _merge_scenario_web_states(report, per_scenario_web)
+                _merge_scenario_web_states(
+                    report, per_scenario_web, screenshot_scenario=getattr(args, "screenshot_scenario", None)
+                )
             elif steps is not None:
                 if data["status"] == "scenario_observed":
                     report.update(native_scenario.evaluate(steps, data.get("observations")))
@@ -953,7 +992,10 @@ def _run_session(args, base, external, output, root, manager_base, manager_env, 
                             with contextlib.suppress(native_scenario.DriverResultError):
                                 report["scenarios"] = native_scenario.scenario_results(
                                     scenarios, last.get("scenarios") or [], stopped=report["error"])
-                                _merge_scenario_web_states(report, per_scenario_web)
+                                _merge_scenario_web_states(
+                                    report, per_scenario_web,
+                                    screenshot_scenario=getattr(args, "screenshot_scenario", None),
+                                )
                             last = _interaction(last)
                     report["lastInteraction"] = last
         finally:
@@ -1292,9 +1334,14 @@ def _external_web_check(args, output, report):
                     eff_title = item.get("formTitle") or args.form_title or ""
                     eff_form = item.get("form") or args.form
                     data = native_web.execute_web_steps(page, item["steps"], eff_title, deadline)
+                    if data.get("answeredWindows"):
+                        report.setdefault("answeredWindows", []).extend(data["answeredWindows"])
                     part = dict(data, name=item["name"], finished=True)
                     parts.append(part)
-                    want_shot = item.get("screenshot", screenshot_required)
+                    shot_target = getattr(args, "screenshot_scenario", None)
+                    default_shot = (item.get("name") == shot_target) if shot_target else screenshot_required
+                    want_shot = item.get("screenshot", default_shot)
+                    use_global_hi = (not shot_target) or (item.get("name") == shot_target)
                     scen_out = scenarios_dir / f"scenario-{index + 1}"
                     scen_out.mkdir(exist_ok=True)
                     target_title = data.get("observedTitle") or eff_title
@@ -1304,14 +1351,22 @@ def _external_web_check(args, output, report):
                         timeline=timeline,
                         preserve_dialog=bool(not ok_part and (data.get("dialog") or data.get("expectedQuestion"))),
                         freeze=(index == len(scenarios) - 1),
+                        highlights_override=item.get("highlights"),
+                        use_global_highlights=use_global_hi,
                     )
                     if data.get("notifications"):
                         _merge_notifications(per_scenario_web[index], data["notifications"], args._web_filter)
                 results = native_scenario.scenario_results(scenarios, parts)
                 report.update(native_scenario.scenarios_verdict(results))
                 report["phases"] = [{"name": "scenarios", "ok": report["ok"], "status": report["status"]}]
-                _merge_scenario_web_states(report, per_scenario_web)
-                need_any_screenshot = any(item.get("screenshot", screenshot_required) for item in scenarios)
+                _merge_scenario_web_states(
+                    report, per_scenario_web, screenshot_scenario=getattr(args, "screenshot_scenario", None)
+                )
+                shot_target = getattr(args, "screenshot_scenario", None)
+                need_any_screenshot = any(
+                    item.get("screenshot", (item.get("name") == shot_target) if shot_target else screenshot_required)
+                    for item in scenarios
+                )
             else:
                 phases = [("steps", scenario["steps"])]
                 if "reopen" in scenario:
@@ -1331,6 +1386,8 @@ def _external_web_check(args, output, report):
                     phase_out = output / phase_name
                     phase_out.mkdir(exist_ok=True)
                     data = native_web.execute_web_steps(page, steps, args.form_title or "", deadline)
+                    if data.get("answeredWindows"):
+                        report.setdefault("answeredWindows", []).extend(data["answeredWindows"])
                     phase_report = {"ok": False, "phase": phase_name, "status": data["status"], "interaction": data}
                     for key in ("observedFields", "matchedButtons", "observedButtons", "matchedFields",
                                 "observedTitles", "stage", "step", "error"):

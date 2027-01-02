@@ -174,13 +174,20 @@ EndFunction
 Function IsExtensionInstallPromptTitle(Title)
     Low = Lower(TrimAll(Title));
     Return StrStartsWith(Low, "установка расширения")
+        Or StrFind(Low, "установке расширения") > 0
         Or StrStartsWith(Low, "подключение расширения")
+        Or StrFind(Low, "вопрособустановкерасширения") > 0
+        Or StrFind(Low, "расширение работы с файлами") > 0
+        Or StrFind(Low, "расширения работы с файлами") > 0
         Or StrStartsWith(Low, "install extension")
-        Or StrStartsWith(Low, "extension installation");
+        Or StrStartsWith(Low, "extension installation")
+        Or StrFind(Low, "file system extension") > 0;
 EndFunction
 
 Function IsKnownSystemDismissButton(Caption)
-    Return Caption = "создать рабочее место без установки компоненты"
+    Return Caption = "продолжить без установки"
+        Or Caption = "continue without installing"
+        Or Caption = "создать рабочее место без установки компоненты"
         Or Caption = "это копия информационной базы"
         Or Caption = "this is a copy of the infobase";
 EndFunction
@@ -981,6 +988,17 @@ Procedure RunScenario(Application, Target, MessageWindow, Request, Steps, Report
                 Report.Insert("matchedButtons", DescribeButtons(Buttons, Request));
                 Raise NStr("en = 'The button selector matches several buttons; press one of matchedButtons by button_name.'; ru = 'Селектор кнопки соответствует нескольким кнопкам; нажмите одну из matchedButtons по button_name.'");
             ElsIf Buttons.Count() = 0 Then
+                PageHit = FindMatchingPageForButtonStep(Target, Step);
+                If PageHit <> Undefined Then
+                    Report.Insert("matchedPage", New Structure("name,title", PageHit.name, PageHit.title));
+                    Report.Insert("hint", StrTemplate(
+                        "Use {""action"": ""select_page"", ""name"": ""%1""} (or ""title"": ""%2"") to switch to this FormGroup/Page tab.",
+                        PageHit.name, PageHit.title));
+                    SelectorLabel = ?(Step.Property("button_name"), Step.button_name, Step.button);
+                    Raise StrTemplate(
+                        NStr("en = 'Element ""%1"" is a FormGroup/Page tab (name=""%2"", title=""%3""), not a button. Use action ""select_page"" to switch pages.'; ru = 'Элемент ""%1"" является страницей FormGroup/Page (name=""%2"", title=""%3""), а не кнопкой. Используйте действие ""select_page"" для переключения вкладок.'"),
+                        SelectorLabel, PageHit.name, PageHit.title);
+                EndIf;
                 Report.Insert("observedButtons", ObservedButtons(Target, Request));
                 Raise NStr("en = 'The button selector matches no button; observedButtons lists the buttons of the form.'; ru = 'Селектор кнопки не соответствует ни одной кнопке; observedButtons перечисляет кнопки формы.'");
             EndIf;
@@ -1040,9 +1058,18 @@ Procedure RunScenario(Application, Target, MessageWindow, Request, Steps, Report
                 Except
                 EndTry;
             ElsIf UnexpectedDialog(Application, Target, Report) Then
-                // A window over the form stops the next step anyway; its text tells what the solution did.
-                CollectDiagnosticMessages(MessageWindow, Report);
-                Return;
+                If DismissExtensionInstallPrompt(Application, Target, Request.waitSeconds) Then
+                    Report.Delete("dialog");
+                    Target = EnsureLiveTarget(Application, Target, OriginalTarget);
+                    Try
+                        Target.Activate();
+                    Except
+                    EndTry;
+                Else
+                    // A window over the form stops the next step anyway; its text tells what the solution did.
+                    CollectDiagnosticMessages(MessageWindow, Report);
+                    Return;
+                EndIf;
             EndIf;
             Target = EnsureLiveTarget(Application, Target, OriginalTarget);
             ActiveChild = ActiveOpenedForm(Application, Target, BeforeForms);
@@ -1053,10 +1080,23 @@ Procedure RunScenario(Application, Target, MessageWindow, Request, Steps, Report
                 AfterMessages = VisibleMessages(MessageWindow, Report, "afterMessagePanel");
             EndIf;
             Observation.Insert("completed", True);
+        ElsIf Step.action = "select_page" Then
+            AllPages = CollectFormPages(Target);
+            MatchedPages = MatchFormPages(AllPages, Step);
+            If MatchedPages.Count() = 0 Then
+                Report.Insert("observedPages", DescribeFormPages(AllPages));
+                Raise NStr("en = 'The page selector matches no FormGroup/Page; observedPages lists the pages of the form.'; ru = 'Селектор страницы не соответствует ни одной странице FormGroup/Page; observedPages перечисляет страницы формы.'");
+            ElsIf MatchedPages.Count() > 1 Then
+                Report.Insert("matchedPages", DescribeFormPages(MatchedPages));
+                Raise NStr("en = 'The page selector matches several pages; select one of matchedPages by name.'; ru = 'Селектор страницы соответствует нескольким страницам; выберите одну из matchedPages по имени name.'");
+            EndIf;
+            ActivateFormPage(MatchedPages[0]);
+            Observation.Insert("completed", True);
         ElsIf Step.action = "assert_messages" Then
             Observation.Insert("before", BeforeMessages);
             Observation.Insert("actual", AfterMessages);
         ElsIf Step.action = "read_form" Then
+            DismissExtensionInstallPrompt(Application, Target, Request.waitSeconds);
             Observation.Insert("actual", ReadForm(Target, Request));
         Else
             Tables = New Array;
@@ -1109,17 +1149,24 @@ Procedure RunScenario(Application, Target, MessageWindow, Request, Steps, Report
                     EndIf;
                 EndIf;
             ElsIf Tables.Count() > 1 Then
-                Report.Insert("observedFields", ObservedFields(Target, Request));
-                Raise NStr("en = 'The table selector must match exactly one field or form table.'; ru = 'Селектор таблицы должен соответствовать ровно одному полю или таблице формы.'");
+                Observed = ObservedFields(Target, Request);
+                Report.Insert("observedFields", Observed);
+                FieldSummary = ObservedFieldNamesSummary(Observed);
+                Raise NStr("en = 'The table selector must match exactly one field or form table.'; ru = 'Селектор таблицы должен соответствовать ровно одному полю или таблице формы.'")
+                    + ?(IsBlankString(FieldSummary), "", " Available fields: " + FieldSummary);
             Else
                 If Fields.Count() <> 1 Then
                     // The names of fields that appear only when the form opens are not in any source.
-                    Report.Insert("observedFields", ObservedFields(Target, Request));
+                    Observed = ObservedFields(Target, Request);
+                    Report.Insert("observedFields", Observed);
+                    FieldSummary = ObservedFieldNamesSummary(Observed);
                     If Fields.Count() > 1 Then
                         Report.Insert("matchedFields", DescribeFields(Fields));
-                        Raise NStr("en = 'The field selector matches several fields; matchedFields lists them.'; ru = 'Селектор поля соответствует нескольким полям; matchedFields перечисляет их.'");
+                        Raise NStr("en = 'The field selector matches several fields; matchedFields lists them.'; ru = 'Селектор поля соответствует нескольким полям; matchedFields перечисляет их.'")
+                            + ?(IsBlankString(FieldSummary), "", " Available fields: " + FieldSummary);
                     EndIf;
-                    Raise NStr("en = 'The field selector must match exactly one field.'; ru = 'Селектор поля должен соответствовать ровно одному полю.'");
+                    Raise NStr("en = 'The field selector must match exactly one field.'; ru = 'Селектор поля должен соответствовать ровно одному полю.'")
+                        + ?(IsBlankString(FieldSummary), "", " Available fields: " + FieldSummary);
                 EndIf;
                 Field = Fields[0];
                 If Not Field.CurrentVisible() Then
@@ -1777,6 +1824,37 @@ Function DescribeDialog(Dialog)
                 FallbackTexts.Add(DecoTitle);
             EndIf;
         EndDo;
+        If FallbackTexts.Count() = 0 Then
+            For Each DlgField In Dialog.FindObjects(Type("TestedFormField")) Do
+                If DlgField.CurrentVisible() Then
+                    FieldText = "";
+                    Try
+                        FieldText = DlgField.Presentation;
+                    Except
+                        FieldText = "";
+                    EndTry;
+                    If IsBlankString(FieldText) Then
+                        Try
+                            FieldText = DlgField.TitleText;
+                        Except
+                            FieldText = "";
+                        EndTry;
+                    EndIf;
+                    If Not IsBlankString(FieldText) And FieldText <> TestedObjectName(DlgField) Then
+                        FallbackTexts.Add(FieldText);
+                    EndIf;
+                EndIf;
+            EndDo;
+        EndIf;
+        If FallbackTexts.Count() = 0 Then
+            Try
+                DlgTitle = Dialog.TitleText;
+                If Not IsBlankString(DlgTitle) And DlgTitle <> Dialog.FormName Then
+                    FallbackTexts.Add(DlgTitle);
+                EndIf;
+            Except
+            EndTry;
+        EndIf;
         If FallbackTexts.Count() > 0 Then
             Text = StrConcat(FallbackTexts, Chars.LF);
         EndIf;
@@ -1805,6 +1883,32 @@ Function IsMessageBox(FormName)
         EndIf;
     EndDo;
     Return True;
+EndFunction
+
+Function ObservedFieldNamesSummary(Observed)
+    If TypeOf(Observed) <> Type("Structure") Or Not Observed.Property("fields") Then
+        Return "";
+    EndIf;
+    Names = New Array;
+    For Each Entry In Observed.fields Do
+        If Names.Count() >= 30 Then
+            Break;
+        EndIf;
+        If TypeOf(Entry) = Type("Structure") And Entry.Property("name") Then
+            If Entry.Property("visible") And Entry.visible = False Then
+                Continue;
+            EndIf;
+            FieldName = TrimAll(String(Entry.name));
+            If Not IsBlankString(FieldName) And Names.Find(FieldName) = Undefined Then
+                Names.Add(FieldName);
+            EndIf;
+        EndIf;
+    EndDo;
+    If Names.Count() = 0 Then
+        Return "";
+    EndIf;
+    Suffix = ?(Observed.fields.Count() > Names.Count(), ", ...", "");
+    Return StrConcat(Names, ", ") + Suffix;
 EndFunction
 
 Function TestedObjectName(TestedObject)
@@ -2081,7 +2185,7 @@ Function ReadSheet(Field, Request)
     EndDo;
     TailRows = New Array;
     If RowCount > Request.maxRows Then
-        StartTail = Max(Request.maxRows + 1, RowCount - 9);
+        StartTail = Max(Request.maxRows + 1, RowCount - 4);
         For Row = StartTail To RowCount Do
             Cells = New Array;
             For Column = 1 To Min(ColumnCount, Request.maxColumns) Do
@@ -2157,16 +2261,161 @@ Function ReadFormTable(FormTable, Request, Truncate, RowLimit = Undefined, MaxCe
     If State.truncated And MaxCells = Undefined Then
         Try
             FormTable.GotoLastRow();
-            LastCells = RowCells(FormTable, Columns, False);
-            ClampRowCells(LastCells, State);
-            If Rows.Count() = 0 Or Not SameCells(LastCells, Rows[Rows.Count() - 1]) Then
-                TailRows.Add(LastCells);
-            EndIf;
+            ReversedTail = New Array;
+            TailCount = 0;
+            While TailCount < 5 Do
+                TailCells = RowCells(FormTable, Columns, False);
+                ClampRowCells(TailCells, State);
+                If Rows.Count() > 0 And SameCells(TailCells, Rows[Rows.Count() - 1]) Then
+                    Break;
+                EndIf;
+                ReversedTail.Add(TailCells);
+                TailCount = TailCount + 1;
+                If TailCount >= 5 Then
+                    Break;
+                EndIf;
+                Try
+                    FormTable.GotoPreviousRow();
+                Except
+                    Break;
+                EndTry;
+            EndDo;
+            TailIndex = ReversedTail.Count() - 1;
+            While TailIndex >= 0 Do
+                TailRows.Add(ReversedTail[TailIndex]);
+                TailIndex = TailIndex - 1;
+            EndDo;
         Except
         EndTry;
     EndIf;
     Return New Structure("columns,rows,truncated,tailRows", Columns, Rows, State.truncated, TailRows);
 EndFunction
+
+Function CollectFormPages(FormTarget)
+    Pages = New Array;
+    Try
+        CollectFormPagesFromItems(FormTarget.GetChildObjects(), Undefined, Pages);
+    Except
+    EndTry;
+    Return Pages;
+EndFunction
+
+Procedure CollectFormPagesFromItems(Items, ParentGroup, Pages)
+    For Each Item In Items Do
+        If TypeOf(Item) = Type("TestedFormGroup") Then
+            IsPage = False;
+            Try
+                If Item.Type = FormGroupType.Page Then
+                    IsPage = True;
+                EndIf;
+            Except
+            EndTry;
+            If Not IsPage And ParentGroup <> Undefined Then
+                Try
+                    If ParentGroup.Type = FormGroupType.Pages Then
+                        IsPage = True;
+                    EndIf;
+                Except
+                EndTry;
+            EndIf;
+            If IsPage Then
+                PageTitle = "";
+                Try
+                    PageTitle = Item.TitleText;
+                Except
+                    Try
+                        PageTitle = Item.Title;
+                    Except
+                    EndTry;
+                EndTry;
+                Pages.Add(New Structure("page,parent,name,title", Item, ParentGroup, Item.Name, PageTitle));
+            EndIf;
+            Try
+                CollectFormPagesFromItems(Item.GetChildObjects(), Item, Pages);
+            Except
+            EndTry;
+        EndIf;
+    EndDo;
+EndProcedure
+
+Function MatchFormPages(Pages, Step)
+    Matched = New Array;
+    WantName = ?(Step.Property("name"), Step.name, Undefined);
+    WantTitle = ?(Step.Property("title"), Step.title, Undefined);
+    For Each Entry In Pages Do
+        If WantName <> Undefined Then
+            If Entry.name = WantName Then
+                Matched.Add(Entry);
+            EndIf;
+        ElsIf WantTitle <> Undefined Then
+            If Entry.title = WantTitle Then
+                Matched.Add(Entry);
+            EndIf;
+        EndIf;
+    EndDo;
+    If Matched.Count() = 0 And WantName <> Undefined Then
+        LowerWant = Lower(WantName);
+        For Each Entry In Pages Do
+            If Lower(Entry.name) = LowerWant Then
+                Matched.Add(Entry);
+            EndIf;
+        EndDo;
+    EndIf;
+    Return Matched;
+EndFunction
+
+Function FindMatchingPageForButtonStep(FormTarget, Step)
+    Pages = CollectFormPages(FormTarget);
+    WantName = ?(Step.Property("button_name"), Step.button_name, Undefined);
+    WantCaption = ?(Step.Property("button"), Step.button, Undefined);
+    For Each Entry In Pages Do
+        If WantName <> Undefined And Lower(Entry.name) = Lower(WantName) Then
+            Return Entry;
+        EndIf;
+        If WantCaption <> Undefined And (Entry.title = WantCaption Or Entry.name = WantCaption) Then
+            Return Entry;
+        EndIf;
+    EndDo;
+    Return Undefined;
+EndFunction
+
+Function DescribeFormPages(Pages)
+    Out = New Array;
+    For Each Entry In Pages Do
+        Out.Add(New Structure("name,title", Entry.name, Entry.title));
+    EndDo;
+    Return Out;
+EndFunction
+
+Procedure ActivateFormPage(PageEntry)
+    Switched = False;
+    ParentGroup = PageEntry.parent;
+    If ParentGroup = Undefined Then
+        Try
+            ParentGroup = PageEntry.page.Parent;
+        Except
+            ParentGroup = Undefined;
+        EndTry;
+    EndIf;
+    If ParentGroup <> Undefined Then
+        Try
+            ParentGroup.CurrentPage = PageEntry.page;
+            Switched = True;
+        Except
+        EndTry;
+    EndIf;
+    If Not Switched Then
+        Try
+            PageEntry.page.Activate();
+            Switched = True;
+        Except
+            Failure = ОбработкаОшибок.КраткоеПредставлениеОшибки(ИнформацияОбОшибке());
+            Raise StrTemplate(
+                NStr("en = 'Failed to activate page ""%1"": %2'; ru = 'Не удалось переключить страницу ""%1"": %2'"),
+                PageEntry.name, Failure);
+        EndTry;
+    EndIf;
+EndProcedure
 
 Function LastRowReadable(FormTable, Columns)
     Try

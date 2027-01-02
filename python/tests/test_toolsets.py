@@ -542,12 +542,12 @@ def test_tool_help_lists_active_tools_without_starting_edt(serve, monkeypatch):
 def test_tool_help_brief_includes_required_arguments_without_schema(serve, monkeypatch):
     srv, sent = serve(None)
     monkeypatch.setattr(srv.backend, "ensure", untouched)
-    answer = call(srv, sent, "edt_tool_help", {"tool": "edt_test_form", "brief": True})
+    answer = call(srv, sent, "edt_tool_help", {"tool": "edt_form_render", "brief": True})
     text = answer["content"][0]["text"]
     payload = json.loads(text)
     assert len(text) < 1000
-    assert payload["signature"].startswith("edt_test_form(")
-    assert "form*: string" in payload["signature"]
+    assert payload["signature"].startswith("edt_form_render(")
+    assert "projectName*: string" in payload["signature"]
     assert "inputSchema" not in payload
 
 
@@ -599,7 +599,7 @@ def test_help_for_a_wrapper_tool_outside_the_set_says_so(serve, monkeypatch):
     assert form_payload["available"] is True
     # formTitle is optional: without it the form is found by its name.
     schema = form_payload["inputSchema"]
-    assert schema["required"] == ["form"]
+    assert schema["required"] == []
     assert "oneOf" not in schema
     assert {"path", "navigationLink", "webClient", "steps", "scenarios", "webUrl", "allowExternalStand"} <= set(
         schema["properties"]
