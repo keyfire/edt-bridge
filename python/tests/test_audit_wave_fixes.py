@@ -6,6 +6,8 @@ import base64
 import json
 from pathlib import Path
 
+import pytest
+
 from edt_bridge_mcp import catalog, form_run, form_view, native_form, native_scenario
 
 
@@ -456,7 +458,7 @@ def test_dismiss_extension_prompt_after_click_and_before_read_form():
 
 
 def test_v85_notification_observer_ignores_cloud_submenus_and_captures_toasts():
-    from playwright.sync_api import sync_playwright
+    sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
 
     from edt_bridge_mcp import native_web
 
@@ -497,7 +499,7 @@ def test_v85_notification_observer_ignores_cloud_submenus_and_captures_toasts():
 
 
 def test_web_highlights_resolves_usual_group_container_and_hints_when_missing():
-    from playwright.sync_api import sync_playwright
+    sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
 
     from edt_bridge_mcp import native_web
 
