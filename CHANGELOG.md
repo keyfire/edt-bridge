@@ -13,6 +13,25 @@ Each released entry ends with a link to the pull request it came from –
 requests: an entry without such a link is unfinished, because the reader has no way from the line
 to the code and the reasoning behind it.
 
+## 2027-01-02 – 0.85.0
+
+### Added
+
+- `edt_validate_query` now catches `PRESENTATION()` calls nested inside other query functions and flags unindexed temporary tables with `SU151` warnings across single and batch queries. When date functions fail with a period-kind error, the response also points to unquoted period keywords.
+- `edt_modify_dcs` now supports quick filters, data parameters with generated user-setting UUIDs, calculated fields, field minimum-width appearance, and parameter availability, restriction, and default values. It returns `resultHash` at the top level and explains hash conflicts with the current hash and batch `edits` guidance, while `edt_replace_dcs` auto-escapes raw ampersands in query text.
+- `edt_add_form_item` now accepts a batch `items` array with rollback reporting, supports `titleLocation` and `readOnly` on fields, and returns placement hints for button groups, pictures, and indexes. `edt_modify_form_item` accepts an optional `properties` wrapper alongside flat fields while keeping top-level fields authoritative.
+- `edt_test_form` now supports per-scenario `form` and `highlights` overrides, `screenshotScenario` selection, `select_page` steps, `assert_messages` hints for substring and exact matches, and `artifactSha256` digests for external objects and extensions. Saved screenshot paths are also returned directly in the answer and `structuredContent`.
+
+### Changed
+
+- Refactored the MCP tool registry, Java gateways, semantic index helpers, and the Python `test_runner` package into focused modules, retiring the legacy `CheckButton` path and obsolete SWT form renderer. BSL and web-DOM scenario steps now share an aligned action matrix, and large `read_table` outputs are compacted consistently across web and thin clients.
+- `edt_write_spreadsheet` now lets callers omit `expectedHash` when writing to a newly created empty template, and `edt_spreadsheet_render` warns about narrow pixel-like columns and clipped cell text. `edt_metadata_details` exposes `AccumulationRegister` register type, `edt_search_modules` warns on unfiltered scans of large projects, and `edt_form_render` flags unrecognized data keys and long `autoMaxWidth` fields.
+
+### Fixed
+
+- Generated form handler stubs now land inside standard BSL regions without nesting into existing regions, and `edt_form_render` draws `AutoCommandBar` even when its model `visible` flag defaults to false. `edt_adopt_object` rejects standard attributes with a clear explanation, and `edt_modify_object` rejects declarative `conditionalAppearance` on adopted extension forms during dry-run.
+- `edt_test_form` web runs now dismiss extension prompts before reading forms and after clicks, ignore Version 8.5 cloud submenus during toast capture, deduplicate notifications, list available fields on selector errors, surface unexpected dialog text directly, and resolve `UsualGroup` containers in highlights. Guarded optional `playwright` imports in `test_runner` so unit tests pass in environments without Playwright installed.
+
 ## 2026-12-31 – 0.84.1
 
 ### Added
