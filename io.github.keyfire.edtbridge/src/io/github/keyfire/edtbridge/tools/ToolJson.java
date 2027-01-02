@@ -210,6 +210,9 @@ final class ToolJson {
         if (res.warning != null) {
             o.addProperty("warning", res.warning);
         }
+        if (res.hint != null) {
+            o.addProperty("hint", res.hint);
+        }
         if (res.message != null) {
             o.addProperty("message", res.message);
         }
@@ -352,6 +355,9 @@ final class ToolJson {
         }
         if (res.warning != null) {
             o.addProperty("warning", res.warning);
+        }
+        if (res.hint != null) {
+            o.addProperty("hint", res.hint);
         }
         if (res.message != null) {
             o.addProperty("message", res.message);

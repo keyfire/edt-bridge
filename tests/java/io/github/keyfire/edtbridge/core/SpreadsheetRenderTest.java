@@ -107,6 +107,27 @@ class SpreadsheetRenderTest {
                 "normal invoice with narrow № column (30px) and wide text columns should not warn");
     }
 
+    @Test void clippedWarningsDetectsOverflowingCellTextAndStaysQuietWhenWideEnough() {
+        Layout clipped = new Layout(
+                List.of(70, 180),
+                List.of(area("Шапка",
+                        row(styled(text("Наименование товара:"), true, 11, null, true, null, null),
+                                parameter("Наименование")))),
+                List.of());
+        List<String> warnings = SpreadsheetRender.clippedWarnings(clipped);
+        assertFalse(warnings.isEmpty(), "expected clipped warning when bold label exceeds 70px cell");
+        assertTrue(warnings.get(0).contains("clipped text") && warnings.get(0).contains("Шапка"), warnings.get(0));
+
+        Layout roomy = new Layout(
+                List.of(240, 240),
+                List.of(area("Шапка",
+                        row(styled(text("Наименование товара:"), true, 11, null, true, null, null),
+                                parameter("Наименование")))),
+                List.of());
+        assertTrue(SpreadsheetRender.clippedWarnings(roomy).isEmpty(),
+                "roomy 240px columns must not report clipped text");
+    }
+
     static int[] pixels(BufferedImage image) {
         return image.getRGB(0, 0, image.getWidth(), image.getHeight(), null, 0, image.getWidth());
     }

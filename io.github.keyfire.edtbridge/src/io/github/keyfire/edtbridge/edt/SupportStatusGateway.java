@@ -39,6 +39,8 @@ public final class SupportStatusGateway {
         public String projectName;
         public String objectFqn;
         public String resolvedFromOwner;
+        public String baseProject;
+        public String hint;
         public String source = "EDT IModelEditingSupport / DIRECT";
         public String message;
     }
@@ -70,6 +72,8 @@ public final class SupportStatusGateway {
         IBmModelManager models = ServiceAccess.get(IBmModelManager.class);
         IBmModel model = project.exists() && project.isOpen() && models != null ? models.getModel(project) : null;
         if (model == null) { result.message = "project is closed, missing or has no model"; return result; }
+        boolean extensionProject = MetadataSettingsGateway.isExtensionProject(project);
+        String baseProject = MetadataSettingsGateway.baseProjectName(project);
         return model.executeReadonlyTask(new AbstractBmTask<Result>("edt-bridge.supportStatus") {
             @Override public Result execute(IBmTransaction tx, IProgressMonitor monitor) {
                 EObject owner = tx.getTopObjectByFqn(objectFqn);
@@ -91,6 +95,11 @@ public final class SupportStatusGateway {
                 Result state = inspect(owner, policy);
                 state.projectName = projectName; state.objectFqn = objectFqn;
                 state.resolvedFromOwner = resolvedOwnerFqn;
+                if (!state.found && extensionProject) {
+                    state.baseProject = baseProject;
+                    state.hint = PropertyReferenceGateway.extensionNotFoundHint(projectName, baseProject, objectFqn);
+                    state.message = (state.message == null ? "object not found" : state.message) + "; " + state.hint;
+                }
                 IResourceLookup lookup = FormWriteGateway.coreService(IResourceLookup.class);
                 if (state.found && lookup != null) {
                     var file = lookup.getPlatformResource(owner);

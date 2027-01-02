@@ -29,8 +29,9 @@ class ExactTextReplacementTest {
         assertNotEquals(ExactTextReplacement.hash("x"), ExactTextReplacement.hash("\ufeffx"));
         assertNotEquals(ExactTextReplacement.hash("x"), ExactTextReplacement.hash("x\n"));
         assertTrue(ExactTextReplacement.plan("x\r\n", "x\r\n", ExactTextReplacement.hash("x\r\n")).unchanged());
-        assertThrows(IllegalArgumentException.class,
+        IllegalArgumentException mismatch = assertThrows(IllegalArgumentException.class,
                 () -> ExactTextReplacement.plan("changed", "new", ExactTextReplacement.hash("old")));
+        assertTrue(mismatch.getMessage().contains("actualHash=" + ExactTextReplacement.hash("changed")));
     }
 
     @Test void strictUtf8RoundTripRetainsBomAndRejectsCorruptInput() {

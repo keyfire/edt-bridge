@@ -179,6 +179,9 @@ public final class ProjectGateway {
         public int errors;
         public int warnings;
         public int infos;
+        public int scopeErrors;         // all ERRORs in location scope (before severity filter)
+        public int scopeWarnings;       // all WARNINGs in location scope (before severity filter)
+        public int scopeInfos;          // all INFOs in location scope (before severity filter)
         public int eclipse;             // by source: standard Eclipse markers
         public int edtCheck;            // by source: EDT check markers
         public boolean countOnly;
@@ -337,9 +340,6 @@ public final class ProjectGateway {
         IResourceLookup lookup = pathOnly ? FormWriteGateway.coreService(IResourceLookup.class) : null;
         java.util.Map<String, java.util.Map<Object, IResource>> fileCache = new java.util.HashMap<>();
         for (Problem p : all) {
-            if (!ProblemFilter.matchesSeverity(p.severity, sevFilter)) {
-                continue;
-            }
             String resource = p.resource;
             if (pathOnly && p.edtMarker != null) {
                 p.file = traceMarkerFile(p.edtMarker, lookup,
@@ -347,11 +347,21 @@ public final class ProjectGateway {
                 if (p.file != null) {
                     resource = p.file.getProjectRelativePath().toString();
                     p.filePath = resource;
-                } else {
+                } else if (ProblemFilter.matchesSeverity(p.severity, sevFilter)) {
                     r.unresolvedEdtMarkers++;
                 }
             }
             if (locationFilter && !ProblemFilter.matchesLocation(resource, pathPrefix, nameTokens)) {
+                continue;
+            }
+            if ("ERROR".equalsIgnoreCase(p.severity)) {
+                r.scopeErrors++;
+            } else if ("WARNING".equalsIgnoreCase(p.severity)) {
+                r.scopeWarnings++;
+            } else {
+                r.scopeInfos++;
+            }
+            if (!ProblemFilter.matchesSeverity(p.severity, sevFilter)) {
                 continue;
             }
             r.total++;

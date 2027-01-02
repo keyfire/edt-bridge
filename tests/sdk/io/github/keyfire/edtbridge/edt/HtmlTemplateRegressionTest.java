@@ -440,7 +440,7 @@ class HtmlTemplateRegressionTest {
         return (Boolean) matches.invoke(null, input, target);
     }
 
-    private static final class MemoryAccess implements HtmlTemplateGateway.Access {
+    static final class MemoryAccess implements HtmlTemplateGateway.Access {
         String text = "old\r\n";
         final String otherLanguage = "<p>Other language</p>\r\n";
         long stamp = 1;

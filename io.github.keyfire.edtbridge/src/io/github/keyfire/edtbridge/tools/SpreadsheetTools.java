@@ -85,9 +85,15 @@ final class SpreadsheetTools {
                     if (cell.isJsonNull()) { cells.add(null); continue; }
                     if (!cell.isJsonObject()) throw new IllegalArgumentException("area " + name + ": a cell must be an object or null");
                     JsonObject c = cell.getAsJsonObject();
+                    Integer colspan = number(c, "colspan");
+                    Integer camelColSpan = number(c, "colSpan");
+                    if (colspan != null && camelColSpan != null && !colspan.equals(camelColSpan)) {
+                        throw new IllegalArgumentException("area " + name + ": pass either colspan or colSpan, not conflicting values");
+                    }
+                    Integer effectiveColspan = colspan != null ? colspan : camelColSpan;
                     cells.add(new SpreadsheetLayout.Cell(text(c, "text"), text(c, "parameter"), text(c, "template"),
                             flag(c, "bold"), number(c, "fontSize"), text(c, "align"), flag(c, "border"),
-                            number(c, "colspan"), flag(c, "wrap"), flag(c, "borderBottom")));
+                            effectiveColspan, flag(c, "wrap"), flag(c, "borderBottom")));
                 }
                 rows.add(cells);
             }

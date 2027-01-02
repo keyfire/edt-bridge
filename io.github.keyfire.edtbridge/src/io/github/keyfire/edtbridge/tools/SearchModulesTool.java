@@ -78,36 +78,43 @@ public final class SearchModulesTool implements McpTool {
             BslGateway.SearchResult res = gateway.searchModules(ToolJson.getStr(args, "projectName"),
                     pattern, ToolJson.getBool(args, "regex"), ToolJson.getBool(args, "caseSensitive"),
                     ToolJson.getStr(args, "pathFilter"), maxResults);
-            JsonObject o = new JsonObject();
-            o.addProperty("ok", res.ok);
-            o.addProperty("pattern", res.pattern);
-            o.addProperty("regex", res.regex);
-            o.addProperty("caseSensitive", res.caseSensitive);
-            o.addProperty("modulesScanned", res.modulesScanned);
-            o.addProperty("hitCount", res.hits.size());
-            o.addProperty("truncated", res.truncated);
-            if (res.filesWithUnsavedChanges > 0) {
-                o.addProperty("filesWithUnsavedChanges", res.filesWithUnsavedChanges);
-            }
-            JsonArray hits = new JsonArray();
-            for (BslGateway.SearchHit h : res.hits) {
-                JsonObject j = new JsonObject();
-                j.addProperty("project", h.project);
-                j.addProperty("modulePath", h.modulePath);
-                j.addProperty("line", h.line);
-                j.addProperty("text", h.text);
-                if (h.unsaved) {
-                    j.addProperty("unsaved", true);
-                }
-                hits.add(j);
-            }
-            o.add("hits", hits);
-            if (res.message != null) {
-                o.addProperty("message", res.message);
-            }
-            return McpServer.textResult(new GsonBuilder().setPrettyPrinting().create().toJson(o));
+            return McpServer.textResult(new GsonBuilder().setPrettyPrinting().create().toJson(toJson(res)));
         } catch (Exception e) {
             return McpServer.toolError("edt_search_modules failed: " + e.getMessage());
         }
+    }
+
+    public static JsonObject toJson(BslGateway.SearchResult res) {
+        JsonObject o = new JsonObject();
+        o.addProperty("ok", res.ok);
+        o.addProperty("pattern", res.pattern);
+        o.addProperty("regex", res.regex);
+        o.addProperty("caseSensitive", res.caseSensitive);
+        o.addProperty("modulesScanned", res.modulesScanned);
+        o.addProperty("hitCount", res.hits.size());
+        o.addProperty("truncated", res.truncated);
+        if (res.filesWithUnsavedChanges > 0) {
+            o.addProperty("filesWithUnsavedChanges", res.filesWithUnsavedChanges);
+        }
+        JsonArray hits = new JsonArray();
+        for (BslGateway.SearchHit h : res.hits) {
+            JsonObject j = new JsonObject();
+            j.addProperty("project", h.project);
+            j.addProperty("modulePath", h.modulePath);
+            j.addProperty("line", h.line);
+            j.addProperty("text", h.text);
+            if (h.unsaved) {
+                j.addProperty("unsaved", true);
+            }
+            hits.add(j);
+        }
+        o.add("hits", hits);
+        if (res.warning != null) {
+            o.addProperty("warning", res.warning);
+        }
+        if (res.message != null) {
+            o.addProperty("message", res.message);
+        }
+        return o;
     }
 }

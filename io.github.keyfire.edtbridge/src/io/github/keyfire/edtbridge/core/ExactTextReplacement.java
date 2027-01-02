@@ -24,7 +24,8 @@ public final class ExactTextReplacement {
         if (replacement == null) throw new IllegalArgumentException("text is required; an empty string is allowed");
         String resultHash = hash(replacement);
         if (expectedHash != null && !sourceHash.equalsIgnoreCase(expectedHash)) {
-            throw new IllegalArgumentException("source hash mismatch; read the template and repeat the dry-run");
+            throw new IllegalArgumentException("source hash mismatch (actualHash=" + sourceHash
+                    + "); repeat with expectedHash=\"" + sourceHash + "\" or reread the template");
         }
         return new Plan(source, replacement, sourceHash, resultHash, source.equals(replacement));
     }

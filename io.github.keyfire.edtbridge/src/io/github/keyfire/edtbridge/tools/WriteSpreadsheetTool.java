@@ -25,9 +25,11 @@ public final class WriteSpreadsheetTool implements McpTool {
         for (String key : layout.keySet()) props.add(key, layout.get(key));
         props.add("dropUnsupported", ToolJson.boolProp("true lets the write drop what the current file has and the "
                 + "description does not carry (edt_read_spreadsheet lists it in unsupported). Default false: refused."));
-        props.add("expectedHash", ToolJson.strProp("sourceHash of the dry-run. Required for apply."));
+        props.add("expectedHash", ToolJson.strProp("sourceHash of edt_read_spreadsheet or the dry-run. "
+                + "Required when overwriting a non-empty template; may be omitted when apply=true writes to an empty template."));
         props.add("apply", ToolJson.boolProp("false (default): build the file and show the change and sourceHash. "
-                + "true: write; requires expectedHash and a configured token."));
+                + "true: write (requires a configured token; expectedHash is required for non-empty templates, "
+                + "optional on a newly created empty template)."));
         JsonObject descriptor = ToolJson.descriptor(name(),
                 "WRITE: replace the whole content of a SPREADSHEET_DOCUMENT template (a print form layout) with "
                 + "column widths in pixels (1C mxlx units, ~8 px per char, default 72 px, typical 100-320 px; NOT "

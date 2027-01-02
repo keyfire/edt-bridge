@@ -72,6 +72,9 @@ public final class PropertyReferenceGateway {
         public List<String> items;
         /** Command names of the form, when the form was addressed or a command was not found. */
         public List<String> commands;
+        /** Base configuration project name when {@code project} is an extension and the target was not found. */
+        public String baseProject;
+        public String hint;
         public String message;
     }
 
@@ -85,6 +88,9 @@ public final class PropertyReferenceGateway {
         result.item = itemName == null || itemName.isBlank() ? null : itemName;
         result.command = commandName == null || commandName.isBlank() ? null : commandName;
         try {
+            if (projectName == null || projectName.isBlank()) {
+                throw new IllegalArgumentException("projectName is required");
+            }
             if (fqn == null || fqn.isBlank()) throw new IllegalArgumentException("fqn is required");
             if (result.item != null && result.command != null) {
                 throw new IllegalArgumentException("pass either item or command, not both");
@@ -96,13 +102,26 @@ public final class PropertyReferenceGateway {
             IBmModelManager manager = ServiceAccess.get(IBmModelManager.class);
             IBmModel model = manager == null ? null : manager.getModel(project);
             if (model == null) throw new IllegalArgumentException("no BM model for project: " + projectName);
-            boolean extensionRoot = "Configuration".equals(fqn) && MetadataSettingsGateway.isExtensionProject(project);
-            model.executeReadonlyTask(new AbstractBmTask<Object>("edt-bridge.propertyReference") {
-                @Override public Object execute(IBmTransaction tx, IProgressMonitor monitor) {
-                    describe(tx, result, extensionRoot);
-                    return null;
+            boolean extensionProject = MetadataSettingsGateway.isExtensionProject(project);
+            String baseProject = MetadataSettingsGateway.baseProjectName(project);
+            boolean extensionRoot = "Configuration".equals(fqn) && extensionProject;
+            try {
+                model.executeReadonlyTask(new AbstractBmTask<Object>("edt-bridge.propertyReference") {
+                    @Override public Object execute(IBmTransaction tx, IProgressMonitor monitor) {
+                        describe(tx, result, extensionRoot);
+                        return null;
+                    }
+                });
+            } catch (IllegalArgumentException notFound) {
+                if (extensionProject && notFound.getMessage() != null
+                        && (notFound.getMessage().startsWith("object not found:")
+                                || notFound.getMessage().startsWith("form not found:"))) {
+                    result.baseProject = baseProject;
+                    result.hint = extensionNotFoundHint(projectName, baseProject, fqn);
+                    throw new IllegalArgumentException(notFound.getMessage() + "; " + result.hint);
                 }
-            });
+                throw notFound;
+            }
             result.ok = true;
         } catch (RuntimeException failure) {
             result.ok = false;
@@ -314,6 +333,15 @@ public final class PropertyReferenceGateway {
             return ru == null ? null : ru.toString();
         }
         return null;
+    }
+
+    static String extensionNotFoundHint(String projectName, String baseProject, String fqn) {
+        if (baseProject != null && !baseProject.isBlank()) {
+            return "\"" + projectName + "\" is a configuration extension (only own and adopted objects exist there); "
+                    + "if \"" + fqn + "\" lives in the base configuration, pass projectName=\"" + baseProject + "\"";
+        }
+        return "\"" + projectName + "\" is a configuration extension (only own and adopted objects exist there); "
+                + "check the base configuration project if \"" + fqn + "\" is not adopted yet";
     }
 
     private static List<String> itemNames(Form form) {

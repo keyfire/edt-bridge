@@ -81,6 +81,84 @@ public final class SpreadsheetRender {
     }
 
     /**
+     * Detect cells whose rendered text (with actual font family, size and bold style) overflows its
+     * available column width so the picture or printed output clips it.
+     */
+    public static List<String> clippedWarnings(Layout layout) {
+        ensureHeadlessWhenBridgeHeadless();
+        if (layout == null || layout.areas().isEmpty()) return List.of();
+        Grid grid = SpreadsheetLayout.grid(layout);
+        int[] widths = grid.widths();
+        List<GridRow> rows = grid.rows();
+        if (widths.length == 0 || rows.isEmpty()) return List.of();
+        int[] left = new int[widths.length + 1];
+        for (int column = 0; column < widths.length; column++) left[column + 1] = left[column] + widths[column];
+
+        String face = family();
+        BufferedImage probe = new BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB);
+        Graphics2D measure = probe.createGraphics();
+        hints(measure);
+        List<String> warnings = new ArrayList<>();
+        try {
+            for (int rowIndex = 0; rowIndex < rows.size(); rowIndex++) {
+                GridRow row = rows.get(rowIndex);
+                String areaName = row.area() >= 0 && row.area() < layout.areas().size()
+                        ? layout.areas().get(row.area()).name() : "";
+                for (Placed placed : row.cells()) {
+                    Cell cell = placed.cell();
+                    String rawText = cell.parameter() != null ? "<" + cell.parameter() + ">"
+                            : cell.template() != null ? cell.template() : cell.text();
+                    if (rawText == null || rawText.isBlank()) continue;
+                    int first = placed.column();
+                    int last = Math.min(widths.length - 1, placed.column() + placed.span() - 1);
+                    int cellW = left[last + 1] - left[first];
+                    int room = Math.max(1, cellW - 2 * PAD);
+                    int size = cell.fontSize() == null ? SpreadsheetLayout.DEFAULT_FONT_SIZE : cell.fontSize();
+                    Font font = new Font(face, Boolean.TRUE.equals(cell.bold()) ? Font.BOLD : Font.PLAIN, 1)
+                            .deriveFont(size * 96f / 72f);
+                    FontMetrics metrics = measure.getFontMetrics(font);
+                    String align = cell.align() == null ? "Left" : SpreadsheetLayout.alignment(cell.align());
+                    boolean wrapped = Boolean.TRUE.equals(cell.wrap());
+
+                    int avail = room;
+                    if (!wrapped && "Left".equals(align) && !Boolean.TRUE.equals(cell.border())) {
+                        int col = last + 1;
+                        while (col < widths.length && free(row, col)) col++;
+                        avail = Math.max(1, left[col] - left[first] - 2 * PAD);
+                    }
+
+                    int needed = 0;
+                    if (wrapped) {
+                        // A single unbroken word wider than the cell overflows/breaks mid-word.
+                        for (String line : rawText.replace("\r\n", "\n").replace('\r', '\n').split("\n", -1)) {
+                            for (String word : line.split(" ", -1)) {
+                                if (!word.isEmpty()) needed = Math.max(needed, metrics.stringWidth(word));
+                            }
+                        }
+                    } else {
+                        for (String line : rawText.replace("\r\n", "\n").replace('\r', '\n').split("\n", -1)) {
+                            needed = Math.max(needed, metrics.stringWidth(line));
+                        }
+                    }
+
+                    if (needed > avail) {
+                        String preview = rawText.replace("\r", " ").replace("\n", " ").trim();
+                        if (preview.length() > 40) preview = preview.substring(0, 37) + "...";
+                        String where = "row " + (rowIndex + 1) + " col " + (first + 1)
+                                + (areaName.isEmpty() ? "" : " (area \"" + areaName + "\")");
+                        warnings.add("clipped text in " + where + ": \"" + preview + "\" needs ~" + needed
+                                + " px, available " + avail + " px (cell width " + cellW
+                                + " px; widen column or enable wrap)");
+                    }
+                }
+            }
+        } finally {
+            measure.dispose();
+        }
+        return warnings;
+    }
+
+    /**
      * In headless bridge mode (-Dedt.bridge.headless=1) a container may still export DISPLAY=:99 for
      * Xvfb, which makes Linux AWT try to open X11 and throw AWTError/UnsatisfiedLinkError. Force AWT
      * headless before touching java.awt.* while leaving interactive IDE EDT untouched.

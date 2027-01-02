@@ -19,7 +19,8 @@ public final class ReplaceDcsTool implements McpTool {
         JsonObject properties = ReadDcsTool.identity();
         properties.add("text", ReadHtmlTemplateTool.property("string", "Complete designer XML of the schema "
                 + "(root DataCompositionSchema) or of DynamicList ListSettings.dcss (root Settings), taken "
-                + "literally. Start from edt_read_dcs and edit it."));
+                + "literally (raw & inside <query>...</query> such as &Period is auto-escaped to &amp; before "
+                + "parsing). Start from edt_read_dcs and edit it."));
         properties.add("expectedHash", ReadHtmlTemplateTool.property("string", "sourceHash from a current "
                 + "edt_read_dcs or dry-run. Required for apply."));
         properties.add("apply", ReadHtmlTemplateTool.property("boolean", "false (default): return oldText/newText "

@@ -11,6 +11,7 @@ import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -232,7 +233,7 @@ public final class HtmlTemplateGateway {
         public boolean ok, found, applied, verified, unchanged, applyPending, valid, force, writeAttempted, busy;
         public String projectName, templateFqn, templateUuid, templateType, language, path, charset;
         public String hashPolicy = "sha256-utf8-exact";
-        public String text, oldText, newText, sourceHash, resultHash, message;
+        public String text, oldText, newText, sourceHash, resultHash, actualHash, errorCode, message;
         public List<String> availableLanguages = new ArrayList<>();
         /** What a data composition schema gets wrong: errors the build or the run would meet, and warnings. */
         public List<DcsCheck.Problem> problems;
@@ -287,6 +288,12 @@ public final class HtmlTemplateGateway {
             Source source = access.read(target);
             access.requireSaved(target, source.text());
             requireSameSource(source, access.read(target));
+            String currentHash = ExactTextReplacement.hash(source.text());
+            if (expectedHash != null && !currentHash.equalsIgnoreCase(expectedHash)) {
+                result.sourceHash = currentHash;
+                result.actualHash = currentHash;
+                result.errorCode = "hash_conflict";
+            }
             var plan = ExactTextReplacement.plan(source.text(), text, expectedHash);
             access.requireWritable(target);
             result.charset = source.charset();
@@ -589,7 +596,11 @@ public final class HtmlTemplateGateway {
 
     public Result replaceSchema(String projectName, String fqn, String text, String expectedHash,
             boolean apply, boolean force) {
-        return replace(projectName, fqn, listSettingsLanguageOr(fqn, SCHEMA), text, expectedHash, apply, force);
+        String language = listSettingsLanguageOr(fqn, SCHEMA);
+        String effectiveText = (SCHEMA.equals(language) && text != null)
+                ? io.github.keyfire.edtbridge.core.DcsEdit.escapeRawAmpersandsInQueries(text)
+                : text;
+        return replace(projectName, fqn, language, effectiveText, expectedHash, apply, force);
     }
 
     private static String listSettingsLanguageOr(String fqn, String fallback) {
@@ -602,11 +613,36 @@ public final class HtmlTemplateGateway {
 
     /** {@link #replaceSchema} with the additions applied to the saved schema, plus what they were. */
     public static final class EditResult {
-        public Result replacement;
+        public boolean ok;
+        public String error;
+        public String hint;
+        public String errorCode;
+        public String message;
+        public String sourceHash;
+        public String resultHash;
+        public String actualHash;
+        public String batchHint;
         public List<String> plan = new ArrayList<>();
         public io.github.keyfire.edtbridge.core.TextChange change;
-        public boolean ok;
-        public String message;
+        public Result replacement;
+    }
+
+    private static final String DCS_BATCH_EXAMPLE =
+            "edits: [{\"action\": \"setQuery\", \"dataSet\": \"НаборДанных1\", \"query\": \"...\"}, "
+            + "{\"action\": \"addTotalField\", \"dataPath\": \"Сумма\", \"expression\": \"Сумма(Сумма)\"}, "
+            + "{\"action\": \"addGrouping\", \"fields\": [\"Контрагент\"], \"includeDetails\": true}]";
+
+    private static String dcsEditFailureHint(String detail) {
+        String lower = detail == null ? "" : detail.toLowerCase(Locale.ROOT);
+        if (lower.contains("designer layout")) {
+            return "The schema is not in standard 1-tab designer layout; use edt_replace_dcs to replace the full schema XML.";
+        }
+        if (lower.contains("well-formed") || lower.contains("xml") || lower.contains("edt would not read")
+                || lower.contains("wrong element")) {
+            return "The resulting XML is invalid or rejected by EDT. Use setQuery for query text, verify XML "
+                    + "escaping/element order, inspect the current schema with edt_read_dcs, and retry.";
+        }
+        return "Nothing was written. Inspect the current schema with edt_read_dcs, fix the failing operation in edits[], and retry.";
     }
 
     public EditResult editSchema(String projectName, String fqn, List<io.github.keyfire.edtbridge.core.DcsEdit.Operation> edits,
@@ -615,11 +651,29 @@ public final class HtmlTemplateGateway {
         Result current = readSchema(projectName, fqn);
         if (!current.ok) {
             edit.replacement = current;
+            edit.error = current.message;
+            edit.hint = "Verify projectName and templateFqn with edt_metadata_objects or edt_read_dcs before retrying.";
             edit.message = current.message;
             return edit;
         }
+        edit.sourceHash = current.sourceHash;
         if (apply && (expectedHash == null || expectedHash.isBlank())) {
-            edit.message = "apply requires expectedHash: the sourceHash of the dry-run";
+            edit.errorCode = "hash_conflict";
+            edit.actualHash = current.sourceHash;
+            edit.batchHint = "Repeat with expectedHash=\"" + current.sourceHash + "\" and combine changes in one call: " + DCS_BATCH_EXAMPLE;
+            edit.error = "apply requires expectedHash (current actualHash=\"" + current.sourceHash + "\")";
+            edit.hint = edit.batchHint;
+            edit.message = edit.error + ". " + edit.batchHint;
+            return edit;
+        }
+        if (apply && !current.sourceHash.equalsIgnoreCase(expectedHash.trim())) {
+            edit.errorCode = "hash_conflict";
+            edit.actualHash = current.sourceHash;
+            edit.batchHint = "Repeat with expectedHash=\"" + current.sourceHash + "\" and combine multiple changes in one edits batch: "
+                    + DCS_BATCH_EXAMPLE;
+            edit.error = "hash_conflict: expectedHash does not match current schema (actualHash=\"" + current.sourceHash + "\")";
+            edit.hint = edit.batchHint;
+            edit.message = edit.error + ". " + edit.batchHint;
             return edit;
         }
         try {
@@ -632,8 +686,21 @@ public final class HtmlTemplateGateway {
             replaced.oldText = null;
             replaced.newText = null;
             edit.replacement = replaced;
+            edit.sourceHash = replaced.sourceHash != null ? replaced.sourceHash : current.sourceHash;
+            edit.resultHash = replaced.resultHash;
+            if (!replaced.ok && "hash_conflict".equals(replaced.errorCode)) {
+                edit.errorCode = "hash_conflict";
+                edit.actualHash = replaced.actualHash != null ? replaced.actualHash : edit.sourceHash;
+                edit.batchHint = "Repeat with expectedHash=\"" + edit.actualHash
+                        + "\" and combine multiple changes in one edits batch: " + DCS_BATCH_EXAMPLE;
+            }
             edit.ok = replaced.ok;
-            edit.message = !replaced.ok ? replaced.message
+            if (!replaced.ok) {
+                edit.error = replaced.message;
+                edit.hint = edit.batchHint != null ? edit.batchHint : dcsEditFailureHint(replaced.message);
+            }
+            edit.message = !replaced.ok
+                    ? (edit.batchHint != null ? replaced.message + " " + edit.batchHint : replaced.message)
                     : apply ? "schema written (new hash resultHash=" + replaced.resultHash + "): "
                             + String.join("; ", edit.plan)
                             + (Boolean.TRUE.equals(replaced.revalidated) ? "; EDT has taken it and checked it" : "")
@@ -641,6 +708,9 @@ public final class HtmlTemplateGateway {
                     : "dry-run: " + String.join("; ", edit.plan) + "; apply with expectedHash=" + replaced.sourceHash
                             + problemSummary(replaced.problems);
         } catch (IllegalArgumentException refusal) {
+            edit.ok = false;
+            edit.error = refusal.getMessage();
+            edit.hint = dcsEditFailureHint(refusal.getMessage());
             edit.message = "nothing written: " + refusal.getMessage();
         }
         return edit;

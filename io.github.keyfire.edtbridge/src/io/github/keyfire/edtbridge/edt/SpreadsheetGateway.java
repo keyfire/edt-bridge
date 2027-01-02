@@ -64,6 +64,7 @@ public final class SpreadsheetGateway {
         public int width;
         public int height;
         public List<String> unsupported = new ArrayList<>();
+        public List<String> warnings = new ArrayList<>();
         public String message;
     }
 
@@ -105,10 +106,15 @@ public final class SpreadsheetGateway {
             result.message = current.message;
             return result;
         }
-        if (apply && (expectedHash == null || expectedHash.isBlank())) {
-            result.message = "apply requires expectedHash: the sourceHash of the dry-run";
+        boolean emptyTemplate = current.text == null || current.text.isBlank();
+        if (apply && (expectedHash == null || expectedHash.isBlank()) && !emptyTemplate) {
+            result.sourceHash = current.sourceHash;
+            result.message = "apply requires expectedHash: pass sourceHash=\"" + current.sourceHash
+                    + "\" (expectedHash may be omitted only when writing to an empty template)";
             return result;
         }
+        String effectiveExpectedHash = (expectedHash == null || expectedHash.isBlank())
+                ? current.sourceHash : expectedHash;
         try {
             SpreadsheetLayout.Layout before = layoutOf(current.text);
             result.dropped.addAll(before.unsupported());
@@ -126,7 +132,7 @@ public final class SpreadsheetGateway {
             }
             result.change = TextChange.of(current.text, text);
             HtmlTemplateGateway.Result replaced = templates.replaceSpreadsheet(projectName, fqn, text,
-                    apply ? expectedHash : current.sourceHash, apply, apply);
+                    apply ? effectiveExpectedHash : current.sourceHash, apply, apply);
             result.sourceHash = replaced.sourceHash;
             result.resultHash = replaced.resultHash;
             result.applied = replaced.applied;
@@ -163,8 +169,13 @@ public final class SpreadsheetGateway {
             result.width = image == null ? 0 : image.getWidth();
             result.height = image == null ? 0 : image.getHeight();
             result.unsupported.addAll(layout.unsupported());
+            result.warnings.addAll(SpreadsheetRender.clippedWarnings(layout));
+            result.warnings.addAll(SpreadsheetLayout.narrowColumnWarnings(layout));
             result.ok = true;
-            result.message = result.unsupported.isEmpty() ? "rendered" : "rendered without " + String.join(", ", result.unsupported);
+            String baseMsg = result.unsupported.isEmpty() ? "rendered"
+                    : "rendered without " + String.join(", ", result.unsupported);
+            result.message = result.warnings.isEmpty() ? baseMsg
+                    : baseMsg + "; WARNING: " + result.warnings.size() + " layout/clipping warning(s)";
         } catch (IllegalArgumentException refusal) {
             result.message = "the template cannot be rendered: " + refusal.getMessage();
         } catch (java.io.IOException failure) {

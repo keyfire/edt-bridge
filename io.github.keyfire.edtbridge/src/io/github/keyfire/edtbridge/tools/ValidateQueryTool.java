@@ -17,7 +17,9 @@
 package io.github.keyfire.edtbridge.tools;
 
 import io.github.keyfire.edtbridge.core.QueryLiterals;
+import io.github.keyfire.edtbridge.core.QueryPresentationNesting;
 import io.github.keyfire.edtbridge.core.TempTableFlow;
+import io.github.keyfire.edtbridge.core.TempTableIndexing;
 import io.github.keyfire.edtbridge.edt.BslGateway;
 import io.github.keyfire.edtbridge.mcp.McpServer;
 import com.google.gson.GsonBuilder;
@@ -148,14 +150,22 @@ public final class ValidateQueryTool implements McpTool {
                     return McpServer.toolError("edt_validate_query: " + v.error);
                 }
                 List<TempTableFlow.Problem> flow = TempTableFlow.check(queryText);
+                List<QueryPresentationNesting.Problem> presentationIssues = QueryPresentationNesting.check(queryText);
+                List<TempTableIndexing.Problem> indexingWarnings = TempTableIndexing.check(queryText);
                 JsonArray issues = issuesOf(v);
                 for (TempTableFlow.Problem p : flow) {
                     issues.add(flowIssue(p, "ERROR", p.message));
                 }
+                for (QueryPresentationNesting.Problem p : presentationIssues) {
+                    issues.add(presentationIssue(p));
+                }
+                for (TempTableIndexing.Problem p : indexingWarnings) {
+                    issues.add(indexingIssue(p));
+                }
                 JsonObject payload = new JsonObject();
-                payload.addProperty("valid", v.valid && flow.isEmpty());
-                payload.addProperty("errorCount", v.errorCount + flow.size());
-                payload.addProperty("warningCount", v.warningCount);
+                payload.addProperty("valid", v.valid && flow.isEmpty() && presentationIssues.isEmpty());
+                payload.addProperty("errorCount", v.errorCount + flow.size() + presentationIssues.size());
+                payload.addProperty("warningCount", v.warningCount + indexingWarnings.size());
                 payload.addProperty("issueCount", issues.size());
                 if (resolved.validatedAgainst != null && !resolved.validatedAgainst.equals(project)) {
                     payload.addProperty("validatedAgainstProject", resolved.validatedAgainst);
@@ -163,7 +173,7 @@ public final class ValidateQueryTool implements McpTool {
                 if (resolved.note != null) {
                     payload.addProperty("note", resolved.note);
                 }
-                String hint = extensionScopeHint(project, v.baseProject, v.issues);
+                String hint = combinedHint(project, v.baseProject, v.issues);
                 if (hint != null) {
                     payload.addProperty("hint", hint);
                 }
@@ -232,14 +242,19 @@ public final class ValidateQueryTool implements McpTool {
             if (v.error != null) {
                 return McpServer.toolError("edt_validate_query: " + v.error);
             }
+            List<QueryPresentationNesting.Problem> presentationIssues = QueryPresentationNesting.check(candidate.text);
+            List<TempTableIndexing.Problem> indexingWarnings = TempTableIndexing.check(candidate.text);
+            boolean candidateValid = v.valid && presentationIssues.isEmpty();
+            int candidateErrors = v.errorCount + presentationIssues.size();
+            int candidateWarnings = v.warningCount + indexingWarnings.size();
             JsonObject one = new JsonObject();
             if (candidate.method != null) {
                 one.addProperty("method", candidate.method);
             }
             one.addProperty("line", candidate.line);
-            one.addProperty("valid", v.valid);
-            one.addProperty("errorCount", v.errorCount);
-            one.addProperty("warningCount", v.warningCount);
+            one.addProperty("valid", candidateValid);
+            one.addProperty("errorCount", candidateErrors);
+            one.addProperty("warningCount", candidateWarnings);
             if (resolved.validatedAgainst != null && !resolved.validatedAgainst.equals(project)) {
                 one.addProperty("validatedAgainstProject", resolved.validatedAgainst);
                 if (validatedAgainst == null) {
@@ -249,7 +264,7 @@ public final class ValidateQueryTool implements McpTool {
             if (resolved.note != null) {
                 one.addProperty("note", resolved.note);
             }
-            String hint = extensionScopeHint(project, v.baseProject, v.issues);
+            String hint = combinedHint(project, v.baseProject, v.issues);
             if (hint != null) {
                 one.addProperty("hint", hint);
                 if (firstHint == null) {
@@ -257,6 +272,12 @@ public final class ValidateQueryTool implements McpTool {
                 }
             }
             JsonArray issues = issuesOf(v);
+            for (QueryPresentationNesting.Problem p : presentationIssues) {
+                issues.add(presentationIssue(p));
+            }
+            for (TempTableIndexing.Problem p : indexingWarnings) {
+                issues.add(indexingIssue(p));
+            }
             // Inside a module the literal is not necessarily the whole batch: the table may come
             // from a shared temporary table manager or from another literal, so this is a note,
             // not a verdict - measured on a large working configuration, every such read was
@@ -268,9 +289,9 @@ public final class ValidateQueryTool implements McpTool {
             }
             one.add("issues", issues);
             queries.add(one);
-            allValid &= v.valid;
-            errors += v.errorCount;
-            warnings += v.warningCount;
+            allValid &= candidateValid;
+            errors += candidateErrors;
+            warnings += candidateWarnings;
         }
         JsonObject payload = new JsonObject();
         payload.addProperty("modulePath", mt.modulePath);
@@ -341,11 +362,76 @@ public final class ValidateQueryTool implements McpTool {
                 + "projectName=\"" + baseProject + "\".";
     }
 
+    /** Combine extension-scope and syntax/semantic hints (e.g. unquoted date period kind keywords). */
+    public static String combinedHint(String projectName, String baseProject, List<BslGateway.QueryIssue> issues) {
+        String extHint = extensionScopeHint(projectName, baseProject, issues);
+        String periodHint = periodTypeHint(issues);
+        if (extHint != null && periodHint != null) {
+            return periodHint + " " + extHint;
+        }
+        return periodHint != null ? periodHint : extHint;
+    }
+
+    /**
+     * When EDT reports {@code Wrong type period} or an equivalent date-function period-kind diagnostic,
+     * explain that period kind in 1C QL date functions is an unquoted keyword (ДЕНЬ/DAY, МЕСЯЦ/MONTH, ГОД/YEAR, etc.).
+     */
+    public static String periodTypeHint(List<BslGateway.QueryIssue> issues) {
+        if (issues == null || issues.isEmpty()) {
+            return null;
+        }
+        for (BslGateway.QueryIssue qi : issues) {
+            if (qi == null || qi.message == null) {
+                continue;
+            }
+            String lower = qi.message.toLowerCase(java.util.Locale.ROOT);
+            if (lower.contains("wrong type period")
+                    || lower.contains("wrong period type")
+                    || lower.contains("invalid period")
+                    || lower.contains("неверный тип периода")
+                    || lower.contains("неверный вид периода")
+                    || lower.contains("недопустимый тип периода")
+                    || lower.contains("недопустимый вид периода")
+                    || (lower.contains("period") && (lower.contains("wrong type") || lower.contains("expected")))) {
+                return "In 1C query date functions (ДОБАВИТЬКДАТЕ/DATEADD, РАЗНОСТЬДАТ/DATEDIFF, "
+                        + "НАЧАЛОПЕРИОДА/BEGINOFPERIOD, КОНЕЦПЕРИОДА/ENDOFPERIOD), specify the period kind "
+                        + "as an unquoted keyword (not a string literal): СЕКУНДА/SECOND, МИНУТА/MINUTE, "
+                        + "ЧАС/HOUR, ДЕНЬ/DAY, НЕДЕЛЯ/WEEK, МЕСЯЦ/MONTH, КВАРТАЛ/QUARTER, ГОД/YEAR, "
+                        + "ДЕКАДА/TENDAYS, ПОЛУГОДИЕ/HALFYEAR.";
+            }
+        }
+        return null;
+    }
+
     /** A temporary-table finding in the shape of the validator's own issues. */
     private static JsonObject flowIssue(TempTableFlow.Problem p, String severity, String message) {
         JsonObject o = new JsonObject();
         o.addProperty("severity", severity);
         o.addProperty("message", message);
+        o.addProperty("code", p.code);
+        o.addProperty("line", p.line);
+        o.addProperty("column", p.column);
+        o.addProperty("offset", p.offset);
+        o.addProperty("length", p.length);
+        return o;
+    }
+
+    private static JsonObject presentationIssue(QueryPresentationNesting.Problem p) {
+        JsonObject o = new JsonObject();
+        o.addProperty("severity", "ERROR");
+        o.addProperty("message", p.message);
+        o.addProperty("code", p.code);
+        o.addProperty("line", p.line);
+        o.addProperty("column", p.column);
+        o.addProperty("offset", p.offset);
+        o.addProperty("length", p.length);
+        return o;
+    }
+
+    private static JsonObject indexingIssue(TempTableIndexing.Problem p) {
+        JsonObject o = new JsonObject();
+        o.addProperty("severity", "WARNING");
+        o.addProperty("message", p.message);
         o.addProperty("code", p.code);
         o.addProperty("line", p.line);
         o.addProperty("column", p.column);

@@ -38,6 +38,8 @@ import com._1c.g5.v8.bm.core.IBmTransaction;
 import com._1c.g5.v8.bm.integration.AbstractBmTask;
 import com._1c.g5.v8.bm.integration.IBmModel;
 import com._1c.g5.v8.dt.core.platform.IBmModelManager;
+import com._1c.g5.v8.dt.metadata.mdclass.AccumulationRegister;
+import com._1c.g5.v8.dt.metadata.mdclass.AccumulationRegisterType;
 import com._1c.g5.v8.dt.metadata.mdclass.AttributeUse;
 import com._1c.g5.v8.dt.metadata.mdclass.BasicFeature;
 import com._1c.g5.v8.dt.metadata.mdclass.Catalog;
@@ -213,6 +215,11 @@ public final class MetadataReadGateway {
         }
         if (md instanceof ChartOfCharacteristicTypes chart) {
             r.properties.put("hierarchical", String.valueOf(chart.isHierarchical()));
+        }
+        if (md instanceof AccumulationRegister register) {
+            AccumulationRegisterType regType = register.getRegisterType();
+            r.properties.put("registerType",
+                    regType == AccumulationRegisterType.TURNOVERS ? "Turnovers" : "Balance");
         }
         if (md instanceof BasicFeature) {
             MetadataFields.readOptions(md).forEach((key, value) -> r.properties.put(key, String.valueOf(value)));

@@ -22,13 +22,15 @@ public final class SpreadsheetRenderTool implements McpTool {
         return ToolJson.descriptor(name(),
                 "READ: draw a SPREADSHEET_DOCUMENT template to a PNG the way the template editor shows it: column "
                 + "widths, cell text, <Parameter> for a parameter, bold, alignment, borders, merged cells and the "
-                + "names of the row areas on the left. Returns the PNG path, size, and an inline MCP image block "
-                + "(unless includeImage=false); unsupported names what the picture leaves out (pictures, colors, "
+                + "names of the row areas on the left. Returns the PNG path, size, an inline MCP image block "
+                + "(unless includeImage=false), and warnings for clipped/overflowing cell text or narrow columns; "
+                + "unsupported names what the picture leaves out (pictures, colors, "
                 + "drawings). Needs no platform and no display.",
                 "ЧТЕНИЕ: нарисовать макет SPREADSHEET_DOCUMENT в PNG так, как его показывает редактор макетов: "
                 + "ширины колонок, текст ячеек, <Параметр> для параметра, жирность, выравнивание, рамки, "
-                + "объединения и имена областей строк слева. Возвращает путь к PNG, размер и встроенный блок "
-                + "изображения MCP (если не задан includeImage=false); unsupported называет то, чего на картинке "
+                + "объединения и имена областей строк слева. Возвращает путь к PNG, размер, встроенный блок "
+                + "изображения MCP (если не задан includeImage=false) и warnings об обрезанном/переполненном тексте "
+                + "ячеек или узких колонках; unsupported называет то, чего на картинке "
                 + "нет (картинки, цвета, рисунки). Платформа и экран не нужны.",
                 props, "projectName", "templateFqn");
     }

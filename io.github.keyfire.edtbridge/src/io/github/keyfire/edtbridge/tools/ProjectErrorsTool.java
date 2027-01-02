@@ -241,6 +241,9 @@ public final class ProjectErrorsTool implements McpTool {
                         if ("eclipse".equals(problem.source)) rep.eclipse++;
                         else rep.edtCheck++;
                     }
+                    rep.scopeErrors = rep.errors;
+                    rep.scopeWarnings = rep.warnings;
+                    rep.scopeInfos = rep.infos;
                     baselineText = "baseline " + baselineId + ": " + diff.added().size() + " new, "
                             + diff.removed().size() + " resolved\n";
                     if (brief) {
@@ -265,11 +268,21 @@ public final class ProjectErrorsTool implements McpTool {
             }
             payload.addProperty("total", rep.total);
             payload.addProperty("totalBeforeFilter", rep.totalBeforeFilter);
+            int summaryErrors = severity != null && baselineMode == null ? rep.scopeErrors : rep.errors;
+            int summaryWarnings = severity != null && baselineMode == null ? rep.scopeWarnings : rep.warnings;
+            int summaryInfos = severity != null && baselineMode == null ? rep.scopeInfos : rep.infos;
             JsonObject bySeverity = new JsonObject();
-            bySeverity.addProperty("ERROR", rep.errors);
-            bySeverity.addProperty("WARNING", rep.warnings);
-            bySeverity.addProperty("INFO", rep.infos);
+            bySeverity.addProperty("ERROR", summaryErrors);
+            bySeverity.addProperty("WARNING", summaryWarnings);
+            bySeverity.addProperty("INFO", summaryInfos);
             payload.add("bySeverity", bySeverity);
+            if (severity != null && baselineMode == null) {
+                if (summaryWarnings > rep.warnings) {
+                    String warnNote = "severity filter hid " + (summaryWarnings - rep.warnings)
+                            + " WARNING(s) in scope (EDT reports calls to undeclared methods as WARNING).";
+                    hint = (hint == null || hint.isBlank()) ? warnNote : hint + " " + warnNote;
+                }
+            }
             JsonObject bySource = new JsonObject();
             bySource.addProperty("eclipse", rep.eclipse);
             bySource.addProperty("edtCheck", rep.edtCheck);
@@ -474,9 +487,15 @@ public final class ProjectErrorsTool implements McpTool {
     static String briefReport(String project, String fqn, String modulePath, String severity,
             ProjectGateway.ProblemReport rep, String hint) {
         StringBuilder sb = new StringBuilder();
+        int summaryErrors = (severity != null && (rep.scopeErrors + rep.scopeWarnings + rep.scopeInfos) > 0)
+                ? rep.scopeErrors : rep.errors;
+        int summaryWarnings = (severity != null && (rep.scopeErrors + rep.scopeWarnings + rep.scopeInfos) > 0)
+                ? rep.scopeWarnings : rep.warnings;
+        int summaryInfos = (severity != null && (rep.scopeErrors + rep.scopeWarnings + rep.scopeInfos) > 0)
+                ? rep.scopeInfos : rep.infos;
         sb.append(project != null ? project : "all open projects").append(": ").append(rep.total)
-          .append(" problem(s) (ERROR ").append(rep.errors).append(", WARNING ").append(rep.warnings)
-          .append(", INFO ").append(rep.infos).append("; eclipse ").append(rep.eclipse)
+          .append(" problem(s) (ERROR ").append(summaryErrors).append(", WARNING ").append(summaryWarnings)
+          .append(", INFO ").append(summaryInfos).append("; eclipse ").append(rep.eclipse)
           .append(", edt-check ").append(rep.edtCheck).append(")");
         if (rep.total != rep.totalBeforeFilter) {
             sb.append(", ").append(rep.totalBeforeFilter).append(" before the filter");

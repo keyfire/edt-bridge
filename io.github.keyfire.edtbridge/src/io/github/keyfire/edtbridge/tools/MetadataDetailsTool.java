@@ -78,10 +78,11 @@ public final class MetadataDetailsTool implements McpTool {
                 + "ForFolderAndItem on hierarchical catalog/chart attributes and tabular sections), "
                 + "and functionalOptions (name, optional location and parameters) on the object and "
                 + "any member controlled by a functional option. Catalog properties include "
-                + "hierarchical and hierarchyType; ScheduledJob properties include use, methodName, "
+                + "hierarchical and hierarchyType; AccumulationRegister properties include "
+                + "registerType (\"Balance\" by default or \"Turnovers\"); ScheduledJob properties include use, methodName, "
                 + "predefined, key, restartCountOnFailure and restartIntervalOnFailure, including "
                 + "model defaults; property values are strings.");
-        t.addProperty("descriptionRu", "Детали объекта метаданных верхнего уровня из живой модели EDT: основные свойства (тип, имя, uuid, комментарий, синоним) и структура по группам (реквизиты, табличные части, формы, команды, макеты, измерения, ресурсы, значения перечисления, ...), с типом значения каждого реквизита, свойством use (ForItem, ForFolder или ForFolderAndItem у реквизитов и табличных частей иерархических справочников и планов видов характеристик) и привязанными functionalOptions (имя, необязательные хранилище location и параметры parameters) на самом объекте и любом его элементе, входящем в состав функциональной опции. Для Catalog в properties возвращаются hierarchical и hierarchyType; для ScheduledJob – use, methodName, predefined, key, restartCountOnFailure и restartIntervalOnFailure, включая значения модели по умолчанию; значения свойств строковые.");
+        t.addProperty("descriptionRu", "Детали объекта метаданных верхнего уровня из живой модели EDT: основные свойства (тип, имя, uuid, комментарий, синоним) и структура по группам (реквизиты, табличные части, формы, команды, макеты, измерения, ресурсы, значения перечисления, ...), с типом значения каждого реквизита, свойством use (ForItem, ForFolder или ForFolderAndItem у реквизитов и табличных частей иерархических справочников и планов видов характеристик) и привязанными functionalOptions (имя, необязательные хранилище location и параметры parameters) на самом объекте и любом его элементе, входящем в состав функциональной опции. Для Catalog в properties возвращаются hierarchical и hierarchyType; для AccumulationRegister – registerType (\"Balance\" по умолчанию или \"Turnovers\"); для ScheduledJob – use, methodName, predefined, key, restartCountOnFailure и restartIntervalOnFailure, включая значения модели по умолчанию; значения свойств строковые.");
         t.add("inputSchema", schema);
         return t;
     }

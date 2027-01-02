@@ -265,4 +265,168 @@ class DcsEditTest {
                 () -> DcsEdit.apply(removed.text(), List.of(removeAmount)));
         assertTrue(missing.getMessage().contains("has no totalField amount; its total fields: Qty"));
     }
+
+    @Test void replaceFragmentNormalizesMixedCrlfLfAndDoubleCrWithoutProducingCrCrLf() {
+        // Mixed file with \r\r\n and bare \n inside a CRLF XML file.
+        String corrupted = SCHEMA.replace(
+                "<query>SELECT 1 AS Amount, &amp;Period AS Period</query>",
+                "<query>SELECT\r\r\n\t1 AS Amount,\n\t&amp;Period AS Period</query>");
+        var op = new DcsEdit.Operation("replaceFragment", null, null, null, null, null, null, null,
+                "SELECT\n\t1 AS Amount,\n\t&Period AS Period",
+                "SELECT\r\r\n\t2 AS Amount,\r\n\t&Period AS Period",
+                null, false);
+        var result = DcsEdit.apply(corrupted, List.of(op));
+        assertFalse(result.text().contains("\r\r\n"), "must never produce \\r\\r\\n");
+        assertTrue(result.text().contains("SELECT\r\n\t2 AS Amount,\r\n\t&amp;Period AS Period"));
+    }
+
+    @Test void addQuickFilterAndSetDataParameterBuildValidSettingsVariantXml() {
+        var filterOp = new DcsEdit.Operation("addQuickFilter", null, null, "Контрагент", null, "Контрагент", null,
+                null, null, null, null, false, null, null, null, null, false, false, null, null,
+                "В списке", Boolean.FALSE, "QuickAccess", "11111111-1111-1111-1111-111111111111");
+        var paramOp = new DcsEdit.Operation("setDataParameter", null, null, null, "Период", null, null,
+                null, null, null, null, false, null, null, null, null, false, false, "ThisMonth", "StandardPeriod",
+                null, Boolean.TRUE, "QuickAccess", "22222222-2222-2222-2222-222222222222");
+        var result = DcsEdit.apply(DcsEdit.STARTER_SCHEMA, List.of(filterOp, paramOp));
+        String xml = result.text();
+        assertTrue(xml.contains("<dcsset:filter>"));
+        assertTrue(xml.contains("<dcsset:left xsi:type=\"dcscor:Field\">Контрагент</dcsset:left>"));
+        assertTrue(xml.contains("<dcsset:comparisonType>InList</dcsset:comparisonType>"));
+        assertTrue(xml.contains("<dcsset:viewMode>QuickAccess</dcsset:viewMode>"));
+        assertTrue(xml.contains("<dcsset:userSettingID>11111111-1111-1111-1111-111111111111</dcsset:userSettingID>"));
+        assertTrue(xml.contains("<dcsset:dataParameters>"));
+        assertTrue(xml.contains("<dcscor:parameter>Период</dcscor:parameter>"));
+        assertTrue(xml.contains("<v8:variant xsi:type=\"v8:StandardPeriodVariant\">ThisMonth</v8:variant>"));
+        assertTrue(xml.indexOf("<dcsset:filter>") < xml.indexOf("<dcsset:dataParameters>"));
+        assertTrue(xml.indexOf("<dcsset:dataParameters>") < xml.indexOf("<dcsset:order>"));
+        assertFalse(xml.contains("\r\r\n"));
+    }
+
+    @Test void setOutputParameterTypesKnownDcsEnumsCorrectly() {
+        var autoPos = new DcsEdit.Operation("setOutputParameter", null, null, null, "АвтоПозицияРесурсов",
+                null, null, null, null, null, null, false, null, null, null, null, false, false,
+                "НеИспользовать", null);
+        var totals = new DcsEdit.Operation("setOutputParameter", null, null, null, "РасположениеИтогов",
+                null, null, null, null, null, null, false, null, null, null, null, false, false,
+                "Начало", null);
+        var grpPlace = new DcsEdit.Operation("setOutputParameter", null, null, null, "РасположениеПолейГруппировок",
+                null, null, null, null, null, null, false, null, null, null, null, false, false,
+                "ОтдельноИТолькоВИтогах", null);
+        var fix = new DcsEdit.Operation("setOutputParameter", null, null, null, "ФиксацияСлева",
+                null, null, null, null, null, null, false, null, null, null, null, false, false,
+                "Использовать", null);
+        String xml = DcsEdit.apply(DcsEdit.STARTER_SCHEMA, List.of(autoPos, totals, grpPlace, fix)).text();
+        assertTrue(xml.contains("<dcscor:value xsi:type=\"dcsset:DataCompositionResourcesAutoPosition\">DontUse</dcscor:value>"), xml);
+        assertTrue(xml.contains("<dcscor:value xsi:type=\"dcscor:DataCompositionTotalPlacement\">Begin</dcscor:value>"), xml);
+        assertTrue(xml.contains("<dcscor:value xsi:type=\"dcsset:DataCompositionGroupFieldsPlacement\">SeparatelyAndInTotalsOnly</dcscor:value>"), xml);
+        assertTrue(xml.contains("<dcscor:value xsi:type=\"dcsset:DataCompositionFixation\">Use</dcscor:value>"), xml);
+    }
+
+    @Test void addParameterSupportsExpressionAvailableAsFieldAndUse() {
+        var op = new DcsEdit.Operation("addParameter", null, null, null, "НачалоПериода", "Начало периода", "DateTime",
+                null, null, null, null, false, "&Период.ДатаНачала", null, null, null, false, false,
+                null, null, null, null, null, null, Boolean.FALSE, "Always", null, null);
+        String xml = DcsEdit.apply(DcsEdit.STARTER_SCHEMA, List.of(op)).text();
+        assertTrue(xml.contains("<expression>&amp;Период.ДатаНачала</expression>"), xml);
+        assertTrue(xml.contains("<availableAsField>false</availableAsField>"), xml);
+        assertTrue(xml.contains("<use>Always</use>"), xml);
+        assertTrue(xml.indexOf("<useRestriction>false</useRestriction>") < xml.indexOf("<expression>"));
+        assertTrue(xml.indexOf("<expression>") < xml.indexOf("<availableAsField>"));
+        assertTrue(xml.indexOf("<availableAsField>") < xml.indexOf("<use>Always</use>"));
+    }
+
+    @Test void setDataParameterAutoGeneratesUuidForQuickAccessAndNormalAndSupportsUserSettingAppearance() {
+        var quick = new DcsEdit.Operation("setDataParameter", null, null, null, "Период", null, null,
+                null, null, null, null, false, null, null, null, null, false, false, "ThisMonth", "StandardPeriod",
+                null, Boolean.TRUE, null, null, null, null, null, "QuickAccess");
+        var inaccessible = new DcsEdit.Operation("setDataParameter", null, null, null, "Скрытый", null, null,
+                null, null, null, null, false, null, null, null, null, false, false, "1", "Number",
+                null, Boolean.TRUE, "Inaccessible", null, null, null, null, null);
+        String xml = DcsEdit.apply(DcsEdit.STARTER_SCHEMA, List.of(quick, inaccessible)).text();
+        assertTrue(xml.contains("<dcsset:viewMode>QuickAccess</dcsset:viewMode>"), xml);
+        assertTrue(xml.matches("(?s).*<dcscor:parameter>Период</dcscor:parameter>.*?<dcsset:userSettingID>[0-9a-f-]{36}</dcsset:userSettingID>.*"), xml);
+        assertFalse(xml.matches("(?s).*<dcscor:parameter>Скрытый</dcscor:parameter>.*?<dcsset:userSettingID>.*?</dcscor:item>.*"), xml);
+    }
+
+    @Test void addCalculatedFieldAndSetFieldMinWidthAppearanceWork() {
+        var calc = new DcsEdit.Operation("addCalculatedField", null, "Маржа", null, null, "Маржа, %", null,
+                null, null, null, "ЧДЦ=2", false, "Прибыль / Выручка * 100", null, null, null, false, false,
+                null, null, null, null, null, null, null, null, Integer.valueOf(12), null);
+        var updateCalc = new DcsEdit.Operation("setField", null, "Маржа", null, null, null, null,
+                null, null, null, null, false, null, null, null, null, false, false,
+                null, null, null, null, null, null, null, null, Integer.valueOf(18), null);
+        var dataFieldWidth = new DcsEdit.Operation("setField", "Sales", "Amount", null, null, null, null,
+                null, null, null, "ЧДЦ=2", false, null, null, null, null, false, false,
+                null, null, null, null, null, null, null, null, Integer.valueOf(15), null);
+        String xml = DcsEdit.apply(FULL, List.of(calc, updateCalc, dataFieldWidth)).text();
+        assertTrue(xml.contains("<calculatedField>"), xml);
+        assertTrue(xml.contains("<dataPath>Маржа</dataPath>"), xml);
+        assertTrue(xml.contains("<expression>Прибыль / Выручка * 100</expression>"), xml);
+        assertTrue(xml.contains("<dcscor:parameter>МинимальнаяШирина</dcscor:parameter>\r\n\t\t\t\t<dcscor:value xsi:type=\"xs:decimal\">18</dcscor:value>"), xml);
+        assertTrue(xml.contains("<dcscor:parameter>МинимальнаяШирина</dcscor:parameter>\r\n\t\t\t\t\t<dcscor:value xsi:type=\"xs:decimal\">15</dcscor:value>"), xml);
+        assertTrue(xml.indexOf("<calculatedField>") < xml.indexOf("<settingsVariant>"));
+    }
+
+    @Test void escapeRawAmpersandsInQueriesEscapesParametersWithoutBreakingEntitiesOrCdata() {
+        String rawXml = HEAD
+                + "\t<dataSet xsi:type=\"DataSetQuery\">\r\n"
+                + "\t\t<name>Sales</name>\r\n"
+                + "\t\t<dataSource>Source</dataSource>\r\n"
+                + "\t\t<query>ВЫБРАТЬ * ГДЕ Дата &gt;= &НачалоПериода И Дата &lt;= &Период И Отчет = &ДатаОтчета "
+                + "И Метка = &amp;УжеЭкранирован И Знак = &quot;A&apos;&#10;&#x0A; "
+                + "<![CDATA[&RawInsideCdata &Another]]></query>\r\n"
+                + "\t</dataSet>\r\n"
+                + SETTINGS + "</DataCompositionSchema>";
+
+        String fixed = DcsEdit.escapeRawAmpersandsInQueries(rawXml);
+        assertTrue(fixed.contains("&gt;= &amp;НачалоПериода"), fixed);
+        assertTrue(fixed.contains("&lt;= &amp;Период"), fixed);
+        assertTrue(fixed.contains("= &amp;ДатаОтчета"), fixed);
+        assertTrue(fixed.contains("= &amp;УжеЭкранирован"), fixed);
+        assertFalse(fixed.contains("&amp;amp;"), fixed);
+        assertTrue(fixed.contains("&quot;A&apos;&#10;&#x0A;"), fixed);
+        assertTrue(fixed.contains("<![CDATA[&RawInsideCdata &Another]]>"), fixed);
+
+        // replaceFragment introducing raw &Param inside <query> auto-escapes and produces valid XML.
+        var fragOp = new DcsEdit.Operation("replaceFragment", null, null, null, null, null, null, null,
+                "SELECT 1 AS Amount", "SELECT &НачалоПериода AS StartDate, &ДатаОтчета AS ReportDate", null);
+        String afterFrag = DcsEdit.apply(SCHEMA, List.of(fragOp)).text();
+        assertTrue(afterFrag.contains("SELECT &amp;НачалоПериода AS StartDate, &amp;ДатаОтчета AS ReportDate"), afterFrag);
+        assertFalse(afterFrag.contains("&amp;amp;"), afterFrag);
+    }
+
+    @Test void addParameterSupportsUseRestrictionAvailableAsFieldAndDefaultValues() {
+        var restrictedDate = new DcsEdit.Operation("addParameter", null, null, null, "StartDate", "Start date", "Date",
+                null, null, null, null, false, null, null, null, null, false, false,
+                "2026-01-15", null, null, null, null, null, Boolean.FALSE, "Always", null, null, Boolean.TRUE);
+        var numParam = new DcsEdit.Operation("addParameter", null, null, null, "Limit", null, "Number(10,2)",
+                null, null, null, null, false, null, null, null, null, false, false,
+                "42.5", null, null, null, null, null, Boolean.TRUE, null, null, null, Boolean.FALSE);
+        var boolParam = new DcsEdit.Operation("addParameter", null, null, null, "OnlyActive", null, "Boolean",
+                null, null, null, null, false, null, null, null, null, false, false,
+                "true", null, null, null, null, null, null, null, null, null, Boolean.TRUE);
+        var strParam = new DcsEdit.Operation("addParameter", null, null, null, "Label", null, "String(20)",
+                null, null, null, null, false, null, null, null, null, false, false,
+                "A & B", null, null, null, null, null, null, null, null, null, null);
+        var periodParam = new DcsEdit.Operation("addParameter", null, null, null, "Period", null, "StandardPeriod",
+                null, null, null, null, false, null, null, null, null, false, false,
+                "ThisMonth", null, null, null, null, null, null, null, null, null, Boolean.FALSE);
+
+        String xml = DcsEdit.apply(DcsEdit.STARTER_SCHEMA,
+                List.of(restrictedDate, numParam, boolParam, strParam, periodParam)).text();
+
+        assertTrue(xml.contains("<value xsi:type=\"xs:dateTime\">2026-01-15T00:00:00</value>"), xml);
+        assertTrue(xml.contains("<useRestriction>true</useRestriction>"), xml);
+        assertTrue(xml.contains("<availableAsField>false</availableAsField>"), xml);
+        assertTrue(xml.contains("<value xsi:type=\"xs:decimal\">42.5</value>"), xml);
+        assertTrue(xml.contains("<availableAsField>true</availableAsField>"), xml);
+        assertTrue(xml.contains("<value xsi:type=\"xs:boolean\">true</value>"), xml);
+        assertTrue(xml.contains("<value xsi:type=\"xs:string\">A &amp; B</value>"), xml);
+        assertTrue(xml.contains("<v8:variant xsi:type=\"v8:StandardPeriodVariant\">ThisMonth</v8:variant>"), xml);
+
+        var badNum = new DcsEdit.Operation("addParameter", null, null, null, "BadNum", null, "Number(10,0)",
+                null, null, null, null, false, null, null, null, null, false, false,
+                "not-a-number", null, null, null, null, null, null, null, null, null, null);
+        assertThrows(IllegalArgumentException.class, () -> DcsEdit.apply(DcsEdit.STARTER_SCHEMA, List.of(badNum)));
+    }
 }
