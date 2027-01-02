@@ -321,6 +321,14 @@ final class FormSettings {
                 continue;
             }
             if (CONDITIONAL_APPEARANCE.equals(name)) {
+                if (FormHandlerEdits.isAdoptedForm(form)) {
+                    throw new IllegalArgumentException(
+                            "Declarative conditionalAppearance is not supported on adopted extension forms "
+                            + "(EDT does not serialize conditionalAppearance into the extension's Form.form). "
+                            + "Set conditional appearance programmatically via УсловноеОформление "
+                            + "(ConditionalAppearance) in the form module's OnCreateAtServer "
+                            + "(ПриСозданииНаСервере) handler instead.");
+                }
                 List<FormConditionalAppearanceEdits.RuleSpec> rules = FormConditionalAppearanceEdits.parse(raw, colors);
                 patch.add(new Assignment(name, form, null, rules, FormConditionalAppearanceEdits.display(rules)));
                 continue;

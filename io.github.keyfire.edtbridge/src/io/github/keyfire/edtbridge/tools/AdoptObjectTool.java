@@ -47,13 +47,17 @@ public final class AdoptObjectTool implements McpTool {
                 + "HTTPService.Api, Document.Заказ, Language.English, or a member of one by kind and name: "
                 + "Document.Заказ.Form.ФормаДокумента (the form comes with its form model, so its module "
                 + "can intercept handlers), Document.Заказ.Attribute.ДатаОтгрузки, "
-                + "Document.Заказ.TabularSection.Товары"));
+                + "Document.Заказ.TabularSection.Товары. Do NOT pass standard attributes (Date/Дата, "
+                + "Number/Номер, Description/Наименование, Code/Код, Posted/Проведен, "
+                + "DeletionMark/ПометкаУдаления, IsFolder/ЭтоГруппа, Parent/Родитель, Owner/Владелец, "
+                + "Ref/Ссылка) - they are inherited automatically with the parent object."));
         props.add("extendModule", ToolJson.boolProp("true sets the adopted object's module extension control "
-                + "to Extended and creates an empty extension module file when absent. Works for CommonModule, "
-                + "HTTPService, WebService, Catalog, Document, InformationRegister, AccumulationRegister, "
-                + "AccountingRegister, CalculationRegister, DataProcessor, Report, Constant, ExchangePlan, "
-                + "BusinessProcess, Task, ChartOfCharacteristicTypes, ChartOfAccounts, "
-                + "ChartOfCalculationTypes, Enum, DocumentJournal and CommonCommand. Optional, default false."));
+                + "to Extended and creates an empty extension module file when absent. Works ONLY for top-level "
+                + "metadata objects (CommonModule, HTTPService, WebService, Catalog, Document, registers, "
+                + "DataProcessor, Report, Constant, ExchangePlan, BusinessProcess, Task, charts, Enum, "
+                + "DocumentJournal and CommonCommand). NOT allowed for nested forms (*.Form.*): adopting a form "
+                + "already creates its extension form module ready for &Перед/&После/&Вместо handlers. "
+                + "Optional, default false."));
         props.add("moduleType", ToolJson.strProp("Which module to extend when extendModule=true: Module, "
                 + "ObjectModule, ManagerModule, RecordSetModule, ValueManagerModule, CommandModule or all. "
                 + "Optional; omitted extends the object's primary module (Module, ObjectModule, "
@@ -67,14 +71,22 @@ public final class AdoptObjectTool implements McpTool {
                 + "object, and the one that completes edt_create_extension. Runs EDT's own "
                 + "IModelObjectAdopter, so the adopted copy gets the correct objectBelonging, the link "
                 + "back to the base object's uuid and the per-property control block, and is attached to "
-                + "the extension's configuration - none of which is safe to hand-write. Dry-run by "
+                + "the extension's configuration - none of which is safe to hand-write. Standard attributes "
+                + "(Date/Дата, Number/Номер, Description/Наименование, Code/Код, Posted/Проведен, "
+                + "DeletionMark/ПометкаУдаления, IsFolder/ЭтоГруппа, Parent/Родитель, Owner/Владелец, "
+                + "Ref/Ссылка) are inherited automatically when the parent object is adopted and must not "
+                + "be adopted separately. Dry-run by "
                 + "default; additive, so no force, but a configured token is required.",
                 "ЗАПИСЬ (Phase 2): заимствовать объект базовой конфигурации в проект расширения - шаг, "
                 + "без которого расширение не может ничего перехватить у этого объекта, и который "
                 + "достраивает edt_create_extension. Работает штатный IModelObjectAdopter EDT, поэтому "
                 + "заимствованная копия получает верный objectBelonging, ссылку на uuid базового "
                 + "объекта и блок пофайловых флагов управления свойствами, и привязывается к "
-                + "конфигурации расширения - писать это руками небезопасно. По умолчанию dry-run; "
+                + "конфигурации расширения - писать это руками небезопасно. Стандартные реквизиты "
+                + "(Дата/Date, Номер/Number, Наименование/Description, Код/Code, Проведен/Posted, "
+                + "ПометкаУдаления/DeletionMark, ЭтоГруппа/IsFolder, Родитель/Parent, Владелец/Owner, "
+                + "Ссылка/Ref) наследуются автоматически с родительским объектом и отдельно не "
+                + "заимствуются. По умолчанию dry-run; "
                 + "аддитивно, force не нужен, но нужен токен.",
                 props, "projectName", "fqn");
     }
@@ -122,6 +134,9 @@ public final class AdoptObjectTool implements McpTool {
             }
             if (res.warning != null) {
                 o.addProperty("warning", res.warning);
+            }
+            if (res.hint != null) {
+                o.addProperty("hint", res.hint);
             }
             if (res.message != null) {
                 o.addProperty("message", res.message);

@@ -64,6 +64,17 @@ public final class MetadataSettingsGateway {
         return manager != null && manager.getProject(project) instanceof IExtensionProject;
     }
 
+    /** Name of the base configuration project when {@code project} is an extension with a parent, else null. */
+    static String baseProjectName(IProject project) {
+        if (project == null) return null;
+        var manager = ServiceAccess.get(IV8ProjectManager.class);
+        if (manager != null && manager.getProject(project) instanceof IExtensionProject ext
+                && ext.getParentProject() != null) {
+            return ext.getParentProject().getName();
+        }
+        return null;
+    }
+
     public Result modifyObject(String projectName, String fqn, Map<String, Object> properties,
             boolean extendModule, boolean apply) {
         return modifyObject(projectName, fqn, properties, extendModule, null, apply);

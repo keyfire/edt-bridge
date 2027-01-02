@@ -103,14 +103,19 @@ class TopAuditFixesRegressionTest {
                 "fields", List.of("Status"),
                 "filter", List.of(Map.of("field", "List.Posted", "comparison", "Equal", "value", true)),
                 "appearance", Map.of("BackColor", "#FFE0E0"));
-        FormSettings.apply(adopted, Map.of(
-                "titleRu", "Extended List",
-                "conditionalAppearance", List.of(rule)), false);
-
+        FormSettings.apply(adopted, Map.of("titleRu", "Extended List"), false);
         assertEquals(Boolean.TRUE, adopted.getUserChangedProperties().get("title"));
-        assertEquals(Boolean.TRUE, adopted.getUserChangedProperties().get("conditionalAppearance"));
-        assertNotNull(adopted.getConditionalAppearance());
-        assertEquals(1, adopted.getConditionalAppearance().getItems().size());
+
+        // Declarative conditionalAppearance on adopted extension forms is rejected (EDT does not serialize it).
+        IllegalArgumentException caErr = assertThrows(IllegalArgumentException.class,
+                () -> FormSettings.apply(adopted, Map.of("conditionalAppearance", List.of(rule)), false));
+        assertTrue(caErr.getMessage().contains("УсловноеОформление"), caErr.getMessage());
+
+        // Own (non-adopted) forms still accept declarative conditionalAppearance.
+        Form own = FormFactory.eINSTANCE.createForm();
+        FormSettings.apply(own, Map.of("conditionalAppearance", List.of(rule)), false);
+        assertNotNull(own.getConditionalAppearance());
+        assertEquals(1, own.getConditionalAppearance().getItems().size());
 
         FormField field = FormFactory.eINSTANCE.createFormField();
         field.setName("Status");

@@ -166,6 +166,27 @@ final class FormPictures {
             Map.entry("filter", List.of("FilterByCurrentValue", "SetListSettings")),
             Map.entry("settings", List.of("Settings", "CustomizeForm")));
 
+    static final List<String> POPULAR_STANDARD_PICTURES = List.of(
+            "StdPicture.Change", "StdPicture.Print", "StdPicture.Refresh", "StdPicture.SaveFile",
+            "StdPicture.GenerateReport", "StdPicture.Find", "StdPicture.CheckSyntax",
+            "StdPicture.SettingsComposerUserSettings", "StdPicture.Post", "StdPicture.Write",
+            "StdPicture.Delete", "StdPicture.CreateListItem");
+
+    static final String POPULAR_STD_PICTURES_HINT =
+            "Use a valid platform StdPicture.<Name> (popular names: "
+            + String.join(", ", POPULAR_STANDARD_PICTURES)
+            + ") or CommonPicture.<Name>.";
+
+    static String missingPictureHint(String errorMessage) {
+        if (errorMessage == null) {
+            return null;
+        }
+        if (errorMessage.contains("no standard picture ") || errorMessage.contains("picture could not be resolved")) {
+            return POPULAR_STD_PICTURES_HINT;
+        }
+        return null;
+    }
+
     private static String missing(PictureNames.Name name, IEObjectProvider provider, Version version) {
         if (name.kind() == PictureNames.Kind.COMMON) {
             return "the configuration has no common picture " + name.name() + " (CommonPicture." + name.name() + ")";
@@ -186,7 +207,8 @@ final class FormPictures {
         }
         return "no standard picture " + name.name() + (name.kind() == PictureNames.Kind.EITHER
                 ? " and no common picture of that name" : "") + " in platform " + version
-                + (similar.isEmpty() ? "" : "; similar standard pictures: " + String.join(", ", new ArrayList<>(similar)));
+                + (similar.isEmpty() ? "" : "; similar standard pictures: " + String.join(", ", new ArrayList<>(similar)))
+                + "; common valid StdPicture names: " + String.join(", ", POPULAR_STANDARD_PICTURES.subList(0, 8));
     }
 
     private static String stringFeature(EObject object, String feature) {

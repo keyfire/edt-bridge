@@ -108,12 +108,15 @@ class FormHandlerExtensionTest {
 
         var onExtItem = FormHandlerEdits.checkAdd(adoptedForm, extensionField, "OnChange",
                 "ПриИзменении", ExtendedMethodCallType.AFTER);
-        assertFalse(onExtItem.ok());
-        assertTrue(onExtItem.message().contains("Ext_CustomField"), onExtItem.message());
+        assertTrue(onExtItem.ok(), "extension-owned item should softly ignore callType instead of failing");
+        assertTrue(onExtItem.callTypeIgnored());
+        assertNotNull(onExtItem.warning());
+        assertTrue(onExtItem.warning().contains("Ext_CustomField"), onExtItem.warning());
 
         var onAdoptedItem = FormHandlerEdits.checkAdd(adoptedForm, adoptedCopy, "OnChange",
                 "ПриИзменении", ExtendedMethodCallType.AFTER);
         assertTrue(onAdoptedItem.ok());
+        assertFalse(onAdoptedItem.callTypeIgnored());
         assertNotNull(onCreate);
     }
 

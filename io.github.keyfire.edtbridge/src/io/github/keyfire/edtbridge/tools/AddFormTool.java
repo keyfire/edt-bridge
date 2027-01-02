@@ -57,7 +57,9 @@ public final class AddFormTool implements McpTool {
                 + "ExternalDataProcessor -> OBJECT with the main Объект attribute, InformationRegister -> RECORD, "
                 + "Report/ExternalReport -> REPORT; pass GENERIC for a blank form without a main attribute)."));
         props.add("synonymRu", ToolJson.strProp("Russian synonym. Optional."));
-        props.add("defaultForm", ToolJson.boolProp("Also make it the owner's default form. Optional, default false."));
+        props.add("defaultForm", ToolJson.boolProp("Also make it the owner's default form. Optional: defaults to true "
+                + "automatically when creating the first form of an ExternalDataProcessor or ExternalReport "
+                + "whose defaultForm is empty; otherwise defaults to false."));
         props.add("columnCount", ToolJson.intProp("Column count passed to the generator (EDT's wizard default is 1). "
                 + "Optional."));
         props.add("apply", ToolJson.boolProp("false (default) = dry-run: validate (owner exists, carries forms, name "
@@ -104,7 +106,7 @@ public final class AddFormTool implements McpTool {
         }
         String formType = ToolJson.getStr(args, "formType");
         String synonymRu = ToolJson.getStr(args, "synonymRu");
-        boolean defaultForm = ToolJson.getBool(args, "defaultForm");
+        Boolean defaultForm = ToolJson.getBoolOrNull(args, "defaultForm");
         Integer columnCount = getInt(args, "columnCount");
         boolean apply = ToolJson.getBool(args, "apply");
         try {

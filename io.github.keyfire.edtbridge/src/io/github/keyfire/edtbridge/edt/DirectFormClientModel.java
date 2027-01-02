@@ -190,7 +190,11 @@ final class DirectFormClientModel {
         }
         FormClientLayout.CommandBarSpec spec = new FormClientLayout.CommandBarSpec();
         spec.name = bar.getName();
-        spec.visible = boolOrDefault(bar, "visible", true);
+        // In 1C Designer, AutoCommandBar has no standalone Visible property (bar visibility is
+        // controlled by Form/Table showCommandBar and commandBarLocation). EMF inherits Group.visible
+        // with default false when <visible> is omitted in Form.form, so treat AutoCommandBar as
+        // visible here rather than hiding the whole command bar.
+        spec.visible = true;
         spec.autoFill = boolOrDefault(bar, "autoFill", true);
         for (FormItem item : bar.getItems()) {
             FormClientLayout.ItemSpec extracted = extractItem(item, v85, false);

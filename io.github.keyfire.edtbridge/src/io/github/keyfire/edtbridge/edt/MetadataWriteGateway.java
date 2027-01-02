@@ -2820,7 +2820,58 @@ public final class MetadataWriteGateway {
         public List<String> modulePaths = new ArrayList<>();
         public String plan;
         public String warning;
+        public String hint;
         public String message;
+    }
+
+    public static final String STANDARD_ATTRIBUTE_ADOPT_HINT =
+            "Standard attributes are inherited automatically when the parent object is adopted - "
+            + "do not call edt_adopt_object on them.";
+
+    private static final java.util.Set<String> STANDARD_ATTRIBUTE_NAMES = java.util.Set.of(
+            "дата", "date",
+            "номер", "number",
+            "наименование", "description",
+            "код", "code",
+            "проведен", "posted",
+            "пометкаудаления", "deletionmark",
+            "этогруппа", "isfolder",
+            "родитель", "parent",
+            "владелец", "owner",
+            "ссылка", "ref");
+
+    /**
+     * Return the standard attribute name when {@code fqn} targets a standard attribute (either as
+     * {@code Attribute.<Name>} / {@code StandardAttribute.<Name>} or as
+     * {@code <Kind>.<Object>.Attribute.<Name>} / {@code <Kind>.<Object>.StandardAttribute.<Name>}),
+     * or {@code null} otherwise. Tabular-section attributes ({@code ...TabularSection.<TS>.Attribute.<Name>})
+     * are not treated as standard attributes.
+     */
+    public static String standardAttributeName(String fqn) {
+        if (fqn == null || fqn.isBlank()) {
+            return null;
+        }
+        String[] parts = fqn.trim().split("\\.");
+        String kindSegment;
+        String attrName;
+        if (parts.length == 2) {
+            kindSegment = parts[0];
+            attrName = parts[1];
+        } else if (parts.length == 4) {
+            kindSegment = parts[2];
+            attrName = parts[3];
+        } else {
+            return null;
+        }
+        String kindLower = kindSegment.toLowerCase(java.util.Locale.ROOT);
+        boolean isAttrSegment = kindLower.equals("attribute")
+                || kindLower.equals("standardattribute")
+                || kindLower.equals("реквизит")
+                || kindLower.equals("стандартныйреквизит");
+        if (!isAttrSegment) {
+            return null;
+        }
+        return STANDARD_ATTRIBUTE_NAMES.contains(attrName.toLowerCase(java.util.Locale.ROOT)) ? attrName : null;
     }
 
     /**
@@ -2873,6 +2924,14 @@ public final class MetadataWriteGateway {
         }
         if (!extendModule && moduleType != null && !moduleType.isBlank()) {
             r.message = "moduleType requires extendModule=true";
+            return r;
+        }
+        String stdAttr = standardAttributeName(fqn);
+        if (stdAttr != null) {
+            r.ok = false;
+            r.adoptable = Boolean.FALSE;
+            r.message = "cannot adopt standard attribute \"" + stdAttr + "\" (" + fqn + ")";
+            r.hint = STANDARD_ATTRIBUTE_ADOPT_HINT;
             return r;
         }
         IProject p = ResourcesPlugin.getWorkspace().getRoot().getProject(projectName);
@@ -2945,7 +3004,14 @@ public final class MetadataWriteGateway {
         List<AdoptedModuleExtension.Slot> plannedModuleSlots = List.of();
         if (extendModule) {
             if (r.nested) {
-                r.message = "extendModule applies to top-level metadata objects, not nested members (" + r.type + ")";
+                boolean isFormMember = "Form".equalsIgnoreCase(r.type)
+                        || (fqn != null && fqn.contains(".Form."));
+                r.message = isFormMember
+                        ? "extendModule=true is not allowed for nested forms (" + fqn
+                                + "): adopting a form already creates its extension form module ready for "
+                                + "&Перед/&После/&Вместо handlers. Call edt_adopt_object without extendModule."
+                        : "extendModule=true applies only to top-level metadata objects, not nested members ("
+                                + r.type + "). Call edt_adopt_object without extendModule.";
                 return r;
             }
             try {

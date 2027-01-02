@@ -237,6 +237,12 @@ public final class FormWriteGateway {
      */
     public AddFormResult addForm(String projectName, String ownerFqn, String name, String formTypeArg,
             String synonymRu, boolean setDefault, Integer columnCount, boolean apply) {
+        return addForm(projectName, ownerFqn, name, formTypeArg, synonymRu,
+                Boolean.valueOf(setDefault), columnCount, apply);
+    }
+
+    public AddFormResult addForm(String projectName, String ownerFqn, String name, String formTypeArg,
+            String synonymRu, Boolean setDefaultArg, Integer columnCount, boolean apply) {
         AddFormResult r = new AddFormResult();
         r.projectName = projectName;
         r.ownerFqn = ownerFqn;
@@ -269,6 +275,7 @@ public final class FormWriteGateway {
         // has no namesake form yet.
         final String[] ownerEClass = {null};
         final String[] formsFeature = {null};
+        final boolean[] defaultFormEmpty = {false};
         model.executeReadonlyTask(new AbstractBmTask<Object>("edt-bridge.addForm.validate") {
             @Override
             public Object execute(IBmTransaction tx, IProgressMonitor monitor) {
@@ -295,6 +302,10 @@ public final class FormWriteGateway {
                     }
                 }
                 r.nameAvailable = free;
+                EStructuralFeature defFeat = owner.eClass().getEStructuralFeature("defaultForm");
+                if (defFeat != null && owner.eGet(defFeat) == null) {
+                    defaultFormEmpty[0] = true;
+                }
                 return null;
             }
         });
@@ -316,6 +327,11 @@ public final class FormWriteGateway {
             return r;
         }
         r.formType = formType.name();
+        boolean isExternalOwner = "ExternalDataProcessor".equals(ownerEClass[0])
+                || "ExternalReport".equals(ownerEClass[0]);
+        boolean autoDefault = setDefaultArg == null && isExternalOwner
+                && r.existingForms.isEmpty() && defaultFormEmpty[0];
+        final boolean setDefault = Boolean.TRUE.equals(setDefaultArg) || autoDefault;
         if (setDefault) {
             try {
                 r.defaultFormProperty = model.executeReadonlyTask(new AbstractBmTask<String>("edt-bridge.addForm.default") {
@@ -333,7 +349,7 @@ public final class FormWriteGateway {
         r.formFqn = ownerFqn + ".Form." + name;
         r.defaultForm = setDefault;
         r.plan = "Create form \"" + name + "\" [" + formType.name() + "] on " + ownerFqn
-                + (setDefault ? " and make it the default form" : "")
+                + (setDefault ? (autoDefault ? " and automatically set it as the default form" : " and make it the default form") : "")
                 + (synonymRu != null && !synonymRu.isBlank() ? " (synonym: " + synonymRu + ")" : "");
         r.warning = "a form is part of the configuration's user interface - the generated content follows "
                 + "EDT's own wizard, review it before shipping.";
@@ -915,6 +931,7 @@ public final class FormWriteGateway {
         public String modulePath;      // commands: where the handler stub landed
         public String plan;
         public String warning;
+        public String hint;
         public String message;
         public Map<String, Object> properties = new LinkedHashMap<>();
         public final List<String> members = new ArrayList<>();     // what the form carries now
@@ -1891,6 +1908,7 @@ public final class FormWriteGateway {
             r.message = "the form already has a command named \"" + name + "\"";
         } else if (optionIssue != null) {
             r.message = optionIssue;
+            r.hint = validationHint(optionIssue);
         }
         if (!apply) {
             return r;
@@ -2021,7 +2039,9 @@ public final class FormWriteGateway {
         boolean russian = scriptVariantOf(p) == ScriptVariant.RUSSIAN;
         final String parentBase = parentBaseHandler(p, formFqn, r.owner, event);
         String[] namePrefix = {null};
-        inspectHandlerTarget(model, r, formFqn, r.owner, event, callType, parentBase, russian, namePrefix);
+        ExtendedMethodCallType[] effectiveCallTypeHolder = {callType};
+        inspectHandlerTarget(model, r, formFqn, r.owner, event, callType, parentBase, russian,
+                namePrefix, effectiveCallTypeHolder);
         if (!r.formFound) {
             r.message = "form not found: " + formFqn;
             return r;
@@ -2040,9 +2060,11 @@ public final class FormWriteGateway {
                     + " it allows";
             return r;
         }
+        final ExtendedMethodCallType effectiveCallType = effectiveCallTypeHolder[0];
+        r.callType = FormHandlerEdits.callTypeName(effectiveCallType);
         String handler = (handlerName == null || handlerName.isBlank())
                 ? FormHandlerEdits.defaultHandlerName(r.owner, russian ? r.eventRu : r.event,
-                        callType, namePrefix[0], russian)
+                        effectiveCallType, namePrefix[0], russian)
                 : handlerName;
         if (!IDENT.matcher(handler).matches()) {
             r.message = "handler is not a valid 1C identifier: \"" + handler + "\"";
@@ -2096,7 +2118,8 @@ public final class FormWriteGateway {
                         failure[0] = check.message();
                         return null;
                     }
-                    EventHandler eventHandler = FormHandlerEdits.createHandler(allowed, handler, callType);
+                    ExtendedMethodCallType appliedCallType = check.callTypeIgnored() ? null : callType;
+                    EventHandler eventHandler = FormHandlerEdits.createHandler(allowed, handler, appliedCallType);
                     EventHandlerContainer targetContainer = FormHandlerEdits.targetContainer(
                             entity, ext -> extInfoAllowsEvent(ext, entity, eventName));
                     targetContainer.getHandlers().add(eventHandler);
@@ -2113,10 +2136,11 @@ public final class FormWriteGateway {
         }
         if (createHandler) {
             try {
-                r.modulePath = writeHandlerStub(p, model, formFqn, handler, r.directive, r.parameters);
+                String regionName = FormHandlerEdits.handlerRegionName(r.owner != null, false, russian);
+                r.modulePath = writeHandlerStub(p, model, formFqn, handler, r.directive, r.parameters, regionName);
             } catch (Exception ex) {
-                r.warning = "the handler is registered, but its stub could not be written: "
-                        + GatewaySupport.describeCause(ex);
+                r.warning = appendWarning(r.warning, "the handler is registered, but its stub could not be written: "
+                        + GatewaySupport.describeCause(ex));
             }
         }
         String topFqn = formTopFqn(model, formFqn);
@@ -2349,7 +2373,7 @@ public final class FormWriteGateway {
      */
     private void inspectHandlerTarget(IBmModel model, FormHandlerResult r, String formFqn,
             String itemName, String event, ExtendedMethodCallType callType, String parentBaseHandler,
-            boolean russian, String[] namePrefixOut) {
+            boolean russian, String[] namePrefixOut, ExtendedMethodCallType[] effectiveCallTypeOut) {
         model.executeReadonlyTask(new AbstractBmTask<Object>("edt-bridge.addFormHandler.inspect") {
             @Override
             public Object execute(IBmTransaction tx, IProgressMonitor monitor) {
@@ -2403,6 +2427,12 @@ public final class FormWriteGateway {
                 r.baseHandler = check.baseHandler();
                 r.existingHandler = check.existingHandler();
                 r.eventFree = Boolean.valueOf(check.ok());
+                if (check.callTypeIgnored()) {
+                    effectiveCallTypeOut[0] = null;
+                }
+                if (check.warning() != null && !check.warning().isBlank()) {
+                    r.warning = appendWarning(r.warning, check.warning());
+                }
                 if (!check.ok()) {
                     r.message = check.message();
                 }
@@ -2738,6 +2768,7 @@ public final class FormWriteGateway {
             r.message = "the form has no command named \"" + name + "\"";
         } else if (optionIssue != null) {
             r.message = optionIssue;
+            r.hint = validationHint(optionIssue);
         } else if (wantsHandler) {
             r.warning = "the handler procedure itself is not renamed - point the command at a procedure "
                     + "that exists in the form module, or add it with edt_add_method.";
@@ -3529,9 +3560,11 @@ public final class FormWriteGateway {
     private String writeHandlerStub(IProject project, IBmModel model, String formFqn, String handler)
             throws Exception {
         boolean commandVariant = scriptVariantOf(project) == ScriptVariant.RUSSIAN;
+        String regionName = FormHandlerEdits.handlerRegionName(false, true, commandVariant);
         return writeHandlerStub(project, model, formFqn, handler,
                 commandVariant ? "&НаКлиенте" : "&AtClient",
-                List.of(commandVariant ? "Команда" : "Command"));
+                List.of(commandVariant ? "Команда" : "Command"),
+                regionName);
     }
 
     /**
@@ -3539,7 +3572,7 @@ public final class FormWriteGateway {
      * declares its own signature, and an event that runs on the server refuses the client directive.
      */
     private String writeHandlerStub(IProject project, IBmModel model, String formFqn, String handler,
-            String directive, List<String> parameters) throws Exception {
+            String directive, List<String> parameters, String regionName) throws Exception {
         IProjectFileSystemSupportProvider provider = fileSystemSupportProvider();
         if (provider == null) {
             throw new IllegalStateException("project file-system support unavailable");
@@ -3568,10 +3601,9 @@ public final class FormWriteGateway {
         }
         String signature = handler + "(" + String.join(", ", parameters) + ")";
         String stub = russian
-                ? directive + "\nПроцедура " + signature + "\n\nКонецПроцедуры\n"
-                : directive + "\nProcedure " + signature + "\n\nEndProcedure\n";
-        String body = existing.isBlank() ? stub
-                : existing + (existing.endsWith("\n") ? "\n" : "\n\n") + stub;
+                ? directive + "\nПроцедура " + signature + "\n\nКонецПроцедуры"
+                : directive + "\nProcedure " + signature + "\n\nEndProcedure";
+        String body = FormHandlerEdits.insertHandlerStub(existing, stub, regionName, russian);
         IProgressMonitor monitor = new NullProgressMonitor();
         createParentFolders(file);
         java.io.InputStream in =
@@ -3634,6 +3666,7 @@ public final class FormWriteGateway {
         public Boolean present;
         public String plan;
         public String warning;
+        public String hint;
         public String message;
         public final List<String> items = new ArrayList<>();
         public boolean structural;
@@ -3717,11 +3750,15 @@ public final class FormWriteGateway {
             r.message = "button needs a command - the name of a form command";
             return r;
         }
+        String kindOptionProblem = validateKindSpecificOptions(itemKind, options);
+        if (kindOptionProblem != null) {
+            r.message = kindOptionProblem;
+            return r;
+        }
         final ManagedFormGroupType group = "group".equals(itemKind)
                 ? resolveGroupType(groupType) : null;
         if ("group".equals(itemKind) && group == null) {
-            r.message = "unknown groupType: \"" + groupType + "\" (usual group, page, pages, command bar, "
-                    + "button group, column group, popup)";
+            r.message = unknownGroupTypeMessage(groupType);
             return r;
         }
 
@@ -3774,6 +3811,9 @@ public final class FormWriteGateway {
                     FormItemEdits.Position destination = FormItemEdits.position(form, null, parentName,
                             index, beforeItem, afterItem);
                     placement[0] = destination.describe();
+                    if ("group".equals(itemKind) && problem[0] == null) {
+                        problem[0] = validateGroupPlacement(group, destination.parent);
+                    }
                     FormFieldPaths.Route fieldRoute = null;
                     if ("field".equals(itemKind) && problem[0] == null) {
                         fieldRoute = fieldRoute(form, destination.parent, dataPath);
@@ -3833,6 +3873,7 @@ public final class FormWriteGateway {
             r.message = "parent container not found on the form: \"" + parentName + "\"";
         } else if (problem[0] != null) {
             r.message = problem[0];
+            r.hint = validationHint(problem[0]);
         }
 
         if (!apply) {
@@ -3977,6 +4018,488 @@ public final class FormWriteGateway {
             r.warning = appendWarning(r.warning, itemWarning[0]);
         }
         return r;
+    }
+
+    private static final java.util.regex.Pattern INDEX_RANGE_PATTERN =
+            java.util.regex.Pattern.compile("index must be between 0 and (\\d+)");
+
+    /** Actionable hint for known validation failures (unknown StdPicture.*, out-of-range index). */
+    public static String validationHint(String errorMessage) {
+        if (errorMessage == null || errorMessage.isBlank()) {
+            return null;
+        }
+        String picHint = FormPictures.missingPictureHint(errorMessage);
+        if (picHint != null) {
+            return picHint;
+        }
+        java.util.regex.Matcher m = INDEX_RANGE_PATTERN.matcher(errorMessage);
+        if (m.find()) {
+            String maxIndex = m.group(1);
+            if ("0".equals(maxIndex)) {
+                return "The target container currently has 0 items; valid index is 0 (0..0), "
+                        + "or omit index to append at the end.";
+            }
+            return "Valid index range for this container is 0.." + maxIndex
+                    + ", or omit index to append at the end.";
+        }
+        return null;
+    }
+
+    /** Early kind-specific option guards before opening a BM transaction. */
+    static String validateKindSpecificOptions(String itemKind, Map<String, Object> options) {
+        if (options == null || options.isEmpty()) {
+            return null;
+        }
+        if ("button".equals(itemKind) && options.containsKey("picture")) {
+            return "picture is not supported on kind=\"button\": a button's picture is controlled by its "
+                    + "FormCommand; set picture via edt_add_form_command or edt_modify_form_command";
+        }
+        if (!"field".equals(itemKind) && options.containsKey("tableAutoWidth")) {
+            return "tableAutoWidth is only supported on kind=\"field\" (a table column), not kind=\""
+                    + itemKind + "\"";
+        }
+        if (!"field".equals(itemKind) && options.containsKey("autoMaxWidth")) {
+            return "autoMaxWidth is only supported on InputField and LabelField (kind=\"field\"), not kind=\""
+                    + itemKind + "\" (FormGroup and CheckBox/CheckBoxField do not support autoMaxWidth)";
+        }
+        return null;
+    }
+
+    /** Input descriptor for one item inside a batch {@link #addFormItems} call. */
+    public record BatchItemSpec(String kind, String name, String parent, String dataPath, String command,
+            String groupType, String titleRu, Integer index, String beforeItem, String afterItem,
+            Map<String, Object> settings, String decorationType) { }
+
+    /** Outcome of a batch {@link #addFormItems} call (one transaction, one Form.form serialization). */
+    public static final class BatchFormItemsResult {
+        public boolean ok;
+        public boolean applied;
+        public Boolean batchRolledBack;
+        public String projectName;
+        public String formFqn;
+        public boolean formFound;
+        public int count;
+        public final List<FormItemResult> items = new ArrayList<>();
+        public String warning;
+        public String hint;
+        public String message;
+    }
+
+    private static final class BatchAbortException extends RuntimeException {
+        BatchAbortException(String message) {
+            super(message);
+        }
+    }
+
+    static BatchFormItemsResult markBatchRolledBack(BatchFormItemsResult batch, boolean apply, String message) {
+        batch.ok = false;
+        batch.applied = false;
+        batch.message = message;
+        for (FormItemResult item : batch.items) {
+            item.applied = false;
+        }
+        if (apply) {
+            batch.batchRolledBack = Boolean.TRUE;
+            String specific = validationHint(message);
+            batch.hint = (specific != null ? specific + " " : "")
+                    + "The entire batch was rolled back (nothing was added to the form). "
+                    + "Fix the reported error and resubmit the full items batch.";
+        } else if (batch.hint == null) {
+            batch.hint = validationHint(message);
+        }
+        return batch;
+    }
+
+    /** Add several items to one managed form in a single BM transaction and one Form.form export. */
+    public BatchFormItemsResult addFormItems(String projectName, String formFqn, List<BatchItemSpec> specs,
+            boolean apply) {
+        BatchFormItemsResult batch = new BatchFormItemsResult();
+        batch.projectName = projectName;
+        batch.formFqn = formFqn;
+        if (specs == null || specs.isEmpty()) {
+            batch.message = "items must contain at least one item specification";
+            return batch;
+        }
+        if (specs.size() > 50) {
+            batch.message = "items supports at most 50 items per call (got " + specs.size() + ")";
+            return batch;
+        }
+        IProject p = ResourcesPlugin.getWorkspace().getRoot().getProject(projectName);
+        if (!p.exists() || !p.isOpen()) {
+            batch.message = "project not found or closed: " + projectName;
+            return batch;
+        }
+        if (formFqn == null || formFqn.isBlank()) {
+            batch.message = "formFqn is required";
+            return batch;
+        }
+        IBmModelManager mm = ServiceAccess.get(IBmModelManager.class);
+        IBmModel model = (mm == null) ? null : mm.getModel(p);
+        if (model == null) {
+            batch.message = "no BM model for project: " + projectName;
+            return batch;
+        }
+        String diskProblem = FormFileSync.settle(p, model, formFqn);
+        if (diskProblem != null) {
+            batch.message = diskProblem;
+            return batch;
+        }
+
+        // Pre-validate shapes before touching BM.
+        List<String> kinds = new ArrayList<>();
+        List<ManagedFormGroupType> groups = new ArrayList<>();
+        List<ManagedFormDecorationType> decorations = new ArrayList<>();
+        List<Map<String, Object>> optionMaps = new ArrayList<>();
+        for (int i = 0; i < specs.size(); i++) {
+            BatchItemSpec spec = specs.get(i);
+            String prefix = "items[" + i + "]: ";
+            String itemKind = spec.kind() == null ? "" : spec.kind().trim().toLowerCase(Locale.ROOT);
+            if (!List.of("field", "table", "button", "group", "decoration").contains(itemKind)) {
+                return markBatchRolledBack(batch, apply,
+                        prefix + "unknown kind: \"" + spec.kind() + "\" (use field, table, button, group or decoration)");
+            }
+            if (spec.decorationType() != null && !"decoration".equals(itemKind)) {
+                return markBatchRolledBack(batch, apply, prefix + "decorationType requires kind=decoration");
+            }
+            if (spec.name() != null && !spec.name().isBlank() && !IDENT.matcher(spec.name()).matches()) {
+                return markBatchRolledBack(batch, apply,
+                        prefix + "name is not a valid 1C identifier: \"" + spec.name() + "\"");
+            }
+            if (("field".equals(itemKind) || "table".equals(itemKind))
+                    && (spec.dataPath() == null || spec.dataPath().isBlank())) {
+                return markBatchRolledBack(batch, apply, prefix + itemKind + " needs a dataPath");
+            }
+            if ("button".equals(itemKind) && (spec.command() == null || spec.command().isBlank())) {
+                return markBatchRolledBack(batch, apply,
+                        prefix + "button needs a command - the name of a form command");
+            }
+            ManagedFormGroupType group = "group".equals(itemKind) ? resolveGroupType(spec.groupType()) : null;
+            if ("group".equals(itemKind) && group == null) {
+                return markBatchRolledBack(batch, apply, prefix + unknownGroupTypeMessage(spec.groupType()));
+            }
+            Map<String, Object> opts = spec.settings() == null ? Map.of() : new LinkedHashMap<>(spec.settings());
+            String optProblem = validateKindSpecificOptions(itemKind, opts);
+            if (optProblem != null) {
+                return markBatchRolledBack(batch, apply, prefix + optProblem);
+            }
+            kinds.add(itemKind);
+            groups.add(group);
+            decorations.add(parseDecorationType(spec.decorationType()));
+            optionMaps.add(opts);
+        }
+
+        final String[] firstError = {null};
+        final List<String> warnings = new ArrayList<>();
+        model.executeReadonlyTask(new AbstractBmTask<Object>("edt-bridge.addFormItems.validate") {
+            @Override
+            public Object execute(IBmTransaction tx, IProgressMonitor monitor) {
+                Form form = resolveForm(tx, formFqn);
+                if (form == null) {
+                    return null;
+                }
+                batch.formFound = true;
+                java.util.Set<String> takenLower = new java.util.HashSet<>();
+                List<String> existingNames = new ArrayList<>();
+                collectEveryItemName(form, existingNames);
+                for (String n : existingNames) takenLower.add(n.toLowerCase(Locale.ROOT));
+                java.util.Set<String> pendingContainers = new java.util.HashSet<>();
+                Version version = GatewaySupport.projectVersion(p);
+
+                for (int i = 0; i < specs.size(); i++) {
+                    BatchItemSpec spec = specs.get(i);
+                    String itemKind = kinds.get(i);
+                    ManagedFormGroupType group = groups.get(i);
+                    ManagedFormDecorationType reqDeco = decorations.get(i);
+                    Map<String, Object> opts = optionMaps.get(i);
+                    String prefix = "items[" + i + "]: ";
+
+                    FormItemResult itemRes = new FormItemResult();
+                    itemRes.projectName = projectName;
+                    itemRes.formFqn = formFqn;
+                    itemRes.formFound = true;
+                    itemRes.kind = itemKind;
+                    itemRes.name = spec.name();
+                    itemRes.parent = spec.parent();
+                    itemRes.dataPath = spec.dataPath();
+                    itemRes.command = spec.command();
+
+                    if (spec.name() != null && !spec.name().isBlank()) {
+                        boolean free = !takenLower.contains(spec.name().toLowerCase(Locale.ROOT));
+                        itemRes.nameAvailable = Boolean.valueOf(free);
+                        if (!free) {
+                            itemRes.message = "duplicate item name \"" + spec.name() + "\"";
+                            if (firstError[0] == null) firstError[0] = prefix + itemRes.message;
+                            batch.items.add(itemRes);
+                            continue;
+                        }
+                        takenLower.add(spec.name().toLowerCase(Locale.ROOT));
+                    }
+
+                    boolean parentIsPending = spec.parent() != null && !spec.parent().isBlank()
+                            && pendingContainers.contains(spec.parent().toLowerCase(Locale.ROOT));
+                    FormItemContainer existingParent = (spec.parent() == null || spec.parent().isBlank())
+                            ? form : findContainer(form, spec.parent());
+                    boolean parentOk = existingParent != null || parentIsPending;
+                    itemRes.parentFound = Boolean.valueOf(parentOk);
+                    if (!parentOk) {
+                        itemRes.message = "parent container not found on the form: \"" + spec.parent() + "\"";
+                        if (firstError[0] == null) firstError[0] = prefix + itemRes.message;
+                        batch.items.add(itemRes);
+                        continue;
+                    }
+
+                    String itemProblem = null;
+                    if (spec.dataPath() != null && !spec.dataPath().isBlank()) {
+                        itemProblem = validateItemDataPath(form, itemKind, spec.dataPath(), dataSourceInfoService());
+                    }
+                    FormCommand resolvedCommand = null;
+                    if (itemProblem == null && spec.command() != null && !spec.command().isBlank()) {
+                        resolvedCommand = findCommand(form, spec.command());
+                        if (resolvedCommand == null) {
+                            itemProblem = "the form has no command \"" + spec.command() + "\"";
+                        }
+                    }
+                    if (itemProblem == null && "group".equals(itemKind) && existingParent != null) {
+                        itemProblem = validateGroupPlacement(group, existingParent);
+                    }
+                    try {
+                        FormItemContainer protoParent = existingParent != null ? existingParent : form;
+                        String placement = null;
+                        if (existingParent != null && !parentIsPending) {
+                            if (spec.beforeItem() != null || spec.afterItem() != null || spec.index() != null) {
+                                // Skip sibling lookup when beforeItem/afterItem refers to an earlier batch item.
+                                boolean refPending = (spec.beforeItem() != null && takenLower.contains(spec.beforeItem().toLowerCase(Locale.ROOT))
+                                        && findItem(FormItemEdits.children(existingParent), spec.beforeItem()) == null)
+                                        || (spec.afterItem() != null && takenLower.contains(spec.afterItem().toLowerCase(Locale.ROOT))
+                                        && findItem(FormItemEdits.children(existingParent), spec.afterItem()) == null);
+                                if (!refPending) {
+                                    placement = FormItemEdits.position(form, null, spec.parent(),
+                                            spec.index(), spec.beforeItem(), spec.afterItem()).describe();
+                                }
+                            }
+                        }
+                        FormFieldPaths.Route fieldRoute = null;
+                        if ("field".equals(itemKind) && itemProblem == null) {
+                            fieldRoute = fieldRoute(form, protoParent, spec.dataPath());
+                            if (fieldRoute.problem != null) {
+                                itemProblem = fieldRoute.problem;
+                            }
+                        }
+                        ManagedFormDecorationType decoKind = null;
+                        if ("decoration".equals(itemKind)) {
+                            decoKind = resolveDecorationType(reqDeco, protoParent);
+                            itemRes.properties.put("decorationType", decoKind.getLiteral());
+                        }
+                        if (!opts.isEmpty() && itemProblem == null) {
+                            FormItem prototype = itemPrototype(itemKind, group, decoKind, spec.dataPath(),
+                                    fieldRoute != null ? fieldRoute.path : null, protoParent, form, version);
+                            Map<String, Object> resolvedOpts = FormColors.resolveSettings(
+                                    FormPictures.resolve(opts, tx, version), tx, version);
+                            FormItemEdits.validateSettings(prototype, resolvedOpts);
+                            String w = FormItemEdits.settingsWarning(prototype, resolvedOpts);
+                            if (w != null) {
+                                itemRes.warning = appendWarning(itemRes.warning, w);
+                                warnings.add(prefix + w);
+                            }
+                        }
+                        if ("button".equals(itemKind) && itemProblem == null && existingParent != null) {
+                            String bw = FormItemEdits.buttonWarning(existingParent, resolvedCommand, opts);
+                            if (bw != null) {
+                                itemRes.warning = appendWarning(itemRes.warning, bw);
+                                warnings.add(prefix + bw);
+                            }
+                        }
+                        if (itemProblem == null) {
+                            itemRes.ok = true;
+                            itemRes.plan = "Add " + itemKind
+                                    + (spec.name() == null || spec.name().isBlank() ? "" : " \"" + spec.name() + "\"")
+                                    + (spec.parent() == null || spec.parent().isBlank() ? " (form root)" : " inside " + spec.parent())
+                                    + (placement != null ? " at " + placement : "");
+                            if (("group".equals(itemKind) || "table".equals(itemKind))
+                                    && spec.name() != null && !spec.name().isBlank()) {
+                                pendingContainers.add(spec.name().toLowerCase(Locale.ROOT));
+                            }
+                        } else {
+                            itemRes.message = itemProblem;
+                            itemRes.hint = validationHint(itemProblem);
+                            if (firstError[0] == null) firstError[0] = prefix + itemProblem;
+                        }
+                    } catch (RuntimeException invalid) {
+                        itemRes.message = GatewaySupport.describeCause(invalid);
+                        itemRes.hint = validationHint(itemRes.message);
+                        if (firstError[0] == null) firstError[0] = prefix + itemRes.message;
+                    }
+                    batch.items.add(itemRes);
+                }
+                return null;
+            }
+        });
+
+        batch.count = batch.items.size();
+        if (!batch.formFound) {
+            batch.message = "form not found: " + formFqn;
+            return batch;
+        }
+        batch.ok = firstError[0] == null;
+        if (!warnings.isEmpty()) {
+            batch.warning = String.join(" ", warnings);
+        }
+        if (!apply) {
+            batch.message = batch.ok
+                    ? "dry-run: " + batch.count + " item(s) validated for " + formFqn
+                    : "validation failed: " + firstError[0];
+            if (!batch.ok) {
+                batch.hint = validationHint(firstError[0]);
+            }
+            return batch;
+        }
+        if (!batch.ok) {
+            return markBatchRolledBack(batch, apply,
+                    "validation failed: " + firstError[0] + " - apply refused (nothing added).");
+        }
+        batch.ok = false;
+        String editorProblem = FormIdentifiersGateway.editorProblem(model, formFqn);
+        if (editorProblem != null) {
+            return markBatchRolledBack(batch, apply, editorProblem);
+        }
+        IFormItemManagementService itemService = formItemService();
+        if (itemService == null) {
+            return markBatchRolledBack(batch, apply,
+                    "form item management service unavailable (EDT form plugin not active)");
+        }
+        try {
+            model.execute(new AbstractBmTask<Object>("edt-bridge.addFormItems.apply") {
+                @Override
+                public Object execute(IBmTransaction tx, IProgressMonitor monitor) {
+                    Form form = resolveForm(tx, formFqn);
+                    if (form == null) {
+                        throw new BatchAbortException("the form disappeared between validation and apply");
+                    }
+                    Version version = GatewaySupport.projectVersion(p);
+                    for (int i = 0; i < specs.size(); i++) {
+                        BatchItemSpec spec = specs.get(i);
+                        FormItemResult itemRes = batch.items.get(i);
+                        String itemKind = kinds.get(i);
+                        ManagedFormGroupType group = groups.get(i);
+                        ManagedFormDecorationType reqDeco = decorations.get(i);
+                        Map<String, Object> opts = optionMaps.get(i);
+
+                        FormItemContainer parent = (spec.parent() == null || spec.parent().isBlank())
+                                ? form : findContainer(form, spec.parent());
+                        if (parent == null) {
+                            throw new BatchAbortException("items[" + i + "]: parent container not found: " + spec.parent());
+                        }
+                        FormItemEdits.Position destination = FormItemEdits.position(form, null, spec.parent(),
+                                spec.index(), spec.beforeItem(), spec.afterItem());
+                        Map<String, Object> settings = FormColors.resolveSettings(
+                                FormPictures.resolve(opts, tx, version), tx, version);
+                        FormFieldPaths.Route fieldRoute = null;
+                        if ("field".equals(itemKind)) {
+                            fieldRoute = fieldRoute(form, parent, spec.dataPath());
+                            if (fieldRoute.problem != null) {
+                                throw new BatchAbortException("items[" + i + "]: " + fieldRoute.problem);
+                            }
+                        }
+                        if (!settings.isEmpty()) {
+                            FormItemEdits.validateSettings(itemPrototype(itemKind, group,
+                                    "decoration".equals(itemKind) ? resolveDecorationType(reqDeco, parent) : null,
+                                    spec.dataPath(), fieldRoute != null ? fieldRoute.path : null, parent, form, version),
+                                    settings);
+                        }
+                        Map<String, String> title = new LinkedHashMap<>();
+                        boolean isTable = "table".equals(itemKind);
+                        if (spec.titleRu() != null && !spec.titleRu().isBlank() && !isTable) {
+                            title.put("ru", spec.titleRu());
+                        }
+                        String requestedName = (spec.name() == null || spec.name().isBlank()) ? null : spec.name();
+                        FormNewItemDescriptor descriptor = new FormNewItemDescriptor(
+                                isTable ? null : requestedName, title, false);
+                        if (!"button".equals(itemKind)) FormIdentifierService.INSTANCE.clearCaches(form);
+                        FormItem created;
+                        switch (itemKind) {
+                            case "field": {
+                                IDataSourceInfoAssociationService dsService = dataSourceInfoService();
+                                if (fieldRoute.direct) {
+                                    IFormItemTypeManagementService types = formTypeService();
+                                    if (types == null) {
+                                        throw new BatchAbortException("form item type service unavailable");
+                                    }
+                                    created = FormFieldPaths.addBoundDirectly(itemService, types, formItemNamingService(),
+                                            dsService, parent, fieldRoute.path, form, descriptor, version);
+                                    break;
+                                }
+                                created = itemService.addField(parent, fieldRoute.path, form, descriptor);
+                                alignElementCurrentDataPath(created, form, spec.dataPath(), dsService);
+                                break;
+                            }
+                            case "table": {
+                                Table table = addTableWithName(itemService, parent, spec.dataPath(), form, requestedName, descriptor);
+                                created = table;
+                                if (table != null) {
+                                    collectItemNames(table.getItems(), itemRes.createdColumns);
+                                }
+                                break;
+                            }
+                            case "button":
+                                created = addButtonWithName(itemService, parent, findCommand(form, spec.command()), form, descriptor);
+                                break;
+                            case "group":
+                                created = itemService.addGroup(parent, group, form, descriptor);
+                                break;
+                            default:
+                                ManagedFormDecorationType deco = resolveDecorationType(reqDeco, parent);
+                                created = itemService.addDecoration(parent, deco, form, descriptor);
+                                itemRes.properties.put("decorationType", deco.getLiteral());
+                                break;
+                        }
+                        if (created == null) {
+                            throw new BatchAbortException("items[" + i + "]: EDT's form item service returned nothing for kind " + itemKind);
+                        }
+                        if (isTable && spec.titleRu() != null && !spec.titleRu().isBlank() && created instanceof Titled) {
+                            ((Titled) created).getTitle().put("ru", spec.titleRu());
+                        }
+                        applyItemSettings(created, settings, parent, form, version);
+                        destination.placeAdded(created);
+                        itemRes.name = created.getName();
+                        itemRes.id = Integer.valueOf(created.getId());
+                        itemRes.applied = true;
+                        itemRes.ok = true;
+                    }
+                    return null;
+                }
+            });
+        } catch (BatchAbortException aborted) {
+            return markBatchRolledBack(batch, apply, "batch apply failed (nothing committed): " + aborted.getMessage());
+        } catch (RuntimeException ex) {
+            return markBatchRolledBack(batch, apply,
+                    "batch apply failed (nothing committed): " + GatewaySupport.describeCause(ex));
+        }
+        batch.applied = true;
+        try {
+            String topFqn = formTopFqn(model, formFqn);
+            IDtProject dtProject = mm.getDtProject(model);
+            boolean exported = dtProject != null && topFqn != null && mm.forceExport(dtProject, topFqn);
+            IProject wsProject = dtProject == null ? null : dtProject.getWorkspaceProject();
+            List<String> requestedFqns = (topFqn != null && !topFqn.isBlank()) ? List.of(topFqn) : List.of();
+            String verifyError = awaitAndVerifyFormExport(wsProject, model, formFqn, requestedFqns, null, List.of());
+            if (wsProject != null) {
+                FormValidationSupport.afterFormWrite(wsProject, model, formFqn);
+            }
+            if (verifyError != null) {
+                batch.ok = false;
+                batch.message = "added " + batch.count + " item(s) to " + formFqn
+                        + " - ERROR: in-memory edit did not persist to Form.form on disk (" + verifyError + ")";
+                return batch;
+            }
+            batch.ok = true;
+            batch.message = "added " + batch.count + " item(s) to " + formFqn
+                    + (exported ? " (serialized to Form.form once)"
+                            : " - WARNING: committed in-memory but forceExport did not persist");
+        } catch (RuntimeException failed) {
+            batch.ok = false;
+            batch.message = "batch items committed, but export/verification failed: " + GatewaySupport.describeCause(failed);
+        }
+        return batch;
     }
 
     private static String appendWarning(String existing, String extra) {
@@ -4322,7 +4845,11 @@ public final class FormWriteGateway {
                 }
             });
             result.ok = true;
-        } catch (RuntimeException invalid) { result.message = GatewaySupport.describeCause(invalid); return result; }
+        } catch (RuntimeException invalid) {
+            result.message = GatewaySupport.describeCause(invalid);
+            result.hint = validationHint(result.message);
+            return result;
+        }
         if (!apply) { return result; }
         try {
             Injector injector = formInjector();
@@ -4472,7 +4999,7 @@ public final class FormWriteGateway {
                     } catch (RuntimeException invalid) { return GatewaySupport.describeCause(invalid); }
                 }
             });
-            if (issue != null) { r.ok = false; r.message = issue; }
+            if (issue != null) { r.ok = false; r.message = issue; r.hint = validationHint(issue); }
         }
         boolean renaming = newName != null && !newName.isBlank() && !newName.equals(name);
         if (renaming) {
@@ -4759,6 +5286,46 @@ public final class FormWriteGateway {
         }
         String key = spec.trim().toLowerCase(Locale.ROOT).replace(" ", "").replace("_", "").replace("-", "");
         return GROUP_TYPES.get(key);
+    }
+
+    static final String ALLOWED_GROUP_TYPES = "UsualGroup, Page, Pages, CommandBar, ButtonGroup, ColumnGroup, Popup";
+
+    static String unknownGroupTypeMessage(String raw) {
+        String low = raw == null ? "" : raw.trim().toLowerCase(Locale.ROOT);
+        String hint = (low.contains("button") || low.contains("bar") || low.contains("кноп"))
+                ? " (for a bar of buttons on a form or inside a UsualGroup, use CommandBar)" : "";
+        return "unknown groupType: \"" + raw + "\"" + hint
+                + "; allowed groupTypes: " + ALLOWED_GROUP_TYPES
+                + " (Russian names accepted)";
+    }
+
+    static String validateGroupPlacement(ManagedFormGroupType group, FormItemContainer parent) {
+        if (group == null || parent == null) {
+            return null;
+        }
+        boolean inCommandContainer = FormItemEdits.commandContainer(parent);
+        if ((group == ManagedFormGroupType.BUTTON_GROUP || group == ManagedFormGroupType.POPUP)
+                && !inCommandContainer) {
+            String literal = group == ManagedFormGroupType.BUTTON_GROUP ? "ButtonGroup" : "Popup";
+            return "groupType \"" + literal + "\" is only allowed inside a CommandBar (AutoCommandBar, CommandBar or Popup); "
+                    + "to place a group of buttons on a form or inside a UsualGroup, use groupType=\"CommandBar\" "
+                    + "(allowed groupTypes: " + ALLOWED_GROUP_TYPES + ")";
+        }
+        if (group == ManagedFormGroupType.COMMAND_BAR && inCommandContainer) {
+            return "groupType \"CommandBar\" cannot be nested inside another CommandBar; "
+                    + "use groupType=\"ButtonGroup\" or \"Popup\" inside a CommandBar "
+                    + "(allowed groupTypes: " + ALLOWED_GROUP_TYPES + ")";
+        }
+        if (group == ManagedFormGroupType.COLUMN_GROUP && FormItemEdits.tableOf(parent) == null) {
+            return "groupType \"ColumnGroup\" is only allowed inside a Table "
+                    + "(allowed groupTypes: " + ALLOWED_GROUP_TYPES + ")";
+        }
+        if (group == ManagedFormGroupType.PAGE
+                && (!(parent instanceof FormGroup g) || g.getType() != ManagedFormGroupType.PAGES)) {
+            return "groupType \"Page\" is only allowed inside a Pages group "
+                    + "(allowed groupTypes: " + ALLOWED_GROUP_TYPES + ")";
+        }
+        return null;
     }
 
     /** Depth-first search for an item by name. */

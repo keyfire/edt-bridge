@@ -1074,6 +1074,9 @@ public final class FormClientLayout {
             if (item.maxWidth != null && item.maxWidth > 0) {
                 edit.put("maxWidth", item.maxWidth);
             }
+            if (item.autoMaxWidth != null) {
+                edit.put("autoMaxWidth", item.autoMaxWidth);
+            }
             boolean defaultHor = true;
             boolean defaultVer = item.multiLine || docField || height > 1;
             String stretch = stretchMode(item.horizontalStretch, item.verticalStretch, defaultHor, defaultVer);
@@ -1227,6 +1230,9 @@ public final class FormClientLayout {
             }
             if (item.maxWidth != null && item.maxWidth > 0) {
                 lbl.put("maxWidth", item.maxWidth);
+            }
+            if (item.autoMaxWidth != null) {
+                lbl.put("autoMaxWidth", item.autoMaxWidth);
             }
             Map<String, Object> fontMap = fontMap(item.font);
             if (fontMap != null) {

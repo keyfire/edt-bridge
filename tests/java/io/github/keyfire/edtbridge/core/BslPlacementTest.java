@@ -115,6 +115,44 @@ class BslPlacementTest {
         assertEquals("Процедура П1()\nКонецПроцедуры\n\n" + P2 + "\n\n\n\n#КонецОбласти\n", splice(text, position));
     }
 
+    @Test void chooseForNewRegionPlacesNewRegionAfterEnclosingEndRegionAtTopLevel() {
+        String existing = "#Область Существующая\n\nПроцедура П1()\nКонецПроцедуры\n\n#КонецОбласти\n";
+        int start = existing.indexOf("#Область");
+        int bodyStart = existing.indexOf('\n') + 1;
+        int bodyEnd = existing.indexOf("#КонецОбласти");
+        int end = bodyEnd + "#КонецОбласти".length();
+        var reg = new BslPlacement.Region("Существующая", start, bodyStart, bodyEnd, end);
+        int mStart = existing.indexOf("Процедура П1()");
+        int mEnd = existing.indexOf("КонецПроцедуры") + "КонецПроцедуры".length();
+        var mem = new BslPlacement.Member("П1", mStart, mEnd);
+
+        var point = BslPlacement.chooseForNewRegion(existing.length(), List.of(reg), List.of(mem),
+                0, existing.length(), null, null);
+        assertEquals(end, point.offset(), "new region must be inserted after #КонецОбласти, not inside the region");
+
+        String newRegionBlock = "#Область НоваяОбласть\n\n" + P2 + "\n\n#КонецОбласти";
+        String spliced = existing.substring(0, point.offset())
+                + BslPlacement.block(existing, point.offset(), newRegionBlock, "\n")
+                + existing.substring(point.offset());
+        assertEquals(existing + "\n" + newRegionBlock + "\n", spliced);
+        assertTrue(spliced.indexOf("#КонецОбласти") < spliced.indexOf("#Область НоваяОбласть"));
+    }
+
+    @Test void chooseForNewRegionEscapesNestedRegionsAndTrailingEmptyRegions() {
+        var outer = new BslPlacement.Region("Outer", 0, 15, 180, 195);
+        var inner = new BslPlacement.Region("Inner", 20, 35, 120, 135);
+        var trailingEmpty = new BslPlacement.Region("Trailing", 200, 220, 225, 240);
+        var mem = new BslPlacement.Member("Inside", 40, 80);
+
+        var unanchored = BslPlacement.chooseForNewRegion(250, List.of(outer, inner, trailingEmpty), List.of(mem),
+                0, 250, null, null);
+        assertEquals(240, unanchored.offset());
+
+        var afterInside = BslPlacement.chooseForNewRegion(250, List.of(outer, inner, trailingEmpty), List.of(mem),
+                0, 250, null, "Inside");
+        assertEquals(195, afterInside.offset(), "must escape outermost enclosing region");
+    }
+
     private BslPlacement.Point choose(String region, String before, String after) {
         return BslPlacement.choose(400, regions, methods, 0, 400, region, before, after);
     }

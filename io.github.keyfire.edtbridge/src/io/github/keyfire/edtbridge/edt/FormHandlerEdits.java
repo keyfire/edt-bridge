@@ -37,6 +37,8 @@ import com._1c.g5.v8.dt.form.model.FormItem;
 import com._1c.g5.v8.dt.form.model.FormVisualEntity;
 import com._1c.g5.v8.dt.form.model.Table;
 import com._1c.g5.v8.dt.mcore.Event;
+import io.github.keyfire.edtbridge.core.BslPlacement;
+import java.util.ArrayDeque;
 import java.util.function.Predicate;
 
 /**
@@ -53,7 +55,12 @@ public final class FormHandlerEdits {
     }
 
     /** Result of checking whether a handler can be added to a form or form item. */
-    public record AddCheck(boolean ok, String existingHandler, String baseHandler, String message) { }
+    public record AddCheck(boolean ok, String existingHandler, String baseHandler, String message,
+            boolean callTypeIgnored, String warning) {
+        public AddCheck(boolean ok, String existingHandler, String baseHandler, String message) {
+            this(ok, existingHandler, baseHandler, message, false, null);
+        }
+    }
 
     /** Result of matching registered handlers for removal on a single event. */
     public record RemovalMatch(List<EventHandler> matches, List<EventHandler> eventHandlers) { }
@@ -292,18 +299,26 @@ public final class FormHandlerEdits {
                 ? externalBaseHandler
                 : findBaseHandler(baseCounterpart(form, entity), eventName);
 
+        boolean callTypeIgnored = false;
+        String warning = null;
+        ExtendedMethodCallType effectiveCallType = callType;
         if (callType != null && !adoptedTarget) {
-            String detail = !adoptedForm
-                    ? "callType is only valid for adopted forms or adopted items in a configuration extension"
-                    : "callType is only valid for adopted forms or adopted items in a configuration extension; item \""
-                            + ((entity instanceof FormItem item) ? item.getName() : "")
-                            + "\" belongs to the extension itself";
-            return new AddCheck(false, null, baseHandler, detail);
+            if (!adoptedForm) {
+                return new AddCheck(false, null, baseHandler,
+                        "callType is only valid for adopted forms or adopted items in a configuration extension");
+            }
+            // Extension-owned item on an adopted form: softly ignore callType and register a regular handler.
+            String itemLabel = (entity instanceof FormItem item && item.getName() != null)
+                    ? item.getName() : "";
+            callTypeIgnored = true;
+            effectiveCallType = null;
+            warning = "callType \"" + callTypeName(callType) + "\" was ignored because item \"" + itemLabel
+                    + "\" belongs to the extension itself (not adopted from the base form); registering a regular event handler";
         }
 
         List<EventHandler> existing = handlersForEvent((EventHandlerContainer) entity, eventName);
 
-        if (callType == null) {
+        if (effectiveCallType == null) {
             if (adoptedTarget && baseHandler != null) {
                 return new AddCheck(false, null, baseHandler,
                         "event " + eventLabel + " is already handled in the base form by " + baseHandler
@@ -314,15 +329,16 @@ public final class FormHandlerEdits {
                 String ct = callTypeOf(first);
                 String suffix = ct == null ? "" : " (" + ct + ")";
                 return new AddCheck(false, first.getName(), baseHandler,
-                        "the event is already handled by " + first.getName() + "()" + suffix);
+                        "the event is already handled by " + first.getName() + "()" + suffix,
+                        callTypeIgnored, warning);
             }
-            return new AddCheck(true, null, baseHandler, null);
+            return new AddCheck(true, null, baseHandler, null, callTypeIgnored, warning);
         }
 
-        // callType != null on an adopted target: EDT allows at most one Before and one After,
+        // effectiveCallType != null on an adopted target: EDT allows at most one Before and one After,
         // or a single Override / ChangeAndValidate (not combined with any other handler).
-        String requested = callTypeName(callType);
-        boolean requestedExclusive = isExclusive(callType);
+        String requested = callTypeName(effectiveCallType);
+        boolean requestedExclusive = isExclusive(effectiveCallType);
         for (EventHandler h : existing) {
             if (!(h instanceof EventHandlerExtension ext) || ext.getCallType() == null) {
                 return new AddCheck(false, h.getName(), baseHandler,
@@ -330,7 +346,7 @@ public final class FormHandlerEdits {
                         + "() without a callType; remove it before adding a " + requested + " handler");
             }
             ExtendedMethodCallType existingType = ext.getCallType();
-            if (existingType == callType) {
+            if (existingType == effectiveCallType) {
                 return new AddCheck(false, h.getName(), baseHandler,
                         "the event already has a " + requested + " handler: " + h.getName() + "()");
             }
@@ -426,5 +442,104 @@ public final class FormHandlerEdits {
     private static boolean isExclusive(ExtendedMethodCallType callType) {
         return callType == ExtendedMethodCallType.OVERRIDE
                 || callType == ExtendedMethodCallType.CHANGE_AND_VALIDATE;
+    }
+
+    /**
+     * Standard 1C form-module region name for an event or command handler (v8std #455).
+     * Ensures generated form-module handlers are always placed inside a standard {@code #Область}/{@code #Region}.
+     */
+    public static String handlerRegionName(boolean itemEvent, boolean commandHandler, boolean russian) {
+        if (commandHandler) {
+            return russian ? "ОбработчикиКомандФормы" : "FormCommandHandlers";
+        }
+        if (itemEvent) {
+            return russian ? "ОбработчикиСобытийЭлементовФормы" : "FormItemsEventHandlers";
+        }
+        return russian ? "ОбработчикиСобытийФормы" : "FormEventHandlers";
+    }
+
+    /**
+     * Insert a form-module handler stub into {@code regionName}: appends inside the existing region
+     * when present, or wraps the stub in a new top-level {@code #Область ... #КонецОбласти}
+     * ({@code #Region ... #EndRegion}) at the end of the module.
+     */
+    public static String insertHandlerStub(String existing, String stub, String regionName, boolean russian) {
+        String source = existing == null ? "" : existing;
+        String eol = source.contains("\r\n") ? "\r\n" : "\n";
+        String normalizedStub = stub.replace("\r\n", "\n").replace("\r", "\n").strip().replace("\n", eol);
+        if (regionName == null || regionName.isBlank()) {
+            return source.isBlank()
+                    ? normalizedStub + eol
+                    : source + BslPlacement.block(source, source.length(), normalizedStub, eol);
+        }
+
+        int closeOffset = findTopLevelRegionCloseOffset(source, regionName);
+        if (closeOffset >= 0) {
+            return source.substring(0, closeOffset)
+                    + BslPlacement.block(source, closeOffset, normalizedStub, eol)
+                    + source.substring(closeOffset);
+        }
+
+        boolean useRussianSyntax = useRussianRegionSyntax(source, russian);
+        String openKw = useRussianSyntax ? "#Область " : "#Region ";
+        String closeKw = useRussianSyntax ? "#КонецОбласти" : "#EndRegion";
+        String wrapped = openKw + regionName + eol + eol + normalizedStub + eol + eol + closeKw;
+        if (source.isBlank()) {
+            return wrapped + eol;
+        }
+        return source + BslPlacement.block(source, source.length(), wrapped, eol);
+    }
+
+    private static boolean useRussianRegionSyntax(String source, boolean defaultRussian) {
+        if (source != null) {
+            if (source.contains("#Область") || source.contains("#область")) {
+                return true;
+            }
+            if (source.contains("#Region") || source.contains("#region")) {
+                return false;
+            }
+        }
+        return defaultRussian;
+    }
+
+    private static int findTopLevelRegionCloseOffset(String source, String regionName) {
+        if (source == null || source.isEmpty()) {
+            return -1;
+        }
+        ArrayDeque<String> stack = new ArrayDeque<>();
+        int n = source.length();
+        int i = 0;
+        while (i < n) {
+            int lineStart = i;
+            int nl = source.indexOf('\n', i);
+            int lineEnd = nl < 0 ? n : nl;
+            String line = source.substring(lineStart, lineEnd);
+            if (line.endsWith("\r")) {
+                line = line.substring(0, line.length() - 1);
+            }
+            String trimmed = line.strip();
+            int commentIdx = trimmed.indexOf("//");
+            String code = (commentIdx >= 0 ? trimmed.substring(0, commentIdx) : trimmed).strip();
+            if (code.startsWith("#")) {
+                String afterHash = code.substring(1).stripLeading();
+                String lower = afterHash.toLowerCase(Locale.ROOT);
+                if (lower.startsWith("область") && (afterHash.length() == 7 || Character.isWhitespace(afterHash.charAt(7)))) {
+                    String name = afterHash.substring(7).strip();
+                    stack.push(name);
+                } else if (lower.startsWith("region") && (afterHash.length() == 6 || Character.isWhitespace(afterHash.charAt(6)))) {
+                    String name = afterHash.substring(6).strip();
+                    stack.push(name);
+                } else if (lower.equals("конецобласти") || lower.equals("endregion")) {
+                    if (!stack.isEmpty()) {
+                        String popped = stack.pop();
+                        if (stack.isEmpty() && popped.equalsIgnoreCase(regionName)) {
+                            return lineStart;
+                        }
+                    }
+                }
+            }
+            i = nl < 0 ? n : nl + 1;
+        }
+        return -1;
     }
 }

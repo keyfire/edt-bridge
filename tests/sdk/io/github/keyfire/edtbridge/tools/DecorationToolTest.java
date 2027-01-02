@@ -31,7 +31,8 @@ class DecorationToolTest {
         JsonObject types = schema.getAsJsonObject("properties").getAsJsonObject("decorationType");
         assertTrue(types != null, "Clients must be able to discover the decoration type parameter");
         assertEquals("[\"Label\",\"Picture\"]", types.getAsJsonArray("enum").toString());
-        assertEquals("[\"projectName\",\"formFqn\",\"kind\"]", schema.getAsJsonArray("required").toString());
+        assertEquals("[\"projectName\",\"formFqn\"]", schema.getAsJsonArray("required").toString());
+        assertTrue(schema.getAsJsonObject("properties").has("items"));
     }
 
     @Test

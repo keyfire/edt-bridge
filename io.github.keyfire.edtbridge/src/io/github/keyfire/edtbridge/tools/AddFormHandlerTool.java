@@ -52,7 +52,8 @@ public final class AddFormHandlerTool implements McpTool {
         props.add("callType", ToolJson.strProp("Extension call type for an adopted form or adopted "
                 + "item in a configuration extension: Before, After, Instead (alias Override / Around) "
                 + "or ChangeAndValidate, plus Russian aliases Перед, После, Вместо, ИзменениеИКонтроль. "
-                + "Optional - refused on regular forms and extension-owned items."));
+                + "Optional - refused on regular non-extension forms; on extension-owned items of an "
+                + "adopted form, softly ignored with a warning so a regular handler is registered."));
         props.add("createHandler", ToolJson.boolProp("Also write the procedure's stub into the form "
                 + "module, creating the module file when the form has none. Optional, default false. "
                 + "The stub carries the signature the event declares and the directive the event "

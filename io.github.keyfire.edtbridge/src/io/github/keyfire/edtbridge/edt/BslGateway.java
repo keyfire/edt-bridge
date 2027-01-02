@@ -428,11 +428,27 @@ public final class BslGateway {
         String relPath = modulePath;
         if (relPath == null || relPath.isBlank()) {
             relPath = resolveModulePath(p, fqn, moduleType, r);
+            if (relPath == null && r.availableModules.isEmpty()) {
+                // Newly created/overwritten module files on disk may not yet be visible in Eclipse's resource tree.
+                try {
+                    p.refreshLocal(IResource.DEPTH_INFINITE, null);
+                } catch (CoreException ignored) {
+                }
+                r.message = null;
+                relPath = resolveModulePath(p, fqn, moduleType, r);
+            }
             if (relPath == null) {
                 return r; // message / availableModules already set
             }
         }
         IFile file = p.getFile(relPath);
+        if (!file.exists()) {
+            try {
+                p.refreshLocal(IResource.DEPTH_INFINITE, null);
+            } catch (CoreException ignored) {
+            }
+            file = p.getFile(relPath);
+        }
         java.nio.file.Path diskPath = file.getLocation() != null
                 ? file.getLocation().toFile().toPath()
                 : (p.getLocation() != null ? p.getLocation().toFile().toPath().resolve(relPath) : null);
@@ -677,7 +693,7 @@ public final class BslGateway {
                         && missingRegion.getMessage() != null
                         && missingRegion.getMessage().startsWith("region not found:")
                         && !r.region.contains("/")) {
-                    insertion = insertion(module0, fullText, null, serverBlock, beforeMethod, afterMethod);
+                    insertion = insertionForNewRegion(module0, fullText, serverBlock, beforeMethod, afterMethod);
                     boolean russian = usesRussianRegionSyntax(fullText, normalized);
                     String openKw = russian ? "#Область " : "#Region ";
                     String closeKw = russian ? "#КонецОбласти" : "#EndRegion";
@@ -1510,6 +1526,21 @@ public final class BslGateway {
 
     static Insertion insertion(Module module, String text, String region, boolean serverBlock,
             String before, String after) {
+        int[] scope = resolveInsertionScope(module, text, serverBlock);
+        List<BslPlacement.Member> methods = collectMethodMembers(module, text);
+        return new Insertion(BslPlacement.choose(text.length(), regionRanges(module, text), methods,
+                scope[0], scope[1], region, before, after));
+    }
+
+    static Insertion insertionForNewRegion(Module module, String text, boolean serverBlock,
+            String before, String after) {
+        int[] scope = resolveInsertionScope(module, text, serverBlock);
+        List<BslPlacement.Member> methods = collectMethodMembers(module, text);
+        return new Insertion(BslPlacement.chooseForNewRegion(text.length(), regionRanges(module, text), methods,
+                scope[0], scope[1], before, after));
+    }
+
+    private static int[] resolveInsertionScope(Module module, String text, boolean serverBlock) {
         int scopeStart = 0;
         int scopeEnd = text.length();
         if (serverBlock) {
@@ -1524,13 +1555,16 @@ public final class BslGateway {
             scopeStart = nl < 0 ? node.getOffset() : nl + 1;
             scopeEnd = node.getEndOffset();
         }
+        return new int[] {scopeStart, scopeEnd};
+    }
+
+    private static List<BslPlacement.Member> collectMethodMembers(Module module, String text) {
         List<BslPlacement.Member> methods = new ArrayList<>();
         for (var method : module.allMethods()) {
             int[] range = methodRange(method, text);
             methods.add(new BslPlacement.Member(method.getName(), range[0], range[1]));
         }
-        return new Insertion(BslPlacement.choose(text.length(), regionRanges(module, text), methods,
-                scopeStart, scopeEnd, region, before, after));
+        return methods;
     }
 
     /** Region bounds come from parser tokens; itemAfter is outside the region despite AST containment. */
@@ -1558,14 +1592,29 @@ public final class BslGateway {
                         break;
                     }
                 }
-                if (!insideMethod) result.add(new BslPlacement.Region((String) start[2], offset,
-                        (Integer) start[1], leaf.getOffset()));
+                if (!insideMethod) {
+                    int endLineOffset = lineEndOffset(text, leaf.getEndOffset());
+                    result.add(new BslPlacement.Region((String) start[2], offset,
+                            (Integer) start[1], leaf.getOffset(), endLineOffset));
+                }
             } else if (!stack.isEmpty() && stack.peek()[2] == null) {
                 stack.peek()[2] = leaf.getText();
             }
         }
         if (!stack.isEmpty()) throw new IllegalArgumentException("unbalanced region tokens");
         return result;
+    }
+
+    private static int lineEndOffset(String text, int from) {
+        int i = Math.min(Math.max(0, from), text.length());
+        while (i < text.length()) {
+            char c = text.charAt(i);
+            if (c == '\r' || c == '\n') {
+                break;
+            }
+            i++;
+        }
+        return i;
     }
 
     /** Include attached documentation, pragmas and the final line comment without taking other code. */
@@ -2652,17 +2701,36 @@ public final class BslGateway {
         public boolean unsaved;     // the text came from an open editor with unsaved changes
     }
 
+    /** Threshold above which an unfiltered {@link #searchModules} emits a performance/scope warning. */
+    public static final int UNFILTERED_SEARCH_WARNING_THRESHOLD = 200;
+
     /** Outcome of {@link #searchModules}. */
     public static final class SearchResult {
         public boolean ok;
         public String pattern;
         public boolean regex;
         public boolean caseSensitive;
+        public int totalModules;
         public int modulesScanned;
         public int filesWithUnsavedChanges;
         public boolean truncated;
+        public String warning;
         public String message;
         public final List<SearchHit> hits = new ArrayList<>();
+    }
+
+    /** Warning when an unfiltered full-text module search spans a large project. */
+    public static String unfilteredSearchWarning(String pathFilter, int totalModules, int modulesScanned) {
+        if (pathFilter != null && !pathFilter.isBlank()) {
+            return null;
+        }
+        int moduleCount = Math.max(totalModules, modulesScanned);
+        if (moduleCount < UNFILTERED_SEARCH_WARNING_THRESHOLD) {
+            return null;
+        }
+        return "Unfiltered search across a large project (" + moduleCount
+                + " BSL modules). Specify pathFilter (e.g. \"CommonModules\" or \"Documents/MyDoc\") to narrow "
+                + "the scan, or use edt_semantic_search for conceptual lookup.";
     }
 
     /**
@@ -2724,6 +2792,7 @@ public final class BslGateway {
                 r.message = "could not enumerate modules of " + p.getName() + ": " + ex.getMessage();
                 continue;
             }
+            r.totalModules += modules.size();
             for (org.eclipse.core.resources.IFile file : modules) {
                 String path = file.getProjectRelativePath().toString();
                 if (pathFilter != null && !pathFilter.isBlank() && !path.contains(pathFilter)) {
@@ -2767,6 +2836,7 @@ public final class BslGateway {
             }
         }
         r.ok = true;
+        r.warning = unfilteredSearchWarning(pathFilter, r.totalModules, r.modulesScanned);
         if (r.message == null) {
             r.message = "scanned " + r.modulesScanned + " module(s), " + r.hits.size() + " hit(s)"
                     + (r.truncated ? " (capped at " + cap + ")" : "")

@@ -59,14 +59,14 @@ final class FormItemToolOptions {
             props.add(key, size);
         }
         props.add("horizontalStretch", ToolJson.boolProp("Horizontal stretch of a field, group or table, where supported. Optional."));
-        props.add("autoMaxWidth", ToolJson.boolProp("Use the field's automatic maximum width. Set false to allow stretching past that limit. Optional; InputField or LabelField."));
+        props.add("autoMaxWidth", ToolJson.boolProp("Use the field's automatic maximum width. Set false to allow stretching past that limit. Optional; supported ONLY on InputField and LabelField (NOT on FormGroup or CheckBox/CheckBoxField)."));
         props.add("format", ToolJson.strProp("Russian display format for an input field or label field. An empty string clears the Russian value. Optional."));
         props.add("editFormat", ToolJson.strProp("Russian editing format for an input field. An empty string clears the Russian value. Optional."));
         props.add("hyperlink", ToolJson.boolProp("Display as a hyperlink. Optional; LabelField, PictureField or decoration."));
         JsonObject checkBoxType = ToolJson.strProp("Check-box control presentation: Auto, CheckBox, Tumbler or Switcher. Optional; CheckBoxField only.");
         JsonArray checkBoxTypes = new JsonArray(); checkBoxTypes.add("Auto"); checkBoxTypes.add("CheckBox"); checkBoxTypes.add("Tumbler"); checkBoxTypes.add("Switcher");
         checkBoxType.add("enum", checkBoxTypes); props.add("checkBoxType", checkBoxType);
-        JsonObject tableAutoWidth = ToolJson.strProp("Automatic column width mode in a table (autoWidthInTable): Auto, ByData, None or ByDataAndTitle. Optional; form field only.");
+        JsonObject tableAutoWidth = ToolJson.strProp("Automatic column width mode in a table (autoWidthInTable): Auto, ByData, None or ByDataAndTitle. Optional; kind=field (table column) only, NOT kind=table.");
         JsonArray tableAutoWidths = new JsonArray(); tableAutoWidths.add("Auto"); tableAutoWidths.add("ByData"); tableAutoWidths.add("None"); tableAutoWidths.add("ByDataAndTitle");
         tableAutoWidth.add("enum", tableAutoWidths); props.add("tableAutoWidth", tableAutoWidth);
         props.add("choiceButton", ToolJson.boolProp("Show the input field's choice button. Optional."));
@@ -85,7 +85,7 @@ final class FormItemToolOptions {
         props.add("autoCommandBarAutoFill", ToolJson.boolProp("Autofill standard commands in a table's autoCommandBar. Optional; table only."));
         props.add("showRoot", ToolJson.boolProp("Show root folder in a hierarchical dynamic-list table. Optional; DynamicList table only."));
         props.add("toolTipRu", ToolJson.strProp("Russian tooltip text (toolTip, or extendedTooltip title on buttons and groups); an empty string clears the Russian value. Optional."));
-        props.add("picture", ToolJson.strProp("Picture of a picture decoration or embedded picture of an InputField: StdPicture.<Name> of the platform, CommonPicture.<Name> of the configuration or БиблиотекаКартинок.<Name>; an empty string removes it. Optional."));
+        props.add("picture", ToolJson.strProp("Picture of a picture decoration or embedded picture of an InputField: StdPicture.<Name> of the platform, CommonPicture.<Name> of the configuration or БиблиотекаКартинок.<Name>; an empty string removes it. Optional. NOT supported on kind=button (a button's picture is controlled by its FormCommand via edt_add_form_command or edt_modify_form_command)."));
         props.add("pictureColor", ToolJson.strProp("Picture color of a picture decoration or picture field: #RRGGBB, rgb(r, g, b), Auto, StyleColor.<Name>, StyleItem.<Name>, WebColor.<Name> or WindowsColor.<Name>; an empty string clears it. Optional."));
         JsonObject bgDisplay = ToolJson.strProp("Picture background display mode (backgroundShowMode): Auto, DontShow, ShowAndIncreaseSize or ShowAndDontIncreaseSize. Optional; picture decoration or picture field only.");
         JsonArray bgModes = new JsonArray(); bgModes.add("Auto"); bgModes.add("DontShow"); bgModes.add("ShowAndIncreaseSize"); bgModes.add("ShowAndDontIncreaseSize");
@@ -163,11 +163,21 @@ final class FormItemToolOptions {
         try { return value.getAsBigDecimal().intValueExact(); }
         catch (ArithmeticException invalid) { throw new IllegalArgumentException("index must be an integer"); }
     }
+    static final List<String> SETTING_KEYS = List.of(
+            "groupDirection", "group", "scrollOnCompress", "representation", "showTitle", "united", "titleLocation",
+            "maxHeight", "verticalStretch", "fieldType", "choiceList", "choiceParameters", "choiceParameterLinks",
+            "width", "height", "horizontalStretch", "autoMaxWidth", "format", "editFormat", "hyperlink",
+            "checkBoxType", "tableAutoWidth", "choiceButton", "clearButton", "textEdit", "listChoiceMode",
+            "choiceFoldersAndItems", "readOnly", "passwordMode", "editMode", "showInHeader", "showInFooter",
+            "changeRowSet", "autoInsertNewRow", "changeRowOrder", "selectionMode", "initialTreeView",
+            "initialRowActivation", "cellHyperlinksRepresentation", "header", "showCommandBar", "autoFill",
+            "autoCommandBarAutoFill", "showRoot", "toolTipRu", "showAsCard", "defaultButton", "buttonImportance",
+            "multiLine", "wrap", "picture", "pictureColor", "backgroundDisplay");
+
     static Map<String, Object> settings(JsonObject args) {
         Map<String, Object> result = new LinkedHashMap<>();
         if (args.has("group") && args.has("groupDirection")) { throw new IllegalArgumentException("group and groupDirection are aliases; pass one"); }
-        for (String key : List.of("groupDirection", "group", "scrollOnCompress", "representation", "showTitle", "united", "titleLocation", "maxHeight", "verticalStretch", "fieldType", "choiceList", "choiceParameters", "choiceParameterLinks", "width", "height", "horizontalStretch", "autoMaxWidth", "format", "editFormat", "hyperlink", "checkBoxType", "tableAutoWidth", "choiceButton",
-                "clearButton", "textEdit", "listChoiceMode", "choiceFoldersAndItems", "readOnly", "passwordMode", "editMode", "showInHeader", "showInFooter", "changeRowSet", "autoInsertNewRow", "changeRowOrder", "selectionMode", "initialTreeView", "initialRowActivation", "cellHyperlinksRepresentation", "header", "showCommandBar", "autoFill", "autoCommandBarAutoFill", "showRoot", "toolTipRu", "showAsCard", "defaultButton", "buttonImportance", "multiLine", "wrap", "picture", "pictureColor", "backgroundDisplay")) {
+        for (String key : SETTING_KEYS) {
             if (args.has(key)) {
                 result.put("group".equals(key) ? "groupDirection" : key, value(args.get(key)));
             }

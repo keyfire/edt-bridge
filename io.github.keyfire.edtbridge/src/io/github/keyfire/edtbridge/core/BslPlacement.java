@@ -23,7 +23,11 @@ import java.util.List;
 /** Safe insertion placement based on parsed method and region ranges. */
 public final class BslPlacement {
     private BslPlacement() {}
-    public record Region(String name, int start, int bodyStart, int bodyEnd) {}
+    public record Region(String name, int start, int bodyStart, int bodyEnd, int end) {
+        public Region(String name, int start, int bodyStart, int bodyEnd) {
+            this(name, start, bodyStart, bodyEnd, bodyEnd);
+        }
+    }
     public record Member(String name, int start, int end) {}
     public record Point(int offset, String previousMethod, String nextMethod) {}
 
@@ -77,6 +81,50 @@ public final class BslPlacement {
         }
         return new Point(selected != null ? selected.bodyStart() : scopeStart == 0 && scopeEnd == textEnd
                 ? textEnd : scopeStart, null, null);
+    }
+
+    /**
+     * Placement for a brand-new top-level {@code #Region}/{@code #Область} inside {@code [scopeStart, scopeEnd]}:
+     * never nests the new region inside an existing region. When the anchor or default tail lands inside an
+     * enclosing region, advances the insertion offset to right after the outermost enclosing region's closing
+     * {@code #EndRegion}/{@code #КонецОбласти} line (and, when unanchored, after any trailing region in scope).
+     */
+    public static Point chooseForNewRegion(int textEnd, List<Region> regions, List<Member> methods,
+            int scopeStart, int scopeEnd, String before, String after) {
+        Point base = choose(textEnd, regions, methods, scopeStart, scopeEnd, null, before, after);
+        int offset = base.offset();
+        String prev = base.previousMethod();
+        String next = base.nextMethod();
+
+        Region enclosing = outermostContaining(offset, regions, scopeStart, scopeEnd);
+        if (enclosing != null) {
+            offset = enclosing.end();
+            if (before == null && after == null) {
+                next = null;
+            }
+        }
+        if (before == null && after == null) {
+            for (Region candidate : regions) {
+                if (candidate.start() >= scopeStart && candidate.end() <= scopeEnd && candidate.end() > offset) {
+                    offset = candidate.end();
+                    next = null;
+                }
+            }
+        }
+        return new Point(offset, prev, next);
+    }
+
+    private static Region outermostContaining(int offset, List<Region> regions, int scopeStart, int scopeEnd) {
+        Region outer = null;
+        for (Region candidate : regions) {
+            if (candidate.start() < scopeStart || candidate.end() > scopeEnd) continue;
+            if (candidate.start() <= offset && offset <= candidate.end()
+                    && (outer == null || candidate.start() < outer.start()
+                            || (candidate.start() == outer.start() && candidate.end() > outer.end()))) {
+                outer = candidate;
+            }
+        }
+        return outer;
     }
 
     private static Region innermost(Member member, List<Region> regions) {

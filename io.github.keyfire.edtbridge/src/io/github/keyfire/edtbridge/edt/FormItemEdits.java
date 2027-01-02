@@ -121,7 +121,12 @@ public final class FormItemEdits {
             destination = siblings.indexOf(sibling) + (afterItem == null ? 0 : 1);
         }
         if (destination < 0 || destination > siblings.size()) {
-            throw new IllegalArgumentException("index must be between 0 and " + siblings.size());
+            int size = siblings.size();
+            String containerLabel = parent instanceof FormItem ? "\"" + ((FormItem) parent).getName() + "\"" : "form root";
+            String range = "0.." + size;
+            throw new IllegalArgumentException("index " + destination + " is out of range for " + containerLabel
+                    + " (has " + size + " item" + (size == 1 ? "" : "s") + "): index must be between 0 and " + size
+                    + " (valid range " + range + ", or omit index to append at the end)");
         }
         return new Position(item, parent, destination);
     }
@@ -158,11 +163,11 @@ public final class FormItemEdits {
             if (item instanceof FormItemContainer) { collectMatches(children((FormItemContainer) item), name, matches); }
         }
     }
-    private static Table tableOf(EObject item) {
+    static Table tableOf(EObject item) {
         for (EObject o = item; o != null; o = o.eContainer()) { if (o instanceof Table) { return (Table) o; } }
         return null;
     }
-    private static boolean commandContainer(EObject item) {
+    static boolean commandContainer(EObject item) {
         if (item instanceof AutoCommandBar) { return true; }
         if (!(item instanceof FormGroup)) { return false; }
         ManagedFormGroupType type = ((FormGroup) item).getType();
@@ -490,7 +495,9 @@ public final class FormItemEdits {
         }
         if ("tableAutoWidth".equals(key)) {
             if (!(item instanceof FormField)) {
-                throw new IllegalArgumentException("tableAutoWidth requires a form field");
+                throw new IllegalArgumentException(
+                        "tableAutoWidth requires a form field (table column, kind=\"field\"), not "
+                                + item.eClass().getName());
             }
             return item;
         }
@@ -526,6 +533,13 @@ public final class FormItemEdits {
         }
         if ("autoMaxWidth".equals(key) || "format".equals(key) || "passwordMode".equals(key)) {
             if (!(info instanceof InputFieldExtInfo) && !(info instanceof LabelFieldExtInfo)) {
+                if ("autoMaxWidth".equals(key)) {
+                    String actualType = info != null ? info.eClass().getName().replace("ExtInfo", "")
+                            : (item != null ? item.eClass().getName() : "unknown");
+                    throw new IllegalArgumentException(
+                            "autoMaxWidth is only supported on InputField and LabelField, not on "
+                            + actualType + " (FormGroup and CheckBox/CheckBoxField do not support autoMaxWidth)");
+                }
                 throw new IllegalArgumentException(key + " requires an input field or label field");
             }
             return info;
